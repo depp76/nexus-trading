@@ -62,7 +62,7 @@ working directory:
 ### Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~1,440 tests, no network, ~75 s
+.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~1,450 tests, no network, ~75 s
 .\.venv\Scripts\ruff.exe check src                      # pyflakes rules only (ruff.toml)
 ```
 
@@ -78,7 +78,13 @@ script, no argument) is the fallback for a clone without it: it runs the checks 
 the `/precommit-check` skill
 (`.claude/skills/precommit-check/SKILL.md`).
 Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`),
-never names on the `data_fetcher` facade. Widgets can be built and driven headlessly with
+never names on the `data_fetcher` facade. `tests/conftest.py` (since 2026-11-30) sets `QT_QPA_PLATFORM=offscreen`
+by default and gives every test temporary runtime files: it patches the names the code actually reads
+(`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `threads.fetch_threads` backup
+paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)
+and replaces `QSettings` so `QSettings(org, app)` is a per-test INI file, not the registry
+(`tests/test_isolation.py` checks all of it). A module that gets a new runtime file adds its name there.
+Widgets can be built and driven headlessly with
 `QT_QPA_PLATFORM=offscreen` (the tests construct tabs and dialogs that way), but nothing can be
 looked at, so for UI refactors write a throwaway characterisation script that dumps widget /
 matplotlib-axes state before and after and diff the two (done for `StockMaDialog` and

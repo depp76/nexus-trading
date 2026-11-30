@@ -40,7 +40,10 @@ _SCRIPT = textwrap.dedent(r'''
     paths.UNIVERSE_CACHE_FILE = os.path.join(tmp, "universe_cache.json")
     paths.CUSTOM_SETTINGS_FILE = os.path.join(tmp, "custom_settings.json")
     trade_db._DB_FILE = os.path.join(tmp, "portfolio.db")
-    trade_db.TRADING_RECORD_FILE = os.path.join(tmp, "trading_record.json")
+    trade_db._ASSET_JSON = os.path.join(tmp, "trading_record.json")     # the name init_db() reads
+    import json
+    with open(trade_db._ASSET_JSON, "w", encoding="utf-8") as f:    # the only legacy record this process may see
+        json.dump([{"date": "2001-02-03", "total": 12345.0, "manual": True}], f)
     import i18n
     i18n.save_language("ko")
     import main
@@ -49,6 +52,9 @@ _SCRIPT = textwrap.dedent(r'''
     w = main.MainWindow()
     w.global_auto_timer.stop()
     w.show(); app.processEvents()
+    # The legacy-JSON import read the temp file, not a trading_record.json left in the repo.
+    print("LEGACY_JSON_ISOLATED", [(r["date"], r["total"]) for r in trade_db.load_asset_records()]
+          == [("2001-02-03", 12345.0)])
 
     w.universe_tab.search_input.setText("abc")
     w.trading_history_tab._on_period_filter_changed("3M")
@@ -102,7 +108,7 @@ class TestLanguageSwitchWithoutRestart(unittest.TestCase):
             proc = subprocess.run([sys.executable, "-c", _SCRIPT, tmp, _SRC], cwd=_SRC, env=env,
                                   capture_output=True, text=True, encoding="utf-8", timeout=240)
         out = proc.stdout
-        for flag in ("RELOADED", "ONE_WINDOW", "STATE_KEPT", "NO_HANGUL", "SAVED_EN", "TEMP_INI_USED", "BACK_KO"):
+        for flag in ("LEGACY_JSON_ISOLATED", "RELOADED", "ONE_WINDOW", "STATE_KEPT", "NO_HANGUL", "SAVED_EN", "TEMP_INI_USED", "BACK_KO"):
             self.assertIn(f"{flag} True", out, f"{flag} failed\n--- stdout\n{out}\n--- stderr\n{proc.stderr[-3000:]}")
 
 

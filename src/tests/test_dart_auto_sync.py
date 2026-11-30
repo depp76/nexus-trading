@@ -310,7 +310,7 @@ _CLOSE_SCRIPT = textwrap.dedent(r'''
     paths.DART_DB_FILE = os.path.join(tmp, "dart.db")
     paths.DART_CACHE_DIR = os.path.join(tmp, "dart")
     trade_db._DB_FILE = os.path.join(tmp, "portfolio.db")
-    trade_db.TRADING_RECORD_FILE = os.path.join(tmp, "trading_record.json")
+    trade_db._ASSET_JSON = os.path.join(tmp, "trading_record.json")     # the name init_db() reads
     from PyQt6.QtCore import QSettings
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tmp)

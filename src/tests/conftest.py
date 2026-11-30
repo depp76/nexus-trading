@@ -3,10 +3,38 @@ application packages (data, ui, threads, ...) regardless of the
 directory pytest is launched from or how deep the test file is nested."""
 import os
 import sys
+import tempfile
+
+# Qt draws nowhere: without this a local run (or the pre-commit hook) opens real
+# windows on the desktop and the layout tests depend on the display. Before any
+# PyQt import; an explicit QT_QPA_PLATFORM in the environment still wins.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
+
+# No test reads or writes the machine's QSettings (the Windows registry: the user's
+# principal / deposit / withdrawal, UI language, splitter sizes). QSettings(org, app)
+# always goes to the registry whatever QSettings.setDefaultFormat says, so the class
+# itself is replaced before any app module imports it: QSettings(org, app) becomes
+# an INI file -- a fresh one per test (_isolated_runtime_files) -- while a test's own
+# QSettings(path, IniFormat) is left alone.
+import PyQt6.QtCore as _QtCore  # noqa: E402
+
+_RealQSettings = _QtCore.QSettings
+_settings_ini = os.path.join(tempfile.mkdtemp(prefix="nexus_test_settings_"), "session.ini")
+
+
+class _IsolatedQSettings(_RealQSettings):
+    def __init__(self, *args, **kwargs):
+        if len(args) >= 2 and isinstance(args[1], _RealQSettings.Format):
+            super().__init__(*args, **kwargs)                # an explicit file and format
+        else:
+            super().__init__(_settings_ini, _RealQSettings.Format.IniFormat)
+
+
+_QtCore.QSettings = _IsolatedQSettings
 
 # Charts get the app's font family like main.py does at startup, so the Korean
 # empty-state text does not warn about glyphs missing from matplotlib's DejaVu.
@@ -22,8 +50,26 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _isolated_holdout_ledger(tmp_path, monkeypatch):
+def _isolated_runtime_files(tmp_path, monkeypatch):
+    """Every test gets its own copies of the runtime files a test could write.
+
+    Most modules copy a path at import (`from paths import DB_FILE`), so setting
+    `paths.X` later does not reach them: the names below are the copies the code
+    actually reads. A test that needs a prepared DB still sets its own
+    (TempDBMixin); this is the net under a test that forgot to."""
     import paths
+    import trade_db
+    import threads.fetch_threads as fetch_threads
+    import ui.universe_tab as universe_tab
+    monkeypatch.setitem(globals(), "_settings_ini", str(tmp_path / "qsettings.ini"))
+    monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
+    monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))
+    monkeypatch.setattr(universe_tab, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))
+    monkeypatch.setattr(fetch_threads, "DB_FILE", str(tmp_path / "portfolio.db"))
+    monkeypatch.setattr(fetch_threads, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))
+    monkeypatch.setattr(fetch_threads, "_AUTO_BACKUP_FILES",
+                        [str(tmp_path / "portfolio.db"), str(tmp_path / "custom_settings.json")])
+    monkeypatch.setattr(fetch_threads, "ARCHIVE_DIR", str(tmp_path / "archive"))
     monkeypatch.setattr(paths, "HOLDOUT_LEDGER_FILE", str(tmp_path / "holdout_ledger.jsonl"))
     # Same for the Universe cache (2026-11-18: a Universe test's table render saved its one
     # fixture row over the real universe_cache.json).

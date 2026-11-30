@@ -186,3 +186,55 @@ class TestLoadMultiMarket(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestScoreRowsBuyOnlyInARisingMarket(unittest.TestCase):
+    """The C rows place their own buy orders (ScoringPolicy): each name needs its
+    *own* market's L1 on, not "any market on" (spec 9-25). KOSPI rises and NASDAQ
+    falls here while names of both markets pass the score gate, so a buy of a US
+    name means the wrong regime was used (test_behavior_review 2026-11-30 #4)."""
+
+    @classmethod
+    def setUpClass(cls):
+        days = business_days(date(2020, 1, 2), 700)
+        kr_days = [d for d in days if d.weekday() != 4]          # Korea shut on Fridays
+        us_days = [d for d in days if d.weekday() != 2]          # the US on Wednesdays (open on the check day)
+        n_kr, n_us = len(kr_days), len(us_days)
+        kr = {f"00{i}000": 0.0010 + 0.0004 * i for i in range(1, 5)}
+        us = {f"US{i}": 0.0004 + 0.0005 * i for i in range(1, 5)}
+        frames = {tk: make_frame(kr_days, path(50_000.0, [(n_kr, g)])) for tk, g in kr.items()}
+        frames.update({tk: make_frame(us_days, path(100.0, [(n_us, g)])) for tk, g in us.items()})
+        markets = {**{tk: "KOSPI" for tk in kr}, **{tk: "NASDAQ" for tk in us}}
+        cls.us = set(us)
+        cls.ds = build_dataset(
+            days, None, frames, date(2021, 1, 4), markets, {tk: tk for tk in markets},
+            bm_frames={"278530": make_frame(kr_days, path(10_000.0, [(n_kr, 0.0005)])),
+                       "QQQ": make_frame(us_days, path(300.0, [(n_us, 0.0005)]))},
+            bm_markets={"278530": "ETF", "QQQ": "NASDAQ"},
+            market_index_frames={"KOSPI": _index_frame(kr_days, 2000.0 * np.cumprod(np.full(n_kr, 1.0005))),
+                                 "NASDAQ": _index_frame(us_days, 10000.0 * np.cumprod(np.full(n_us, 0.999)))},
+            fx_frame=pl.DataFrame({"Date": days, "Close": np.full(len(days), FX)}),
+            info={"markets": ["KOSPI", "NASDAQ"]},
+        )
+
+    def _bought(self, variant_id: str) -> set:
+        res = run_research(self.ds, ResearchRequest(start=date(2021, 1, 4), variant_ids=(variant_id,),
+                                                    cost_multipliers=(1.0,), run_event_study=False,
+                                                    markets=("KOSPI", "NASDAQ")))
+        return {t.ticker for t in next(r for r in res.runs if r.id == variant_id).trades}
+
+    def test_no_us_name_is_bought_while_nasdaq_is_risk_off(self):
+        for vid in ("C1", "C2", "C3"):
+            with self.subTest(variant=vid):
+                bought = self._bought(vid)
+                self.assertTrue(bought)                              # the row does trade
+                self.assertFalse(bought & self.us, bought)
+
+    def test_the_fixture_would_show_an_any_market_regime(self):
+        """The control: with "any market on" for every name, US names are bought
+        on this data -- so the test above is not passing for lack of candidates."""
+        from strategy.trend_following import scoring_policy
+        with patch.object(scoring_policy, "entry_regime", lambda f, t, n: np.full(n, bool(f.regime_on[t]))):
+            for vid in ("C2", "C3"):
+                with self.subTest(variant=vid):
+                    self.assertTrue(self._bought(vid) & self.us)

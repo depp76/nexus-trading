@@ -463,7 +463,7 @@ _MAIN_SCRIPT = textwrap.dedent(r'''
     paths.UNIVERSE_CACHE_FILE = os.path.join(tmp, "universe_cache.json")
     paths.CUSTOM_SETTINGS_FILE = os.path.join(tmp, "custom_settings.json")
     trade_db._DB_FILE = os.path.join(tmp, "portfolio.db")
-    trade_db.TRADING_RECORD_FILE = os.path.join(tmp, "trading_record.json")
+    trade_db._ASSET_JSON = os.path.join(tmp, "trading_record.json")     # the name init_db() reads
     import i18n
     i18n.save_language("ko")
     import main

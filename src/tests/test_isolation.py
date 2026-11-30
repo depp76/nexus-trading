@@ -1,0 +1,78 @@
+"""tests/test_isolation.py — the test session never touches the machine's own data
+(conftest: _isolated_runtime_files and the QSettings replacement).
+
+If one of these fails, a test could read or overwrite the real portfolio.db,
+custom_settings.json, archive/ or the registry settings."""
+import os
+import unittest
+
+import paths
+
+
+def _inside_repo(path: str) -> bool:
+    return os.path.abspath(path).lower().startswith(os.path.abspath(paths.BASE_DIR).lower() + os.sep)
+
+
+class TestRuntimeFilesAreTemporary(unittest.TestCase):
+    def test_the_names_the_code_reads_point_outside_the_repo(self):
+        import trade_db
+        import threads.fetch_threads as ft
+        import ui.universe_tab as universe_tab
+        for name, value in [
+            ("trade_db._DB_FILE", trade_db._DB_FILE), ("trade_db._ASSET_JSON", trade_db._ASSET_JSON),
+            ("universe_tab.CUSTOM_SETTINGS_FILE", universe_tab.CUSTOM_SETTINGS_FILE),
+            ("fetch_threads.DB_FILE", ft.DB_FILE), ("fetch_threads.CUSTOM_SETTINGS_FILE", ft.CUSTOM_SETTINGS_FILE),
+            ("fetch_threads.ARCHIVE_DIR", ft.ARCHIVE_DIR), *[("_AUTO_BACKUP_FILES", p) for p in ft._AUTO_BACKUP_FILES],
+            ("paths.UNIVERSE_CACHE_FILE", paths.UNIVERSE_CACHE_FILE), ("paths.DART_DB_FILE", paths.DART_DB_FILE),
+            ("paths.DART_CACHE_DIR", paths.DART_CACHE_DIR), ("paths.HOLDOUT_LEDGER_FILE", paths.HOLDOUT_LEDGER_FILE),
+        ]:
+            with self.subTest(name=name):
+                self.assertFalse(_inside_repo(value), value)
+
+    def test_the_trade_db_of_a_test_starts_empty(self):
+        import trade_db
+        trade_db.init_db()
+        self.assertEqual(trade_db.load_all_trades(), [])
+        self.assertEqual(trade_db.load_asset_records(), [])
+
+
+class TestSettingsAreNotTheRegistry(unittest.TestCase):
+    SCOPE = ("PortfolioManagement", "PortfolioManagement")
+
+    def test_app_settings_are_an_ini_file_that_starts_empty(self):
+        from PyQt6.QtCore import QSettings
+        s = QSettings(*self.SCOPE)
+        self.assertEqual(s.format(), QSettings.Format.IniFormat)
+        self.assertFalse(_inside_repo(s.fileName()))
+        self.assertEqual(s.allKeys(), [])                    # nothing of the machine's settings, nor of another test
+
+    def test_a_value_written_by_one_test_is_gone_in_the_next(self):
+        from PyQt6.QtCore import QSettings
+        s = QSettings(*self.SCOPE)
+        self.assertIsNone(s.value("trading_history/principal"))
+        s.setValue("trading_history/principal", "1")
+        s.sync()
+        self.assertEqual(QSettings(*self.SCOPE).value("trading_history/principal"), "1")
+
+    def test_a_value_written_by_one_test_is_gone_in_the_next_again(self):
+        # the pair of the test above: whichever runs second sees a fresh file
+        from PyQt6.QtCore import QSettings
+        s = QSettings(*self.SCOPE)
+        self.assertIsNone(s.value("trading_history/principal"))
+        s.setValue("trading_history/principal", "2")
+        s.sync()
+
+    def test_an_explicit_ini_file_is_left_alone(self):
+        import tempfile
+        from PyQt6.QtCore import QSettings
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "own.ini")
+            s = QSettings(path, QSettings.Format.IniFormat)
+            s.setValue("k", "v")
+            s.sync()
+            self.assertEqual(os.path.normcase(s.fileName()), os.path.normcase(path))
+            self.assertTrue(os.path.isfile(path))
+
+
+if __name__ == "__main__":
+    unittest.main()
