@@ -197,22 +197,24 @@ def update_changed_rows(self, data, changed_rows, highlights=None):
 | 1 | Name / Ticker | — | 150 | 2.4 | 종목명 + `티커 · 시장` + 고정 크기 상태 버튼(클릭 시 순환, 1.7) |
 | 2 | Cap | 억원 | 80 | 고정 | 조 단위 축약 |
 | 3 | tPER | 배 | 54 | .55 | <12 초록 / >60·음수(적자) 빨강 |
-| 4 | fPER | 배 | 54 | .55 | |
-| 5 | Price | 원 | 80 | 고정 | |
-| 6 | Chg | 전일 % | 58 | .62 | PROFIT/LOSS |
-| 7 | 52W Range | 저·현재·고 | 112 | 1.5 | **레인지 바 1칸** |
-| 8 | MA20 Div | 기준 100 | 58 | .62 | 미니 바 + 수치 |
-| 9 | MA50 Div | 기준 100 | 58 | .62 | MA20 Div와 같은 산식(2026-09-22 재추가) |
-| 10–14 | 3D / 10D / 20D / 60D / 120D | % | 58 | .62 | 공통 ±10% 히트 |
-| 15 | Trend | 추세 | 80 | 1.0 | 스파크라인 |
+| 4 | fPER | 배 | 54 | .55 | 올해(현 회계연도) 컨센서스 EPS 기준: 국내 Naver 추정EPS, 해외 Yahoo `epsCurrentYear`(`forwardPE`는 다음 회계연도라 쓰지 않음, ADR은 USD로 환산; 2026-11-30) |
+| 5 | tPBR | 배 | 54 | .55 | <1 초록 / >5·음수(자본잠식) 빨강 (2026-11-30, 8.36) |
+| 6 | fPBR | 배 | 54 | .55 | 국내 종목만 (8.36) |
+| 7 | Price | 원 | 80 | 고정 | |
+| 8 | Chg | 전일 % | 58 | .62 | PROFIT/LOSS |
+| 9 | 52W Range | 저·현재·고 | 112 | 1.5 | **레인지 바 1칸** |
+| 10 | MA20 Div | 기준 100 | 58 | .62 | 미니 바 + 수치 |
+| 11 | MA60 Div | 기준 100 | 58 | .62 | MA20 Div와 같은 산식(2026-09-22 MA50으로 재추가, 2026-11-18 MA60) |
+| 12–16 | 3D / 10D / 20D / 60D / 120D | % | 58 | .62 | 공통 ±10% 히트 |
+| 17 | Trend | 추세 | 80 | 1.0 | 스파크라인 |
 
 - 헤더는 2단: 라벨 + 단위(소문자, 9px).
-- `tPER`/`fPER`는 대문자 변환하지 않는다.
+- `tPER`/`fPER`/`tPBR`/`fPBR`는 대문자 변환하지 않는다.
 - 열 순서는 2026-10-02 사용자 지시로 Cap → tPER → fPER → 52W Range → MA20 Div → MA50 Div → Price → Chg → 3D…
   (Price/Chg를 모멘텀 블록 앞으로 이동). 2026-10-20 사용자 지시로 Price·Chg를 52W Range 왼쪽으로 다시 이동:
   Cap → tPER → fPER → Price → Chg → 52W Range → MA20 Div → MA50 Div → 3D…
   `ui/universe_columns.py::COLUMNS`가 단일 기준이고 셀은 `COL_*` 상수로만 접근.
-- 열 그룹 구분선(2026-10-02, 사용자 지시; 2026-10-20 순서 변경 반영): [Cap·tPER·fPER] / [Price·Chg] / [52W Range·MA20 Div·MA50 Div] / [3D~120D·Trend] 사이에
+- 열 그룹 구분선(2026-10-02, 사용자 지시; 2026-10-20 순서 변경 반영; 2026-11-30 PBR 두 열 추가): [Cap·tPER·fPER·tPBR·fPBR] / [Price·Chg] / [52W Range·MA20 Div·MA50 Div] / [3D~120D·Trend] 사이에
   외곽선과 같은 얇은 회색 세로선(`theme.LINE_GROUP` `#d0d0d0`, `GROUP_LINE_W`=1px, Cap 왼쪽·Trend 왼쪽(=120D 오른쪽) 포함, 격자선 위치에 그림)을 `StockTable.paintEvent`가 그룹 첫 열(`GROUP_START_COLS`) 왼쪽 가장자리에 그리고,
   헤더(`FilterableHeader.divider_cols`)도 같은 열의 `paintSection`에서 같은 선을 그려 제목 행까지 이어진다.
 - 표 외곽선은 1px 얇은 회색(`#d0d0d0`, 격자선과 동일)·직각 모서리로 통일(2026-10-02, 임시 — 이후 디자인 통일 시 재검토). 오른쪽 가장자리는 마지막 열 격자선과 외곽 틀이 겹쳐 2px이 되던 것을 틀의 오른쪽 테두리를 없애고 `paintEvent`가 뷰포트 마지막 픽셀에 1px로 그리도록 정리. 고정 이름 열 오버레이의 오른쪽 선(`#b7bac7`)과 헤더의 아래·오른쪽 선(`#cfd3e5`/`#e4e7f5`)도 같은 회색으로 맞춤.
@@ -1270,3 +1272,21 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **상세 접기 / 펼치기**: 오른쪽 패널(투자자·선물 표, 전략 점검)이 있는 창에만 조작 행 맨 끝(기준일 오른쪽)에 버튼. 접으면 차트가 전체 폭을 쓰고,
   펼치면 접기 전 분할 폭을 복원. 패널은 숨기기만 하므로 기간·가격선·전략 점검 결과가 유지된다. 두 문구 중 넓은 쪽 고정 폭이라 조작 행이 움직이지 않는다.
   처음 열 때는 펼친 상태. 1366×768 · 125/150% 배율 실기 확인은 미완(리뷰의 실기 검증 항목).
+
+### 8.36 Universe tPBR · fPBR 열 (2026-11-30)
+
+사용자 지시로 fPER 오른쪽, 같은 열 그룹에 `tPBR`·`fPBR` 두 열(54px)을 추가. 값은 현재가 ÷ 주당순자산(BPS)이고, 60초 갱신 때 tPER과 같이
+저장한 BPS로 다시 계산한다(`data.cache.refresh_row_per`). 신호 포착 범위 조건에도 두 열이 들어간다(`RANGE_FIELDS`).
+
+- **국내 종목**: tPBR은 PER을 받는 Naver `integration` 응답의 `bps`(추가 호출 없음). fPBR은 Naver `finance/annual`의 첫 컨센서스 열
+  BPS — fPER의 추정EPS와 같은 회계연도. 종목당 한 번 더 부르는 대신 하루 동안 캐시(`naver._BOOK_DAY_CACHE`). 컨센서스가 없는 종목과 ETF는 `-`.
+- **해외 종목**: tPBR은 Naver 해외 `basic`의 PBR(BPS는 Naver 종가 ÷ PBR로 USD 기준). Yahoo `priceToBook`은 ADR에서 틀린 값을 준다
+  (2026-11-30 TSM 67.9배·ASML 1138배, Naver 8.6배·22.4배). Naver 코드는 `.O`/접미사 없음/`.K` 순으로 찾아 프로세스 동안 기억한다.
+  해외 종목의 컨센서스 BPS는 무료 출처가 없어 fPBR은 `-`(사용자 결정 — 순이익·배당으로 추정하는 식은 자사주 매입이 많은 종목에서 크게 틀림).
+- **지수 행**: 지수 PBR을 무료로 주는 곳이 없어(KRX는 로그인 필요, Yahoo ETF 값은 NAV 기준이라 틀림) Universe에 받아 둔 같은 시장 종목의
+  시총 합 ÷ 자본 합(KRX 산식)으로 계산한다(`ui/index_valuation.py`, 사용자 결정). KOSPI ← KOSPI 행, KOSDAQ ← KOSDAQ 행, S&P500 ← S&P500 행,
+  Nasdaq ← NASDAQ 150 행(종합지수 근사). 행이 50개 미만이면(시장 토글 꺼짐) `-`, Nasdaq 100·Dow Jones는 구성 종목 목록이 없어 항상 `-`.
+  지수 fPBR은 컨센서스가 있는 국내 종목만으로. 셀 툴팁에 몇 종목으로 계산했는지 표시.
+  해외 복수 클래스 종목(GOOGL·GOOG, FOXA·FOX, NWSA·NWS)은 Yahoo 시총이 클래스마다 회사 전체 값이라 이름이 같은 행을 회사 하나로 보고
+  시총이 가장 큰 클래스 한 행만 더한다(두 행을 다 더하면 회사 시총과 자본이 두 번 들어감). 국내 우선주는 시총이 클래스별이라 그대로 더한다.
+- 색: tPBR만 tPER처럼 1배 미만 초록, 5배 초과·음수 빨강. 표기는 10배 미만 소수 둘째 자리, 100배 미만 첫째 자리, 그 이상 정수.

@@ -44,14 +44,14 @@ class TestNaverPer(unittest.TestCase):
         ]
         with patch.object(naver._NAVER_SESSION, "get", return_value=_naver_reply(infos)):
             self.assertEqual(naver._fetch_naver_per_single("293490"),
-                             ("293490", {"tper": None, "fper": -9.8, "eps": -1469.0, "feps": -1308.0}))
+                             ("293490", {"tper": None, "fper": -9.8, "eps": -1469.0, "feps": -1308.0, "bps": None}))
 
     def test_key_labels_are_the_fallback(self):
         from data.collectors import naver
         infos = [{"key": "PER", "value": "5.76배"}, {"key": "추정PER", "value": "4.02배"}]
         with patch.object(naver._NAVER_SESSION, "get", return_value=_naver_reply(infos)):
             self.assertEqual(naver._fetch_naver_per_single("005930"),
-                             ("005930", {"tper": 5.8, "fper": 4.0, "eps": None, "feps": None}))
+                             ("005930", {"tper": 5.8, "fper": 4.0, "eps": None, "feps": None, "bps": None}))
 
     def test_assembled_row_fills_trailing_per_from_negative_eps(self):
         from data.market import _assemble_kr_results
@@ -73,21 +73,92 @@ class TestYahooPer(unittest.TestCase):
         from data.collectors import yahoo
         quotes = {
             "RIVN": {"marketCap": 1, "regularMarketPrice": 11.29, "trailingPE": None,
-                     "forwardPE": -6.4057, "epsTrailingTwelveMonths": -2.16},
+                     "forwardPE": -6.4057, "epsTrailingTwelveMonths": -2.16, "epsCurrentYear": -1.76},
             "AAPL": {"marketCap": 1, "regularMarketPrice": 349.21, "trailingPE": 39.237,
-                     "forwardPE": 33.03, "epsTrailingTwelveMonths": 8.9},
+                     "forwardPE": 33.03, "epsTrailingTwelveMonths": 8.9, "epsCurrentYear": 9.42},
         }
         meta = yahoo._UsChunkMeta()
         with patch.object(yahoo, "yf_quote_batch", return_value=quotes):
             yahoo._apply_v7_quotes(list(quotes), meta)
         self.assertEqual(meta.trailing_per, {"RIVN": -5.2, "AAPL": 39.2})
-        self.assertEqual(meta.forward_per, {"RIVN": -6.4, "AAPL": 33.0})
+        # fPER on this year's consensus (epsCurrentYear), not Yahoo's next-year forwardPE.
+        self.assertEqual(meta.forward_per, {"RIVN": -6.4, "AAPL": 37.1})
+        self.assertEqual(meta.eps_forward, {"RIVN": -1.76, "AAPL": 9.42})
         self.assertEqual(meta.eps_trailing, {"RIVN": -2.16, "AAPL": 8.9})
 
     def test_yfinance_info_fallback(self):
-        from data.market import _per_from_info
-        self.assertEqual(_per_from_info({"currentPrice": 55.72, "trailingEps": -2.4, "forwardPE": 31.12}, "INTC"),
-                         (-23.2, 31.1))
+        from data.market import _per_from_info, _eps_from_info
+        inf = {"currentPrice": 55.72, "trailingEps": -2.4, "forwardPE": 31.12}
+        self.assertEqual(_per_from_info(inf, "INTC", 1.79), (-23.2, 31.1))
+        self.assertEqual(_per_from_info(inf, "INTC"), (-23.2, None))
+        self.assertEqual(_eps_from_info(inf, 1.79), {"eps_trailing": -2.4, "eps_forward": 1.79})
+
+
+def _trend(cy, ny, currency):
+    return {"trend": [{"period": "0q", "earningsEstimate": {"avg": 1.0, "earningsCurrency": currency}},
+                      {"period": "0y", "earningsEstimate": {"avg": cy, "earningsCurrency": currency}},
+                      {"period": "+1y", "earningsEstimate": {"avg": ny, "earningsCurrency": currency}}]}
+
+
+class TestCurrentYearEps(unittest.TestCase):
+    """US fPER on the current fiscal year's consensus, in USD (2026-11-30)."""
+
+    def test_usd_estimates_are_used_as_they_are(self):
+        from data.collectors.yahoo import current_year_eps
+        self.assertEqual(current_year_eps({"currency": "USD", "epsCurrentYear": 13.09, "epsForward": 15.3}), 13.09)
+        self.assertIsNone(current_year_eps({"currency": "USD", "epsForward": 15.3}))
+        # TSM reports in TWD, but its estimates are in USD: the trend says so.
+        tsm = {"currency": "USD", "financialCurrency": "TWD", "epsCurrentYear": 17.5, "epsForward": 23.42}
+        self.assertEqual(current_year_eps(tsm, {"0y": 17.5, "+1y": 23.42, "currency": "USD"}), 17.5)
+
+    def test_foreign_estimates_convert_at_yahoos_rate(self):
+        from data.collectors.yahoo import current_year_eps
+        baba = {"currency": "USD", "financialCurrency": "CNY", "epsCurrentYear": 43.69, "epsForward": 9.147}
+        eps = current_year_eps(baba, {"0y": 43.69, "+1y": 61.08, "currency": "CNY"})
+        self.assertAlmostEqual(eps, 43.69 * 9.147 / 61.08)                # about 6.54 USD, not 43.69
+        self.assertIsNone(current_year_eps(baba))                         # no trend: no figure in CNY
+        self.assertIsNone(current_year_eps(baba, {"0y": 43.69, "+1y": 0, "currency": "CNY"}))
+        self.assertIsNone(current_year_eps(baba, {"0y": 43.69, "+1y": -5.0, "currency": "CNY"}))
+
+    def test_trend_is_requested_only_for_foreign_currency_filers(self):
+        from data.collectors import yahoo
+        quotes = {"AAPL": {"currency": "USD", "financialCurrency": "USD", "epsCurrentYear": 9.42},
+                  "BABA": {"currency": "USD", "financialCurrency": "CNY", "epsCurrentYear": 43.69,
+                           "epsForward": 9.147}}
+        modules = {"BABA": _trend(43.69, 61.08, "CNY")}       # one module asked: yahooquery returns it bare
+        with patch.object(yahoo, "_yq_modules", return_value=modules) as call:
+            out = yahoo.quote_current_year_eps(quotes)
+        self.assertEqual(call.call_args[0][0], ["BABA"])
+        self.assertEqual(out["AAPL"], 9.42)
+        self.assertAlmostEqual(out["BABA"], 43.69 * 9.147 / 61.08)
+
+    def test_yahooquery_fallback_fills_eps_and_per(self):
+        from data.collectors import yahoo
+        modules = {
+            "INTC": {"summaryDetail": {"marketCap": 250e9, "trailingPE": None},
+                     "quoteType": {"longName": "Intel Corporation"},
+                     "price": {"currency": "USD", "regularMarketPrice": 57.4},
+                     "defaultKeyStatistics": {"trailingEps": -2.48, "forwardEps": 1.79},
+                     "earningsTrend": _trend(1.49, 1.79, "USD")},
+            "NVO": {"summaryDetail": {"marketCap": 180e9, "trailingPE": 10.35},
+                    "quoteType": {"longName": "Novo Nordisk A/S"},
+                    "price": {"currency": "USD", "regularMarketPrice": 41.07},
+                    "defaultKeyStatistics": {"trailingEps": 3.97, "forwardEps": 3.512},
+                    "earningsTrend": _trend(23.67, 23.37, "DKK")},
+            "GONE": "Quote not found for symbol: GONE",
+        }
+        meta = yahoo._UsChunkMeta()
+        with patch.object(yahoo, "_yq_modules", return_value=modules):
+            yahoo._apply_yq_fallback(["INTC", "NVO", "GONE"], meta)
+        self.assertEqual(meta.name["INTC"], "Intel Corporation")
+        self.assertEqual(meta.trailing_per, {"INTC": -23.1, "NVO": 10.3})   # negative from the EPS
+        self.assertEqual(meta.eps_trailing, {"INTC": -2.48, "NVO": 3.97})
+        self.assertEqual(meta.eps_forward["INTC"], 1.49)
+        self.assertEqual(meta.forward_per["INTC"], 38.5)
+        nvo = 23.67 * 3.512 / 23.37                                       # DKK at Yahoo's rate
+        self.assertAlmostEqual(meta.eps_forward["NVO"], nvo)
+        self.assertEqual(meta.forward_per["NVO"], round(41.07 / nvo, 1))
+        self.assertNotIn("GONE", meta.market_cap)
 
 
 class TestPerFollowsPrice(unittest.TestCase):

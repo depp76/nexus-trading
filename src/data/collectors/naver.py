@@ -4,6 +4,7 @@ import re
 import io
 import time
 import ast
+import threading
 from datetime import datetime, date as _date
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
@@ -150,8 +151,8 @@ def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
 _NAVER_NUMBER = re.compile(r'-?[\d,]*\.?\d+')
 # totalInfos entry -> our field. Matched on the stable `code` first; the Korean
 # `key` labels are the fallback for an entry without one.
-_NAVER_PER_FIELDS = {"per": "tper", "cnsPer": "fper", "eps": "eps", "cnsEps": "feps"}
-_NAVER_PER_KEYS = {"PER": "tper", "추정PER": "fper", "EPS": "eps", "추정EPS": "feps"}
+_NAVER_PER_FIELDS = {"per": "tper", "cnsPer": "fper", "eps": "eps", "cnsEps": "feps", "bps": "bps"}
+_NAVER_PER_KEYS = {"PER": "tper", "추정PER": "fper", "EPS": "eps", "추정EPS": "feps", "BPS": "bps"}
 
 
 def _naver_signed_number(val) -> float | None:
@@ -170,15 +171,17 @@ def _naver_signed_number(val) -> float | None:
 
 
 def _fetch_naver_per_single(code: str) -> tuple:
-    """Fetch PER and EPS for a single stock via the Naver mobile integration API.
+    """Fetch PER, EPS and BPS for a single stock via the Naver mobile integration API.
 
-    Returns (code, {"tper", "fper", "eps", "feps"}), each None when missing:
-    trailing PER, consensus (추정) PER, trailing EPS and consensus EPS. Naver's
+    Returns (code, {"tper", "fper", "eps", "feps", "bps"}), each None when missing:
+    trailing PER, consensus (추정) PER, trailing EPS, consensus EPS and the latest
+    book value per share (KRW; tPBR = price / bps, data.cache.pbr_from_bps). Naver's
     PER is the live price over that EPS (trailing: the latest four quarters);
     it reads "N/A" when the trailing EPS is negative, so tper is None there and
     callers fill it from the EPS (data.cache.per_from_eps). Signs are kept.
+    The consensus BPS is not on this page: fetch_naver_forward_bps_batch.
     """
-    out = {"tper": None, "fper": None, "eps": None, "feps": None}
+    out = {"tper": None, "fper": None, "eps": None, "feps": None, "bps": None}
     try:
         url = f"https://m.stock.naver.com/api/stock/{code}/integration"
         r = _NAVER_SESSION.get(url, timeout=5)
@@ -212,6 +215,110 @@ def fetch_naver_per_batch(codes: list, max_workers: int = 30) -> dict:
                 # boundary: one future must not lose the whole batch; the worker catches fetch errors itself, so only bugs land here.
                 logger.warning("Naver PER fetch failed for %s", futures[fut], exc_info=True)
     return result
+
+
+# Book values per share for tPBR / fPBR (2026-11-30). A book value moves once a
+# quarter (the consensus one a few times a month), so each answer is kept for the
+# day: only the first full refresh of a day pays for these calls. Key -> (date, bps);
+# only definite answers are kept (a reply, or "no such value"), not network failures.
+_BOOK_DAY_CACHE: dict = {}
+_BOOK_LOCK = threading.Lock()
+# Yahoo symbol -> Naver reuters code ("AAPL" -> "AAPL.O"), found once per process.
+_NAVER_US_CODES: dict = {}
+_NO_ANSWER = object()   # a fetch that failed: not cached, the next refresh asks again
+
+
+def _book_cached(key, fetch):
+    today = _date.today()
+    with _BOOK_LOCK:
+        hit = _BOOK_DAY_CACHE.get(key)
+    if hit is not None and hit[0] == today:
+        return hit[1]
+    value = fetch()
+    if value is _NO_ANSWER:
+        return None
+    with _BOOK_LOCK:
+        _BOOK_DAY_CACHE[key] = (today, value)
+    return value
+
+
+def _fetch_forward_bps_uncached(code: str):
+    """The consensus BPS (KRW) of the first estimate column of Naver's annual table,
+    the same fiscal year as integration's 추정EPS / fPER; None when no analyst covers
+    the stock (no consensus column), _NO_ANSWER on a failed request."""
+    try:
+        r = _NAVER_SESSION.get(f"https://m.stock.naver.com/api/stock/{code}/finance/annual", timeout=5)
+        if r.status_code != 200:
+            return _NO_ANSWER
+        info = (r.json() or {}).get("financeInfo") or {}
+        keys = [t.get("key") for t in info.get("trTitleList", []) if t.get("isConsensus") == "Y"]
+        if not keys:
+            return None
+        for row in info.get("rowList", []):
+            if row.get("title") == "BPS":
+                return _naver_signed_number(((row.get("columns") or {}).get(keys[0]) or {}).get("value"))
+        return None
+    except PAYLOAD_ERRORS:
+        logger.debug("Naver forward BPS fetch failed for code=%s", code, exc_info=True)
+        return _NO_ANSWER
+
+
+def fetch_naver_forward_bps_batch(codes: list, max_workers: int = 16) -> dict:
+    """{code: consensus BPS in KRW or None} for Korean stock codes (fPBR = price / it)."""
+    if not codes:
+        return {}
+    def one(code):
+        return _book_cached(("kr_fbps", code), lambda: _fetch_forward_bps_uncached(code))
+    with ThreadPoolExecutor(max_workers=max_workers) as exe:
+        return dict(zip(codes, exe.map(one, codes)))
+
+
+def _naver_us_code_candidates(symbol: str, nasdaq_first: bool) -> list:
+    """Naver reuters codes to try for a Yahoo symbol: NASDAQ names end in ".O", most
+    NYSE names have no suffix, the rest ".K" (DELL.K); a share class is a lower-case
+    suffix ("BRK.B" / "BRK-B" -> "BRKb")."""
+    s = symbol.strip().upper().replace("-", ".")
+    if "." in s:
+        head, cls = s.split(".", 1)
+        s = head + cls.lower()
+    return [f"{s}.O", s, f"{s}.K"] if nasdaq_first else [s, f"{s}.O", f"{s}.K"]
+
+
+def _fetch_us_bps_uncached(symbol: str, nasdaq_first: bool):
+    """A US stock's book value per share in its quote currency (USD), as Naver's
+    close / Naver's PBR. Naver's own BPS is in the filer's currency (TSM: TWD per
+    ordinary share), and Yahoo's priceToBook divides the ADR price by that
+    (TSM 67.9x, ASML 1138x on 2026-11-30, Naver 8.6x / 22.4x), so only the ratio
+    is taken from Naver. None for no PBR ("N/A": BRK.B), _NO_ANSWER on a failure."""
+    known = _NAVER_US_CODES.get(symbol)
+    for code in [known] if known else _naver_us_code_candidates(symbol, nasdaq_first):
+        try:
+            r = _NAVER_SESSION.get(f"https://api.stock.naver.com/stock/{code}/basic", timeout=5)
+            if r.status_code != 200:
+                continue          # 409: no such code, try the next suffix
+            data = r.json() or {}
+            _NAVER_US_CODES[symbol] = code
+            pbr = next((_naver_signed_number(i.get("value")) for i in data.get("stockItemTotalInfos", [])
+                        if i.get("code") == "pbr"), None)
+            close = _naver_signed_number(str(data.get("closePriceRaw") or data.get("closePrice") or ""))
+            if not pbr or not close or close <= 0:
+                return None
+            return close / pbr
+        except PAYLOAD_ERRORS:
+            logger.debug("Naver US book fetch failed for %s (%s)", symbol, code, exc_info=True)
+            return _NO_ANSWER
+    return None if not known else _NO_ANSWER
+
+
+def fetch_naver_us_bps_batch(symbols: list, nasdaq_first: bool = True, max_workers: int = 16) -> dict:
+    """{symbol: book value per share in USD or None} for US symbols (tPBR = price / it).
+    `nasdaq_first`: try the ".O" code first (NASDAQ names) instead of the bare one."""
+    if not symbols:
+        return {}
+    def one(sym):
+        return _book_cached(("us_bps", sym), lambda: _fetch_us_bps_uncached(sym, nasdaq_first))
+    with ThreadPoolExecutor(max_workers=max_workers) as exe:
+        return dict(zip(symbols, exe.map(one, symbols)))
 
 
 def _parse_marcap_krw(text: str) -> int:

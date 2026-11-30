@@ -420,18 +420,54 @@ def per_from_eps(price, eps):
     return round(p / e, 1)
 
 
+def pbr_from_bps(price, bps):
+    """price / book value per share rounded to 0.01 -- negative for a company with
+    negative equity -- or None when either is missing, NaN or zero."""
+    p = safe_float(price, 0.0)
+    b = safe_float(bps, 0.0)
+    if p <= 0 or b == 0:
+        return None
+    return round(p / b, 2)
+
+
+def row_quote_price(item: dict):
+    """The price a row's per-share figures (EPS, BPS) are in: USD for a US row, else KRW."""
+    return item.get("usd_price") if item.get("currency") == "$" else item.get("price")
+
+
+def pbr_fields(item: dict, bps_trailing, bps_forward) -> dict:
+    """A stock row's PBR fields from its book values per share (quote currency):
+    tPBR / fPBR and the BPS themselves for refresh_row_per, plus the KRW book
+    totals (market cap / PBR) the index rows' PBR is summed from
+    (ui.index_valuation). (2026-11-30)"""
+    price = row_quote_price(item)
+    out = {"bps_trailing": bps_trailing, "bps_forward": bps_forward}
+    cap = safe_float(item.get("market_cap"), 0.0)
+    for pbr_key, book_key, bps in (("trailing_pbr", "book_krw", bps_trailing),
+                                   ("forward_pbr", "fbook_krw", bps_forward)):
+        pbr = pbr_from_bps(price, bps)
+        out[pbr_key] = pbr
+        out[book_key] = cap / (safe_float(price, 0.0) / bps) if pbr is not None and 0 < cap < math.inf else None
+    return out
+
+
 def refresh_row_per(item: dict) -> None:
-    """Recompute a Universe row's tPER / fPER from its current price and the
-    EPS the full refresh stored (`eps_trailing` / `eps_forward`, in the quote
-    currency), so the 60 s price update keeps PER in step with the price.
-    Both sources define PER as price / EPS (Naver: 4-quarter and consensus EPS;
-    Yahoo: epsTrailingTwelveMonths and epsForward). A row without the EPS
-    (cached before 2026-11-20, or no EPS published) keeps its PER as is."""
-    price = item.get("usd_price") if item.get("currency") == "$" else item.get("price")
-    for per_key, eps_key in (("trailing_per", "eps_trailing"), ("forward_per", "eps_forward")):
-        eps = item.get(eps_key)
-        if eps is None:
+    """Recompute a Universe row's tPER / fPER and tPBR / fPBR from its current
+    price and the EPS / BPS the full refresh stored (`eps_trailing` /
+    `eps_forward`, `bps_trailing` / `bps_forward`, in the quote currency), so
+    the 60 s price update keeps them in step with the price. Both sources
+    define PER as price / EPS (Naver: 4-quarter and current-year consensus EPS;
+    Yahoo: epsTrailingTwelveMonths and the current-year consensus EPS,
+    collectors.yahoo.current_year_eps). A row without the EPS / BPS
+    (cached before 2026-11-20 / 2026-11-30, or none published) keeps its value as is."""
+    price = row_quote_price(item)
+    for key, src, ratio in (("trailing_per", "eps_trailing", per_from_eps),
+                            ("forward_per", "eps_forward", per_from_eps),
+                            ("trailing_pbr", "bps_trailing", pbr_from_bps),
+                            ("forward_pbr", "bps_forward", pbr_from_bps)):
+        per_share = item.get(src)
+        if per_share is None:
             continue
-        per = per_from_eps(price, eps)
-        if per is not None:
-            item[per_key] = per
+        value = ratio(price, per_share)
+        if value is not None:
+            item[key] = value
