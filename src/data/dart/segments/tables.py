@@ -243,31 +243,53 @@ def table_candidates(table: str, unit: float, product: bool, caption=(None, None
     return out
 
 
-def _table_readings(grid, header, body, ncols, paths, source, unit, caption, any_amount: bool) -> list:
-    """table_candidates' readings of a table split into header and body."""
+def _cell(row, col):
+    for a, b, x in row:
+        if a <= col <= b:
+            return x
+    return None
+
+
+def _value(row, col, unit: float):
+    x = _cell(row, col)
+    v = docs._amount(x) if x is not None else None
+    return None if v is None else v * unit
+
+
+def _row_name(row) -> str:
+    return _clean(row[0][2]) if row and row[0][0] == 0 else ""
+
+
+def _flat_items(rows, c: int, op_col, unit: float) -> tuple:
+    """(items, adjustments, total, operating incomes) of amount column `c`
+    with one item per row."""
+    items, adjust, total = [], [], None
+    ops = {}
+    for name, r in rows:
+        v = _value(r, c, unit)
+        if v is None:
+            continue
+        if is_total(name):
+            total = v if total is None else total
+        elif _ADJ.search(name):
+            adjust.append((name, v))
+        else:
+            items.append((name, v))
+            if op_col is not None:
+                ov = _value(r, op_col, unit)
+                if ov is not None:
+                    ops[name] = ov
+    return items, adjust, total, ops
+
+
+def _row_item_readings(rows, body, ncols, paths, source, unit, caption, any_amount: bool) -> list:
+    """Orientation A: items are rows, one candidate per numeric column (revenue-like
+    header first; for a product table every amount column is a candidate)."""
     out: list[Candidate] = []
-
-    def cell(row, col):
-        for a, b, x in row:
-            if a <= col <= b:
-                return x
-        return None
-
-    def val(row, col):
-        x = cell(row, col)
-        v = docs._amount(x) if x is not None else None
-        return None if v is None else v * unit
-
-    def row_name(row):
-        return _clean(row[0][2]) if row and row[0][0] == 0 else ""
-
-    # Orientation A: items are rows, one candidate per numeric column (revenue-like
-    # header first; for a product table every amount column is a candidate).
-    rows = [(row_name(r), r) for r in body if row_name(r)]
     cols = []
     for c in range(1, ncols):
         label = " ".join(paths[c])
-        if any(val(r, c) is not None for _, r in rows):
+        if any(_value(r, c, unit) is not None for _, r in rows):
             cols.append((c, label))
     # A column of balances at a date ("당분기말") is no revenue of the period.
     cols = [(c, lab) for c, lab in cols if not any(_INSTANT.match(p.replace(" ", "")) for p in paths[c])]
@@ -281,37 +303,25 @@ def _table_readings(grid, header, body, ncols, paths, source, unit, caption, any
     first_value = min((a for row in body for a, _b, x in row if a > 0 and docs._amount(x) is not None),
                       default=ncols)
     tree = _row_paths(body, first_value)
-    for c, lab in rev_cols if tree else ():
-        entries = [(names, val(r, c), None if op_col is None else val(r, op_col)) for names, r in tree]
-        items, adjust, total, ops = _tree_items([e for e in entries if e[1] is not None])
+    for c, lab in rev_cols:
+        if tree:
+            entries = [(names, _value(r, c, unit), None if op_col is None else _value(r, op_col, unit))
+                       for names, r in tree]
+            items, adjust, total, ops = _tree_items([e for e in entries if e[1] is not None])
+        else:
+            items, adjust, total, ops = _flat_items(rows, c, op_col, unit)
         if items:
             out.append(Candidate(source, items, adjust, total, label=f"col {lab}", ops=ops,
                                  when=col_period[c][0], span=col_period[c][1]))
-    for c, lab in rev_cols if not tree else ():
-        items, adjust, total = [], [], None
-        ops = {}
-        for name, r in rows:
-            v = val(r, c)
-            if v is None:
-                continue
-            if is_total(name):
-                total = v if total is None else total
-            elif _ADJ.search(name):
-                adjust.append((name, v))
-            else:
-                items.append((name, v))
-                if op_col is not None:
-                    ov = val(r, op_col)
-                    if ov is not None:
-                        ops[name] = ov
-        if items:
-            out.append(Candidate(source, items, adjust, total, label=f"col {lab}", ops=ops,
-                                 when=col_period[c][0], span=col_period[c][1]))
+    return out
 
-    # Orientation B: items are columns; one candidate per revenue-like row and
-    # period. A column's path of header labels ends with its period ("3개월",
-    # "누적", "당기"...) when the table shows several; the label before it is
-    # the item (see _tree_items for totals and parts).
+
+def _column_item_readings(rows, ncols, paths, source, unit, caption) -> list:
+    """Orientation B: items are columns; one candidate per revenue-like row and
+    period. A column's path of header labels ends with its period ("3개월",
+    "누적", "당기"...) when the table shows several; the label before it is
+    the item (see _tree_items for totals and parts)."""
+    out: list[Candidate] = []
     columns = []
     for c in range(1, ncols):
         path = [p for p in paths[c] if p]
@@ -333,13 +343,20 @@ def _table_readings(grid, header, body, ncols, paths, source, unit, caption, any
     row_period = _periods({p: _marks(p) for p in periods}, caption)
     for rname, r in rev_rows:
         for period in periods:
-            entries = [(names, val(r, c), None if op_row is None else val(op_row, c))
+            entries = [(names, _value(r, c, unit), None if op_row is None else _value(op_row, c, unit))
                        for c, names, p in columns if p == period]
             items, adjust, total, ops = _tree_items([e for e in entries if e[1] is not None])
             if items:
                 out.append(Candidate(source, items, adjust, total, label=f"row {rname} {' '.join(period)}".strip(),
                                      ops=ops, when=row_period[period][0], span=row_period[period][1]))
     return out
+
+
+def _table_readings(grid, header, body, ncols, paths, source, unit, caption, any_amount: bool) -> list:
+    """table_candidates' readings of a table split into header and body."""
+    rows = [(_row_name(r), r) for r in body if _row_name(r)]
+    return (_row_item_readings(rows, body, ncols, paths, source, unit, caption, any_amount)
+            + _column_item_readings(rows, ncols, paths, source, unit, caption))
 
 
 def _is_axis(name: str) -> bool:

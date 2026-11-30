@@ -617,41 +617,11 @@ class _Job:
         """Fetch and store one period; returns the receipts among `members` (the
         pending ones) that were closed -- empty when they all still wait."""
         latest = max(m["rcept_no"] for m in members)
-        fm = members[0]["fiscal_month"] or 12
-        years = api_years(members, fy, fm)
-        recent = any(self._is_recent(m) for m in members)
-        # No reply cache for a recent receipt, a correction that changes the
-        # statements (its first answers may still be the older numbers) or a
-        # retry of one awaiting them: a stale reply must not be served again
-        # (review_codex 3 P1).
-        fresh = recent or any(m.get("fetch_status") == "awaiting_correction"
-                              or (fil.parse_report_name(m.get("report_nm") or "") or (0, 0, 0, ()))[3]
-                              and not _attachment_only(m.get("report_nm")) for m in members)
-        fs_div, rows = None, []
-        for api_year in years:
-            fs_div, rows = fin.fetch_period(self.client, corp, api_year, reprt, cache_tag=None if fresh else latest)
-            if rows and (fm == 12 or self._period_matches(rows, corp, fy, reprt)):
-                break
-            fs_div, rows = None, []
-        if not rows and recent:
-            # DART lists a report at once but loads its statements hours later:
-            # leave it pending (nothing cached or marked) and ask again next run.
+        got = self._period_statements(corp, fy, reprt, members, latest)
+        if got is None:
             return set()
+        fs_div, rows, source, kw = got
         now = now_iso()
-        kw = {}
-        source = "api"
-        if not rows:
-            # 013 from the API (financial-sector filers before 2023 H2): read the
-            # report's own income statement, newest receipt first (a correction
-            # of attachments only has no statements; the next one is tried).
-            for m in sorted(members, key=lambda m: m["rcept_no"], reverse=True):
-                self._check()
-                got = docs.fetch_document_income(self.client, m["rcept_no"], reprt, self._cache_dir())
-                if got:
-                    fs_div, rows, financial, nci = got
-                    kw = {"raw": False, "financial": financial, "nci": nci}
-                    source = "document"
-                    break
         q = fil.Q_BY_REPRT[reprt]
         self.conn.execute(
             f"DELETE FROM fin_issue WHERE kind = 'no_data' AND rcept_no IN ({','.join('?' * len(members))})",
@@ -669,6 +639,48 @@ class _Job:
             fin.record_issue(self.conn, src, corp, fy, q, "from_document",
                              "API 013; read from the report's income statement table")
         status = "unmapped" if missing else ("document" if source == "document" else "ok")
+        return self._close_receipts(corp, fy, q, members, src, fs_div, source, status, now)
+
+    def _period_statements(self, corp, fy, reprt, members, latest):
+        """One period's statement rows: (fs_div, rows, source, store_period
+        keywords) with source "api" or "document" and rows empty when neither
+        has them; None while a recent report's statements are not loaded yet."""
+        fm = members[0]["fiscal_month"] or 12
+        years = api_years(members, fy, fm)
+        recent = any(self._is_recent(m) for m in members)
+        # No reply cache for a recent receipt, a correction that changes the
+        # statements (its first answers may still be the older numbers) or a
+        # retry of one awaiting them: a stale reply must not be served again
+        # (review_codex 3 P1).
+        fresh = recent or any(m.get("fetch_status") == "awaiting_correction"
+                              or (fil.parse_report_name(m.get("report_nm") or "") or (0, 0, 0, ()))[3]
+                              and not _attachment_only(m.get("report_nm")) for m in members)
+        fs_div, rows = None, []
+        for api_year in years:
+            fs_div, rows = fin.fetch_period(self.client, corp, api_year, reprt, cache_tag=None if fresh else latest)
+            if rows and (fm == 12 or self._period_matches(rows, corp, fy, reprt)):
+                break
+            fs_div, rows = None, []
+        if rows:
+            return fs_div, rows, "api", {}
+        if recent:
+            # DART lists a report at once but loads its statements hours later:
+            # leave it pending (nothing cached or marked) and ask again next run.
+            return None
+        # 013 from the API (financial-sector filers before 2023 H2): read the
+        # report's own income statement, newest receipt first (a correction
+        # of attachments only has no statements; the next one is tried).
+        for m in sorted(members, key=lambda m: m["rcept_no"], reverse=True):
+            self._check()
+            got = docs.fetch_document_income(self.client, m["rcept_no"], reprt, self._cache_dir())
+            if got:
+                fs_div, rows, financial, nci = got
+                return fs_div, rows, "document", {"raw": False, "financial": financial, "nci": nci}
+        return None, [], "api", {}
+
+    def _close_receipts(self, corp, fy, q, members, src, fs_div, source, status, now) -> set:
+        """Mark the period's receipts in fin_fetch after its statements were
+        stored from receipt `src`; returns the members that are closed."""
         # A correction newer than the receipt the API answered with is not in
         # these numbers yet. Within RECENT_FILING_DAYS it simply stays pending
         # (asked again next run); after that it is kept as awaiting_correction
@@ -765,8 +777,8 @@ class _Job:
                             accept=lambda old: not old or seg.choose(old, rq, ry, q)[3] == "ok")
         self._check()
         dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache)
-        chosen, basis, residual, status, note_product = self._choose_segments(xc, dc, single, bc, tc, rq, ry, q, reprt)
-        product = self._choose_products(bc, tc, note_product, rq, ry, q)
+        chosen, basis, residual, status, note_product = seg.choose_segments(xc, dc, single, bc, tc, rq, ry, q, reprt)
+        product = seg.choose_products(bc, tc, note_product, rq, ry, q)
         source = chosen.source if chosen is not None else None
         if status == "ok" and any(chosen.ops.get(n) is None for n, _v in chosen.items):
             # Segments without operating income (the business section's table,
@@ -779,7 +791,7 @@ class _Job:
         p_chosen, p_basis, p_residual = product if product is not None else (None, None, 0.0)
         seg.store_segments(self.conn, corp, fy, q, rcept, rcept_dt, p_chosen, p_basis, p_residual, "ok",
                            p_chosen.source if p_chosen is not None else "", level="product")
-        seg.record_fetch(self.conn, rcept, status, source, self._segment_detail(chosen, basis, status, product))
+        seg.record_fetch(self.conn, rcept, status, source, seg.fetch_detail(chosen, basis, status, product))
         return True
 
     def _segment_revenue(self, corp, fy, q, rcept) -> tuple:
@@ -811,96 +823,6 @@ class _Job:
             "SELECT 1 FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
             "AND kind = 'revenue_na'", (corp, fy, q)).fetchone()
         return ("na" if na else "wait"), None
-
-    def _choose_segments(self, xc, dc, single, bc, tc, rq, ry, q, reprt) -> tuple:
-        """The segment level of one period from its readings (XBRL `xc`, note
-        tables `dc` with the single-segment statement, business section `bc`,
-        tagged cells `tc`): (chosen, basis, residual, status, note_product) --
-        the last is the notes' product table when it reconciles, the product
-        level's last resort."""
-        chosen, basis, residual, status = seg.choose(xc, rq, ry, q)
-        # The document is read for every period (user direction 2026-11-27):
-        # the segment level is XBRL, else the document's XBRL-tagged segments,
-        # else the business section's segment table, else the segment note
-        # (what its table lists permitting: seg.is_segment_reading), else the
-        # tagged regions, else the single segment; the business
-        # section's product table (else the tagged products), when it adds up,
-        # is kept beside it at the product level. Tagged cells say what they
-        # are whatever the table's layout (2026-11-27), so the tagged segments
-        # come before the table readers; a region breakdown stays the last
-        # resort, as it is among the note's tables.
-        note_product = None
-        if status != "ok":
-            hit = self._tagged(tc, "tag_segment", rq, ry, q)
-            if hit is not None:
-                chosen, basis, residual = hit
-                status = "ok"
-        biz = seg.choose_biz(bc, rq, ry, source="biz_segment", fiscal_q=q) if status != "ok" else None
-        if biz is not None:
-            chosen, basis, residual = biz
-            status = "ok"
-        elif status != "ok":
-            d_chosen, d_basis, d_residual, d_status = seg.choose(dc, rq, ry, q)
-            d_ok = d_status == "ok"
-            if d_ok and d_chosen.source == "html_product":
-                # The notes' product table: the product level's last resort
-                # (when it lists products -- is_product_breakdown below).
-                note_product = (d_chosen, d_basis, d_residual)
-            # Adding up to the revenue does not make a table the operating
-            # segments (review_agy 2 P1, seg.is_segment_reading): kinds of sale
-            # never are, regions only as the segment note's own table (기아;
-            # stored with axis "region"), a product table only without the
-            # single-segment statement (the only breakdown the notes give; its
-            # axis says "product").
-            if d_ok and seg.is_segment_reading(d_chosen, single):
-                chosen, basis, residual, status = d_chosen, d_basis, d_residual, d_status
-            elif (region := self._tagged(tc, "tag_region", rq, ry, q)) is not None:
-                chosen, basis, residual = region
-                status = "ok"
-            elif single or (d_ok and chosen is None):
-                # A single segment by the company's own statement (review_codex 5
-                # P1), or by what its notes show: a table of kinds of sale or of
-                # regions under a product caption that makes up the whole revenue
-                # and no segment table at all. An XBRL reading that did not add
-                # up (`chosen`) is kept as the mismatch it is instead.
-                chosen, basis = seg.single_segment(rq, ry, reprt)
-                residual, status = 0.0, "ok"
-            elif not d_ok and status != "sum_mismatch" and d_status == "sum_mismatch":
-                chosen, basis, residual, status = d_chosen, d_basis, d_residual, d_status
-        return chosen, basis, residual, status, note_product
-
-    def _choose_products(self, bc, tc, note_product, rq, ry, q):
-        """The product level: the business section's product table first (user
-        direction 2026-11-27), else the tagged products, else the notes'
-        product table when it lists products (not regions, kinds of sale or
-        companies). (candidate, basis, residual) or None."""
-        product = seg.choose_biz(bc, rq, ry, source="biz_product", fiscal_q=q)
-        if product is None:
-            product = self._tagged([c for c in tc if seg.is_product_breakdown(c)], "tag_product", rq, ry, q)
-        if product is None and note_product is not None and seg.is_product_breakdown(note_product[0]):
-            product = note_product
-        return product
-
-    @staticmethod
-    def _segment_detail(chosen, basis, status, product) -> str:
-        """seg_fetch.detail: what was read apart from the check."""
-        detail = chosen.label if chosen is not None else ""
-        if chosen is not None and chosen.source != "single":
-            # The axis, a period the table does not settle, and how many
-            # segments have an operating income.
-            have = sum(1 for n, _v in chosen.items if chosen.ops.get(n) is not None)
-            detail = (f"{detail} | axis {chosen.axis()}{'' if basis or status != 'ok' else ' | basis open'}"
-                      f" | op {have}/{len(chosen.items)}")
-        if product is not None:
-            detail = f"{detail} | product: {product[0].label}".strip(" |")
-        return detail
-
-    @staticmethod
-    def _tagged(cands, source: str, rq, ry, q):
-        """(candidate, basis, residual) of the tagged breakdown of one kind that
-        reconciles with revenue, or None."""
-        c, basis, residual, status = seg.choose([c for c in cands if c.source == source], rq, ry, q)
-        return (c, basis, residual) if status == "ok" else None
 
     def _is_recent(self, member) -> bool:
         return (self.today - _dt.date.fromisoformat(member["rcept_dt"][:10])).days <= RECENT_FILING_DAYS

@@ -239,7 +239,7 @@ Dev tooling is in `requirements-dev.txt`
   the growth table and issue reports), `lock.py` (`cache/dart/sync.lock`), `sync.py` (`run_sync(mode,
   trigger, ...)`: the only collection logic, no Qt; records `sync_run`). `tools/dart_sync.py`
   (`--init/--daily/--backfill [--tickers]/--auto/--segments`, read-only `--show CODE`/`--issues`/
-  `--segment-report`) only calls `run_sync` or `query`. `segments/` (a package since 2026-11-30, imported as `data.dart.segments`: `base` name patterns, `candidates` `Candidate` and the check, `xbrl`, `tables` the note tables, `business` the business section, `tags`, `slices`, `fetch`, `storage`, and `versions` -- the parser / slice versions, read as `segments.versions.NAME`; stage 4: revenue by business
+  `--segment-report`) only calls `run_sync` or `query`. `segments/` (a package since 2026-11-30, imported as `data.dart.segments`: `base` name patterns, `candidates` `Candidate` and the check, `xbrl`, `tables` the note tables, `business` the business section, `tags`, `slices`, `fetch`, `storage`, `decide` (which reading is stored at the segment and the product level -- pure, called by `sync`), and `versions` -- the parser / slice versions, read as `segments.versions.NAME`; stage 4: revenue by business
   segment from the XBRL package, else the business section's segment table, else the report's segment
   note / product table, chosen by the plan 5-3 check against fin_std revenue; since 2026-11-27 also the
   business section's ("II. 사업의 내용") product table, stored beside it as `segment_rev.level='product'`,

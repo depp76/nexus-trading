@@ -1,8 +1,8 @@
 # Nexus Trading — 발전 로드맵
 
-> 기준일: 2026-11-15 (최초 작성 2026-08-21)
+> 기준일: 2026-11-30 (최초 작성 2026-08-21)
 > 현재 상태: PyQt6 단일 사용자 데스크톱 앱 (한국/미국 주식 포트폴리오 추적 + Trend Following 리서치) — git(PR 단위),
-> GitHub Actions CI(ruff·pytest), pytest 853 통과, ruff(F) 0건, 화면 언어 한국어/영어
+> GitHub Actions CI(ruff·pytest), pytest 1,439 통과(2026-11-30), ruff 0건, 화면 언어 한국어/영어
 > 구조와 규칙은 `CLAUDE.md`, 화면 규칙은 `docs/ui.md`, 전략 스펙은 `src/strategy/trend_following/trend_following.md`
 > **2026-11-15 정리**: 끝난 2·3·6·7장과 2026-08~10 변경 이력은 `docs/history/roadmap_2026-08_10.md`(삭제됨, `git show cc28828:docs/history/roadmap_2026-08_10.md`)로 옮겼다
 > (절 번호 그대로 — 코드 주석의 "roadmap 2-4", "roadmap 6-1a", "roadmap 7-2c" 등은 그 문서에 있다).
@@ -316,3 +316,4 @@ src/
 | 2026-11-30 | **리팩토링 1차 + 커밋 전 검사 git hook**(사용자 지시, 동작 변화 없음): `ui/dart_financials_model.segment_view`(247줄, 복잡도 51)를 `_SegmentPeriods`(기간별 검증·결합 규칙)와 `_segment_columns`/`_segment_yoy`/`_segment_cagr`/`_add_shares`로 분해 — 실제 dart.db 165개사 × 13가지 호출의 출력이 전후 동일. `ui/dialogs/trade_edit.py`의 세 대화상자에 반복되던 숫자 변환·검증·경고를 `_to_float`/`_fields_ok`/`_install_buy_validators`로. 참조 없는 함수 6개 삭제(`fetch_kis_daily_ohlcv`, `fetch_account_deposit`, `sync.default_priority`, `KpiStrip.set_sub`, `TrendFollowingTab.default_window`, `StockMaDialog._button_group_widget`), `data/market.py`의 쓰이지 않는 재노출 2개 제거. `.githooks/pre-commit`(`git config core.hooksPath .githooks`)이 모든 커밋 전에 ruff·pytest 실행 — Claude 쪽 PreToolUse hook은 git hook이 없을 때만 동작. CLAUDE.md 테스트 수(약 1,440개, 75초)·main.py 줄 수 갱신. |
 | 2026-11-30 | **리팩토링 2차**(사용자 지시, 동작 변화 없음): `data/dart/segments.py`(1,983줄)를 패키지 `data/dart/segments/`로 분리 — `base`·`candidates`·`xbrl`·`tables`·`business`·`tags`·`slices`·`fetch`·`storage`·`versions`, 문장은 그대로 옮기고 import만 생성, 호출부는 계속 `data.dart.segments`; 판독 버전 상수는 `segments.versions.NAME`으로 읽음(테스트가 값을 바꾸면 모든 판독기가 봄). 저장된 원문 조각 400개의 주석·사업의 내용·태그 판독 결과가 옛 모듈과 동일. `sync._Job._segment_period`(120줄)를 `_segment_revenue`/`_choose_segments`/`_choose_products`/`_segment_detail`로. 호출처 없는 `ui.common.FlowLayout`과 `trade_db.get_trade`/`get_open_trades`/`get_closed_trades` 삭제(테스트는 `load_all_trades` 기반 도우미로). |
 | 2026-11-30 | **리팩토링 3차**(사용자 지시): 표시 없는 `except Exception` 30곳 정리 — 날짜 파싱·JSON 읽기·임시 파일 삭제 9곳은 좁은 예외(`ValueError`/`TypeError`/`OSError`)로, 나머지 21곳은 `# boundary:` / `# kept broad:` 표시(CLAUDE.md 예외 규칙). `ui/common.py`(955 → 664줄)에서 입력 검증(`ui/field_inputs.py`), 스레드 수명 관리(`ui/thread_owner.py`), JSON 저장(`ui/json_store.py`)을 분리 — `ui.common`이 재노출하므로 호출부는 그대로. `threads/fetch_threads.py`의 긴 `run()` 두 개에서 순수 단계 `_merge_market_rows`/`_quote_sources`/`_apply_quote`를 뽑고 테스트 6개 추가. |
+| 2026-11-30 | **리팩토링 4차**(사용자 지시, 동작 변화 없음): 사업부문 판정(부문 기준·제품 기준 선택, `seg_fetch.detail`)을 `sync._Job`에서 순수 모듈 `data/dart/segments/decide.py`로(`choose_segments`/`choose_products`/`fetch_detail`/`tagged`). `_Job._fetch_group`(78줄)을 `_period_statements`(API → 원문 손익계산서)와 `_close_receipts`(정정 대기 처리)로. `business.biz_table_candidates`(본문 107 → 42줄)와 `tables._table_readings`(95 → 3줄)를 단계 함수로 분해 — 저장된 원문 조각 400개의 판독 결과가 분리 전 모듈과 동일. 검토 후 하지 않은 것: 탭 클래스 mixin 분리(메서드가 이미 작고 테스트 60여 곳이 탭 모듈 이름으로 패치), `dataset.py` 인자 묶기(선택적 키워드 인자의 공개 API, 호출 27곳). |
