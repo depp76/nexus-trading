@@ -119,6 +119,102 @@ def _block_value(block: dict) -> float:
                                             if not any(sub[:len(p)] == p for p in tops))
 
 
+def _is_sum(name: str) -> bool:
+    return is_total(name) or bool(_SUBTOTAL.search(name))
+
+
+def _header_unit(header, unit: float) -> float:
+    """The unit a table states in its own header ("(단위: 백만원)"), else `unit`."""
+    inner = re.findall(r"단위[:：]?([^)\]]{1,15})", _SPLIT.sub("", " ".join(docs._text(x) for r in header for x in r)))
+    if not inner:
+        return unit
+    u = inner[-1]
+    return 1e8 if "억" in u else 1e6 if "백만" in u else 1e3 if "천" in u else 1.0
+
+
+def _biz_amount_columns(body, heads: list[str]) -> list[int]:
+    """The columns of amounts: numbers in at least half the rows, and not a
+    price, quantity, order-book or share column."""
+    return [c for c in range(len(heads))
+            if sum(_biz_amount(r[c]) is not None for r in body) * 2 >= len(body)
+            and not re.search(r"(단가|가격|수량)", heads[c])
+            and not _ORDER_HEAD.search(heads[c])
+            and not (re.search(r"(비율|비중|구성비|%)", heads[c]) and not re.search(r"(매출|금액)", heads[c]))]
+
+
+def _biz_column_items(body, body_cells, k: int, c: int, label_cols: list[int], unit: float) -> tuple:
+    """Label column `k` read against amount column `c`: (items, adjustments,
+    the table's total or None). See biz_table_candidates for the block rule."""
+    deeper = [x for x in label_cols if x > k]
+    upper = [x for x in label_cols if x < k]
+    groups: dict = {}                      # item -> {labels left of it: block}
+    total = None
+    adjust: list = []
+    counted = set()
+    for r, rc in zip(body, body_cells):
+        key = _biz_name(r[k])
+        v = _biz_amount(r[c])
+        if not key or v is None:
+            continue
+        v *= unit
+        sub = [s for s in (_biz_name(r[x]) for x in deeper) if s and s != key]
+        if _SUBTOTAL.search(key) or not re.sub(r"\([^)]*\)", "", key):
+            continue                       # a subtotal (its lines are rows of their own) or a mark "(가)"
+        if is_total(key) or _is_revenue_caption(re.sub(r"^연결(기준)?", "", key)):
+            if total is None and (not sub or is_total(sub[-1])):
+                total = v                  # "합계 | 수출" is a part of the total, "합계 | 합계" the total
+            continue
+        if any(_ADJ.search(p) for p in [key, *sub]):
+            adjust.append((key, v))
+            continue
+        origin = rc[c][1]
+        if origin in counted:
+            continue                       # one amount cell spanning several rows
+        counted.add(origin)
+        parent = tuple(_biz_name(r[x]) for x in upper)
+        block = groups.setdefault(key, {}).setdefault(parent, {"total": None, "subs": {}, "leaves": []})
+        cut = next((i for i, name in enumerate(sub) if _is_sum(name)), None)
+        if cut is None:
+            block["leaves"].append((tuple(sub), v))
+        elif not all(_is_sum(name) for name in sub[cut:]):
+            continue                       # "합계 | 수출": a part of a sub-total, its rows are counted
+        elif cut == 0:
+            if block["total"] is None:
+                block["total"] = v
+        else:
+            block["subs"].setdefault(tuple(sub[:cut]), v)
+    items = []
+    for name, blocks in groups.items():
+        if name.replace(" ", "") in _GEO:
+            continue                       # "국내 / 해외" rows among products: a split of a line
+        v = sum(_block_value(b) for b in blocks.values())
+        # A negative line ("기타" under the segments: consolidation adjustments) is no business.
+        (adjust if v < 0 else items).append((name, v))
+    return items, adjust, total
+
+
+def _lists_something(k: int, heads: list[str], label_cols: list[int], about_products: bool) -> bool:
+    """Whether label column `k` says what it lists: a segment or product
+    header, or -- for a header that says nothing ("구분") -- the caption, the
+    section title or another label column saying so."""
+    if _SEGMENT_HEAD.search(heads[k]) or _PRODUCT_HEAD.search(heads[k]) or about_products:
+        return True
+    return any(_PRODUCT_HEAD.search(heads[x]) or _SEGMENT_HEAD.search(heads[x])
+               for x in label_cols if x != k and not _CUSTOMER_HEAD.search(heads[x]))
+
+
+def _unique_readings(cands: list) -> list:
+    """The same breakdown read through a second label column (품목 next to its
+    부문, one product list per segment) is the segment reading again."""
+    seen, unique = set(), []
+    for cand in cands:
+        sig = (tuple(round(v) for _n, v in cand.items), cand.label.split(" / ")[-1])
+        if sig not in seen:
+            seen.add(sig)
+            unique.append(cand)
+    return unique
+
+
 def biz_table_candidates(table: str, unit: float, context=(), section_title: str = "") -> list[Candidate]:
     """Candidates of one business-section table: per label column (the item
     level) and amount column (the period).
@@ -147,19 +243,12 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
     if kind in ("customer", "order", "cost"):
         return []
     header, body, body_cells = m[:first], m[first:], cells[first:]
-    inner = re.findall(r"단위[:：]?([^)\]]{1,15})", _SPLIT.sub("", " ".join(docs._text(x) for r in header for x in r)))
-    if inner:
-        u = inner[-1]
-        unit = 1e8 if "억" in u else 1e6 if "백만" in u else 1e3 if "천" in u else 1.0
+    unit = _header_unit(header, unit)
     ncols = len(m[0])
     head_labels = [list(dict.fromkeys(_clean(r[c]) for r in header if _clean(r[c]) and "단위" not in _clean(r[c])))
                    for c in range(ncols)]
     heads = [" ".join(labels) for labels in head_labels]
-    amount_cols = [c for c in range(ncols)
-                   if sum(_biz_amount(r[c]) is not None for r in body) * 2 >= len(body)
-                   and not re.search(r"(단가|가격|수량)", heads[c])
-                   and not _ORDER_HEAD.search(heads[c])
-                   and not (re.search(r"(비율|비중|구성비|%)", heads[c]) and not re.search(r"(매출|금액)", heads[c]))]
+    amount_cols = _biz_amount_columns(body, heads)
     if not amount_cols:
         return []
     label_cols = [c for c in range(min(amount_cols))]
@@ -167,65 +256,15 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
     about_products = kind == "product" or bool(_CTX_PRODUCT.search(_SPLIT.sub("", section_title)))
     out: list[Candidate] = []
     n_segments: dict = {}                          # amount column -> items of the segment reading
-
-    def is_sum(name: str) -> bool:
-        return is_total(name) or bool(_SUBTOTAL.search(name))
-
     for k in label_cols:
         if _CUSTOMER_HEAD.search(heads[k]) or _DESCRIPTION_HEAD.search(heads[k]):
             continue                               # sales by customer, or a description of the row
-        segment_level = bool(_SEGMENT_HEAD.search(heads[k]))
-        if not segment_level and not _PRODUCT_HEAD.search(heads[k]) and not about_products \
-                and not any(_PRODUCT_HEAD.search(heads[x]) or _SEGMENT_HEAD.search(heads[x])
-                            for x in label_cols if x != k and not _CUSTOMER_HEAD.search(heads[x])):
+        if not _lists_something(k, heads, label_cols, about_products):
             continue                               # "구분" and nothing saying what is listed
+        segment_level = bool(_SEGMENT_HEAD.search(heads[k]))
         source = "biz_segment" if segment_level else "biz_product"
-        deeper = [c for c in label_cols if c > k]
-        upper = [c for c in label_cols if c < k]
         for c in amount_cols:
-            groups: dict = {}                      # item -> {labels left of it: block}
-            total = None
-            adjust: list = []
-            counted = set()
-            for r, rc in zip(body, body_cells):
-                key = _biz_name(r[k])
-                v = _biz_amount(r[c])
-                if not key or v is None:
-                    continue
-                v *= unit
-                sub = [s for s in (_biz_name(r[x]) for x in deeper) if s and s != key]
-                if _SUBTOTAL.search(key) or not re.sub(r"\([^)]*\)", "", key):
-                    continue                       # a subtotal (its lines are rows of their own) or a mark "(가)"
-                if is_total(key) or _is_revenue_caption(re.sub(r"^연결(기준)?", "", key)):
-                    if total is None and (not sub or is_total(sub[-1])):
-                        total = v                  # "합계 | 수출" is a part of the total, "합계 | 합계" the total
-                    continue
-                if any(_ADJ.search(p) for p in [key, *sub]):
-                    adjust.append((key, v))
-                    continue
-                origin = rc[c][1]
-                if origin in counted:
-                    continue                       # one amount cell spanning several rows
-                counted.add(origin)
-                parent = tuple(_biz_name(r[x]) for x in upper)
-                block = groups.setdefault(key, {}).setdefault(parent, {"total": None, "subs": {}, "leaves": []})
-                cut = next((i for i, name in enumerate(sub) if is_sum(name)), None)
-                if cut is None:
-                    block["leaves"].append((tuple(sub), v))
-                elif not all(is_sum(name) for name in sub[cut:]):
-                    continue                       # "합계 | 수출": a part of a sub-total, its rows are counted
-                elif cut == 0:
-                    if block["total"] is None:
-                        block["total"] = v
-                else:
-                    block["subs"].setdefault(tuple(sub[:cut]), v)
-            items = []
-            for name, blocks in groups.items():
-                if name.replace(" ", "") in _GEO:
-                    continue                       # "국내 / 해외" rows among products: a split of a line
-                v = sum(_block_value(b) for b in blocks.values())
-                # A negative line ("기타" under the segments: consolidation adjustments) is no business.
-                (adjust if v < 0 else items).append((name, v))
+            items, adjust, total = _biz_column_items(body, body_cells, k, c, label_cols, unit)
             if segment_level:
                 n_segments[c] = max(n_segments.get(c, 0), len(items))
             elif "주요" in heads[k] and len(items) < n_segments.get(c, 0):
@@ -234,15 +273,7 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
             if len(items) >= 2:
                 out.append(Candidate(source, items, adjust, total, label=f"biz {heads[k]} / {heads[c]}".strip(),
                                      when=period[c][0], span=period[c][1]))
-    # The same breakdown read through a second label column (품목 next to its
-    # 부문, one product list per segment) is the segment reading again.
-    seen, unique = set(), []
-    for cand in out:
-        sig = (tuple(round(v) for _n, v in cand.items), cand.label.split(" / ")[-1])
-        if sig not in seen:
-            seen.add(sig)
-            unique.append(cand)
-    return unique
+    return _unique_readings(out)
 
 
 def biz_candidates(doc: str) -> list[Candidate]:

@@ -89,6 +89,7 @@ from data.dart.segments.fetch import (
 from data.dart.segments.storage import (
     store_segments, _segment_code, unmatched_codes, single_segment, record_fetch,
 )
+from data.dart.segments.decide import choose_products, choose_segments, fetch_detail, tagged
 
 # The names other modules and the tests reach through the package. The version constants
 # are read as ``segments.versions.NAME`` so that a changed value is seen by every reader.
@@ -100,4 +101,5 @@ __all__ = [
     "tag_table_candidates", "tag_candidates", "slice_document", "load_slice", "save_slice", "_cache_path", "_save",
     "_to_json", "_from_json", "fetch_xbrl", "fetch_document", "store_segments", "_segment_code", "unmatched_codes",
     "single_segment", "record_fetch",
+    "choose_products", "choose_segments", "fetch_detail", "tagged",
 ]
