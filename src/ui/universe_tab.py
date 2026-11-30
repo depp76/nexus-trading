@@ -43,6 +43,7 @@ from threads.fetch_threads import (
 from threads.strategy_threads import SignalPicksThread, CANCELLED_MESSAGE
 from strategy import signal_api
 from ui.universe_table import StockTable
+from ui.index_valuation import apply_index_pbr
 from ui.heat_legend import HeatLegend
 from ui.filter_popups import SignalScanPopup
 from ui.universe_views import (
@@ -484,7 +485,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         -- the incremental lightweight-refresh path has its own leaner
         version in _on_universe_lightweight_loaded. Index/yield/commodity
         rows are ordinary rows here (user direction 2026-09-19; the
-        docs/ui.md 2.4 Market rail they used to live in is gone)."""
+        docs/ui.md 2.4 Market rail they used to live in is gone). The index
+        rows' PBR is summed again from the rows now here (ui.index_valuation)."""
+        apply_index_pbr(self.all_data)
         self.table.load_data(self.all_data, self.custom_settings.get("highlights", {}))
 
     def delete_stock(self, ticker):
@@ -1083,7 +1086,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
     # The fields a 60 s tick may change on a row (UniverseLightweightFetchThread,
     # data.cache.refresh_row_per); everything else on the row is left alone.
-    _LW_FIELDS = ("price", "usd_price", "changes", "trailing_per", "forward_per")
+    _LW_FIELDS = ("price", "usd_price", "changes", "trailing_per", "forward_per",
+                  "trailing_pbr", "forward_pbr")
 
     def _on_universe_lightweight_loaded(self, updated_data):
         if stale_sender(self, "_lw_fetch_thread"):
@@ -1118,6 +1122,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             for key in self._LW_FIELDS:
                 if key in new:
                     row[key] = new[key]
+        # The index rows' PBR follows their members' new PBRs.
+        changed_rows.update(apply_index_pbr(self.all_data))
         highlights = self.custom_settings.get("highlights", {})
 
         # Save current scroll position

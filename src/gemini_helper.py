@@ -108,6 +108,8 @@ def stock_report_summary(item: dict) -> str:
             "price": price,
             "per_trailing": item.get("trailing_per"),
             "per_forward": item.get("forward_per"),
+            "pbr_trailing": item.get("trailing_pbr"),
+            "pbr_forward": item.get("forward_pbr"),
             "ma20_divergence": changes.get("ma20_div"),
             "ma60_divergence": changes.get("ma60_div"),
             "high_52w": changes.get("52w_high"),

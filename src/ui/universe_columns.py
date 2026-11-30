@@ -58,6 +58,9 @@ COLUMNS = [
     ColSpec("cap",       tr("시총", "Cap"),    80, None, "price",    None),
     ColSpec("tper",      "tPER",           54, 0.55, "value",    None),
     ColSpec("fper",      "fPER",           54, 0.55, "value",    None),
+    # tPBR / fPBR next to the PER pair, in the same group (user direction 2026-11-30).
+    ColSpec("tpbr",      "tPBR",           54, 0.55, "value",    None),
+    ColSpec("fpbr",      "fPBR",           54, 0.55, "value",    None),
     ColSpec("price",     tr("가격", "Price"),  80, None, "price",    None),
     ColSpec("chg",       tr("등락", "Chg"),    _NARROW_W, _NARROW_WEIGHT, "price",    5),
     ColSpec("range52w",  tr("52주 범위", "52W Range"), 112, 1.5,  "price",    None),
@@ -75,15 +78,15 @@ COLUMNS = [
 # truth, but spelling out "self.item(row, 1)" everywhere a specific column
 # is meant makes future reordering a silent bug. Kept in sync with COLUMNS
 # by the assertion below (fails loudly at import time if they drift).
-COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_PRICE, COL_CHG, COL_RANGE52W, \
+COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_PRICE, COL_CHG, COL_RANGE52W, \
     COL_MA20DIV, COL_MA60DIV, COL_D3, COL_D10, COL_D20, COL_D60, COL_D120, COL_TREND = range(len(COLUMNS))
 assert [c.key for c in COLUMNS] == [
-    "identity", "cap", "tper", "fper", "price", "chg", "range52w", "ma20div", "ma60div",
+    "identity", "cap", "tper", "fper", "tpbr", "fpbr", "price", "chg", "range52w", "ma20div", "ma60div",
     "d3", "d10", "d20", "d60", "d120", "trend",
 ]
 
 # Column groups (user direction 2026-10-02; the [Price, Chg] pair moved left
-# of 52W Range on 2026-10-20): [Cap, tPER, fPER], [Price, Chg], [52W Range,
+# of 52W Range on 2026-10-20): [Cap, tPER, fPER, tPBR, fPBR], [Price, Chg], [52W Range,
 # MA20 Div, MA60 Div], [3D..120D], [Trend]. A thin gray
 # (GROUP_LINE_W px, LINE_GROUP = the table's outer-frame gray) vertical
 # divider sits on the boundary on the left of each group's first column

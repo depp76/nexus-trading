@@ -18,6 +18,7 @@ from data.cache import (
     start_date,
     safe_float,
     per_from_eps,
+    pbr_fields,
     yf_bulk_put,
     yf_bulk_release,
 )
@@ -26,6 +27,7 @@ from data.indicators import fetch_historical_changes
 from data.history import get_historical_data
 from data.listing import get_stock_listing
 from data.fx import get_usd_krw_rate
+from data.collectors.naver import fetch_naver_us_bps_batch
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +277,9 @@ def _prefetch_chunk_history(yf_symbols: list, run: _UsBulkRun) -> None:
 
 
 def _apply_v7_quotes(yf_symbols: list, meta: _UsChunkMeta) -> None:
-    """Primary metadata source: the Yahoo Finance v7 quote API."""
+    """Primary metadata source: the Yahoo Finance v7 quote API. fPER is price /
+    this fiscal year's consensus EPS (quote_current_year_eps), not Yahoo's
+    forwardPE, which is on next year's (2026-11-30)."""
     try:
         quotes = yf_quote_batch(yf_symbols, timeout=25, chunk_size=len(yf_symbols) or 1)
         for sym, item in quotes.items():
@@ -285,7 +289,6 @@ def _apply_v7_quotes(yf_symbols: list, meta: _UsChunkMeta) -> None:
             if n:
                 meta.name[sym] = n
             tpe = item.get("trailingPE")
-            fpe = item.get("forwardPE")
             if _is_valid_pe(tpe):
                 meta.trailing_per[sym] = round(float(tpe), 1)
             else:
@@ -294,68 +297,170 @@ def _apply_v7_quotes(yf_symbols: list, meta: _UsChunkMeta) -> None:
                 neg = per_from_eps(item.get("regularMarketPrice"), item.get("epsTrailingTwelveMonths"))
                 if neg is not None:
                     meta.trailing_per[sym] = neg
-            if _is_valid_pe(fpe):
-                meta.forward_per[sym] = round(float(fpe), 1)
-            for eps_map, src in ((meta.eps_trailing, "epsTrailingTwelveMonths"), (meta.eps_forward, "epsForward")):
-                if _is_valid_pe(item.get(src)):
-                    eps_map[sym] = float(item[src])
+            if _is_valid_pe(item.get("epsTrailingTwelveMonths")):
+                meta.eps_trailing[sym] = float(item["epsTrailingTwelveMonths"])
+        for sym, eps in quote_current_year_eps(quotes).items():
+            _set_forward(meta, sym, quotes[sym].get("regularMarketPrice"), eps)
     except PAYLOAD_ERRORS:
         logger.warning("YF v7 quote fetch error (chunk)", exc_info=True)
 
 
-def _fetch_yq_meta(missing: list):
-    """yahooquery (summary_detail, quote_type) for `missing`, fetched in parallel; {} for a failed call."""
+def _set_forward(meta: _UsChunkMeta, sym: str, price, eps) -> None:
+    """Store a symbol's current-year EPS and the fPER it gives (None: left out)."""
+    if eps is None:
+        return
+    meta.eps_forward[sym] = eps
+    fper = per_from_eps(price, eps)
+    if fper is not None:
+        meta.forward_per[sym] = fper
+
+
+def _yq_modules(symbols: list, modules: list) -> dict:
+    """yahooquery quoteSummary `modules` by symbol, one request bounded by
+    _YQ_META_TIMEOUT; a symbol yahooquery could not answer maps to a string.
+    {} on failure."""
+    if not symbols:
+        return {}
     from yahooquery import Ticker as YQTicker   # at first use: off the app's start-up path
-    yq = YQTicker(missing, asynchronous=False, timeout=30)
+    exe = ThreadPoolExecutor(max_workers=1)
+    try:
+        yq = YQTicker(symbols, asynchronous=False, timeout=30)
+        out = exe.submit(yq.get_modules, modules).result(timeout=_YQ_META_TIMEOUT)
+    except Exception:
+        # kept broad: yahooquery raises arbitrary types (and result() raises TimeoutError); {} means "no data".
+        logger.warning("yahooquery %s failed for %d symbols", modules, len(symbols), exc_info=True)
+        return {}
+    finally:
+        exe.shutdown(wait=False)
+    return out if isinstance(out, dict) else {}
 
-    def _get_summary(): return yq.summary_detail
-    def _get_qt():      return yq.quote_type
 
-    with ThreadPoolExecutor(max_workers=2) as yq_exe:
-        f_summary = yq_exe.submit(_get_summary)
-        f_qt      = yq_exe.submit(_get_qt)
-        try:
-            details = f_summary.result(timeout=_YQ_META_TIMEOUT)
-        except Exception:
-            # kept broad: yahooquery raises arbitrary types (and result() raises TimeoutError); {} means "no fallback data".
-            details = {}
-        try:
-            qt = f_qt.result(timeout=_YQ_META_TIMEOUT)
-        except Exception:
-            # kept broad: as above.
-            qt = {}
-    return details, qt
+def fetch_eps_trend_batch(yf_symbols: list) -> dict:
+    """{symbol: {"0y", "+1y", "currency"}}: the consensus EPS of this and next
+    fiscal year and the currency the estimates are in (yahooquery earningsTrend,
+    one request). A symbol without a trend is left out; {} on failure."""
+    out = {}
+    for sym, data in _yq_modules(yf_symbols, ["earningsTrend"]).items():
+        # Asked for one module, yahooquery returns that module itself, not {name: module}.
+        if isinstance(data, dict) and "earningsTrend" in data:
+            data = data["earningsTrend"]
+        trend = _parse_eps_trend(data)
+        if trend:
+            out[sym] = trend
+    return out
+
+
+def _parse_eps_trend(module) -> dict:
+    """{"0y", "+1y", "currency"} from one earningsTrend module; {} when it has no
+    current-year row."""
+    rows = module.get("trend") if isinstance(module, dict) else None
+    out = {}
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict) or row.get("period") not in ("0y", "+1y"):
+            continue
+        est = row.get("earningsEstimate")
+        if isinstance(est, dict):
+            out[row["period"]] = est.get("avg") if _is_valid_pe(est.get("avg")) else None
+            out.setdefault("currency", est.get("earningsCurrency"))
+    return out if "0y" in out else {}
+
+
+def _needs_eps_trend(quote: dict) -> bool:
+    """True when a quote's estimates may be in another currency than its price
+    (an ADR: financialCurrency CNY / EUR / DKK ...), so epsCurrentYear cannot be
+    used as it is."""
+    fin = quote.get("financialCurrency")
+    return bool(fin) and fin != (quote.get("currency") or "USD")
+
+
+def current_year_eps(quote: dict, trend: dict = None):
+    """This fiscal year's consensus EPS in the quote currency (USD), or None.
+
+    Naver's fPER (KR rows) is on the current year's consensus, Yahoo's forwardPE
+    on next year's (`epsForward` is earningsTrend "+1y"), so a US fPER is
+    price / `epsCurrentYear` instead. That field is in the estimates' currency
+    (BABA: CNY, NVO: DKK, ASML: EUR; TSM / SAP: USD although they report in
+    TWD / EUR), while epsForward is converted to USD. For a quote whose
+    financialCurrency is not its price currency, `trend` (fetch_eps_trend_batch)
+    tells the estimates' currency; when that is not the price's either, the
+    current-year EPS is converted at Yahoo's own rate, 0y x epsForward / +1y.
+    None when that is not possible, rather than a figure in the wrong
+    currency. (2026-11-30)"""
+    cur = quote.get("currency") or "USD"
+    if not _needs_eps_trend(quote):
+        eps = quote.get("epsCurrentYear")
+        return float(eps) if _is_valid_pe(eps) else None
+    if not trend or trend.get("0y") is None:
+        return None
+    cy = float(trend["0y"])
+    if trend.get("currency") == cur:
+        return cy
+    ny, fwd = trend.get("+1y"), quote.get("epsForward")
+    if not (_is_valid_pe(ny) and _is_valid_pe(fwd)) or ny == 0 or fwd / ny <= 0:
+        return None
+    return cy * fwd / ny
+
+
+def quote_current_year_eps(quotes: dict) -> dict:
+    """{symbol: current_year_eps(...)} for a dict of Yahoo quotes (v7 quote items or
+    yfinance info dicts); earningsTrend is requested only for the symbols whose
+    estimates may be in another currency."""
+    quotes = {s: q for s, q in quotes.items() if isinstance(q, dict)}
+    trends = fetch_eps_trend_batch([s for s, q in quotes.items() if _needs_eps_trend(q)])
+    return {s: current_year_eps(q, trends.get(s)) for s, q in quotes.items()}
+
+
+_YQ_FALLBACK_MODULES = ["summaryDetail", "quoteType", "price", "defaultKeyStatistics", "earningsTrend"]
+
+
+def _yq_quote(data: dict) -> tuple:
+    """(a v7-quote-like dict, its earningsTrend) from one symbol's yahooquery
+    modules, so the fallback reads the PER inputs the way _apply_v7_quotes does."""
+    def mod(name):
+        m = data.get(name)
+        return m if isinstance(m, dict) else {}
+    price, stats = mod("price"), mod("defaultKeyStatistics")
+    trend = _parse_eps_trend(data.get("earningsTrend"))
+    quote = {
+        "currency": price.get("currency") or "USD",
+        # The estimates' own currency: current_year_eps converts when it is not the price's.
+        "financialCurrency": trend.get("currency"),
+        "regularMarketPrice": price.get("regularMarketPrice"),
+        "trailingPE": mod("summaryDetail").get("trailingPE"),
+        "epsTrailingTwelveMonths": stats.get("trailingEps"),
+        "epsForward": stats.get("forwardEps"),
+        "epsCurrentYear": trend.get("0y"),
+    }
+    return quote, trend
 
 
 def _apply_yq_fallback(yf_symbols: list, meta: _UsChunkMeta) -> None:
-    """Fallback: yahooquery for any symbols the v7 quote left without a market cap and a name."""
+    """Fallback: yahooquery for any symbols the v7 quote left without a market cap
+    and a name -- cap, name and the same PER / EPS fields as the v7 path, so the
+    60 s update recomputes their PER too and a loss shows a negative tPER
+    (2026-11-30)."""
     missing = [s for s in yf_symbols if s not in meta.market_cap and s not in meta.name]
-    if not missing:
-        return
-    try:
-        details, qt = _fetch_yq_meta(missing)
-
-        if isinstance(details, dict):
-            for sym, data in details.items():
-                if isinstance(data, dict):
-                    mc = data.get('marketCap') or data.get('totalAssets', 0)
-                    if sym not in meta.market_cap:
-                        meta.market_cap[sym] = mc or 0
-                    tpe = data.get('trailingPE')
-                    fpe = data.get('forwardPE')
-                    if _is_valid_pe(tpe):
-                        meta.trailing_per.setdefault(sym, round(float(tpe), 1))
-                    if _is_valid_pe(fpe):
-                        meta.forward_per.setdefault(sym, round(float(fpe), 1))
-        if isinstance(qt, dict):
-            for sym, data in qt.items():
-                if isinstance(data, dict):
-                    n = data.get('longName') or data.get('shortName')
-                    if n and sym not in meta.name:
-                        meta.name[sym] = n
-    except Exception:
-        # kept broad: yahooquery raises arbitrary third-party exception types.
-        logger.warning("yahooquery fallback error (chunk)", exc_info=True)
+    for sym, data in _yq_modules(missing, _YQ_FALLBACK_MODULES).items():
+        if not isinstance(data, dict):
+            continue
+        try:
+            detail = data.get("summaryDetail") if isinstance(data.get("summaryDetail"), dict) else {}
+            qt = data.get("quoteType") if isinstance(data.get("quoteType"), dict) else {}
+            meta.market_cap.setdefault(sym, detail.get("marketCap") or detail.get("totalAssets") or 0)
+            n = qt.get("longName") or qt.get("shortName")
+            if n:
+                meta.name.setdefault(sym, n)
+            quote, trend = _yq_quote(data)
+            price, eps, tpe = quote["regularMarketPrice"], quote["epsTrailingTwelveMonths"], quote["trailingPE"]
+            tper = round(float(tpe), 1) if _is_valid_pe(tpe) else per_from_eps(price, eps)
+            if tper is not None:
+                meta.trailing_per.setdefault(sym, tper)
+            if _is_valid_pe(eps):
+                meta.eps_trailing.setdefault(sym, float(eps))
+            if sym not in meta.eps_forward:
+                _set_forward(meta, sym, price, current_year_eps(quote, trend))
+        except PAYLOAD_ERRORS:
+            logger.debug("yahooquery fallback parse failed for %s", sym, exc_info=True)
 
 
 def _resolve_us_market_cap(symbol: str, yf_symbol: str, meta: _UsChunkMeta, run: _UsBulkRun) -> float:
@@ -455,6 +560,10 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
     )
 
     results = []
+    # tPBR (2026-11-30): Naver's book value per share, fetched next to the chunks.
+    book_exe = ThreadPoolExecutor(max_workers=1)
+    f_bps = book_exe.submit(fetch_naver_us_bps_batch, [s for s, _ in symbols_with_names],
+                            "NASDAQ" in market_name.upper())
     try:
         with ThreadPoolExecutor(max_workers=min(num_chunks, 6)) as executor:
             for rs in executor.map(lambda c: _process_us_chunk(c, run), chunks):
@@ -463,6 +572,16 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
         # Release this run's staged frames even when a chunk raised; a key an
         # overlapping run (NASDAQ + S&P 500) still holds stays until it finishes.
         yf_bulk_release(run.yf_bulk_keys_added)
+        book_exe.shutdown(wait=False)
+    try:
+        bps_by_symbol = f_bps.result()
+    except Exception:
+        # boundary: tPBR is optional; a failed batch leaves the cells empty, the rows stay.
+        logger.warning("Naver US book values failed for %s", market_name, exc_info=True)
+        bps_by_symbol = {}
+    for row in results:
+        # No consensus book value is published for US names: fPBR stays empty.
+        row.update(pbr_fields(row, bps_by_symbol.get(row["ticker"]), None))
     return results
 
 

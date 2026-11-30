@@ -140,7 +140,8 @@ Dev tooling is in `requirements-dev.txt`
   Universe tab passes a `SignalContext` (its rows, its `SignalCache`, the pinned variant) through
   `StockMaDialog(signal_ctx=...)`),
   `table_items.py` `ColSpec`/`NumericItem`,
-  `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `universe_table.py` `StockTable`,
+  `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `index_valuation.py` (pure: the index rows' tPBR/fPBR as
+  their market's Universe rows' total cap / total book, docs/ui.md 8.36), `universe_table.py` `StockTable`,
   `filter_popups.py` `FilterPopup`/`SignalScanPopup` (the 신호 포착 panel), `table_headers.py` `GroupedHeaderView`,
   `heat_legend.py` `HeatLegend` (the old `widgets.py` re-export of these was removed on 2026-11-26), `delegates.py`
   (every custom-painted table cell: `CellDelegate` base + the Universe/History delegates),

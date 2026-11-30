@@ -15,6 +15,7 @@ from data.cache import (
     _YF_SESSION,
     safe_float,
     per_from_eps,
+    pbr_fields,
     is_kr_code,
 )
 from data.frames import _to_polars
@@ -36,12 +37,14 @@ from data.collectors.naver import (
     _fast_kr_history,
     fetch_naver_realtime_prices,
     fetch_naver_per_batch,
+    fetch_naver_forward_bps_batch,
+    fetch_naver_us_bps_batch,
     _fetch_naver_per_single,
     _fetch_naver_info,
     _fetch_kr_listing_naver,
     _get_kr3y_df,
 )
-from data.collectors.yahoo import fetch_us_market_data
+from data.collectors.yahoo import fetch_us_market_data, quote_current_year_eps
 from data.collectors.krx import (
     _get_vkospi_pdf,
     _get_jp10y_df,
@@ -99,7 +102,7 @@ def _build_kr_stock_res(code, name, market, marcap):
     current_price = _kr_price_with_fallback(code, naver_prices)
     changes = fetch_historical_changes(code, current_price)
     _, per_vals = _fetch_naver_per_single(code)
-    return {
+    row = {
         "ticker": code,
         "name": name,
         "market": market,
@@ -109,6 +112,8 @@ def _build_kr_stock_res(code, name, market, marcap):
         "changes": changes,
         **_kr_per_fields(per_vals, current_price),
     }
+    row.update(pbr_fields(row, per_vals.get("bps"), fetch_naver_forward_bps_batch([code]).get(code)))
+    return row
 
 
 def _kr_listing(market, top_n):
@@ -190,15 +195,16 @@ def _kr_per_fields(vals, price) -> dict:
     }
 
 
-def _assemble_kr_results(results_list, hist_data, market, per_by_code):
-    """Universe rows in listing order; rows without fetched data are dropped."""
+def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_code=None):
+    """Universe rows in listing order; rows without fetched data are dropped.
+    `fbps_by_code`: consensus BPS by code (fetch_naver_forward_bps_batch) for fPBR."""
     results = []
     for item in results_list:
         ticker = item['Code']
         if ticker not in hist_data:
             continue
         name, marcap, current_price, changes = hist_data[ticker]
-        results.append({
+        row = {
             "ticker": ticker,
             "name": name,
             "market": market,
@@ -207,7 +213,10 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code):
             "currency": "₩",
             "changes": changes,
             **_kr_per_fields(per_by_code.get(ticker), current_price),
-        })
+        }
+        row.update(pbr_fields(row, (per_by_code.get(ticker) or {}).get("bps"),
+                              (fbps_by_code or {}).get(ticker)))
+        results.append(row)
     return results
 
 
@@ -219,17 +228,19 @@ def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
             return []
 
         all_codes = [r['Code'] for r in results_list]
-        _bg_exe = ThreadPoolExecutor(max_workers=2)
+        _bg_exe = ThreadPoolExecutor(max_workers=3)
         try:
             _f_prices = _bg_exe.submit(fetch_naver_realtime_prices, all_codes)
             _f_per    = _bg_exe.submit(fetch_naver_per_batch, all_codes)
+            _f_fbps   = _bg_exe.submit(fetch_naver_forward_bps_batch, all_codes)
             naver_prices = _f_prices.result()
             hist_data = _fetch_kr_rows(results_list, naver_prices, progress_callback)
             per_by_code = _f_per.result()
+            fbps_by_code = _f_fbps.result()
         finally:
             _bg_exe.shutdown(wait=False)
 
-        return _assemble_kr_results(results_list, hist_data, market, per_by_code)
+        return _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_code)
     except Exception:
         # boundary: contract is [] on any failure; one market's build must not take the refresh down.
         logger.error("fetch_kr_market_data failed for market=%s", market, exc_info=True)
@@ -367,35 +378,34 @@ def _yq_name_and_marcap(ticker, yf_symbol, name, usd_marcap):
     return name, usd_marcap
 
 
-def _per_from_info(inf, ticker):
+def _info_price(inf):
+    return (inf.get('currentPrice') or inf.get('regularMarketPrice')) if isinstance(inf, dict) else None
+
+
+def _per_from_info(inf, ticker, eps_current_year=None):
     """(trailing, forward) PER from a yfinance info dict, rounded to 0.1; None for a
-    missing, non-numeric or NaN value."""
+    missing, non-numeric or NaN value. The forward PER is price / this fiscal
+    year's consensus EPS (`eps_current_year`, collectors.yahoo.current_year_eps),
+    not yfinance's forwardPE, which is on next year's (2026-11-30)."""
     trailing_per = None
-    forward_per = None
     try:
         tpe = inf.get('trailingPE') if isinstance(inf, dict) else None
-        fpe = inf.get('forwardPE') if isinstance(inf, dict) else None
         if tpe is not None and isinstance(tpe, (int, float)) and tpe == tpe:
             trailing_per = round(float(tpe), 1)
-        if fpe is not None and isinstance(fpe, (int, float)) and fpe == fpe:
-            forward_per = round(float(fpe), 1)
         if trailing_per is None and isinstance(inf, dict):
             # No trailingPE for a negative trailing EPS: show the negative PER.
-            trailing_per = per_from_eps(inf.get('currentPrice') or inf.get('regularMarketPrice'),
-                                        inf.get('trailingEps'))
+            trailing_per = per_from_eps(_info_price(inf), inf.get('trailingEps'))
     except (TypeError, ValueError):
         logger.debug("PER extraction failed for %s", ticker, exc_info=True)
-    return trailing_per, forward_per
+    return trailing_per, per_from_eps(_info_price(inf), eps_current_year)
 
 
-def _eps_from_info(inf) -> dict:
-    """The row's EPS fields (USD) from a yfinance info dict, for data.cache.refresh_row_per;
-    None for a missing or NaN value."""
-    out = {}
-    for key, src in (("eps_trailing", "trailingEps"), ("eps_forward", "forwardEps")):
-        v = inf.get(src) if isinstance(inf, dict) else None
-        out[key] = float(v) if isinstance(v, (int, float)) and v == v else None
-    return out
+def _eps_from_info(inf, eps_current_year=None) -> dict:
+    """The row's EPS fields (USD) for data.cache.refresh_row_per: trailingEps from a
+    yfinance info dict and the current-year consensus EPS; None for a missing or NaN value."""
+    v = inf.get('trailingEps') if isinstance(inf, dict) else None
+    return {"eps_trailing": float(v) if isinstance(v, (int, float)) and v == v else None,
+            "eps_forward": eps_current_year}
 
 
 def _fetch_single_us(market, ticker):
@@ -413,9 +423,10 @@ def _fetch_single_us(market, ticker):
         name, usd_marcap = _yq_name_and_marcap(ticker, yf_symbol, name, usd_marcap)
 
     changes = fetch_historical_changes(yf_symbol, usd_price, df_p)
-    trailing_per, forward_per = _per_from_info(inf, ticker)
+    eps_cy = quote_current_year_eps({yf_symbol: inf}).get(yf_symbol) if inf else None
+    trailing_per, forward_per = _per_from_info(inf, ticker, eps_cy)
 
-    return {
+    row = {
         "ticker": ticker,
         "name": name,
         "market": market,
@@ -427,8 +438,12 @@ def _fetch_single_us(market, ticker):
         "changes": changes,
         "trailing_per": trailing_per,
         "forward_per": forward_per,
-        **_eps_from_info(inf),
-    }, None
+        **_eps_from_info(inf, eps_cy),
+    }
+    # tPBR from Naver's ratio (Yahoo's priceToBook is wrong for ADRs); no consensus BPS for US names.
+    bps = fetch_naver_us_bps_batch([ticker], nasdaq_first="NASDAQ" in str(market).upper()).get(ticker)
+    row.update(pbr_fields(row, bps, None))
+    return row, None
 
 
 def fetch_single_stock(market, ticker):

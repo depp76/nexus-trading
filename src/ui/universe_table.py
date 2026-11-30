@@ -17,14 +17,14 @@ from PyQt6 import sip
 from i18n import tr
 from ui.common import create_font, FONT_BODY, _EmptyHint
 from ui.delegates import IdentityDelegate, NoFocusDelegate, RangeBarDelegate, TrendDelegate
-from ui.universe_views import matches as view_matches
+from ui.universe_views import matches as view_matches, market_display
 from ui.colors import fg_for, heatmap_bg, PROFIT, LOSS, FLAT, OK, WARN
 from ui.theme import TEXT, TEXT_EMPTY, LINE_GROUP
 from ui.table_items import NumericItem
 from ui.filter_popups import FilterPopup
 from ui.table_headers import FilterableHeader
 from ui.universe_columns import (
-    COLUMNS, COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_PRICE, COL_CHG, COL_RANGE52W,
+    COLUMNS, COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_PRICE, COL_CHG, COL_RANGE52W,
     COL_MA20DIV, COL_MA60DIV, COL_TREND, GROUP_START_COLS, GROUP_LINE_W,
     _RANGE_FILTER_COLS, _MOMENTUM_COLS, _market_label, _fmt_change, _change_bg,
 )
@@ -94,6 +94,23 @@ class _MarketCapItem(NumericItem):
         descending = (table is not None and
                       table.horizontalHeader().sortIndicatorOrder() == Qt.SortOrder.DescendingOrder)
         return self._group > other_group if descending else self._group < other_group
+
+
+def _fmt_pbr(val: float) -> str:
+    """A PBR in the 54 px cell: two decimals below 10x, one below 100x, none above
+    (MCD's -581x, a near-zero negative equity)."""
+    a = abs(val)
+    return f"{val:.2f}" if a < 10 else f"{val:.1f}" if a < 100 else f"{val:.0f}"
+
+
+def _index_pbr_tip(basis: dict, n: int) -> str:
+    """An index row's PBR tooltip: what the value is summed from."""
+    market = market_display(basis.get("market", ""))
+    approx = basis.get("market") == "NASDAQ 150"
+    text = tr(f"{market} {n}종목의 시총 합 ÷ 자본 합", f"Total market cap / total book value of {n} {market} rows")
+    if approx:
+        text += tr(" (Nasdaq 종합지수 근사)", " (approximates the Nasdaq Composite)")
+    return text
 
 
 def _empty_numeric_item():
@@ -729,10 +746,11 @@ class StockTable(QTableWidget):
             self.setUpdatesEnabled(True)
 
     def _populate_row(self, row, item, highlights):
-        """Renders every cell of one row from the redesigned 15-column spec
+        """Renders every cell of one row from the 17-column spec
         (docs/ui.md 2.2). Index/yield/commodity rows share the table with
         equities; change_mode picks the price/change formatting and the
-        cap/PER cells show "-" where the concept does not apply."""
+        cap/PER/PBR cells show "-" where the concept does not apply (an equity
+        index row has a PBR summed from its market's rows, ui.index_valuation)."""
         mode = item.get('change_mode', 'pct')       # 'pct' | 'bp' (yields) | 'abs' (VIX/WTI levels)
         price_raw, price_text = _price_value_and_text(item, mode)
         changes = item.get('changes', {})
@@ -742,6 +760,7 @@ class StockTable(QTableWidget):
         self._set_cap_cell(row, item)
         self._set_range_cell(row, price_raw, changes)
         self._set_per_cells(row, item)
+        self._set_pbr_cells(row, item)
         self._set_ma_div_cell(row, COL_MA20DIV, changes.get("ma20_div"))
         # COL_MA60DIV: MA60 Div (MA50 Div re-added 2026-09-22, moved to MA60 on 2026-11-18 with the
         # strategy's trend line; price/MA60*100, mirrors the MA20 Div cell). A cached row from before
@@ -857,6 +876,26 @@ class StockTable(QTableWidget):
                 if col == COL_TPER:
                     color = WARN if val < 0 or val > 60 else OK if val < 12 else TEXT
                     cell.setForeground(QColor(color))
+            else:
+                cell = _empty_numeric_item()
+            self.setItem(row, col, cell)
+
+    def _set_pbr_cells(self, row, item):
+        """COL_TPBR / COL_FPBR: tPBR / fPBR (2026-11-30). tPBR is colored like
+        tPER, a cheap/expensive judgment: green below 1x, warning-red above 5x
+        or negative (negative equity). An index row's cells say in a tooltip
+        how many of its market's rows the value is summed from."""
+        basis = item.get('pbr_basis') if item.get('is_index') else None
+        for col, key, n_key in ((COL_TPBR, 'trailing_pbr', 'n'), (COL_FPBR, 'forward_pbr', 'fn')):
+            val = item.get(key)
+            if val is not None:
+                cell = NumericItem(_fmt_pbr(val), float(val))
+                cell.setTextAlignment(_RIGHT)
+                cell.setFont(self._numeric_font)
+                if col == COL_TPBR:
+                    cell.setForeground(QColor(WARN if val < 0 or val > 5 else OK if val < 1 else TEXT))
+                if basis:
+                    cell.setToolTip(_index_pbr_tip(basis, basis.get(n_key, 0)))
             else:
                 cell = _empty_numeric_item()
             self.setItem(row, col, cell)
