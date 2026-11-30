@@ -1,0 +1,292 @@
+"""Segment and product revenue from the business section ("II. 사업의 내용").
+
+Part of data.dart.segments; the package docstring describes the whole reader."""
+from __future__ import annotations
+
+import re
+
+from data.dart import documents as docs
+from data.dart.segments.base import (
+    MAX_RESIDUAL_SHARE, _ADJ, _CTX_PRODUCT, _CUSTOMER_HEAD, _DESCRIPTION_HEAD, _GEO, _ORDER_HEAD, _PRODUCT_HEAD,
+    _SPLIT, _SUBTOTAL, _clean, _is_revenue_caption, is_total,
+)
+from data.dart.segments.candidates import (
+    Candidate,
+)
+from data.dart.segments.tables import (
+    _context_kind, _context_period, _data_tables, _marks, _notes_range_of, _periods, _unit_before,
+)
+
+# Plan 5-1's third source, made the first choice for a product breakdown (user
+# direction 2026-11-27): "2. 주요 제품 및 서비스" and "4. 매출 및 수주상황" list
+# revenue by business segment and often by product line, as the company itself
+# divides its business -- where the notes have a single segment (SK hynix, HD
+# Hyundai Electric) or the reader took a geographic table for segments. The
+# tables have label columns on the left (사업부문 | 매출유형 | 품목 | 수출/내수)
+# with row spans, and amount columns per period (the current one cumulative).
+# Every label column gives a candidate (items keyed by that column), and the
+# usual check against the income statement's revenue decides.
+
+_BIZ_TITLE = re.compile(r"(주요제품|매출및수주|매출에관한사항|매출실적)")
+_SEGMENT_HEAD = re.compile(r"(부문|사업)")
+_LEADING_MARKS = re.compile(r"^[-–·•ㆍ\s]+")
+_PCT_TAIL = re.compile(r"\(\s*-?[\d.,]+\s*%\s*\)$")        # "(64.7%)" after an amount; "(50)" is a negative
+
+
+def biz_regions(doc: str) -> list[str]:
+    """The business section's "주요 제품 및 서비스" and "매출 및 수주상황"
+    sections (title to the next title), before the financial notes."""
+    return [doc[a:b] for a, b in biz_spans(doc)]
+
+
+def biz_spans(doc: str) -> list[tuple[int, int]]:
+    """(start, end) of biz_regions' sections."""
+    titles = list(docs._TITLE.finditer(doc))
+    notes_at = min((s for s in (_notes_range_of(doc, True)[0], _notes_range_of(doc, False)[0]) if s > 0),
+                   default=len(doc))
+    out = []
+    for i, m in enumerate(titles):
+        if m.start() >= notes_at:
+            break
+        t = _SPLIT.sub("", docs._text(m.group(1)))
+        if _BIZ_TITLE.search(t) and len(t) < 40:
+            end = titles[i + 1].start() if i + 1 < len(titles) else min(len(doc), m.end() + 80_000)
+            out.append((m.start(), min(end, m.start() + 120_000)))
+    return out
+
+
+def _matrix(table: str) -> list[list[str]]:
+    """The table as a full text matrix: a cell spanning rows or columns is
+    repeated in every position it covers (so a row knows its segment)."""
+    return [[body for body, _origin in row] for row in _matrix_cells(table)]
+
+
+def _matrix_cells(table: str) -> list[list[tuple]]:
+    """_matrix with every position as (cell html, origin): the origin (row,
+    column of the source cell) is the same in all the positions one spanning
+    cell covers, so an amount cell spanning rows can be counted once."""
+    rows, carry = [], {}                 # carry: column -> [cell, rows left]
+    for tr in docs._TR.findall(table):
+        row: dict = {}
+        col = 0
+        for attrs, body in docs._CELL_TAG.findall(tr):
+            while col in carry:
+                row[col] = carry[col][0]
+                carry[col][1] -= 1
+                if carry[col][1] <= 0:
+                    del carry[col]
+                col += 1
+            spans = {k.upper(): int(v) for k, v in docs._SPAN.findall(attrs)}
+            width, height = max(1, spans.get("COLSPAN", 1)), max(1, spans.get("ROWSPAN", 1))
+            cell = (body, (len(rows), col))
+            for c in range(col, col + width):
+                row[c] = cell
+                if height > 1:
+                    carry[c] = [cell, height - 1]
+            col += width
+        for c in sorted(k for k in carry if k >= col):
+            row[c] = carry[c][0]
+            carry[c][1] -= 1
+            if carry[c][1] <= 0:
+                del carry[c]
+        n = max(row) + 1 if row else 0
+        rows.append([row.get(c, ("", None)) for c in range(n)])
+    width = max((len(r) for r in rows), default=0)
+    return [r + [("", None)] * (width - len(r)) for r in rows]
+
+
+def _biz_amount(cell: str):
+    """An amount, also "2,173,111(64.7%)" (amount with its share); a share
+    alone ("30.5%") is not an amount."""
+    t = docs._text(cell)
+    if "%" in t and not _PCT_TAIL.search(t):
+        return None
+    return docs._amount(_PCT_TAIL.sub("", t))
+
+
+def _biz_name(text: str) -> str:
+    return _LEADING_MARKS.sub("", docs._text(text))
+
+
+def _block_value(block: dict) -> float:
+    """Revenue of one block of rows of an item: its own total row, else its
+    sub-totals (the outermost ones) plus the rows no sub-total covers."""
+    if block["total"] is not None:
+        return block["total"]
+    subs = block["subs"]
+    tops = [p for p in subs if not any(q != p and p[:len(q)] == q for q in subs)]
+    return sum(subs[p] for p in tops) + sum(v for sub, v in block["leaves"]
+                                            if not any(sub[:len(p)] == p for p in tops))
+
+
+def biz_table_candidates(table: str, unit: float, context=(), section_title: str = "") -> list[Candidate]:
+    """Candidates of one business-section table: per label column (the item
+    level) and amount column (the period).
+
+    What is left out before any check against revenue (review_codex 5 P1):
+    an order-book table or column (수주총액 / 기납품액 / 수주잔고, told by the
+    column's whole header path or the caption before the table), a price or
+    purchase table, a customer table (caption "주요 매출처", name column headed
+    매출처 / 고객 / 거래처) and a name column with a header that says nothing
+    ("구분") unless the caption, the section title or another label column
+    says the table is about products, services or business lines. An amount
+    column of an older fiscal term or year than another one is a prior period.
+
+    An item's revenue is the sum over its blocks of rows (review_codex 5 P2:
+    one product sold by two segments is two blocks); in a block the item's own
+    total row is taken ("수출 | 내수 | 합계"), else its rows are added up, an
+    amount cell spanning rows once."""
+    cells = _matrix_cells(table)
+    m = [[body for body, _origin in row] for row in cells]
+    if len(m) < 2:
+        return []
+    first = next((i for i, r in enumerate(m) if any(_biz_amount(x) is not None for x in r[1:])), None)
+    if first is None:
+        return []
+    kind = _context_kind(list(context))
+    if kind in ("customer", "order", "cost"):
+        return []
+    header, body, body_cells = m[:first], m[first:], cells[first:]
+    inner = re.findall(r"단위[:：]?([^)\]]{1,15})", _SPLIT.sub("", " ".join(docs._text(x) for r in header for x in r)))
+    if inner:
+        u = inner[-1]
+        unit = 1e8 if "억" in u else 1e6 if "백만" in u else 1e3 if "천" in u else 1.0
+    ncols = len(m[0])
+    head_labels = [list(dict.fromkeys(_clean(r[c]) for r in header if _clean(r[c]) and "단위" not in _clean(r[c])))
+                   for c in range(ncols)]
+    heads = [" ".join(labels) for labels in head_labels]
+    amount_cols = [c for c in range(ncols)
+                   if sum(_biz_amount(r[c]) is not None for r in body) * 2 >= len(body)
+                   and not re.search(r"(단가|가격|수량)", heads[c])
+                   and not _ORDER_HEAD.search(heads[c])
+                   and not (re.search(r"(비율|비중|구성비|%)", heads[c]) and not re.search(r"(매출|금액)", heads[c]))]
+    if not amount_cols:
+        return []
+    label_cols = [c for c in range(min(amount_cols))]
+    period = _periods({c: _marks(head_labels[c]) for c in amount_cols}, _context_period(list(context)))
+    about_products = kind == "product" or bool(_CTX_PRODUCT.search(_SPLIT.sub("", section_title)))
+    out: list[Candidate] = []
+    n_segments: dict = {}                          # amount column -> items of the segment reading
+
+    def is_sum(name: str) -> bool:
+        return is_total(name) or bool(_SUBTOTAL.search(name))
+
+    for k in label_cols:
+        if _CUSTOMER_HEAD.search(heads[k]) or _DESCRIPTION_HEAD.search(heads[k]):
+            continue                               # sales by customer, or a description of the row
+        segment_level = bool(_SEGMENT_HEAD.search(heads[k]))
+        if not segment_level and not _PRODUCT_HEAD.search(heads[k]) and not about_products \
+                and not any(_PRODUCT_HEAD.search(heads[x]) or _SEGMENT_HEAD.search(heads[x])
+                            for x in label_cols if x != k and not _CUSTOMER_HEAD.search(heads[x])):
+            continue                               # "구분" and nothing saying what is listed
+        source = "biz_segment" if segment_level else "biz_product"
+        deeper = [c for c in label_cols if c > k]
+        upper = [c for c in label_cols if c < k]
+        for c in amount_cols:
+            groups: dict = {}                      # item -> {labels left of it: block}
+            total = None
+            adjust: list = []
+            counted = set()
+            for r, rc in zip(body, body_cells):
+                key = _biz_name(r[k])
+                v = _biz_amount(r[c])
+                if not key or v is None:
+                    continue
+                v *= unit
+                sub = [s for s in (_biz_name(r[x]) for x in deeper) if s and s != key]
+                if _SUBTOTAL.search(key) or not re.sub(r"\([^)]*\)", "", key):
+                    continue                       # a subtotal (its lines are rows of their own) or a mark "(가)"
+                if is_total(key) or _is_revenue_caption(re.sub(r"^연결(기준)?", "", key)):
+                    if total is None and (not sub or is_total(sub[-1])):
+                        total = v                  # "합계 | 수출" is a part of the total, "합계 | 합계" the total
+                    continue
+                if any(_ADJ.search(p) for p in [key, *sub]):
+                    adjust.append((key, v))
+                    continue
+                origin = rc[c][1]
+                if origin in counted:
+                    continue                       # one amount cell spanning several rows
+                counted.add(origin)
+                parent = tuple(_biz_name(r[x]) for x in upper)
+                block = groups.setdefault(key, {}).setdefault(parent, {"total": None, "subs": {}, "leaves": []})
+                cut = next((i for i, name in enumerate(sub) if is_sum(name)), None)
+                if cut is None:
+                    block["leaves"].append((tuple(sub), v))
+                elif not all(is_sum(name) for name in sub[cut:]):
+                    continue                       # "합계 | 수출": a part of a sub-total, its rows are counted
+                elif cut == 0:
+                    if block["total"] is None:
+                        block["total"] = v
+                else:
+                    block["subs"].setdefault(tuple(sub[:cut]), v)
+            items = []
+            for name, blocks in groups.items():
+                if name.replace(" ", "") in _GEO:
+                    continue                       # "국내 / 해외" rows among products: a split of a line
+                v = sum(_block_value(b) for b in blocks.values())
+                # A negative line ("기타" under the segments: consolidation adjustments) is no business.
+                (adjust if v < 0 else items).append((name, v))
+            if segment_level:
+                n_segments[c] = max(n_segments.get(c, 0), len(items))
+            elif "주요" in heads[k] and len(items) < n_segments.get(c, 0):
+                continue                           # "주요제품" beside the segments: fewer names than segments,
+                #                                    a description shared by some of them, not a finer breakdown
+            if len(items) >= 2:
+                out.append(Candidate(source, items, adjust, total, label=f"biz {heads[k]} / {heads[c]}".strip(),
+                                     when=period[c][0], span=period[c][1]))
+    # The same breakdown read through a second label column (품목 next to its
+    # 부문, one product list per segment) is the segment reading again.
+    seen, unique = set(), []
+    for cand in out:
+        sig = (tuple(round(v) for _n, v in cand.items), cand.label.split(" / ")[-1])
+        if sig not in seen:
+            seen.add(sig)
+            unique.append(cand)
+    return unique
+
+
+def biz_candidates(doc: str) -> list[Candidate]:
+    """Candidates of the business section's tables, a product breakdown
+    (item column not headed 부문 / 사업) before a segment one."""
+    out = []
+    for region in biz_regions(doc):
+        title = docs._TITLE.match(region)
+        section = docs._text(title.group(1)) if title else ""
+        for tm, context in _data_tables(region):
+            out.extend(biz_table_candidates(tm.group(0), _unit_before(region, tm.start()), context, section))
+    return [c for c in out if is_product_breakdown(c)]
+
+
+def is_product_breakdown(c: Candidate) -> bool:
+    """Whether a candidate's items are business lines or products: not regions,
+    kinds of sale, companies, customers, or rows of a non-revenue table."""
+    return not (c.geographic() or c.sales_types() or c.entities() or c.customers() or c.not_revenue())
+
+
+def choose_biz(candidates: list[Candidate], revenue_q, revenue_ytd, source: str | None = None,
+               fiscal_q: int | None = None):
+    """(candidate, basis, residual) of the finest business-section breakdown
+    that reconciles with revenue -- a product table first, then the one with
+    more items -- or None. A product table may leave out minor lines
+    (Samsung lists four product groups): their sum below revenue by at most
+    MAX_RESIDUAL_SHARE is kept with the difference as a residual row."""
+    best = None
+    for c in candidates:
+        if source is not None and c.source != source:
+            continue
+        hit = c.check(revenue_q, revenue_ytd, fiscal_q)
+        if hit is None and c.source == "biz_product" and not c.adjust and c.total is None \
+                and not c.not_revenue():
+            seg = c.sums()[0]
+            for basis in c.bases(fiscal_q):          # the candidate's own period only
+                rev = revenue_q if basis == "q" else revenue_ytd
+                if rev and rev > 0 and 0 < rev - seg <= rev * MAX_RESIDUAL_SHARE:
+                    hit = (basis, rev - seg)
+                    break
+        if hit is None:
+            continue
+        # A reading whose period is settled before one that fits both bases (check).
+        rank = (c.source == "biz_product", hit[0] is not None, hit[1] == 0, len(c.items))
+        if best is None or rank > best[0]:
+            best = (rank, c, hit)
+    return (best[1], best[2][0], best[2][1]) if best else None

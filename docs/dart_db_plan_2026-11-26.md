@@ -181,7 +181,7 @@ CREATE TABLE sync_run (
 - 반영하지 않은 것: 종료된 `QThread`의 `deleteLater`(참조가 바뀌면 파이썬이 정리하고, 지우면 종료 처리 코드가 지워진 객체를 만질 수 있음), `dart.db` 자동 백업(용량이 커서 별도 결정 필요).
 
 4단계 구현 메모 (2026-11-26, 사업부별 매출):
-- 모듈 `src/data/dart/segments.py`, 표 `seg_fetch`(스키마 6: 기간별 최신 접수번호 한 건당 한 행, 이어 받기용), 대상 목록 `src/data/dart/segment_targets.json`(검증 종목 5개; Universe의 KOSPI·KOSDAQ 종목과 합침). CLI `--segments [--tickers ...]`(수집), `--segment-report [--tickers ...]`(종목별 검산 표 + 매핑 안 된 부문명).
+- 모듈 `src/data/dart/segments/`(2026-11-30부터 패키지: base·candidates·xbrl·tables·business·tags·slices·fetch·storage·versions), 표 `seg_fetch`(스키마 6: 기간별 최신 접수번호 한 건당 한 행, 이어 받기용), 대상 목록 `src/data/dart/segment_targets.json`(검증 종목 5개; Universe의 KOSPI·KOSDAQ 종목과 합침). CLI `--segments [--tickers ...]`(수집), `--segment-report [--tickers ...]`(종목별 검산 표 + 매핑 안 된 부문명).
 - **범위**: 사업보고서는 수집 창 전체(2021~), 분기·반기보고서는 최근 2개 회계연도(`SEGMENT_QUARTER_YEARS`). 재무(`fin_std` 매출)가 들어온 기간만 처리한다(검산에 매출이 필요). 금융업(매출 해당 없음)은 호출 없이 `na`.
 - **자동 수집(11-3-4)**: 앱의 `auto` 실행은 일일 창에 새로 접수된 관심 종목 보고서만 받는다. 과거치는 `--segments`로 명시적으로 받는다 — 표본 기준 기간당 호출 약 1.7건이고 70%가 원문 문서(건당 수 MB)를 받아야 해서, Universe 전체(약 1,200개사 × 11기간)는 수만 건·수십 GB가 된다.
 - **추출(5-1)**: ① XBRL 묶음(`fnlttXbrl.xml`) — `SegmentsAxis`/`SegmentConsolidationItemsAxis`의 회사 고유 구성원은 부문, IFRS 조정 구성원(부문간 제거 등)은 조정. 이름은 한글 라벨(`lab-ko.xml`, "[구성요소]" 제거). 같은 이름이 여러 표(총매출·순매출)에 있으면 표별로 나눈다. 대형사는 2023~2024년부터 태그가 있다. ② 원문 주석 '영업부문'(제목·주석 본문 제목·회계정책 2.x·'(1) 부문별정보' 등 최대 4곳). ③ 같은 주석의 제품별 매출표(단일 부문 회사). 셋 다 없고 '단일 영업부문' 문장이 있으면 `single`(매출 = 한 부문).
@@ -371,7 +371,7 @@ src/data/dart/
   corp.py        # corpCode.xml → company
   filings.py     # list.json → filing (정정 연결)
   financials.py  # fnlttSinglAcntAll → fin_raw → fin_std
-  segments.py    # XBRL/원문 → segment_rev (2차)
+  segments/      # XBRL/원문 → segment_rev (2차; 2026-11-30부터 패키지)
   store.py       # SQLite 스키마·마이그레이션·조회 함수
   query.py       # get_financials(corp, as_of=날짜) — 그날까지 접수된 값만 반환
   sync.py        # run_sync(mode, trigger, budget, cancel) — 앱·CLI·스케줄러가 모두 이 함수 하나를 부른다

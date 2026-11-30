@@ -750,6 +750,42 @@ class _Job:
         wait for its financials."""
         corp, fy, reprt, rcept = p["corp_code"], p["bsns_year"], p["reprt_code"], p["rcept_no"]
         q = fil.Q_BY_REPRT[reprt]
+        state, rev = self._segment_revenue(corp, fy, q, rcept)
+        if state == "wait":
+            return False
+        if state == "na":
+            seg.record_fetch(self.conn, rcept, "na", None, "financial filer: no revenue to check against")
+            return True
+        rcept_dt = self.conn.execute("SELECT rcept_dt FROM filing WHERE rcept_no = ?", (rcept,)).fetchone()[0]
+        rq, ry, fs_div = rev["value_q"], rev["value_ytd"], rev["fs_div"]
+        cache = self._cache_dir()
+        # A result of the parser version before is kept when it has no segments
+        # or they reconcile; only a package that did not add up is asked for again.
+        xc = seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache,
+                            accept=lambda old: not old or seg.choose(old, rq, ry, q)[3] == "ok")
+        self._check()
+        dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache)
+        chosen, basis, residual, status, note_product = self._choose_segments(xc, dc, single, bc, tc, rq, ry, q, reprt)
+        product = self._choose_products(bc, tc, note_product, rq, ry, q)
+        source = chosen.source if chosen is not None else None
+        if status == "ok" and any(chosen.ops.get(n) is None for n, _v in chosen.items):
+            # Segments without operating income (the business section's table,
+            # an XBRL net-revenue table, a table that has it for some segments
+            # only): each missing one from another reading of the same period,
+            # axis and names; a value already there is kept (review_agy 2 P2).
+            seg.fill_ops(chosen, basis, [*xc, *(c for c in tc if c.source == "tag_segment"),
+                                         *(c for c in dc if c.source == "html_segment")], rq, ry, q)
+        seg.store_segments(self.conn, corp, fy, q, rcept, rcept_dt, chosen, basis, residual, status, source or "")
+        p_chosen, p_basis, p_residual = product if product is not None else (None, None, 0.0)
+        seg.store_segments(self.conn, corp, fy, q, rcept, rcept_dt, p_chosen, p_basis, p_residual, "ok",
+                           p_chosen.source if p_chosen is not None else "", level="product")
+        seg.record_fetch(self.conn, rcept, status, source, self._segment_detail(chosen, basis, status, product))
+        return True
+
+    def _segment_revenue(self, corp, fy, q, rcept) -> tuple:
+        """("ok", the revenue row the receipt's segments are checked against),
+        ("wait", None) while the receipt's financials are not in, or
+        ("na", None) for a filer with no revenue to check against."""
         # The receipt's own financials must be in: a correction whose statements
         # DART has not loaded yet is still pending in fin_fetch, and checking its
         # segment table against the *previous* version's revenue would settle a
@@ -763,27 +799,25 @@ class _Job:
             # the original's revenue would settle a false result for good
             # (review_codex 4 P1). An attachment-only correction is "ok" with the
             # original's receipt and goes ahead.
-            return False
+            return "wait", None
         rev = None
         if ff["src_rcept_no"]:
             rev = self.conn.execute(
                 "SELECT value_q, value_ytd, fs_div FROM fin_std WHERE corp_code = ? AND fiscal_year = ? "
                 "AND fiscal_q = ? AND metric = 'revenue' AND rcept_no = ?", (corp, fy, q, ff["src_rcept_no"])).fetchone()
-        rcept_dt = self.conn.execute("SELECT rcept_dt FROM filing WHERE rcept_no = ?", (rcept,)).fetchone()[0]
-        if rev is None:
-            na = self.conn.execute(
-                "SELECT 1 FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
-                "AND kind = 'revenue_na'", (corp, fy, q)).fetchone()
-            if na:
-                seg.record_fetch(self.conn, rcept, "na", None, "financial filer: no revenue to check against")
-                return True
-            return False
-        rq, ry, fs_div = rev["value_q"], rev["value_ytd"], rev["fs_div"]
-        cache = self._cache_dir()
-        # A result of the parser version before is kept when it has no segments
-        # or they reconcile; only a package that did not add up is asked for again.
-        xc = seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache,
-                            accept=lambda old: not old or seg.choose(old, rq, ry, q)[3] == "ok")
+        if rev is not None:
+            return "ok", rev
+        na = self.conn.execute(
+            "SELECT 1 FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
+            "AND kind = 'revenue_na'", (corp, fy, q)).fetchone()
+        return ("na" if na else "wait"), None
+
+    def _choose_segments(self, xc, dc, single, bc, tc, rq, ry, q, reprt) -> tuple:
+        """The segment level of one period from its readings (XBRL `xc`, note
+        tables `dc` with the single-segment statement, business section `bc`,
+        tagged cells `tc`): (chosen, basis, residual, status, note_product) --
+        the last is the notes' product table when it reconciles, the product
+        level's last resort."""
         chosen, basis, residual, status = seg.choose(xc, rq, ry, q)
         # The document is read for every period (user direction 2026-11-27):
         # the segment level is XBRL, else the document's XBRL-tagged segments,
@@ -795,8 +829,6 @@ class _Job:
         # are whatever the table's layout (2026-11-27), so the tagged segments
         # come before the table readers; a region breakdown stays the last
         # resort, as it is among the note's tables.
-        self._check()
-        dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache)
         note_product = None
         if status != "ok":
             hit = self._tagged(tc, "tag_segment", rq, ry, q)
@@ -835,36 +867,33 @@ class _Job:
                 residual, status = 0.0, "ok"
             elif not d_ok and status != "sum_mismatch" and d_status == "sum_mismatch":
                 chosen, basis, residual, status = d_chosen, d_basis, d_residual, d_status
-        # The product level: the business section's product table first (user
-        # direction 2026-11-27), else the notes' product table when it lists
-        # products (not regions, kinds of sale or companies).
+        return chosen, basis, residual, status, note_product
+
+    def _choose_products(self, bc, tc, note_product, rq, ry, q):
+        """The product level: the business section's product table first (user
+        direction 2026-11-27), else the tagged products, else the notes'
+        product table when it lists products (not regions, kinds of sale or
+        companies). (candidate, basis, residual) or None."""
         product = seg.choose_biz(bc, rq, ry, source="biz_product", fiscal_q=q)
         if product is None:
             product = self._tagged([c for c in tc if seg.is_product_breakdown(c)], "tag_product", rq, ry, q)
         if product is None and note_product is not None and seg.is_product_breakdown(note_product[0]):
             product = note_product
-        source = chosen.source if chosen is not None else None
-        if status == "ok" and any(chosen.ops.get(n) is None for n, _v in chosen.items):
-            # Segments without operating income (the business section's table,
-            # an XBRL net-revenue table, a table that has it for some segments
-            # only): each missing one from another reading of the same period,
-            # axis and names; a value already there is kept (review_agy 2 P2).
-            seg.fill_ops(chosen, basis, [*xc, *(c for c in tc if c.source == "tag_segment"),
-                                         *(c for c in dc if c.source == "html_segment")], rq, ry, q)
-        seg.store_segments(self.conn, corp, fy, q, rcept, rcept_dt, chosen, basis, residual, status, source or "")
-        p_chosen, p_basis, p_residual = product if product is not None else (None, None, 0.0)
-        seg.store_segments(self.conn, corp, fy, q, rcept, rcept_dt, p_chosen, p_basis, p_residual, "ok",
-                           p_chosen.source if p_chosen is not None else "", level="product")
+        return product
+
+    @staticmethod
+    def _segment_detail(chosen, basis, status, product) -> str:
+        """seg_fetch.detail: what was read apart from the check."""
         detail = chosen.label if chosen is not None else ""
-        if chosen is not None and source != "single":
-            # What was read apart from the check: the axis, a period the table
-            # does not settle, and how many segments have an operating income.
+        if chosen is not None and chosen.source != "single":
+            # The axis, a period the table does not settle, and how many
+            # segments have an operating income.
             have = sum(1 for n, _v in chosen.items if chosen.ops.get(n) is not None)
-            detail = f"{detail} | axis {chosen.axis()}{'' if basis or status != 'ok' else ' | basis open'}"                      f" | op {have}/{len(chosen.items)}"
+            detail = (f"{detail} | axis {chosen.axis()}{'' if basis or status != 'ok' else ' | basis open'}"
+                      f" | op {have}/{len(chosen.items)}")
         if product is not None:
             detail = f"{detail} | product: {product[0].label}".strip(" |")
-        seg.record_fetch(self.conn, rcept, status, source, detail)
-        return True
+        return detail
 
     @staticmethod
     def _tagged(cands, source: str, rq, ry, q):
