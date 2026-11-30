@@ -62,18 +62,23 @@ def _months(start: str, end: str) -> int | None:
     return n if n > 0 else None
 
 
-def xbrl_candidates(zip_bytes: bytes, fs_div: str) -> list[Candidate]:
-    """Segment candidates of an XBRL package: one per period (3-month and
-    cumulative) ending on the report's period end."""
+def _read_package(zip_bytes: bytes):
+    """(instance document text, Korean labels) of an XBRL package, None without an instance."""
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         names = zf.namelist()
         inst = next((n for n in names if n.endswith(".xbrl")), None)
         if inst is None:
-            return []
+            return None
         x = zf.read(inst).decode("utf-8", errors="replace")
         lab_name = next((n for n in names if n.endswith("lab-ko.xml")), None)
         labels = _labels(zf.read(lab_name).decode("utf-8", errors="replace")) if lab_name else {}
-    want = "ConsolidatedMember" if fs_div == "CFS" else "SeparateMember"
+    return x, labels
+
+
+def _segment_contexts(x: str, want: str) -> dict:
+    """The contexts that say a segment: id -> (kind, member, start, end,
+    family) with kind "segment" (the filer's own member), "adjust" (a
+    reconciling item) or "other" (the standard "all other segments")."""
     contexts = {}
     for m in _CTX.finditer(x):
         dims = dict(_DIM.findall(m.group(2)))
@@ -102,6 +107,13 @@ def xbrl_candidates(zip_bytes: bytes, fs_div: str) -> list[Candidate]:
         else:
             continue                               # the segments' own subtotal
         contexts[m.group(1)] = (kind, member, per["startDate"], per["endDate"], family)
+    return contexts
+
+
+def _segment_facts(x: str, contexts: dict, labels: dict) -> tuple[dict, dict, dict]:
+    """The revenue and operating-income facts of the segment contexts:
+    (by_period: (start, end, family) -> {"rev", "op"} by segment name,
+    adjust: (start, end) -> {name: value}, other: (start, end) -> {"rev", "op"})."""
     by_period: dict = {}
     adjust: dict = {}
     other: dict = {}
@@ -132,6 +144,18 @@ def xbrl_candidates(zip_bytes: bytes, fs_div: str) -> list[Candidate]:
             slot["op"][name] = val
         elif name not in slot["rev"] or m.group(1) == "ifrs-full:Revenue":
             slot["rev"][name] = val              # Revenue wins over RevenueFromContractsWithCustomers
+    return by_period, adjust, other
+
+
+def xbrl_candidates(zip_bytes: bytes, fs_div: str) -> list[Candidate]:
+    """Segment candidates of an XBRL package: one per period (3-month and
+    cumulative) ending on the report's period end."""
+    package = _read_package(zip_bytes)
+    if package is None:
+        return []
+    x, labels = package
+    contexts = _segment_contexts(x, "ConsolidatedMember" if fs_div == "CFS" else "SeparateMember")
+    by_period, adjust, other = _segment_facts(x, contexts, labels)
     if not by_period:
         return []
     last_end = max(end for _s, end, _f in by_period)

@@ -113,18 +113,10 @@ def _money_unit(text: str) -> float | None:
     return None
 
 
-def tag_table_candidates(table: str, unit: float | None, fs_div: str = "CFS") -> list[Candidate]:
-    """Candidates of one tagged table: per breakdown axis (segments, regions,
-    products) and period, an item per member -- its own amount, else its gross
-    amount plus its own eliminations (기아: each region's 영업부문 and
-    부문간제거한금액) -- with the table-level eliminations and reconciling items
-    as adjustments and the revenue without a member as the total. A member's
-    tagged operating income (dart_OperatingIncomeLoss) goes with it. `unit`:
-    the table's caption when it is one of amounts ("단위: 백만원" -- what the
-    cells are shown in), None without one: each cell's ADECIMAL then.
-
-    The member names are the table's (_tag_names)."""
-    cells = _tag_cells(table)
+def _tag_facts(cells, unit: float | None, fs_div: str) -> tuple[list, list]:
+    """The tagged revenue cells as (when, span, dims, value, label path) and
+    the tagged operating-income cells as (when, span, dims, value), of the
+    wanted statement (consolidated / separate)."""
     labels = [(r0, r1, c0, c1, _clean(body)) for r0, r1, c0, c1, attrs, body in cells
               if "ACONTEXT" not in attrs and docs._amount(body) is None and _clean(body)]
 
@@ -134,7 +126,7 @@ def tag_table_candidates(table: str, unit: float | None, fs_div: str = "CFS") ->
         return [t for _k, t in sorted(above)] + [t for _k, t in sorted(left)]
 
     want = "SeparateMember" if fs_div == "OFS" else "ConsolidatedMember"
-    facts = []                       # (when, span, dims, value, label path)
+    facts = []
     op_facts = []
     for r0, _r1, c0, _c1, attrs, body in cells:
         code = re.search(r'ACODE="([^"]*)"', attrs)
@@ -154,6 +146,61 @@ def tag_table_candidates(table: str, unit: float | None, fs_div: str = "CFS") ->
             op_facts.append((when, span, dims, v * scale))
         else:
             facts.append((when, span, dims, v * scale, path(r0, c0)))
+    return facts, op_facts
+
+
+def _tag_period_reading(axis: str, when, span, mine, rest, op_facts, members, parts, names) -> tuple:
+    """One axis and period of a tagged table: (items, adjustments, total,
+    operating incomes). See tag_table_candidates for what a member's amount is."""
+    items, adjust, total, ops = [], [], None, {}
+    for m in members:
+        if m in parts:
+            continue
+        if m in _TAG_ADJUST or m == "EliminationOfIntersegmentAmountsMember":
+            adjust += [(_ADJ_NAMES.get(m, "조정 항목"), f[3]) for f in mine
+                       if f[0] == when and f[1] == span and f[2][axis] == m
+                       and f[2].get("SegmentConsolidationItemsAxis") is None]
+            continue
+        vals = [f for f in mine if f[0] == when and f[1] == span and f[2][axis] == m]
+        plain = [f[3] for f in vals if "SegmentConsolidationItemsAxis" not in f[2]]
+        gross = [f[3] for f in vals if f[2].get("SegmentConsolidationItemsAxis") in _TAG_GROSS]
+        own_adj = [f[3] for f in vals if f[2].get("SegmentConsolidationItemsAxis") in _TAG_ADJUST]
+        if plain:
+            items.append((names[m], plain[0]))
+        elif gross:
+            items.append((names[m], gross[0] + sum(own_adj)))
+        else:
+            continue
+        # The member's operating income: its own, else the segments' (gross) one.
+        op = [f for f in op_facts if f[0] == when and f[1] == span and f[2].get(axis) == m
+              and set(f[2]) - {axis} <= _TAG_ALLOWED]
+        own = [f[3] for f in op if "SegmentConsolidationItemsAxis" not in f[2]] or \
+            [f[3] for f in op if f[2].get("SegmentConsolidationItemsAxis") in _TAG_GROSS]
+        if own:
+            ops[names[m]] = own[0]
+    for f in rest:
+        if f[0] != when or f[1] != span:
+            continue
+        ci = f[2].get("SegmentConsolidationItemsAxis")
+        if ci in _TAG_ADJUST:
+            adjust.append((_ADJ_NAMES.get(ci, "조정 항목"), f[3]))
+        elif ci is None and total is None:
+            total = f[3]
+    return items, adjust, total, ops
+
+
+def tag_table_candidates(table: str, unit: float | None, fs_div: str = "CFS") -> list[Candidate]:
+    """Candidates of one tagged table: per breakdown axis (segments, regions,
+    products) and period, an item per member -- its own amount, else its gross
+    amount plus its own eliminations (기아: each region's 영업부문 and
+    부문간제거한금액) -- with the table-level eliminations and reconciling items
+    as adjustments and the revenue without a member as the total. A member's
+    tagged operating income (dart_OperatingIncomeLoss) goes with it. `unit`:
+    the table's caption when it is one of amounts ("단위: 백만원" -- what the
+    cells are shown in), None without one: each cell's ADECIMAL then.
+
+    The member names are the table's (_tag_names)."""
+    facts, op_facts = _tag_facts(_tag_cells(table), unit, fs_div)
     out = []
     for axis, source in _TAG_BREAKDOWN.items():
         mine = [f for f in facts if axis in f[2] and set(f[2]) - {axis} <= _TAG_ALLOWED]
@@ -166,44 +213,13 @@ def tag_table_candidates(table: str, unit: float | None, fs_div: str = "CFS") ->
         stems = {m: _member_stem(m) for m in members}
         parts = {m for m in members for n in members
                  if n != m and f"Of{stems[n]}M" in m.split("_", 1)[-1]}
-        if axis == "ProductsAndServicesAxis" and sum(1 for m in members if _TAG_KIND.match(m.split("_", 1)[-1])) * 2                 > len(members):
+        kinds = sum(1 for m in members if _TAG_KIND.match(m.split("_", 1)[-1]))
+        if axis == "ProductsAndServicesAxis" and kinds * 2 > len(members):
             continue                 # kinds of sale, standard or wrapped in the filer's own member (기아)
         names = _tag_names(mine, axis, members)
         for when, span in dict.fromkeys((f[0], f[1]) for f in mine):
-            items, adjust, total, ops = [], [], None, {}
-            for m in members:
-                if m in parts:
-                    continue
-                if m in _TAG_ADJUST or m == "EliminationOfIntersegmentAmountsMember":
-                    adjust += [(_ADJ_NAMES.get(m, "조정 항목"), f[3]) for f in mine
-                               if f[0] == when and f[1] == span and f[2][axis] == m
-                               and f[2].get("SegmentConsolidationItemsAxis") is None]
-                    continue
-                vals = [f for f in mine if f[0] == when and f[1] == span and f[2][axis] == m]
-                plain = [f[3] for f in vals if "SegmentConsolidationItemsAxis" not in f[2]]
-                gross = [f[3] for f in vals if f[2].get("SegmentConsolidationItemsAxis") in _TAG_GROSS]
-                own_adj = [f[3] for f in vals if f[2].get("SegmentConsolidationItemsAxis") in _TAG_ADJUST]
-                if plain:
-                    items.append((names[m], plain[0]))
-                elif gross:
-                    items.append((names[m], gross[0] + sum(own_adj)))
-                else:
-                    continue
-                # The member's operating income: its own, else the segments' (gross) one.
-                op = [f for f in op_facts if f[0] == when and f[1] == span and f[2].get(axis) == m
-                      and set(f[2]) - {axis} <= _TAG_ALLOWED]
-                own = [f[3] for f in op if "SegmentConsolidationItemsAxis" not in f[2]] or \
-                    [f[3] for f in op if f[2].get("SegmentConsolidationItemsAxis") in _TAG_GROSS]
-                if own:
-                    ops[names[m]] = own[0]
-            for f in rest:
-                if f[0] != when or f[1] != span:
-                    continue
-                ci = f[2].get("SegmentConsolidationItemsAxis")
-                if ci in _TAG_ADJUST:
-                    adjust.append((_ADJ_NAMES.get(ci, "조정 항목"), f[3]))
-                elif ci is None and total is None:
-                    total = f[3]
+            items, adjust, total, ops = _tag_period_reading(axis, when, span, mine, rest, op_facts, members, parts,
+                                                            names)
             if len(items) >= 2:
                 out.append(Candidate(source, items, adjust, total, label=f"tag {axis}", ops=ops, when=when,
                                      span=span))
