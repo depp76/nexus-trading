@@ -169,6 +169,71 @@ def _is_domestic_lot(lot: dict) -> bool:
     return is_kr_code(lot.get("ticker", "")) and not is_us_market(lot.get("market", ""))
 
 
+def _open_lots_by_ticker(open_lots: list) -> dict:
+    """Working copies of the open lots, per ticker, oldest buy first (stable for ties)."""
+    lots: dict = {}
+    for rec in open_lots:
+        lots.setdefault(rec.get("ticker", ""), []).append(dict(rec))
+    for lst in lots.values():
+        lst.sort(key=lambda r: r.get("buy_date", ""))
+    return lots
+
+
+def _close_lots(avail: list, ticker_lots: list, touched: dict, date: str, qty: float, price: float,
+                amount: float) -> list[str]:
+    """Close `qty` of the open lots `avail` (oldest first) with a sell of
+    `amount` in all; a lot larger than what is left is split. Returns one
+    description per lot closed."""
+    left = qty
+    closed_parts = []
+    for lot in avail:
+        if left <= _EPS:
+            break
+        lot_qty = lot.get("qty", 0.0)
+        take = min(lot_qty, left)
+        if lot_qty - take > _EPS:
+            # Split: the sold part keeps this row (and its orig_key), the rest is a new open row.
+            buy_amount = lot.get("buy_amount", 0.0)
+            sold_cost = buy_amount * (take / lot_qty) if lot_qty else 0.0
+            rest = dict(lot, orig_key=None, qty=lot_qty - take, buy_amount=buy_amount - sold_cost)
+            at = next(i for i, x in enumerate(ticker_lots) if x is lot)     # identity, not dict equality
+            ticker_lots.insert(at + 1, rest)
+            touched[id(rest)] = rest
+            lot["qty"], lot["buy_amount"] = take, sold_cost
+        lot.update(sell_date=date, sell_price=price, sell_qty=take, sell_amount=amount * take / qty)
+        touched[id(lot)] = lot
+        closed_parts.append(tr(f"{lot.get('buy_date', '')} 매수분 {_fmt_qty(take)}주",
+                               f"{_fmt_qty(take)} bought {lot.get('buy_date', '')}"))
+        left -= take
+    return closed_parts
+
+
+def _holdings_warnings(lots: dict, rows: list, holdings: list, holdings_complete: bool) -> list[str]:
+    """One warning per ticker whose open quantity after the plan differs from
+    the KIS balance."""
+    out = []
+    after = {t: sum(lot.get("qty", 0.0) for lot in lst if not lot.get("sell_date")) for t, lst in lots.items()}
+    kis_qty = {h["ticker"]: h["qty"] for h in holdings}
+    names = {h["ticker"]: h.get("name", "") for h in holdings}
+    # Domestic tickers the table will hold, so a stock only the ledger has
+    # is checked too (review_codex.md 2026-11-20 #4); US lots are not in
+    # the KIS domestic balance.
+    ledger = {t for t, lst in lots.items()
+              if any(not lot.get("sell_date") and _is_domestic_lot(lot) for lot in lst)}
+    for t in ledger:
+        names.setdefault(t, next((lot.get("company", "") for lot in lots[t]), ""))
+    names.update({r.ticker: r.name for r in rows})
+    for t in sorted(set(kis_qty) | {r.ticker for r in rows} | ledger):
+        if t not in kis_qty and not holdings_complete:
+            continue          # it may be on a balance page that was never read
+        have, want = after.get(t, 0.0), kis_qty.get(t, 0.0)
+        if abs(have - want) > _EPS:
+            out.append(tr(
+                f"{names.get(t, '')}({t}): KIS 잔고 {_fmt_qty(want)}주, 반영 후 Trading History 보유 {_fmt_qty(have)}주.",
+                f"{names.get(t, '')} ({t}): KIS holds {_fmt_qty(want)}, Trading History will hold {_fmt_qty(have)}."))
+    return out
+
+
 def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: dict | None = None,
                     holdings: list | None = None, holdings_complete: bool = True,
                     costs: list | None = None) -> ImportPlan:
@@ -182,14 +247,8 @@ def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: 
     amounts without costs). Never changes its inputs."""
     markets = markets or {}
     plan = ImportPlan()
-    # Working copies of the open lots, per ticker, oldest buy first (stable for ties).
-    lots: dict = {}
-    for rec in open_lots:
-        lots.setdefault(rec.get("ticker", ""), []).append(dict(rec))
-    for lst in lots.values():
-        lst.sort(key=lambda r: r.get("buy_date", ""))
+    lots = _open_lots_by_ticker(open_lots)
     touched: dict = {}          # id(working lot) -> working lot, to save
-    new_lots: list = []
 
     side_costs = _side_costs(costs) if costs is not None else None
     executed = _executed_totals(executions) if costs is not None else {}
@@ -214,7 +273,6 @@ def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: 
         if g["side"] == "buy":
             lot = _blank_lot(g["name"], markets.get(g["ticker"], ""), g["ticker"], g["date"], price, qty, amount)
             lots.setdefault(g["ticker"], []).append(lot)
-            new_lots.append(lot)
             touched[id(lot)] = lot
             plan.imports.extend(g["imports"])
             plan.rows.append(PreviewRow(g["date"], "buy", g["ticker"], g["name"], qty, price, amount,
@@ -240,52 +298,12 @@ def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: 
                 f"{_fmt_qty(held)}, so it was skipped. Add the missing buy, then fetch again."))
             continue
 
-        left = qty
-        closed_parts = []
-        for lot in avail:
-            if left <= _EPS:
-                break
-            lot_qty = lot.get("qty", 0.0)
-            take = min(lot_qty, left)
-            if lot_qty - take > _EPS:
-                # Split: the sold part keeps this row (and its orig_key), the rest is a new open row.
-                buy_amount = lot.get("buy_amount", 0.0)
-                sold_cost = buy_amount * (take / lot_qty) if lot_qty else 0.0
-                rest = dict(lot, orig_key=None, qty=lot_qty - take, buy_amount=buy_amount - sold_cost)
-                lst = lots[g["ticker"]]
-                at = next(i for i, x in enumerate(lst) if x is lot)     # identity, not dict equality
-                lst.insert(at + 1, rest)
-                touched[id(rest)] = rest
-                lot["qty"], lot["buy_amount"] = take, sold_cost
-            lot.update(sell_date=g["date"], sell_price=price, sell_qty=take, sell_amount=amount * take / qty)
-            touched[id(lot)] = lot
-            closed_parts.append(tr(f"{lot.get('buy_date', '')} 매수분 {_fmt_qty(take)}주",
-                                   f"{_fmt_qty(take)} bought {lot.get('buy_date', '')}"))
-            left -= take
+        closed_parts = _close_lots(avail, lots.get(g["ticker"], []), touched, g["date"], qty, price, amount)
         plan.imports.extend(g["imports"])
         plan.rows.append(PreviewRow(g["date"], "sell", g["ticker"], g["name"], qty, price, amount,
                                     tr("청산: ", "Closes: ") + ", ".join(closed_parts)))
 
     plan.records = list(touched.values())
-
     if holdings is not None:
-        after = {t: sum(lot.get("qty", 0.0) for lot in lst if not lot.get("sell_date")) for t, lst in lots.items()}
-        kis_qty = {h["ticker"]: h["qty"] for h in holdings}
-        names = {h["ticker"]: h.get("name", "") for h in holdings}
-        # Domestic tickers the table will hold, so a stock only the ledger has
-        # is checked too (review_codex.md 2026-11-20 #4); US lots are not in
-        # the KIS domestic balance.
-        ledger = {t for t, lst in lots.items()
-                  if any(not lot.get("sell_date") and _is_domestic_lot(lot) for lot in lst)}
-        for t in ledger:
-            names.setdefault(t, next((lot.get("company", "") for lot in lots[t]), ""))
-        names.update({r.ticker: r.name for r in plan.rows})
-        for t in sorted(set(kis_qty) | {r.ticker for r in plan.rows} | ledger):
-            if t not in kis_qty and not holdings_complete:
-                continue          # it may be on a balance page that was never read
-            have, want = after.get(t, 0.0), kis_qty.get(t, 0.0)
-            if abs(have - want) > _EPS:
-                plan.warnings.append(tr(
-                    f"{names.get(t, '')}({t}): KIS 잔고 {_fmt_qty(want)}주, 반영 후 Trading History 보유 {_fmt_qty(have)}주.",
-                    f"{names.get(t, '')} ({t}): KIS holds {_fmt_qty(want)}, Trading History will hold {_fmt_qty(have)}."))
+        plan.warnings.extend(_holdings_warnings(lots, plan.rows, holdings, holdings_complete))
     return plan

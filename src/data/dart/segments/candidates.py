@@ -194,6 +194,13 @@ class Candidate:
         return best[3], best[4]
 
 
+def _checker(revenue_q, revenue_ytd, fiscal_q: int | None):
+    """Candidate.check against one period's revenue, as a one-argument call."""
+    def check(c: Candidate):
+        return c.check(revenue_q, revenue_ytd, fiscal_q)
+    return check
+
+
 def choose(candidates: list[Candidate], revenue_q, revenue_ytd, fiscal_q: int | None = None):
     """(candidate, basis, residual, status) by plan 5-3; (None, None, 0, 'review')
     when there is nothing to choose from. `fiscal_q` (1-4) is the report's
@@ -207,13 +214,14 @@ def choose(candidates: list[Candidate], revenue_q, revenue_ytd, fiscal_q: int | 
     # reconciles is taken before them.
     rank = {"region": 1, "sales_type": 2, "unknown": 3}
     candidates = sorted(candidates, key=lambda c: (rank.get(c.axis(), 0), c.source == "html_product"))
+    check = _checker(revenue_q, revenue_ytd, fiscal_q)
     for i, c in enumerate(candidates):
-        hit = c.check(revenue_q, revenue_ytd, fiscal_q)
+        hit = check(c)
         if hit:
             if hit[0] is None:
-                c, hit = _settled_reading(c, hit, candidates[i + 1:], revenue_q, revenue_ytd, fiscal_q)
+                c, hit = _settled_reading(c, hit, candidates[i + 1:], check)
             if hit[0] is not None and not (c.net() and hit[1] == 0):
-                c, hit = _net_reading(c, hit, candidates[i + 1:], revenue_q, revenue_ytd, fiscal_q)
+                c, hit = _net_reading(c, hit, candidates[i + 1:], check)
             return c, hit[0], hit[1], "ok"
     # Nothing reconciles: the first reading of the current period is kept as a
     # mismatch. A prior-period column, a customer list or a cost table is not
@@ -225,7 +233,7 @@ def choose(candidates: list[Candidate], revenue_q, revenue_ytd, fiscal_q: int | 
     return None, None, 0.0, "review"
 
 
-def _settled_reading(first: Candidate, hit, others, revenue_q, revenue_ytd, fiscal_q):
+def _settled_reading(first: Candidate, hit, others, check):
     """(candidate, hit) of a reading of the same breakdown (source, axis and
     segment names) whose period is stated, else `first` with its basis open:
     the same table shown once without a period mark and once under "3개월" /
@@ -233,7 +241,7 @@ def _settled_reading(first: Candidate, hit, others, revenue_q, revenue_ytd, fisc
     for c in others:
         if c.source != first.source or c.axis() != first.axis() or c.names() != first.names():
             continue
-        h = c.check(revenue_q, revenue_ytd, fiscal_q)
+        h = check(c)
         if h and h[0] is not None:
             return c, h
     return first, hit
@@ -272,7 +280,7 @@ def is_segment_reading(c: Candidate, single: bool = False) -> bool:
     return False
 
 
-def _net_reading(first: Candidate, hit, others, revenue_q, revenue_ytd, fiscal_q):
+def _net_reading(first: Candidate, hit, others, check):
     """(candidate, hit) of the external-revenue reading of the same breakdown,
     else `first` as it is. A filer shows its segments gross with an elimination
     row and net in another table (or row); both reconcile, and which came first
@@ -287,14 +295,13 @@ def _net_reading(first: Candidate, hit, others, revenue_q, revenue_ytd, fiscal_q
         if c.source != first.source or c.geographic() != first.geographic() or c.names() != first.names() \
                 or not c.net() or sorted(v for _n, v in c.items) == amounts:
             continue
-        h = c.check(revenue_q, revenue_ytd, fiscal_q)
+        h = check(c)
         if h and h[0] == hit[0] and h[1] == 0:
             return c, h
     return first, hit
 
 
-def _op_fills(chosen: Candidate, basis: str | None, candidates, revenue_q, revenue_ytd,
-              fiscal_q: int | None = None) -> dict:
+def _op_fills(chosen: Candidate, basis: str | None, candidates, check, fiscal_q: int | None = None) -> dict:
     """{chosen item: (operating income, source)} for the chosen items that have
     none, from other readings of the same period, breakdown axis and names."""
     if chosen is None or chosen.source == "single" or basis is None:
@@ -316,7 +323,7 @@ def _op_fills(chosen: Candidate, basis: str | None, candidates, revenue_q, reven
         if len(set(theirs)) != len(theirs) or not set(mine) <= set(theirs):
             continue                               # the names must map one to one
         if c.bases(fiscal_q) != (basis,):
-            hit = c.check(revenue_q, revenue_ytd, fiscal_q)
+            hit = check(c)
             same_amounts = all(abs(v - amounts[normalise(n)]) <= abs(amounts[normalise(n)]) * TOLERANCE
                                for n, v in c.items if normalise(n) in amounts)
             if not ((hit and hit[0] == basis) or same_amounts):
@@ -349,7 +356,8 @@ def enrich_ops(chosen: Candidate, basis: str | None, candidates, revenue_q, reve
     on the same basis, or its revenue per segment is the chosen one. A reading
     whose operating income disagrees with a value already there is left out
     whole; a name no reading has stays without operating income."""
-    return {n: v for n, (v, _src) in _op_fills(chosen, basis, candidates, revenue_q, revenue_ytd, fiscal_q).items()}
+    fills = _op_fills(chosen, basis, candidates, _checker(revenue_q, revenue_ytd, fiscal_q), fiscal_q)
+    return {n: v for n, (v, _src) in fills.items()}
 
 
 def fill_ops(chosen: Candidate, basis: str | None, candidates, revenue_q, revenue_ytd,
@@ -357,7 +365,7 @@ def fill_ops(chosen: Candidate, basis: str | None, candidates, revenue_q, revenu
     """enrich_ops applied to `chosen`: the missing operating incomes are set
     and where each came from is kept in ``chosen.op_sources`` (stored as
     segment_rev.op_source). Returns {item: source} of what was filled."""
-    fills = _op_fills(chosen, basis, candidates, revenue_q, revenue_ytd, fiscal_q)
+    fills = _op_fills(chosen, basis, candidates, _checker(revenue_q, revenue_ytd, fiscal_q), fiscal_q)
     for name, (v, src) in fills.items():
         chosen.ops[name] = v
         chosen.op_sources[name] = src
