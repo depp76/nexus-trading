@@ -10,7 +10,6 @@ import time
 import logging
 from datetime import datetime, timedelta, timezone, time as dt_time
 
-import pandas as pd
 import requests
 
 from paths import KIS_TOKEN_CACHE_FILE
@@ -329,48 +328,6 @@ def fetch_kis_stock_info(code: str):
     }
 
 
-def fetch_kis_daily_ohlcv(code: str, days: int = 30):
-    """Fetches recent daily OHLCV via KIS inquire-daily-itemchartprice (FHKST03010100).
-    Returns pd.DataFrame."""
-    end = datetime.now()
-    start = end - timedelta(days=int(days * 1.6) + 10)  # pad for weekends/holidays
-    r = _kis_get(
-        "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice", "FHKST03010100",
-        {
-            "FID_COND_MRKT_DIV_CODE": "J",
-            "FID_INPUT_ISCD": code,
-            "FID_INPUT_DATE_1": start.strftime("%Y%m%d"),
-            "FID_INPUT_DATE_2": end.strftime("%Y%m%d"),
-            "FID_PERIOD_DIV_CODE": "D",
-            "FID_ORG_ADJ_PRC": "0",
-        },
-        timeout=5,
-    )
-    r.raise_for_status()
-    d = r.json()
-    items = d.get("output2", [])
-    if not items:
-        return None
-    rows = []
-    for item in items:
-        try:
-            dt = pd.to_datetime(item["stck_bsop_date"], format="%Y%m%d")
-            rows.append({
-                "Date": dt,
-                "Open": int(item.get("stck_oprc", "0") or "0"),
-                "High": int(item.get("stck_hgpr", "0") or "0"),
-                "Low": int(item.get("stck_lwpr", "0") or "0"),
-                "Close": int(item.get("stck_clpr", "0") or "0"),
-                "Volume": int(item.get("acml_vol", "0") or "0"),
-            })
-        except (KeyError, ValueError, TypeError):
-            continue
-    if not rows:
-        return None
-    df = pd.DataFrame(rows).sort_values("Date").reset_index(drop=True)
-    return df.tail(days).reset_index(drop=True)
-
-
 def fetch_kis_holiday_page(base_date: str) -> list:
     """One page of KIS chk-holiday (CTCA0903R): about 24 consecutive calendar days starting at
     `base_date` (YYYYMMDD), weekends included, each with bass_dt and the opnd_yn open-day flag.
@@ -482,11 +439,6 @@ def fetch_account_balance() -> dict:
     if not complete:
         logger.warning("[inquire-balance] stopped after %d pages; holdings may be incomplete", _BALANCE_MAX_PAGES)
     return {"deposit": _deposit_of(summary), "holdings": holdings, "holdings_complete": complete}
-
-
-def fetch_account_deposit() -> float:
-    """The account deposit (cash balance) in KRW; see fetch_account_balance."""
-    return fetch_account_balance()["deposit"]
 
 
 # inquire-daily-ccld comes as two TRs: TTTC0081R for the last three months and

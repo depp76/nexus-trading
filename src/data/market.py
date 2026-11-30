@@ -1,6 +1,6 @@
 """data/market.py — Market data aggregation: per-market universe builds, single-stock lookup,
 index/MA series. Listings, history and FX live one layer down (data.listing / data.history /
-data.fx) and are re-exported here for existing callers."""
+data.fx); callers import those from their own modules or the data_fetcher facade."""
 import re
 import threading
 from datetime import date, datetime, timedelta
@@ -26,13 +26,13 @@ from data.indicators import (
     chart_ma_column,
     fetch_historical_changes,
 )
-from data.listing import (  # noqa: F401 - re-exported for callers of data.market
+from data.listing import (
     get_stock_listing,
     _get_listing_with_norm,
     _fetch_kr_listing_fdr_fallback,
 )
-from data.history import get_historical_data, _fetch_historical_uncached  # noqa: F401 - re-exported
-from data.fx import get_usd_krw_rate, get_usd_krw_rate_for_date  # noqa: F401 - re-exported
+from data.history import get_historical_data
+from data.fx import get_usd_krw_rate
 from data.collectors.naver import (
     _fast_kr_history,
     fetch_naver_realtime_prices,

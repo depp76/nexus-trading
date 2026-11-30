@@ -665,9 +665,6 @@ class KpiStrip(QFrame):
         if tooltip is not None:
             value_lbl.setToolTip(tooltip)
 
-    def set_sub(self, key: str, text: str):
-        self.cells[key][1].setText(text)
-
 
 # ---------------------------------------------------------------------------
 # Status badges and KPI cards (docs/ui.md 8.3 / 8.10; ui_redesign_2026-11 P0-3)

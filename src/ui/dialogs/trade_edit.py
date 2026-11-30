@@ -53,6 +53,41 @@ def _validate_optional_amount(text: str) -> bool:
     return _validate_positive_number(text)
 
 
+def _to_float(text: str) -> float:
+    """A number field's text ("1,234.5", "12%") as a float, 0.0 when it is no number."""
+    try:
+        return float(text.replace(',', '').replace('%', '').strip())
+    except ValueError:
+        return 0.0
+
+
+def _fields_ok(dialog: QDialog, *validators) -> bool:
+    """Run every field validator (each one marks its own field) and warn once
+    when any failed."""
+    results = [validate() for validate in validators]
+    if all(results):
+        return True
+    QMessageBox.warning(dialog, _TITLE, tr("빨간 테두리로 표시된 칸을 확인하세요.",
+                                           "Please check the highlighted fields (shown with a red border)."))
+    return False
+
+
+def _install_buy_validators(dialog: QDialog, date_edit: QLineEdit, price_edit: QLineEdit, qty_edit: QLineEdit,
+                            amount_edit: QLineEdit) -> None:
+    """Real-time validation of the buy fields: red border + tooltip on bad
+    input (roadmap 2-5). Stores the validators on the dialog as ``_val_date``,
+    ``_val_price``, ``_val_qty`` and ``_val_amount``, and runs them once so
+    pre-filled bad data is flagged on open."""
+    dialog._val_date = _mk_field_validator(date_edit, _validate_date_str, _MSG_DATE)
+    dialog._val_price = _mk_field_validator(price_edit, _validate_positive_number, _MSG_POSITIVE)
+    dialog._val_qty = _mk_field_validator(qty_edit, _validate_positive_number, _MSG_POSITIVE)
+    dialog._val_amount = _mk_field_validator(amount_edit, _validate_optional_amount, _MSG_AMOUNT)
+    for edit, validate in ((date_edit, dialog._val_date), (price_edit, dialog._val_price),
+                           (qty_edit, dialog._val_qty), (amount_edit, dialog._val_amount)):
+        edit.textChanged.connect(validate)
+        validate()
+
+
 def _form_layout(dialog: QDialog) -> QFormLayout:
     layout = QFormLayout(dialog)
     layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -106,45 +141,18 @@ class BuyEditDialog(QDialog):
         self.buy_amount_edit.textEdited.connect(
             lambda t: _fmt_num_edit(self.buy_amount_edit, t, decimal=True))
 
-        # ---Real-time validation: red border + tooltip on bad input (roadmap 2-5) ---
-        self._val_date = _mk_field_validator(
-            self.buy_date_edit, _validate_date_str, _MSG_DATE)
-        self._val_price = _mk_field_validator(
-            self.buy_price_edit, _validate_positive_number, _MSG_POSITIVE)
-        self._val_qty = _mk_field_validator(
-            self.buy_qty_edit, _validate_positive_number, _MSG_POSITIVE)
-        self._val_amount = _mk_field_validator(
-            self.buy_amount_edit, _validate_optional_amount, _MSG_AMOUNT)
-        self.buy_date_edit.textChanged.connect(self._val_date)
-        self.buy_price_edit.textChanged.connect(self._val_price)
-        self.buy_qty_edit.textChanged.connect(self._val_qty)
-        self.buy_amount_edit.textChanged.connect(self._val_amount)
-        # Validate pre-filled values immediately so existing bad data is flagged on open.
-        self._val_date()
-        self._val_price()
-        self._val_qty()
-        self._val_amount()
+        _install_buy_validators(self, self.buy_date_edit, self.buy_price_edit, self.buy_qty_edit,
+                                self.buy_amount_edit)
 
         layout.addRow(btn_box)
 
     def on_save(self):
-        date_ok = self._val_date()
-        price_ok = self._val_price()
-        qty_ok = self._val_qty()
-        amount_ok = self._val_amount()
-        if not (date_ok and price_ok and qty_ok and amount_ok):
-            QMessageBox.warning(self, _TITLE, tr("빨간 테두리로 표시된 칸을 확인하세요.", "Please check the highlighted fields (shown with a red border)."))
+        if not _fields_ok(self, self._val_date, self._val_price, self._val_qty, self._val_amount):
             return
 
-        def to_f(val):
-            try:
-                return float(val.replace(',', '').replace('%', '').strip())
-            except Exception:
-                return 0.0
-
-        b_price = to_f(self.buy_price_edit.text())
-        b_qty = to_f(self.buy_qty_edit.text())
-        b_amt = to_f(self.buy_amount_edit.text())
+        b_price = _to_float(self.buy_price_edit.text())
+        b_qty = _to_float(self.buy_qty_edit.text())
+        b_amt = _to_float(self.buy_amount_edit.text())
         buy_date_str = _normalize_date_str(self.buy_date_edit.text())
 
         # The sell side already recorded on this lot still has to hold after
@@ -251,25 +259,15 @@ class SellEditDialog(QDialog):
         return ok
 
     def on_save(self):
-        date_ok = self._val_sell_date()
-        price_ok = self._val_sell_price()
-        qty_ok = self._val_sell_qty()
-        amount_ok = self._val_sell_amount()
-        if not (date_ok and price_ok and qty_ok and amount_ok):
-            QMessageBox.warning(self, _TITLE, tr("빨간 테두리로 표시된 칸을 확인하세요.", "Please check the highlighted fields (shown with a red border)."))
+        if not _fields_ok(self, self._val_sell_date, self._val_sell_price, self._val_sell_qty,
+                          self._val_sell_amount):
             return
 
         sell_date_str = _normalize_date_str(self.sell_date_edit.text())
 
-        def to_f(val):
-            try:
-                return float(val.replace(',', '').replace('%', '').strip())
-            except Exception:
-                return 0.0
-
-        s_price = to_f(self.sell_price_edit.text())
-        s_qty = to_f(self.sell_qty_edit.text())
-        s_amt = to_f(self.sell_amount_edit.text())
+        s_price = _to_float(self.sell_price_edit.text())
+        s_qty = _to_float(self.sell_qty_edit.text())
+        s_amt = _to_float(self.sell_amount_edit.text())
 
         conflict = trade_conflict(self._buy_date_str, self._orig_qty, sell_date_str, s_qty)
         if conflict:
@@ -332,23 +330,8 @@ class TradeEntryDialog(QDialog):
         self.buy_amount_edit.textEdited.connect(
             lambda t: _fmt_num_edit(self.buy_amount_edit, t, decimal=True))
 
-        # ---Real-time validation (roadmap 2-5) ---
-        self._val_date = _mk_field_validator(
-            self.buy_date_edit, _validate_date_str, _MSG_DATE)
-        self._val_price = _mk_field_validator(
-            self.buy_price_edit, _validate_positive_number, _MSG_POSITIVE)
-        self._val_qty = _mk_field_validator(
-            self.qty_edit, _validate_positive_number, _MSG_POSITIVE)
-        self._val_amount = _mk_field_validator(
-            self.buy_amount_edit, _validate_optional_amount, _MSG_AMOUNT)
-        self.buy_date_edit.textChanged.connect(self._val_date)
-        self.buy_price_edit.textChanged.connect(self._val_price)
-        self.qty_edit.textChanged.connect(self._val_qty)
-        self.buy_amount_edit.textChanged.connect(self._val_amount)
-        self._val_date()
-        self._val_price()
-        self._val_qty()
-        self._val_amount()
+        _install_buy_validators(self, self.buy_date_edit, self.buy_price_edit, self.qty_edit,
+                                self.buy_amount_edit)
 
         # 취소 → 저장, right-aligned; no default button (docs/ui.md 8.17).
         self.save_btn = make_button(tr("저장", "Save"), "primary", self.on_save)
@@ -364,28 +347,17 @@ class TradeEntryDialog(QDialog):
             QMessageBox.warning(self, _TITLE, tr("종목코드를 입력하세요.", "Ticker is required."))
             return
 
-        date_ok = self._val_date()
-        price_ok = self._val_price()
-        qty_ok = self._val_qty()
-        amount_ok = self._val_amount()
-        if not (date_ok and price_ok and qty_ok and amount_ok):
-            QMessageBox.warning(self, _TITLE, tr("빨간 테두리로 표시된 칸을 확인하세요.", "Please check the highlighted fields (shown with a red border)."))
+        if not _fields_ok(self, self._val_date, self._val_price, self._val_qty, self._val_amount):
             return
-
-        def to_f(val):
-            try:
-                return float(val.replace(',', '').replace('%', '').strip())
-            except Exception:
-                return 0.0
 
         # Everything the record is built from is frozen here, and the inputs
         # are locked until the reply lands: the reply validates *this* market/
         # ticker, so reading the widgets again in _on_ticker_validated() could
         # pair one stock's company name with another ticker, or save numbers
         # typed after the check (review_codex.md #3).
-        b_price = to_f(self.buy_price_edit.text())
-        qty = to_f(self.qty_edit.text())
-        b_amt = to_f(self.buy_amount_edit.text())
+        b_price = _to_float(self.buy_price_edit.text())
+        qty = _to_float(self.qty_edit.text())
+        b_amt = _to_float(self.buy_amount_edit.text())
         self._pending = {
             "market": market,
             "ticker": ticker,

@@ -952,10 +952,3 @@ def market_cap_priority(seen: set) -> list[str]:
         # kept broad: the KRX market-cap file is optional ordering input; any failure keeps the Universe order.
         logger.warning("DART priority: market caps unavailable", exc_info=True)
         return []
-
-
-def default_priority() -> list[str]:
-    """Stock codes in backfill order (plan 11-3-3): the Universe's KOSPI/KOSDAQ
-    rows by market cap, then every other KRX stock by its latest market cap."""
-    codes = universe_priority()
-    return codes + market_cap_priority(set(codes))

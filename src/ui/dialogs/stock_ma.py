@@ -294,14 +294,6 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         row.addStretch()
         return row
 
-    @staticmethod
-    def _button_group_widget() -> tuple[QWidget, QHBoxLayout]:
-        w = QWidget()
-        lay = QHBoxLayout(w)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        return w, lay
-
     def _build_view_row(self) -> QWidget:
         """One line of controls (user direction 2026-11-18): [이동평균 ▾] a
         drop-down of check boxes (MA20 · MA60 · MA200 (· 동일가중 · 시장지수 · 돌파 채널),

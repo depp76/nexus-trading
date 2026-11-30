@@ -126,7 +126,7 @@ Dev tooling is in `requirements-dev.txt`
   Strategy code imports `data.*` directly (never `data_fetcher`); `data/` never imports it.
   Tests live in `src/tests/strategy/trend_following/` on synthetic price paths
   (`helpers.synthetic_dataset`).
-- **`src/main.py`** (~250 lines): `MainWindow` builds the four tabs, wires cross-tab
+- **`src/main.py`** (~580 lines): `MainWindow` builds the four tabs, wires cross-tab
   signals, owns the 60-second `global_auto_timer` (the only auto-refresh timer; the "Auto
   Update" checkbox starts and stops it and everything downstream), the app stylesheet, and
   logging setup (root INFO; `app.log` gets INFO and above, the console WARNING and above).
@@ -221,7 +221,7 @@ Dev tooling is in `requirements-dev.txt`
   (`get_usd_krw_rate`) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk
   universe) -> `market.py` (per-market universe builds, single-stock lookup, index/MA
-  series; re-exports the lower names for older callers). Keep new code in the lowest
+  series; it re-exports nothing since 2026-11-30). Keep new code in the lowest
   layer that has what it needs, never add a `from data.market import` below market.py, and
   never import a strategy package from here. Uses polars internally and converts to pandas
   only at library boundaries; reuse the module-level caches rather than adding parallel ones.

@@ -1418,9 +1418,6 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
             logger.warning("Failed to save the Trend Following report", exc_info=True)
             self.status_lbl.setText(tr(f"저장 실패: {e}", f"Save failed: {e}"))
 
-    def default_window(self) -> tuple[date, date]:
-        return self.start_edit.date().toPyDate(), self.end_edit.date().toPyDate()
-
 
 # Every label this tab's toolbar buttons can show (the toolbar button width
 # shared with Universe, History and Total Assets; ui.common.toolbar_button_width).
