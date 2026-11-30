@@ -1,21 +1,19 @@
-"""ui/common.py — Shared UI helpers, styling constants, validators, and atomic I/O.
+"""ui/common.py — Shared UI helpers and styling constants.
 
 Contains:
-  - Font and styling factories (create_font, accent color constants)
-  - QLineEdit auto-formatters and validation helpers
-  - Atomic JSON persistence and safe loader functions
+  - Font and styling factories (create_font, the FONT_* scale)
+  - Buttons, toolbar widths, table setup, KPI strip / cards and badges
+  - Re-exports of the helpers that moved out on 2026-11-30, so callers keep
+    importing them from here: ui.field_inputs (number formatting and field
+    validators), ui.thread_owner (ThreadOwnerMixin, retire_thread, ...) and
+    ui.json_store (atomic_save_json, safe_load_json)
 """
 
-import os
-import json
-import math
-import tempfile
 import logging
-import datetime as _dt
-from typing import Any, Literal
+from typing import Literal
 from collections.abc import Callable
 
-from PyQt6.QtCore import QObject, QEvent, Qt, pyqtSignal, QTimer, QThread
+from PyQt6.QtCore import QObject, QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QLineEdit, QPushButton, QTableWidget, QHeaderView, QLabel, QFrame, QHBoxLayout, QVBoxLayout,
     QWidget, QApplication, QGridLayout, QTabBar,
@@ -24,7 +22,18 @@ from PyQt6.QtGui import QFont, QPainter, QColor, QKeySequence
 
 from i18n import tr
 from ui.theme import TEXT, TEXT_FAINT, TEXT_MUTED
-from ui.colors import OK, DANGER, DANGER_BG
+from ui.colors import OK, DANGER
+from ui.field_inputs import (  # noqa: F401 - re-exported: these lived here until 2026-11-30
+    _FIELD_ERROR_STYLE, _fmt_num_edit, _fmt_num_value, _set_field_error, _validate_date_str, _normalize_date_str,
+    _validate_positive_number, _mk_field_validator,
+)
+from ui.thread_owner import (  # noqa: F401 - re-exported: these lived here until 2026-11-30
+    cancel_thread, RETIRE_POLL_MS, _thread_running, retire_when_idle, retire_thread, stale_sender, ThreadOwnerMixin,
+    _thread_is_finished,
+)
+from ui.json_store import (  # noqa: F401 - re-exported: these lived here until 2026-11-30
+    atomic_save_json, safe_load_json,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +92,6 @@ def apply_matplotlib_font() -> None:
 # ---------------------------------------------------------------------------
 _HIST_KEYS = ["3d", "5d", "10d", "20d", "60d", "120d"]
 _MARKET_ORDER = {"KOSPI": 0, "KOSDAQ": 1, "NASDAQ 150": 2, "S&P500": 3}
-_FIELD_ERROR_STYLE = f"border: 1px solid {DANGER}; background-color: {DANGER_BG};"
 
 # Shared font-family declaration for inline stylesheets (roadmap 6-2e); the
 # same three-family fallback list create_font() uses. Splice it into a
@@ -657,298 +665,3 @@ class KpiCard(QFrame):
 # -- are gone with docs/ui.md 1.6.)
 _STATUS_SUCCESS_COLOR = OK
 _STATUS_FAIL_COLOR = DANGER
-
-
-# ---------------------------------------------------------------------------
-# Input formatters & validators
-# ---------------------------------------------------------------------------
-def _fmt_num_edit(edit: QLineEdit, text: str, decimal: bool = False) -> None:
-    """Re-format text with thousands commas and update QLineEdit in-place.
-    Preserves cursor position. Supports optional decimal part.
-    """
-    raw = text.replace(',', '').strip()
-    if not raw:
-        return
-    try:
-        if decimal and '.' in raw:
-            int_part, dec_part = raw.split('.', 1)
-            int_part = int_part or '0'
-            formatted = f"{int(int_part):,}.{dec_part}"
-        else:
-            formatted = f"{int(float(raw)):,}"
-        if formatted != text:
-            pos = edit.cursorPosition()
-            delta = len(formatted) - len(text)
-            edit.blockSignals(True)
-            edit.setText(formatted)
-            edit.setCursorPosition(max(0, pos + delta))
-            edit.blockSignals(False)
-    except (ValueError, OverflowError):
-        pass
-
-
-def _fmt_num_value(value) -> str:
-    """Pre-fill text for an edit field: thousands commas, every stored decimal
-    kept and trailing zeros dropped (123.45 -> "123.45", 700000.0 -> "700,000"),
-    so opening an edit dialog and saving unchanged round-trips the value.
-    Empty for 0/None, which the dialogs treat as "not entered"."""
-    if not value:
-        return ""
-    return f"{float(value):,.10f}".rstrip("0").rstrip(".")
-
-
-def _set_field_error(edit: QLineEdit, message: str = "") -> None:
-    """Apply red-border error styling and tooltip on QLineEdit when message is truthy,
-    or clear error styling when message is empty.
-    """
-    if message:
-        edit.setStyleSheet(_FIELD_ERROR_STYLE)
-        edit.setToolTip(message)
-    else:
-        edit.setStyleSheet("")
-        edit.setToolTip("")
-
-
-def _validate_date_str(text: str) -> bool:
-    """True if text is a valid YYYY-MM-DD date.
-
-    strptime's %Y-%m-%d accepts non-zero-padded month/day too (e.g. "2026-7-8"),
-    so this validates parseability only -- callers that persist the value must
-    run it through _normalize_date_str() first to get a consistent
-    zero-padded form (portfolio.db's sell_date/buy_date columns previously
-    ended up with a mix of both, which pandas parses fine but other tools may not).
-    """
-    text = text.strip()
-    if not text:
-        return False
-    try:
-        _dt.datetime.strptime(text, "%Y-%m-%d")
-        return True
-    except ValueError:
-        return False
-
-
-def _normalize_date_str(text: str) -> str:
-    """Reformats an already-valid YYYY-MM-DD date string to zero-padded form
-    (e.g. "2026-7-8" -> "2026-07-08"). Returns the input stripped and
-    unchanged if it doesn't parse -- callers should validate with
-    _validate_date_str() first."""
-    text = text.strip()
-    try:
-        return _dt.datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
-    except ValueError:
-        return text
-
-
-def _validate_positive_number(text: str) -> bool:
-    """True if text parses (after stripping ',' and '%') to a strictly positive,
-    finite float -- float() accepts "inf"/"1e309"/"nan" (review_codex.md #6)."""
-    text = text.replace(",", "").replace("%", "").strip()
-    if not text:
-        return False
-    try:
-        v = float(text)
-    except ValueError:
-        return False
-    return math.isfinite(v) and v > 0
-
-
-def _mk_field_validator(edit: QLineEdit, check_fn: Callable[[str], bool], error_msg: str) -> Callable[[], bool]:
-    """Build a no-argument validator closure connected to QLineEdit.textChanged for live feedback."""
-    def _run(_ignored=None) -> bool:
-        ok = check_fn(edit.text())
-        _set_field_error(edit, "" if ok else error_msg)
-        return ok
-    return _run
-
-
-# ---------------------------------------------------------------------------
-# QThread lifecycle helper
-# ---------------------------------------------------------------------------
-def cancel_thread(thread) -> None:
-    """Ask a worker that supports it (TrendFollowingResearchThread,
-    SignalPicksThread) to stop at its next check; a no-op for the rest."""
-    cancel = getattr(thread, "cancel", None)
-    if callable(cancel):
-        try:
-            cancel()
-        except Exception:
-            logger.debug("thread cancel() failed", exc_info=True)
-
-
-# How often a window replaced by a language switch checks whether its last
-# worker has finished (then it is destroyed).
-RETIRE_POLL_MS = 100
-
-
-def _thread_running(thread) -> bool:
-    try:
-        return bool(thread.isRunning())
-    except RuntimeError:          # the C++ object is gone
-        return False
-
-
-def retire_when_idle(app, old, threads: list) -> None:
-    """Hide window `old` now and call its retire() once every thread in
-    `threads` has finished (main.switch_language; review_codex.md 2026-11-18
-    #2). The window keeps the thread references alive meanwhile and nothing
-    waits on the UI thread: a timer polls. `app._nexus_retiring` lists the
-    windows still waiting, so quitting the app can stop their workers too
-    (MainWindow.closeEvent)."""
-    old.hide()
-    old._pending_threads = list(threads)
-    retiring = getattr(app, "_nexus_retiring", None)
-    if retiring is None:
-        retiring = app._nexus_retiring = []
-    retiring.append(old)
-    timer = QTimer(app)
-
-    def check():
-        if any(_thread_running(t) for t in old._pending_threads):
-            return
-        timer.stop()
-        timer.deleteLater()
-        if old in retiring:
-            retiring.remove(old)
-        old._pending_threads = []
-        old.retire()
-
-    timer.setInterval(RETIRE_POLL_MS)
-    timer.timeout.connect(check)
-    old._retire_timer = timer
-    timer.start()
-    check()                       # nothing running: retire at once
-
-
-def retire_thread(owner, attr_name: str) -> None:
-    """Abandon the QThread stored at ``owner.<attr_name>`` so a replacement can
-    be started, without letting a still-running one be garbage-collected.
-
-    If the thread is still running, its signals are blocked (so a late result
-    cannot touch widgets the caller has moved on from) and the thread object
-    is parked in ``owner._zombie_threads``, which collect_threads_to_stop()
-    drains at shutdown. The attribute is then cleared. Replaces three
-    hand-copied versions of this dance in the Universe and Trading History
-    tabs (roadmap 6-2e).
-
-    Uses blockSignals() rather than disconnect(): a wildcard disconnect()
-    trips a benign but noisy "QObject::disconnect: wildcard call disconnects
-    from destroyed signal" Qt warning when the connection's Python-slot side
-    has no named C++ slot; blockSignals() gets the same "no late emissions
-    reach the UI" effect without touching the connection list.
-    """
-    thread = getattr(owner, attr_name, None)
-    if thread is None:
-        return
-    try:
-        if thread.isRunning():
-            thread.blockSignals(True)
-            cancel_thread(thread)   # cooperative: stop the work, not just its signals
-            # _thread_running, not t.isRunning(): one dead zombie must not raise
-            # here and drop the running `thread` (review_agy C3).
-            zombies = [t for t in getattr(owner, "_zombie_threads", []) if _thread_running(t)]
-            zombies.append(thread)
-            owner._zombie_threads = zombies
-    except RuntimeError:
-        pass  # underlying C++ object already deleted
-    setattr(owner, attr_name, None)
-
-
-def stale_sender(owner, *attr_names: str) -> bool:
-    """True when the slot running on `owner` was invoked by a worker QThread
-    that is no longer the one stored at any of ``owner.<attr_names>``.
-
-    retire_thread() blocks a replaced worker's signals, but an emission that
-    was already queued for the UI thread is still delivered (review_agy H6),
-    so single-worker slots start with ``if stale_sender(self, "_x_thread"):
-    return``. Only a QThread sender counts: a direct call (sender() is None)
-    or a call made from inside another widget's signal handler is never
-    stale."""
-    try:
-        sender = owner.sender()
-    except RuntimeError:
-        return False
-    if not isinstance(sender, QThread):
-        return False
-    return all(sender is not getattr(owner, a, None) for a in attr_names)
-
-
-class ThreadOwnerMixin:
-    """Bookkeeping for the QThreads a tab starts, so MainWindow.closeEvent can
-    stop every one of them.
-
-    Tabs call ``self._track_thread(thread, attr)`` right after constructing a
-    worker: the thread is remembered in ``self._tracked_threads`` (finished
-    ones are pruned on each call) and, when ``attr`` is given, the previous
-    thread stored under that attribute is retired first (see retire_thread)
-    and the new one stored there. ``collect_threads_to_stop()`` returns the
-    live tracked threads plus any retired-but-still-running zombies. Before
-    this mixin each tab hand-listed its thread attributes in its own
-    collect_threads_to_stop(), and two of them (the Universe tab's lightweight
-    refresh and AI-filter threads, the History tab's AI-diagnosis thread) had
-    been left out.
-    """
-
-    def _track_thread(self, thread, attr: str = None):
-        if attr is not None:
-            retire_thread(self, attr)
-            setattr(self, attr, thread)
-        tracked = [t for t in getattr(self, "_tracked_threads", []) if not _thread_is_finished(t)]
-        tracked.append(thread)
-        self._tracked_threads = tracked
-        return thread
-
-    def collect_threads_to_stop(self) -> list:
-        """Every QThread this widget may still have running, for MainWindow.closeEvent."""
-        seen: set = set()
-        out = []
-        for t in list(getattr(self, "_tracked_threads", [])) + list(getattr(self, "_zombie_threads", [])):
-            if id(t) in seen or _thread_is_finished(t):
-                continue
-            seen.add(id(t))
-            out.append(t)
-        return out
-
-
-def _thread_is_finished(thread) -> bool:
-    try:
-        return bool(thread.isFinished())
-    except RuntimeError:   # underlying C++ object already deleted
-        return True
-
-
-# ---------------------------------------------------------------------------
-# Atomic file I/O helpers
-# ---------------------------------------------------------------------------
-def atomic_save_json(file_path: str, data: Any, indent: int = 2) -> None:
-    """Atomically save data to a JSON file using a temporary file and atomic replace.
-    Prevents corrupting or zeroing out the destination file on sudden exit.
-    """
-    abs_path = os.path.abspath(file_path)
-    dir_name = os.path.dirname(abs_path)
-    os.makedirs(dir_name, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(dir=dir_name, prefix=".tmp_", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=indent)
-        os.replace(temp_path, abs_path)
-    except Exception as e:
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except Exception:
-                logger.debug("Could not remove temp file %s after a failed save", temp_path, exc_info=True)
-        logger.error("Failed to atomically save JSON to %s: %s", file_path, e, exc_info=True)
-        raise
-
-
-def safe_load_json(file_path: str, default: Any = None) -> Any:
-    """Safely load JSON data from file_path, returning default on error or missing file."""
-    if not os.path.exists(file_path):
-        return default if default is not None else {}
-    try:
-        with open(file_path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        logger.warning("Failed to load JSON from %s: %s", file_path, e, exc_info=True)
-        return default if default is not None else {}

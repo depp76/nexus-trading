@@ -417,6 +417,30 @@ UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "NASDAQ 150": 150, "S&P500
 DEFAULT_UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ")
 
 
+def _merge_market_rows(all_data: list, market_results: dict, markets) -> list:
+    """Append each market's rows to `all_data` (the index rows are already in
+    it), in display order; returns the markets that came back empty.
+
+    A name in both NASDAQ 150 and S&P500 (AAPL, MSFT, ...) is one row, under
+    the first market in display order; `also_in` lists its other markets, so
+    switching the first one off keeps the row under the other
+    (UniverseTab._rows_for_markets)."""
+    empty = []
+    first = {x.get("ticker"): x for x in all_data}
+    for market in markets:
+        rows = market_results.get(market, [])
+        for x in rows:
+            kept = first.get(x.get("ticker"))
+            if kept is None:
+                first[x.get("ticker")] = x
+                all_data.append(x)
+            elif kept.get("market") != market and market not in kept.get("also_in", []):
+                kept.setdefault("also_in", []).append(market)
+        if not rows:
+            empty.append(market)
+    return empty
+
+
 class AllDataFetchThread(QThread):
     market_loaded = pyqtSignal(str, list)
     market_progress = pyqtSignal(str, int, int)
@@ -481,23 +505,7 @@ class AllDataFetchThread(QThread):
                     else:
                         market_results[part] = data
             all_data.extend(indices_data)
-
-            # A name in both NASDAQ 150 and S&P500 (AAPL, MSFT, ...) is one
-            # row, under the first market in display order; `also_in` lists
-            # its other markets, so switching the first one off keeps the row
-            # under the other (UniverseTab._rows_for_markets).
-            first = {x.get("ticker"): x for x in all_data}
-            for market, _ in markets_config:
-                rows = market_results.get(market, [])
-                for x in rows:
-                    kept = first.get(x.get("ticker"))
-                    if kept is None:
-                        first[x.get("ticker")] = x
-                        all_data.append(x)
-                    elif kept.get("market") != market and market not in kept.get("also_in", []):
-                        kept.setdefault("also_in", []).append(market)
-                if not rows:
-                    failed_parts.append(market)
+            failed_parts += _merge_market_rows(all_data, market_results, self.markets)
             del market_results  # release the intermediate dict to free memory
         except Exception as e:
             # boundary: the thread must reach finally and emit finished.
@@ -513,6 +521,44 @@ class AllDataFetchThread(QThread):
 # ---------------------------------------------------------------------------
 # Lightweight universe refresh thread (periodic 60-s tick)
 # ---------------------------------------------------------------------------
+def _quote_sources(rows: list) -> tuple[list, list, list]:
+    """The tickers of `rows` by where their live quote comes from:
+    (KR stocks, KR indices, Yahoo -- US stocks, foreign indices, WTI)."""
+    kr_tickers, kr_index_tickers, us_yf_tickers = [], [], []
+    for item in rows:
+        ticker = item.get("ticker", "")
+        if not ticker:
+            continue
+        if item.get("is_index", False):
+            if ticker in ("^KS11", "KS11", "KOSPI", "^KQ11", "KQ11", "KOSDAQ"):
+                kr_index_tickers.append(ticker)
+            elif ticker.startswith("^") or ticker == "CL=F":
+                us_yf_tickers.append(ticker)
+        elif item.get("market") in ("KOSPI", "KOSDAQ"):
+            kr_tickers.append(ticker)
+        else:
+            us_yf_tickers.append(ticker)
+    return kr_tickers, kr_index_tickers, us_yf_tickers
+
+
+def _apply_quote(item: dict, new_price: float) -> bool:
+    """Write a new quote into a Universe row; False when the price is unchanged.
+
+    A US equity row keeps its quote in usd_price (what the Price cell shows)
+    and price in KRW; Yahoo's quote is in USD."""
+    usd_row = item.get("currency") == "$" and not item.get("is_index", False)
+    if (item.get("usd_price") if usd_row else item.get("price", 0.0)) == new_price:
+        return False
+    if usd_row:
+        old_price, old_usd = item.get("price") or 0.0, item.get("usd_price") or 0.0
+        # Same KRW rate as the full refresh used (the row's own ratio).
+        item["price"] = new_price * (old_price / old_usd) if old_price > 0 and old_usd > 0 else new_price
+        item["usd_price"] = new_price
+    else:
+        item["price"] = new_price
+    return True
+
+
 class UniverseLightweightFetchThread(QThread):
     finished_all = pyqtSignal(list)
     status_message = pyqtSignal(str)  # short progress text for MainWindow's status bar
@@ -541,23 +587,7 @@ class UniverseLightweightFetchThread(QThread):
 
         error = ""
         try:
-            kr_tickers = []
-            us_yf_tickers = []
-            kr_index_tickers = []
-            for item in self.current_data:
-                ticker = item.get("ticker", "")
-                if not ticker:
-                    continue
-
-                if item.get("is_index", False):
-                    if ticker in ("^KS11", "KS11", "KOSPI", "^KQ11", "KQ11", "KOSDAQ"):
-                        kr_index_tickers.append(ticker)
-                    elif ticker.startswith("^") or ticker == "CL=F":
-                        us_yf_tickers.append(ticker)
-                elif item.get("market") in ("KOSPI", "KOSDAQ"):
-                    kr_tickers.append(ticker)
-                else:
-                    us_yf_tickers.append(ticker)
+            kr_tickers, kr_index_tickers, us_yf_tickers = _quote_sources(self.current_data)
 
             prices_dict = {}
             if kr_tickers:
@@ -572,24 +602,13 @@ class UniverseLightweightFetchThread(QThread):
             if (kr_tickers or kr_index_tickers or us_yf_tickers) and not prices_dict:
                 error = tr("시세를 받지 못함 (Naver/Yahoo)", "no quotes received (Naver/Yahoo)")
 
-            updated_count = 0
             for item in self.current_data:
                 ticker = item.get("ticker", "")
                 if not ticker or ticker not in prices_dict:
                     continue
 
                 new_price = prices_dict[ticker]
-                # A US equity row keeps its quote in usd_price (what the Price
-                # cell shows) and price in KRW; Yahoo's quote is in USD.
-                usd_row = item.get("currency") == "$" and not item.get("is_index", False)
-                if (item.get("usd_price") if usd_row else item.get("price", 0.0)) != new_price:
-                    if usd_row:
-                        old_price, old_usd = item.get("price") or 0.0, item.get("usd_price") or 0.0
-                        # Same KRW rate as the full refresh used (the row's own ratio).
-                        item["price"] = new_price * (old_price / old_usd) if old_price > 0 and old_usd > 0 else new_price
-                        item["usd_price"] = new_price
-                    else:
-                        item["price"] = new_price
+                if _apply_quote(item, new_price):
                     try:
                         chg_mode = item.get("change_mode", "pct")
                         chg = fetch_historical_changes(ticker, new_price, mode=chg_mode)
@@ -598,7 +617,6 @@ class UniverseLightweightFetchThread(QThread):
                             item["usd_price"] = new_price
                         # PER follows the price (2026-11-20): price / the stored EPS.
                         refresh_row_per(item)
-                        updated_count += 1
                     except Exception:
                         # boundary: one ticker's change-rate failure must not stop the price update of the rest.
                         logger.warning(

@@ -195,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     for n, tk in enumerate(b.tickers, 1):
         try:
             fr = get_raw_daily_prices(tk, b.dates[0], DEV_END)
-        except Exception as e:      # one failed ticker must not sink the table; it is listed as missing
+        except Exception as e:  # boundary: one failed ticker must not sink the table; it is listed as missing
             print(f"[{n}/{b.N}] {tk} raw fetch failed: {e}", flush=True)
             continue
         raw_rows = {r[0]: r[1:] for r in fr.select(["Date", "Open", "High", "Low", "Close", "Volume"]).iter_rows()}

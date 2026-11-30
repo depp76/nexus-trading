@@ -184,7 +184,7 @@ class _ViewMixin:
             close = np.asarray(self._col("Close"), dtype=float)[self._visible_mask()]
             close = close[np.isfinite(close)]
             ymid = (close.min() + close.max()) / 2 if len(close) else (ymin + ymax) / 2
-        except Exception:
+        except Exception:  # kept broad: any gap in the visible data falls back to the axis centre
             ymid = (ymin + ymax) / 2
         ydiff = (ymax - ymin) / 2
         ax.set_ylim(ymid - ydiff * factor, ymid + ydiff * factor)

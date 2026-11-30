@@ -180,7 +180,7 @@ Dev tooling is in `requirements-dev.txt`
   table), `make_footer_label`/`TAB_MARGINS`/`TAB_SPACING` (the tab skeleton), `install_table_keys`
   (Ctrl+C/Enter on a table), `KpiStrip` (History's KPI row), `KpiCard` / `make_badge` (Strategy
   cards and status badges; all docs/ui.md 8), `atomic_save_json` /
-  `safe_load_json`, `retire_thread`, `ThreadOwnerMixin`). Tabs never
+  `safe_load_json`, `retire_thread`, `ThreadOwnerMixin` -- since 2026-11-30 the input validators live in `ui/field_inputs.py`, the thread helpers in `ui/thread_owner.py` and the JSON helpers in `ui/json_store.py`; `ui.common` re-exports them, so callers still import from `ui.common`). Tabs never
   reference each other
   directly; `MainWindow` connects their signals (`status_message`, `refresh_started`,
   `auto_lightweight_tick`, `total_asset_updated`).

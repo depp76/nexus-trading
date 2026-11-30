@@ -405,7 +405,7 @@ def _cut_frame(df: pl.DataFrame | None, end: date) -> pl.DataFrame | None:
 def _load_listing(universe_size: int) -> list[dict]:
     try:
         rows = _fetch_kr_listing_naver("KOSPI", universe_size)
-    except Exception:
+    except Exception:  # kept broad: any listing failure falls back to FDR
         logger.warning("Naver KOSPI listing failed, trying FDR fallback", exc_info=True)
         rows = []
     if not rows:
@@ -533,7 +533,7 @@ def _load_histories(codes: list[str], ws: str, end: date, max_workers: int, min_
             done += 1
             try:
                 df = _cut_frame(fut.result(), end)
-            except Exception:
+            except Exception:  # boundary: per-stock loop; a failed fetch skips the stock
                 logger.warning("history fetch failed for %s", c, exc_info=True)
                 df = None
             if df is not None and not df.is_empty() and df.height >= min_rows:
@@ -558,7 +558,7 @@ def _load_flows(codes: list[str], ws: str, end: date, max_workers: int, progress
             done += 1
             try:
                 fdf = _cut_frame(fut.result(), end)
-            except Exception:
+            except Exception:  # boundary: per-stock loop; a failed fetch skips the stock
                 logger.warning("investor flow fetch failed for %s", c, exc_info=True)
                 fdf = None
             if fdf is not None and not fdf.is_empty():
@@ -589,7 +589,7 @@ def _load_cd91(ws: str, end: date, progress) -> tuple[pl.DataFrame | None, str]:
         rf_df = _cut_frame(get_cd91_series(ws, end.isoformat()), end)
         if rf_df is not None and not rf_df.is_empty():
             rf_source = "CD91 (data.rates)"
-    except Exception:
+    except Exception:  # kept broad: any rate-source failure falls back to the constant
         logger.warning("CD91 rate load failed, using the constant fallback", exc_info=True)
         rf_df = None
     return rf_df, rf_source
@@ -606,7 +606,7 @@ def _ranked_listing(market: str, pool: int, usd_krw: float) -> tuple[list[dict],
         return kept, []
     try:
         rows = _fetch_kr_listing_naver(market, pool)
-    except Exception:
+    except Exception:  # kept broad: any listing failure falls back to FDR
         logger.warning("Naver %s listing failed, trying FDR fallback", market, exc_info=True)
         rows = []
     if not rows:

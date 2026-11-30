@@ -181,7 +181,7 @@ def _migrate_asset_records_json(conn: sqlite3.Connection) -> None:
     try:
         with open(_ASSET_JSON, encoding="utf-8") as f:
             records = json.load(f)
-    except Exception as e:
+    except (OSError, ValueError) as e:
         logger.warning("[trade_db] Could not read %s: %s", _ASSET_JSON, e)
         return
     if not isinstance(records, list):

@@ -475,7 +475,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     def save_custom_settings(self):
         try:
             atomic_save_json(CUSTOM_SETTINGS_FILE, self.custom_settings)
-        except Exception:
+        except Exception:  # kept broad: best-effort save; atomic_save_json re-raises whatever failed
             logger.warning("Failed to save custom_settings.json", exc_info=True)
 
     # ---Table reload ---
@@ -641,7 +641,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         try:
             # paths.UNIVERSE_CACHE_FILE is read here, not imported, so tests can point it elsewhere.
             atomic_save_json(paths.UNIVERSE_CACHE_FILE, self.all_data)
-        except Exception as e:
+        except Exception as e:  # kept broad: best-effort save; atomic_save_json re-raises whatever failed
             logger.warning("Error caching universe data: %s", e, exc_info=True)
 
     @staticmethod
@@ -1245,7 +1245,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 thread.finished.connect(self._on_startup_stock_loaded)
                 thread.start()
 
-        except Exception as e:
+        except Exception as e:  # boundary: Qt slot handling a finished fetch
             logger.error("Data sort/load error in on_finished_all", exc_info=True)
             self.status_text_changed.emit(tr(f"데이터 정렬/불러오기 오류: {e}", f"Data sort/load error: {e}"))
         finally:

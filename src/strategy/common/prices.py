@@ -27,7 +27,7 @@ def _say(progress, msg: str) -> None:
     if progress is not None:
         try:
             progress(msg)
-        except Exception:
+        except Exception:  # boundary: the caller's progress callback
             logger.debug("progress callback failed", exc_info=True)
 
 

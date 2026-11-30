@@ -76,7 +76,7 @@ def _safe_parse_date(d):
     """YYYY-MM-DD -> date, or None for a malformed date."""
     try:
         return _dt.datetime.strptime(d, "%Y-%m-%d").date()
-    except Exception:
+    except (ValueError, TypeError):
         return None
 
 
@@ -113,7 +113,7 @@ def _weekly_changes(i: int, records: list, parsed_dates: list, rate_cache: dict,
                 weekly_usd_amt = usd_val - prev_usd
                 if prev_usd:
                     weekly_usd_pct = weekly_usd_amt / prev_usd * 100
-    except Exception:
+    except Exception:  # kept broad: one bad stored row must not break the table
         logger.debug("Weekly change calculation failed at row index=%d", i, exc_info=True)
     return is_weekly, weekly_amt, weekly_pct, weekly_usd_amt, weekly_usd_pct
 
@@ -466,7 +466,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def _load_records(self):
         try:
             self._records = trade_db.load_asset_records()
-        except Exception as e:
+        except Exception as e:  # boundary: tab load; any DB failure shows an empty table
             logger.error("[TradingRecord] Load error: %s", e, exc_info=True)
             self._records = []
         self._refresh_table()
