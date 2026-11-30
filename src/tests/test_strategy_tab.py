@@ -688,55 +688,6 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
         self.assertIn('QPushButton[invalid="true"]', qss)
 
 
-class TestFlowLayout(unittest.TestCase):
-    def _flow(self, widths, inset=0, stretchy_last=False):
-        from PyQt6.QtWidgets import QSizePolicy, QWidget
-        from ui.common import FlowLayout
-        host = QWidget()
-        flow = FlowLayout(host, h_spacing=10, v_spacing=4)
-        flow.set_first_line_inset(inset)
-        items = []
-        for k, w in enumerate(widths):
-            item = QWidget()
-            if stretchy_last and k == len(widths) - 1:
-                item.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-                item.setMinimumSize(w, 20)
-            else:
-                item.setFixedSize(w, 20)
-            flow.addWidget(item)
-            items.append(item)
-        return host, flow, items
-
-    def test_wraps_by_width_and_reports_its_height(self):
-        host, flow, _ = self._flow([100, 100, 100])
-        self.assertEqual([len(line) for line in flow.lines(330)], [3])
-        self.assertEqual([len(line) for line in flow.lines(250)], [2, 1])
-        self.assertEqual([len(line) for line in flow.lines(100)], [1, 1, 1])
-        self.assertEqual(flow.heightForWidth(330), 20)
-        self.assertEqual(flow.heightForWidth(250), 44)
-        self.assertEqual(flow.minimumSize().width(), 100)
-
-    def test_first_line_inset(self):
-        host, flow, items = self._flow([100, 100, 100], inset=130)
-        self.assertEqual([len(line) for line in flow.lines(330)], [1, 2])      # 200 left on line one: one item
-        self.assertEqual([len(line) for line in flow.lines(340)], [2, 1])      # 210: two items fit exactly
-        self.assertEqual(flow.minimumSize().width(), 230)
-        host.resize(330, 100)
-        host.show()
-        app.processEvents()
-        self.assertEqual(items[0].y(), 0)
-        self.assertEqual((items[1].y(), items[2].y()), (24, 24))
-        host.hide()
-
-    def test_ignored_policy_item_stretches_to_the_line_end(self):
-        host, flow, items = self._flow([100, 60], stretchy_last=True)
-        host.resize(400, 50)
-        host.show()
-        app.processEvents()
-        self.assertEqual(items[1].x(), 110)
-        self.assertEqual(items[1].width(), 290)
-        host.hide()
-
 class TestMarketChoice(unittest.TestCase):
     """Spec 9-25: KOSPI / KOSDAQ / NASDAQ / NYSE, any combination, at least one."""
 
