@@ -59,7 +59,7 @@ def compute_pl_fields(rec: dict):
         else:
             rec["days_held"] = 0
             rec["curr_days"] = (_dt.date.today() - bd).days
-    except Exception:
+    except (ValueError, TypeError):
         logger.debug(
             "Days-held calculation failed for company=%s buy_date=%s",
             rec.get("company"), rec.get("buy_date"), exc_info=True,
@@ -128,7 +128,7 @@ def _parse_ymd(s, cache: dict):
     if s not in cache:
         try:
             cache[s] = _dt.datetime.strptime(s[:10], "%Y-%m-%d").date()
-        except Exception:
+        except (ValueError, TypeError):
             cache[s] = None
     return cache[s]
 

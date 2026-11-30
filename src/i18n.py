@@ -51,7 +51,7 @@ def _settings():
 def saved_language() -> str:
     try:
         value = _settings().value(_SETTINGS_KEY, DEFAULT_LANGUAGE)
-    except Exception:
+    except Exception:  # kept broad: any settings-backend failure means the default language
         return DEFAULT_LANGUAGE
     return value if value in LANGUAGES else DEFAULT_LANGUAGE
 

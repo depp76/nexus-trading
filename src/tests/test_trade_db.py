@@ -55,6 +55,11 @@ def _make_record(**kwargs) -> dict:
     return base
 
 
+def _get_trade(orig_key: str) -> dict | None:
+    """The stored trade with this key, None when there is none."""
+    return next((t for t in trade_db.load_all_trades() if t["orig_key"] == orig_key), None)
+
+
 class TestInitDb(TempDBMixin, unittest.TestCase):
 
     def test_table_exists(self):
@@ -96,7 +101,7 @@ class TestUpsertAndGet(TempDBMixin, unittest.TestCase):
     def test_insert_and_retrieve(self):
         rec = _make_record(company="Samsung Electronics", buy_date="2024-02-01", qty=5.0)
         key = trade_db.upsert_trade(rec)
-        fetched = trade_db.get_trade(key)
+        fetched = _get_trade(key)
         self.assertIsNotNone(fetched)
         self.assertEqual(fetched["company"], "Samsung Electronics")
         self.assertEqual(fetched["buy_date"], "2024-02-01")
@@ -105,10 +110,10 @@ class TestUpsertAndGet(TempDBMixin, unittest.TestCase):
     def test_update_on_conflict(self):
         key = trade_db.upsert_trade(_make_record())
         trade_db.upsert_trade(_make_record(orig_key=key, buy_price=80000.0))
-        self.assertAlmostEqual(trade_db.get_trade(key)["buy_price"], 80000.0)
+        self.assertAlmostEqual(_get_trade(key)["buy_price"], 80000.0)
 
     def test_get_nonexistent_returns_none(self):
-        self.assertIsNone(trade_db.get_trade("nonexistent_key_9999"))
+        self.assertIsNone(_get_trade("nonexistent_key_9999"))
 
     def test_orig_key_auto_generated(self):
         key = trade_db.upsert_trade(_make_record(company="Hyundai Motor", buy_date="2024-03-01", qty=3.0))
@@ -123,14 +128,14 @@ class TestUpsertAndGet(TempDBMixin, unittest.TestCase):
         self.assertNotEqual(key1, key2)
         all_trades = trade_db.load_all_trades()
         self.assertEqual(len(all_trades), 2)
-        rec1 = trade_db.get_trade(key1)
-        rec2 = trade_db.get_trade(key2)
+        rec1 = _get_trade(key1)
+        rec2 = _get_trade(key2)
         self.assertAlmostEqual(rec1["buy_price"], 100000.0)
         self.assertAlmostEqual(rec2["buy_price"], 150000.0)
 
     def test_row_to_dict_has_runtime_fields(self):
         key = trade_db.upsert_trade(_make_record())
-        fetched = trade_db.get_trade(key)
+        fetched = _get_trade(key)
         for field in ("pl", "pl_pct", "days_held", "curr_price", "curr_pl"):
             self.assertIn(field, fetched)
 
@@ -159,7 +164,7 @@ class TestBatchUpsert(TempDBMixin, unittest.TestCase):
     def test_batch_update_existing(self):
         keys = trade_db.upsert_trades(self._make_batch(3))
         trade_db.upsert_trades([_make_record(orig_key=keys[0], buy_price=99999.0)])
-        self.assertAlmostEqual(trade_db.get_trade(keys[0])["buy_price"], 99999.0)
+        self.assertAlmostEqual(_get_trade(keys[0])["buy_price"], 99999.0)
 
     def test_batch_upsert_collision_avoidance(self):
         rec1 = _make_record(company="Same Stock", buy_date="2024-05-01", qty=10.0, buy_price=50000.0)
@@ -188,23 +193,12 @@ class TestQueries(TempDBMixin, unittest.TestCase):
         dates = [t["buy_date"] for t in trades]
         self.assertEqual(dates, sorted(dates))
 
-    def test_get_open_trades(self):
-        open_trades = trade_db.get_open_trades()
-        self.assertEqual(len(open_trades), 2)
-        self.assertIn("OpenA", {t["company"] for t in open_trades})
-
-    def test_get_closed_trades(self):
-        closed = trade_db.get_closed_trades()
-        self.assertEqual(len(closed), 1)
-        self.assertEqual(closed[0]["sell_date"], "2024-01-15")
-
-
 class TestDeleteTrade(TempDBMixin, unittest.TestCase):
 
     def test_delete_existing(self):
         key = trade_db.upsert_trade(_make_record())
         self.assertTrue(trade_db.delete_trade(key))
-        self.assertIsNone(trade_db.get_trade(key))
+        self.assertIsNone(_get_trade(key))
 
     def test_delete_nonexistent(self):
         self.assertFalse(trade_db.delete_trade("nonexistent_key_xyz"))
@@ -213,7 +207,7 @@ class TestDeleteTrade(TempDBMixin, unittest.TestCase):
         k1 = trade_db.upsert_trade(_make_record(company="A", buy_date="2024-01-01", qty=1.0))
         k2 = trade_db.upsert_trade(_make_record(company="B", buy_date="2024-01-02", qty=2.0))
         trade_db.delete_trade(k1)
-        self.assertIsNotNone(trade_db.get_trade(k2))
+        self.assertIsNotNone(_get_trade(k2))
 
 
 class TestDbPath(TempDBMixin, unittest.TestCase):

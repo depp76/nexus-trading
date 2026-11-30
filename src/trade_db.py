@@ -181,7 +181,7 @@ def _migrate_asset_records_json(conn: sqlite3.Connection) -> None:
     try:
         with open(_ASSET_JSON, encoding="utf-8") as f:
             records = json.load(f)
-    except Exception as e:
+    except (OSError, ValueError) as e:
         logger.warning("[trade_db] Could not read %s: %s", _ASSET_JSON, e)
         return
     if not isinstance(records, list):
@@ -519,42 +519,6 @@ def delete_trade(orig_key: str) -> bool:
         conn.commit()
         deleted = conn.execute("SELECT changes()").fetchone()[0]
         return deleted > 0
-    finally:
-        conn.close()
-
-
-def get_trade(orig_key: str) -> dict | None:
-    """Fetch a single trade by orig_key."""
-    conn = _connect()
-    try:
-        row = conn.execute(
-            "SELECT * FROM trades WHERE orig_key = ?", (orig_key,)
-        ).fetchone()
-        return _row_to_dict(row) if row else None
-    finally:
-        conn.close()
-
-
-def get_open_trades() -> list[dict]:
-    """Return trades with no sell_date (open positions)."""
-    conn = _connect()
-    try:
-        rows = conn.execute(
-            "SELECT * FROM trades WHERE (sell_date IS NULL OR sell_date = '') ORDER BY buy_date ASC"
-        ).fetchall()
-        return [_row_to_dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def get_closed_trades() -> list[dict]:
-    """Return trades with a sell_date (closed positions)."""
-    conn = _connect()
-    try:
-        rows = conn.execute(
-            "SELECT * FROM trades WHERE sell_date IS NOT NULL AND sell_date != '' ORDER BY sell_date ASC"
-        ).fetchall()
-        return [_row_to_dict(r) for r in rows]
     finally:
         conn.close()
 

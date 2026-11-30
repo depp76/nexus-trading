@@ -1,0 +1,10 @@
+#!/bin/sh
+# git pre-commit hook: ruff + pytest (.claude/hooks/precommit_check.py --git).
+# Install once per clone: git config core.hooksPath .githooks
+ROOT="$(git rev-parse --show-toplevel)"
+PY="$ROOT/.venv/Scripts/python.exe"
+if [ ! -x "$PY" ]; then
+    echo "pre-commit: $PY not found; checks skipped (CI still runs them)." >&2
+    exit 0
+fi
+exec "$PY" "$ROOT/.claude/hooks/precommit_check.py" --git

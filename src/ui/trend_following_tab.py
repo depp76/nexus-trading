@@ -1414,12 +1414,9 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
                 header = [f"- **{_HOLDOUT_NOTE}**"] if self._result.request.allow_holdout else None
                 f.write(self._result.to_markdown(header))
             self.status_lbl.setText(tr(f"리포트 저장됨: {path}", f"Report saved: {path}"))
-        except Exception as e:
+        except Exception as e:  # boundary: UI action; any failure is shown in the status line
             logger.warning("Failed to save the Trend Following report", exc_info=True)
             self.status_lbl.setText(tr(f"저장 실패: {e}", f"Save failed: {e}"))
-
-    def default_window(self) -> tuple[date, date]:
-        return self.start_edit.date().toPyDate(), self.end_edit.date().toPyDate()
 
 
 # Every label this tab's toolbar buttons can show (the toolbar button width

@@ -492,7 +492,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 if key:
                     trade_db.delete_trade(key)
                     deleted_keys.add(key)
-            except Exception as e:
+            except Exception as e:  # boundary: UI action; any DB failure is reported to the user
                 logger.error("Failed to delete trade %s: %s", key, e, exc_info=True)
                 QMessageBox.warning(self, _TITLE, tr(f"거래를 삭제하지 못했습니다:\n{e}", f"Failed to delete trade:\n{e}"))
                 break
@@ -566,7 +566,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             saved_key = trade_db.upsert_trade(record)
             record["orig_key"] = saved_key
             return True
-        except Exception as e:
+        except Exception as e:  # boundary: UI action; any DB failure is reported to the user
             logger.error("Failed to save trade to DB: %s", e, exc_info=True)
             QMessageBox.critical(
                 self, _TITLE,
@@ -602,7 +602,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             if records:
                 trade_db.upsert_trades(records)
             return True
-        except Exception as e:
+        except Exception as e:  # boundary: UI action; any DB failure is reported to the user
             logger.error("Failed to save overrides to DB: %s", e, exc_info=True)
             QMessageBox.warning(
                 self, _TITLE,
@@ -725,7 +725,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 try:
                     sd = _dt.datetime.strptime(r["sell_date"], "%Y-%m-%d").date()
                     days_since = (_dt.date.today() - sd).days
-                except Exception:
+                except (ValueError, TypeError):
                     logger.debug(
                         "days_since calculation failed for sell_date=%s", r.get("sell_date"), exc_info=True,
                     )
@@ -848,7 +848,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             # Debounce: write settings 400 ms after the last keystroke
             self._settings_save_timer.start()
             self._refresh_summary()
-        except Exception as e:
+        except Exception as e:  # boundary: Qt slot
             logger.error("Error in _on_deposit_changed: %s", e, exc_info=True)
 
     def _get_deposit(self) -> float:
@@ -1423,7 +1423,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 else:
                     days_held = 0
                     curr_days = (_dt.date.today() - bd).days
-            except Exception:
+            except (ValueError, TypeError, KeyError):
                 days_held = 0
                 curr_days = 0
                 

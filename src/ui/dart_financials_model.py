@@ -200,6 +200,211 @@ def segment_levels(data: dict) -> list[str]:
     return [lv for lv in ("product", "segment") if lv in have]
 
 
+def _col_key(col: dict) -> tuple:
+    return col["fiscal_year"], col["fiscal_q"]
+
+
+class _SegmentPeriods:
+    """One breakdown level's segment rows by period, with the rules of
+    segment_view's docstring for which periods are verified and which two
+    periods may be joined (added, subtracted, compared)."""
+
+    def __init__(self, data: dict, level: str):
+        self.level = level
+        all_rows = [r for r in data.get("segments") or [] if (r.get("level") or "segment") == level]
+        rows = [r for r in all_rows if not str(r.get("segment_code") or "").startswith("_")]
+        adjust: dict = {}
+        for r in all_rows:
+            code = str(r.get("segment_code") or "")
+            # A product table's residual is the lines it leaves out, not an elimination.
+            if (code.startswith("_") and r.get("revenue") is not None
+                    and not (level == "product" and code == "_residual")):
+                adjust[_key(r)] = adjust.get(_key(r), 0.0) + r["revenue"]
+        self.by_period: dict = {}
+        for r in rows:
+            self.by_period.setdefault(_key(r), []).append(r)
+        self.revenue = {_key(r): r for r in data.get("rows") or [] if r.get("metric") == "revenue"}
+        self.meta = self._build_meta(data.get("segment_status") or {}, adjust)
+
+    def _build_meta(self, status: dict, adjust: dict) -> dict:
+        meta: dict = {}
+        for (fy, fq), recs in self.by_period.items():
+            st = status.get((fy, fq), (recs[0]["check_status"], recs[0]["source"]))
+            seg_sum = sum(r["revenue"] for r in recs if r["revenue"] and r["revenue"] > 0)
+            # Segments reported gross (before intersegment eliminations, which come as
+            # adjustment rows) are not comparable with external-revenue segments: a
+            # company whose source changes (Hyundai: the note's net table, then
+            # XBRL's gross one) would show growth that is only the change of basis.
+            gross = abs(adjust.get((fy, fq), 0.0)) > 0.01 * seg_sum if seg_sum else False
+            if self.level == "product":             # the period's status is the segment reading's
+                st = ("ok", recs[0]["source"])
+            verified = recs[0].get("check_status") == "ok" and recs[0]["basis"] in ("q", "ytd")
+            if recs[0].get("check_status") == "ok" and recs[0]["basis"] is None and st[0] == "ok":
+                st = ("basis_unknown", st[1])
+            meta[(fy, fq)] = {"basis": recs[0]["basis"], "gross": gross, "status": st[0],
+                              "source": st[1] or recs[0]["source"], "level": self.level, "verified": verified,
+                              "axis": recs[0].get("axis")}
+        return meta
+
+    def blank_meta(self) -> dict:
+        return {"basis": None, "gross": False, "status": None, "source": None, "level": self.level,
+                "verified": False, "axis": None}
+
+    def raw(self, key, code):
+        v = [r["revenue"] for r in self.by_period.get(key, [])
+             if r["segment_code"] == code and r["revenue"] is not None]
+        return sum(v) if v else None
+
+    def statement(self, key):
+        """(fs_div, currency) of the period's revenue row, None for one not known."""
+        r = self.revenue.get(key) or {}
+        return r.get("fs_div"), r.get("currency")
+
+    def same(self, a, b) -> bool:
+        """Whether two periods' amounts can be added or subtracted: the same
+        level, breakdown axis (review_agy 2 P1) and gross / net basis, and the
+        statements they were checked against of the same kind (consolidated /
+        separate) and currency (review_agy P1-7) -- where both periods say."""
+        ma, mb = self.meta.get(a), self.meta.get(b)
+        if not (ma and mb) or ma["gross"] != mb["gross"] or ma["level"] != mb["level"]:
+            return False
+        if ma["axis"] and mb["axis"] and ma["axis"] != mb["axis"]:
+            return False
+        return all(x is None or y is None or x == y for x, y in zip(self.statement(a), self.statement(b)))
+
+    def verified(self, key) -> bool:
+        return key in self.meta and self.meta[key]["verified"]
+
+    def _ytd_before(self, key, code):
+        """The verified cumulative to the quarter before `key`, None when the
+        two periods cannot be joined."""
+        prev = (key[0], key[1] - 1)
+        return self.ytd_checked(prev, code) if self.same(prev, key) else None
+
+    def ytd_checked(self, key, code):
+        """The cumulative amount to `key` from verified periods only (a 3-month
+        figure added to the cumulative before it); None when one is not."""
+        if not self.verified(key):
+            return None
+        v = self.raw(key, code)
+        if v is None or self.meta[key]["basis"] == "ytd" or key[1] == 1:
+            return v
+        p = self._ytd_before(key, code)
+        return None if p is None else p + v
+
+    def quarter_checked(self, key, code):
+        """The quarter's own amount from verified periods only (a cumulative
+        minus the cumulative before it)."""
+        if not self.verified(key):
+            return None
+        v = self.raw(key, code)
+        if v is None or self.meta[key]["basis"] == "q" or key[1] == 1:
+            return v
+        p = self._ytd_before(key, code)
+        return None if p is None else v - p
+
+    def ytd(self, key, code):
+        """The annual view's cell: an unverified period as disclosed."""
+        return self.ytd_checked(key, code) if self.verified(key) else self.raw(key, code)
+
+    def quarter(self, key, code):
+        """The quarterly view's cell: an unverified amount only for a first
+        quarter (whatever its basis, it is that quarter's); later in the year
+        its basis is unknown, so it is no quarter amount."""
+        if key not in self.meta:
+            return None
+        if not self.verified(key):
+            return self.raw(key, code) if key[1] == 1 else None
+        return self.quarter_checked(key, code)
+
+    def value(self, key, code, mode: str):
+        return self.quarter(key, code) if mode == "q" else self.ytd(key, code)      # annual: the cumulative
+
+
+def _period_label(fy: int, fq: int, mode: str) -> str:
+    if mode == "q":
+        return tr(f"{fy} {fq}Q", f"{fy} Q{fq}")
+    return str(fy) if fq == 4 else tr(f"{fy} {fq}Q누적", f"{fy} Q{fq} YTD")
+
+
+def _segment_columns(p: _SegmentPeriods, mode: str, keys: list | None, max_years: int, max_quarters: int) -> list:
+    """segment_view's columns: the given periods, else the periods with data."""
+    if keys is not None:
+        return [{"fiscal_year": fy, "fiscal_q": fq, "label": _period_label(fy, fq, mode),
+                 "partial": mode != "q" and fq != 4, **(p.meta.get((fy, fq)) or p.blank_meta())}
+                for fy, fq in keys]
+    if mode == "q":
+        # Quarters with an amount: an annual report whose Q3 was not collected
+        # (quarterly segments: the last two fiscal years) cannot be split.
+        keys = [k for k in sorted(p.by_period)
+                if any(p.quarter(k, r["segment_code"]) is not None for r in p.by_period[k])][-max_quarters:]
+        return [{"fiscal_year": fy, "fiscal_q": fq, "label": _period_label(fy, fq, mode), "partial": False,
+                 **p.meta[(fy, fq)]} for fy, fq in keys]
+    years: dict = {}
+    for (fy, fq) in p.by_period:               # the annual report, else the newest quarter of the year
+        years[fy] = max(years.get(fy, 0), fq)
+    return [{"fiscal_year": fy, "fiscal_q": years[fy], "label": _period_label(fy, years[fy], mode),
+             "partial": years[fy] != 4, **p.meta[(fy, years[fy])]} for fy in sorted(years)[-max_years:]]
+
+
+def _segment_yoy(p: _SegmentPeriods, cols: list, values: list, code, mode: str) -> list:
+    yoy = []
+    for i, c in enumerate(cols):
+        key = _col_key(c)
+        if mode == "q":
+            ago = (key[0] - 1, key[1])
+            yoy.append(growth(p.quarter_checked(key, code), p.quarter_checked(ago, code))
+                       if p.same(ago, key) else None)
+            continue
+        prev = cols[i - 1] if i else None
+        # Exactly the year before: with a year missing in between, the change
+        # over two years is not a year-on-year figure (review_codex 2 P2).
+        comparable = (prev is not None and prev["verified"] and c["verified"]
+                      and prev["fiscal_q"] == 4 and c["fiscal_q"] == 4
+                      and prev["basis"] == c["basis"] and p.same((prev["fiscal_year"], 4), key)
+                      and prev["fiscal_year"] == c["fiscal_year"] - 1)
+        yoy.append(growth(values[i], values[i - 1]) if comparable else None)
+    return yoy
+
+
+def _segment_cagr(p: _SegmentPeriods, cols: list, values: list):
+    """CAGR to the newest full-year column (review_agy 2 P2): the end year
+    is fixed first, then the run of verified years on one basis, axis and
+    statement that ends there. A year that is missing, unverified or on
+    another basis ends the run -- the end year itself gives no CAGR
+    then, rather than an older stretch shown as if it were current."""
+    full = []
+    for c, v in reversed(list(zip(cols, values))):
+        if c["fiscal_q"] != 4:
+            continue                           # the year in progress is no year
+        if v is None or not c["verified"]:
+            break
+        if full and (not p.same((c["fiscal_year"], 4), (full[-1][0], 4))
+                     or c["fiscal_year"] != full[-1][0] - 1):
+            break
+        full.append((c["fiscal_year"], v))
+    full.reverse()
+    # A start of zero or less has no growth rate; an end of zero is -100 %.
+    if len(full) >= 2 and full[0][1] > 0 and full[-1][1] >= 0:
+        return (full[-1][1] / full[0][1]) ** (1 / (full[-1][0] - full[0][0])) - 1
+    return None
+
+
+def _add_shares(p: _SegmentPeriods, cols: list, segs: list, mode: str) -> None:
+    """Each segment's share of the company's revenue for the period (the
+    income statement's), else of the segments' sum."""
+    for i, c in enumerate(cols):
+        rev = p.revenue.get(_col_key(c))
+        whole = None
+        if rev is not None:
+            whole = rev.get("value_q") if mode == "q" else rev.get("value_ytd")
+        if not whole or whole <= 0:
+            whole = sum(s["values"][i] for s in segs if s["values"][i] and s["values"][i] > 0)
+        for s in segs:
+            v = s["values"][i]
+            s.setdefault("shares", []).append((v / whole) if (v and v > 0 and whole) else None)
+
+
 def segment_view(data: dict, max_years: int = 6, mode: str = "y", max_quarters: int = 8,
                  level: str | None = None, keys: list | None = None) -> dict:
     """Segment revenue per period (see the module docstring):
@@ -247,203 +452,26 @@ def segment_view(data: dict, max_years: int = 6, mode: str = "y", max_quarters: 
     levels = segment_levels(data)
     if level not in levels:
         level = levels[0] if levels else "segment"
-    all_rows = [r for r in data.get("segments") or [] if (r.get("level") or "segment") == level]
-    rows = [r for r in all_rows if not str(r.get("segment_code") or "").startswith("_")]
-    adjust: dict = {}
-    for r in all_rows:
-        code = str(r.get("segment_code") or "")
-        # A product table's residual is the lines it leaves out, not an elimination.
-        if code.startswith("_") and r.get("revenue") is not None and not (level == "product" and code == "_residual"):
-            adjust[_key(r)] = adjust.get(_key(r), 0.0) + r["revenue"]
-    status = data.get("segment_status") or {}
-    by_period: dict = {}
-    for r in rows:
-        by_period.setdefault(_key(r), []).append(r)
-    revenue = {_key(r): r for r in data.get("rows") or [] if r.get("metric") == "revenue"}
-
-    meta: dict = {}
-    for (fy, fq), recs in by_period.items():
-        st = status.get((fy, fq), (recs[0]["check_status"], recs[0]["source"]))
-        seg_sum = sum(r["revenue"] for r in recs if r["revenue"] and r["revenue"] > 0)
-        # Segments reported gross (before intersegment eliminations, which come as
-        # adjustment rows) are not comparable with external-revenue segments: a
-        # company whose source changes (Hyundai: the note's net table, then
-        # XBRL's gross one) would show growth that is only the change of basis.
-        gross = abs(adjust.get((fy, fq), 0.0)) > 0.01 * seg_sum if seg_sum else False
-        if level == "product":                  # the period's status is the segment reading's
-            st = ("ok", recs[0]["source"])
-        verified = recs[0].get("check_status") == "ok" and recs[0]["basis"] in ("q", "ytd")
-        if recs[0].get("check_status") == "ok" and recs[0]["basis"] is None and st[0] == "ok":
-            st = ("basis_unknown", st[1])
-        meta[(fy, fq)] = {"basis": recs[0]["basis"], "gross": gross, "status": st[0],
-                          "source": st[1] or recs[0]["source"], "level": level, "verified": verified,
-                          "axis": recs[0].get("axis")}
-
-    def raw(key, code):
-        v = [r["revenue"] for r in by_period.get(key, []) if r["segment_code"] == code and r["revenue"] is not None]
-        return sum(v) if v else None
-
-    def statement(key):
-        """(fs_div, currency) of the period's revenue row, None for one not known."""
-        r = revenue.get(key) or {}
-        return r.get("fs_div"), r.get("currency")
-
-    def same(a, b) -> bool:
-        """Whether two periods' amounts can be added or subtracted: the same
-        level, breakdown axis (review_agy 2 P1) and gross / net basis, and the
-        statements they were checked against of the same kind (consolidated /
-        separate) and currency (review_agy P1-7) -- where both periods say."""
-        ma, mb = meta.get(a), meta.get(b)
-        if not (ma and mb) or ma["gross"] != mb["gross"] or ma["level"] != mb["level"]:
-            return False
-        if ma["axis"] and mb["axis"] and ma["axis"] != mb["axis"]:
-            return False
-        return all(x is None or y is None or x == y for x, y in zip(statement(a), statement(b)))
-
-    def verified(key) -> bool:
-        return key in meta and meta[key]["verified"]
-
-    def ytd_checked(key, code):
-        """The cumulative amount to `key` from verified periods only (a 3-month
-        figure added to the cumulative before it); None when one is not."""
-        if not verified(key):
-            return None
-        v = raw(key, code)
-        if v is None or meta[key]["basis"] == "ytd" or key[1] == 1:
-            return v
-        prev = (key[0], key[1] - 1)
-        p = ytd_checked(prev, code) if same(prev, key) else None
-        return None if p is None else p + v
-
-    def quarter_checked(key, code):
-        """The quarter's own amount from verified periods only (a cumulative
-        minus the cumulative before it)."""
-        if not verified(key):
-            return None
-        v = raw(key, code)
-        if v is None or meta[key]["basis"] == "q" or key[1] == 1:
-            return v
-        prev = (key[0], key[1] - 1)
-        p = ytd_checked(prev, code) if same(prev, key) else None
-        return None if p is None else v - p
-
-    def ytd(key, code):
-        """The annual view's cell: an unverified period as disclosed."""
-        return ytd_checked(key, code) if verified(key) else raw(key, code)
-
-    def quarter(key, code):
-        """The quarterly view's cell: an unverified amount only for a first
-        quarter (whatever its basis, it is that quarter's); later in the year
-        its basis is unknown, so it is no quarter amount."""
-        if key not in meta:
-            return None
-        if not verified(key):
-            return raw(key, code) if key[1] == 1 else None
-        return quarter_checked(key, code)
-
-    def blank():
-        return {"basis": None, "gross": False, "status": None, "source": None, "level": level, "verified": False,
-                "axis": None}
-
-    if keys is not None:
-        cols = []
-        for fy, fq in keys:
-            m = meta.get((fy, fq)) or blank()
-            if mode == "q":
-                label = tr(f"{fy} {fq}Q", f"{fy} Q{fq}")
-            elif fq == 4:
-                label = str(fy)
-            else:
-                label = tr(f"{fy} {fq}Q누적", f"{fy} Q{fq} YTD")
-            cols.append({"fiscal_year": fy, "fiscal_q": fq, "label": label,
-                         "partial": mode != "q" and fq != 4, **m})
-    elif mode == "q":
-        # Quarters with an amount: an annual report whose Q3 was not collected
-        # (quarterly segments: the last two fiscal years) cannot be split.
-        keys = [k for k in sorted(by_period)
-                if any(quarter(k, r["segment_code"]) is not None for r in by_period[k])][-max_quarters:]
-        cols = [{"fiscal_year": fy, "fiscal_q": fq, "label": tr(f"{fy} {fq}Q", f"{fy} Q{fq}"), "partial": False,
-                 **meta[(fy, fq)]} for fy, fq in keys]
-    else:
-        years: dict = {}
-        for (fy, fq) in by_period:             # the annual report, else the newest quarter of the year
-            years[fy] = max(years.get(fy, 0), fq)
-        cols = []
-        for fy in sorted(years)[-max_years:]:
-            fq = years[fy]
-            m = meta[(fy, fq)]
-            label = str(fy) if fq == 4 else tr(f"{fy} {fq}Q누적", f"{fy} Q{fq} YTD")
-            cols.append({"fiscal_year": fy, "fiscal_q": fq, "label": label, "partial": fq != 4, **m})
-
-    def value(c, code):
-        key = (c["fiscal_year"], c["fiscal_q"])
-        return quarter(key, code) if mode == "q" else ytd(key, code)      # annual: the cumulative
+    p = _SegmentPeriods(data, level)
+    cols = _segment_columns(p, mode, keys, max_years, max_quarters)
 
     # Codes ordered by the newest column's revenue; the newest raw name names a code.
     names: dict = {}
     for c in cols:
-        for r in by_period.get((c["fiscal_year"], c["fiscal_q"]), []):
+        for r in p.by_period.get(_col_key(c), []):
             names[r["segment_code"]] = _display_name(r["segment_raw"])
-    with_data = [c for c in cols if any(value(c, code) is not None for code in names)]
+    with_data = [c for c in cols if any(p.value(_col_key(c), code, mode) is not None for code in names)]
     last = with_data[-1] if with_data else None
-    last_vals = {code: (value(last, code) or 0) for code in names} if last else {}
-    codes = sorted(names, key=lambda k: (-last_vals.get(k, 0), names[k]))
+    last_vals = {code: (p.value(_col_key(last), code, mode) or 0) for code in names} if last else {}
     segs = []
-    for code in codes:
-        values = [value(c, code) for c in cols]
-        yoy = []
-        for i, c in enumerate(cols):
-            key = (c["fiscal_year"], c["fiscal_q"])
-            if mode == "q":
-                ago = (key[0] - 1, key[1])
-                yoy.append(growth(quarter_checked(key, code), quarter_checked(ago, code)) if same(ago, key) else None)
-                continue
-            prev = cols[i - 1] if i else None
-            # Exactly the year before: with a year missing in between, the change
-            # over two years is not a year-on-year figure (review_codex 2 P2).
-            comparable = (prev is not None and prev["verified"] and c["verified"]
-                          and prev["fiscal_q"] == 4 and c["fiscal_q"] == 4
-                          and prev["basis"] == c["basis"] and same((prev["fiscal_year"], 4), key)
-                          and prev["fiscal_year"] == c["fiscal_year"] - 1)
-            yoy.append(growth(values[i], values[i - 1]) if comparable else None)
-        cagr = None
-        if mode != "q":
-            # CAGR to the newest full-year column (review_agy 2 P2): the end year
-            # is fixed first, then the run of verified years on one basis, axis and
-            # statement that ends there. A year that is missing, unverified or on
-            # another basis ends the run -- the end year itself gives no CAGR
-            # then, rather than an older stretch shown as if it were current.
-            full = []
-            for c, v in reversed(list(zip(cols, values))):
-                if c["fiscal_q"] != 4:
-                    continue                   # the year in progress is no year
-                if v is None or not c["verified"]:
-                    break
-                if full and (not same((c["fiscal_year"], 4), (full[-1][0], 4))
-                             or c["fiscal_year"] != full[-1][0] - 1):
-                    break
-                full.append((c["fiscal_year"], v))
-            full.reverse()
-            # A start of zero or less has no growth rate; an end of zero is -100 %.
-            if len(full) >= 2 and full[0][1] > 0 and full[-1][1] >= 0:
-                cagr = (full[-1][1] / full[0][1]) ** (1 / (full[-1][0] - full[0][0])) - 1
-        segs.append({"code": code, "name": names[code], "values": values, "yoy": yoy, "cagr": cagr})
-    for i, c in enumerate(cols):
-        rev = revenue.get((c["fiscal_year"], c["fiscal_q"]))
-        whole = None
-        if rev is not None:
-            whole = rev.get("value_q") if mode == "q" else rev.get("value_ytd")
-        if not whole or whole <= 0:
-            whole = sum(s["values"][i] for s in segs if s["values"][i] and s["values"][i] > 0)
-        for s in segs:
-            v = s["values"][i]
-            s.setdefault("shares", []).append((v / whole) if (v and v > 0 and whole) else None)
-    notes = []
-    for u in data.get("user_maps") or []:
-        notes.append(("map", u))
-    for u in data.get("unmatched") or []:
-        if (u.get("level") or "segment") == level:
-            notes.append(("unmatched", u))
+    for code in sorted(names, key=lambda k: (-last_vals.get(k, 0), names[k])):
+        values = [p.value(_col_key(c), code, mode) for c in cols]
+        segs.append({"code": code, "name": names[code], "values": values,
+                     "yoy": _segment_yoy(p, cols, values, code, mode),
+                     "cagr": None if mode == "q" else _segment_cagr(p, cols, values)})
+    _add_shares(p, cols, segs, mode)
+    notes = [("map", u) for u in data.get("user_maps") or []]
+    notes += [("unmatched", u) for u in data.get("unmatched") or [] if (u.get("level") or "segment") == level]
     currency = (data.get("rows") or [{}])[-1].get("currency") if data.get("rows") else "KRW"
     return {"columns": cols, "segments": segs, "notes": notes, "currency": currency or "KRW", "mode": mode,
             "level": level, "levels": levels, "has_values": bool(with_data)}

@@ -62,15 +62,20 @@ working directory:
 ### Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~700 tests, no network, ~30 s
+.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~1,440 tests, no network, ~75 s
 .\.venv\Scripts\ruff.exe check src                      # pyflakes rules only (ruff.toml)
 ```
 
 Run pytest from the repo root or from `src/` (`tests/conftest.py` puts `src/` on `sys.path`;
 the `tests/` folder is a package).
-A project PreToolUse hook (`.claude/settings.json` -> `.claude/hooks/precommit_check.py`) runs both
-commands before Claude's `git commit` and blocks it on failure (skipped when nothing under `src/` or
-`requirements*` changed); the judgement items are the `/precommit-check` skill
+A git pre-commit hook (`.githooks/pre-commit` -> `.claude/hooks/precommit_check.py --git`) runs both
+commands before every commit, Claude's or the user's, and aborts it on failure (skipped when nothing
+staged is under `src/` or `requirements*`; it tests the working tree, not only the staged content;
+`git commit --no-verify` bypasses it). Install it once per clone with
+`git config core.hooksPath .githooks`. The project PreToolUse hook (`.claude/settings.json` -> the same
+script, no argument) is the fallback for a clone without it: it runs the checks before Claude's
+`git commit` and does nothing when the git hook is installed, so they run once. The judgement items are
+the `/precommit-check` skill
 (`.claude/skills/precommit-check/SKILL.md`).
 Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`),
 never names on the `data_fetcher` facade. Widgets can be built and driven headlessly with
@@ -121,7 +126,7 @@ Dev tooling is in `requirements-dev.txt`
   Strategy code imports `data.*` directly (never `data_fetcher`); `data/` never imports it.
   Tests live in `src/tests/strategy/trend_following/` on synthetic price paths
   (`helpers.synthetic_dataset`).
-- **`src/main.py`** (~250 lines): `MainWindow` builds the four tabs, wires cross-tab
+- **`src/main.py`** (~580 lines): `MainWindow` builds the four tabs, wires cross-tab
   signals, owns the 60-second `global_auto_timer` (the only auto-refresh timer; the "Auto
   Update" checkbox starts and stops it and everything downstream), the app stylesheet, and
   logging setup (root INFO; `app.log` gets INFO and above, the console WARNING and above).
@@ -172,11 +177,10 @@ Dev tooling is in `requirements-dev.txt`
   (`create_font` + the `FONT_*` point-size scale, `FONT_FAMILIES` / `FONT_FAMILY_CSS`,
   `apply_matplotlib_font`, status color constants,
   input validators, `make_button`/`BTN_H` (every push button), `register_toolbar_labels`/`toolbar_button_width`/`fix_toolbar_widths` (the one toolbar button width shared by Universe, History, Total Assets and Strategy; each tab module registers its labels), `setup_table`/`TABLE_ROW_H` (every data
-  table), `make_footer_label`/`TAB_MARGINS`/`TAB_SPACING` (the tab skeleton), `FlowLayout` (wrapping
-  rows; the Strategy settings form), `install_table_keys`
+  table), `make_footer_label`/`TAB_MARGINS`/`TAB_SPACING` (the tab skeleton), `install_table_keys`
   (Ctrl+C/Enter on a table), `KpiStrip` (History's KPI row), `KpiCard` / `make_badge` (Strategy
   cards and status badges; all docs/ui.md 8), `atomic_save_json` /
-  `safe_load_json`, `retire_thread`, `ThreadOwnerMixin`). Tabs never
+  `safe_load_json`, `retire_thread`, `ThreadOwnerMixin` -- since 2026-11-30 the input validators live in `ui/field_inputs.py`, the thread helpers in `ui/thread_owner.py` and the JSON helpers in `ui/json_store.py`; `ui.common` re-exports them, so callers still import from `ui.common`). Tabs never
   reference each other
   directly; `MainWindow` connects their signals (`status_message`, `refresh_started`,
   `auto_lightweight_tick`, `total_asset_updated`).
@@ -216,7 +220,7 @@ Dev tooling is in `requirements-dev.txt`
   (`get_usd_krw_rate`) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk
   universe) -> `market.py` (per-market universe builds, single-stock lookup, index/MA
-  series; re-exports the lower names for older callers). Keep new code in the lowest
+  series; it re-exports nothing since 2026-11-30). Keep new code in the lowest
   layer that has what it needs, never add a `from data.market import` below market.py, and
   never import a strategy package from here. Uses polars internally and converts to pandas
   only at library boundaries; reuse the module-level caches rather than adding parallel ones.
@@ -235,7 +239,7 @@ Dev tooling is in `requirements-dev.txt`
   the growth table and issue reports), `lock.py` (`cache/dart/sync.lock`), `sync.py` (`run_sync(mode,
   trigger, ...)`: the only collection logic, no Qt; records `sync_run`). `tools/dart_sync.py`
   (`--init/--daily/--backfill [--tickers]/--auto/--segments`, read-only `--show CODE`/`--issues`/
-  `--segment-report`) only calls `run_sync` or `query`. `segments.py` (stage 4: revenue by business
+  `--segment-report`) only calls `run_sync` or `query`. `segments/` (a package since 2026-11-30, imported as `data.dart.segments`: `base` name patterns, `candidates` `Candidate` and the check, `xbrl`, `tables` the note tables, `business` the business section, `tags`, `slices`, `fetch`, `storage`, and `versions` -- the parser / slice versions, read as `segments.versions.NAME`; stage 4: revenue by business
   segment from the XBRL package, else the business section's segment table, else the report's segment
   note / product table, chosen by the plan 5-3 check against fin_std revenue; since 2026-11-27 also the
   business section's ("II. 사업의 내용") product table, stored beside it as `segment_rev.level='product'`,

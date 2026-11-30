@@ -184,7 +184,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
 
     def test_apply_saves_trades_and_marks_together(self):
         trade_db.upsert_trade(lot(None, "000660", "2026-10-01", 10, 100.0))
-        open_lots = trade_db.get_open_trades()
+        open_lots = [t for t in trade_db.load_all_trades() if not t.get("sell_date")]
         plan = plan_kis_import([ex("2026-11-20", "9", "000660", "sell", 4, 300.0),
                                 ex("2026-11-21", "3", "005930", "buy", 2, 50.0)], {}, open_lots)
         trade_db.apply_kis_import(plan.records, plan.imports)

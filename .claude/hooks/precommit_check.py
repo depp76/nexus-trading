@@ -1,9 +1,17 @@
-"""Claude Code PreToolUse hook: run ruff and pytest before Claude runs `git commit`.
+"""Pre-commit checks: run ruff and pytest before a commit.
 
-Reads the hook payload (JSON) on stdin. For a Bash/PowerShell command that contains
-`git commit`, it runs `ruff check src` and `pytest src/tests -q` from the repo root and
-exits 2 (blocking the tool call, stderr goes back to Claude) when either fails.
-Commits that touch nothing under src/ or the requirements files skip the checks.
+Two entry points share the same checks:
+
+* Claude Code PreToolUse hook (no arguments): reads the hook payload (JSON) on stdin.
+  For a Bash/PowerShell command that contains `git commit`, it runs the checks and
+  exits 2 (blocking the tool call, stderr goes back to Claude) when either fails.
+  When the git hook below is installed it does nothing, so the checks run once.
+* git pre-commit hook (`--git`, called by `.githooks/pre-commit`): runs the checks for
+  every commit, including ones made outside Claude, and exits 1 to abort the commit.
+  Installed with `git config core.hooksPath .githooks`.
+
+Commits that touch nothing under src/ or the requirements files skip the checks. The
+checks run against the working tree, not only the staged content.
 """
 from __future__ import annotations
 
@@ -20,19 +28,30 @@ COMMIT_RE = re.compile(r"\bgit\b(?:\s+-\S+(?:\s+\S+)?)*\s+commit(?![-\w])")
 TAIL_LINES = 40
 
 
+def _git_lines(args: list[str]) -> list[str]:
+    res = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+
+
 def _changed_paths() -> list[str]:
     """Paths changed against HEAD (staged or not) plus untracked files."""
-    out: list[str] = []
-    for args in (["git", "diff", "HEAD", "--name-only"],
-                 ["git", "ls-files", "--others", "--exclude-standard"]):
-        res = subprocess.run(args, cwd=ROOT, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace")
-        out.extend(line.strip() for line in res.stdout.splitlines() if line.strip())
-    return out
+    return (_git_lines(["diff", "HEAD", "--name-only"])
+            + _git_lines(["ls-files", "--others", "--exclude-standard"]))
+
+
+def _staged_paths() -> list[str]:
+    return _git_lines(["diff", "--cached", "--name-only"])
+
+
+def _git_hook_installed() -> bool:
+    hooks_path = _git_lines(["config", "--get", "core.hooksPath"])
+    return (bool(hooks_path) and hooks_path[0].replace("\\", "/").rstrip("/") == ".githooks"
+            and (ROOT / ".githooks" / "pre-commit").is_file())
 
 
 def _needs_checks(paths: list[str]) -> bool:
-    return any(p.startswith("src/") or p.startswith("requirements") for p in paths)
+    return any(p.startswith(("src/", "requirements")) for p in paths)
 
 
 def _run(label: str, cmd: list[str]) -> str | None:
@@ -45,7 +64,30 @@ def _run(label: str, cmd: list[str]) -> str | None:
     return f"[{label}] failed (exit {res.returncode}):\n" + "\n".join(lines[-TAIL_LINES:])
 
 
+def _run_checks() -> list[str]:
+    return [e for e in (
+        _run("ruff", [str(RUFF), "check", "src"]),
+        _run("pytest", [str(PY), "-m", "pytest", "src/tests", "-q", "-p", "no:cacheprovider"]),
+    ) if e]
+
+
+def git_main() -> int:
+    """Entry point for the git pre-commit hook."""
+    if not _needs_checks(_staged_paths()):
+        return 0
+    print("pre-commit: ruff + pytest ...", file=sys.stderr)
+    errors = _run_checks()
+    if errors:
+        print("Pre-commit checks failed; the commit was aborted "
+              "(git commit --no-verify skips this).\n\n" + "\n\n".join(errors),
+              file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
+    if _git_hook_installed():
+        return 0
     try:
         payload = json.load(sys.stdin)
     except ValueError:
@@ -56,10 +98,7 @@ def main() -> int:
     if not _needs_checks(_changed_paths()):
         return 0
 
-    errors = [e for e in (
-        _run("ruff", [str(RUFF), "check", "src"]),
-        _run("pytest", [str(PY), "-m", "pytest", "src/tests", "-q", "-p", "no:cacheprovider"]),
-    ) if e]
+    errors = _run_checks()
     if errors:
         print("Pre-commit checks failed; the commit was blocked. Fix the code "
               "(change a test only when its expected value legitimately changed) "
@@ -69,4 +108,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(git_main() if "--git" in sys.argv[1:] else main())

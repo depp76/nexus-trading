@@ -148,6 +148,6 @@ Write a short briefing based on this stock's current metrics.
 
     try:
         return _generate(prompt)
-    except Exception as e:
+    except Exception as e:  # kept broad: the Gemini SDK raises its own and transport error types
         logger.warning("stock_report_summary API call failed for ticker=%s: %s", ticker, e, exc_info=True)
         return f"⚠️ An error occurred while generating the AI report:\n{e}"

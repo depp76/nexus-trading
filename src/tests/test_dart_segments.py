@@ -988,16 +988,16 @@ class TestReviewAgy(_TmpMixin, unittest.TestCase):
         self.assertEqual(seg.load_slice(self.cache, "20251114000003"), seg.slice_document(doc))
         # The other statement kind, and a later parser version: no call.
         seg.fetch_document(Client(), "20251114000003", "OFS", self.cache)
-        old, old_slice = seg.DOC_PARSER_VERSION, seg.SLICE_VERSION
-        self.addCleanup(setattr, seg, "DOC_PARSER_VERSION", old)
-        self.addCleanup(setattr, seg, "SLICE_VERSION", old_slice)
-        seg.DOC_PARSER_VERSION = old + 1
+        old, old_slice = seg.versions.DOC_PARSER_VERSION, seg.versions.SLICE_VERSION
+        self.addCleanup(setattr, seg.versions, "DOC_PARSER_VERSION", old)
+        self.addCleanup(setattr, seg.versions, "SLICE_VERSION", old_slice)
+        seg.versions.DOC_PARSER_VERSION = old + 1
         again = seg.fetch_document(Client(), "20251114000003", "CFS", self.cache)
         self.assertEqual(calls, ["document.xml"])
         self.assertEqual(plain(again), plain(first))
         # A slice of another SLICE_VERSION (the places read changed) is not used.
-        seg.SLICE_VERSION = old_slice + 1
-        seg.DOC_PARSER_VERSION = old + 2
+        seg.versions.SLICE_VERSION = old_slice + 1
+        seg.versions.DOC_PARSER_VERSION = old + 2
         seg.fetch_document(Client(), "20251114000003", "CFS", self.cache)
         self.assertEqual(calls, ["document.xml", "document.xml"])
 
@@ -1011,9 +1011,9 @@ class TestReviewAgy(_TmpMixin, unittest.TestCase):
                 raise DartApiError("014", "no file")
 
         self.assertEqual(seg.fetch_document(Client(), "20251114000004", "CFS", self.cache), ([], False, [], []))
-        old = seg.DOC_PARSER_VERSION
-        self.addCleanup(setattr, seg, "DOC_PARSER_VERSION", old)
-        seg.DOC_PARSER_VERSION = old + 1
+        old = seg.versions.DOC_PARSER_VERSION
+        self.addCleanup(setattr, seg.versions, "DOC_PARSER_VERSION", old)
+        seg.versions.DOC_PARSER_VERSION = old + 1
         self.assertEqual(seg.fetch_document(Client(), "20251114000004", "CFS", self.cache), ([], False, [], []))
         self.assertEqual(calls, ["document.xml"])
 
@@ -1029,7 +1029,7 @@ class TestReviewAgy(_TmpMixin, unittest.TestCase):
         old = [{"source": "xbrl", "items": [["ICT", 60.0], ["금융", 25.0]], "adjust": [], "total": None,
                 "label": "2025-07-01..2025-09-30 T", "ops": {}}]
         for rcept in ("r1", "r2"):
-            seg._save(seg._cache_path(self.cache, "xbrl_CFS", rcept, seg.PREVIOUS_PARSER_VERSION), old)
+            seg._save(seg._cache_path(self.cache, "xbrl_CFS", rcept, seg.versions.PREVIOUS_PARSER_VERSION), old)
 
         def accept(revenue):
             return lambda cands: not cands or seg.choose(cands, revenue, None, 3)[3] == "ok"

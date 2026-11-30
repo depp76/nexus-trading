@@ -6,8 +6,8 @@ description: Pre-commit checklist for this repo. Looks at the changed files and 
 # Pre-commit checklist (Nexus Trading)
 
 Goal: before a commit, verify the current changes against the repo rules in `CLAUDE.md` and
-report what passed, what was fixed and what the user must check by hand. The PreToolUse hook
-(`.claude/hooks/precommit_check.py`) already blocks `git commit` when ruff or pytest fail;
+report what passed, what was fixed and what the user must check by hand. The git pre-commit hook
+(`.githooks/pre-commit` -> `.claude/hooks/precommit_check.py`) already blocks `git commit` when ruff or pytest fail;
 this skill covers the judgement items the hook cannot.
 
 Report to the user in Korean. Do not commit as part of this skill unless the user asked.
