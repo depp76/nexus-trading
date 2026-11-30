@@ -62,15 +62,20 @@ working directory:
 ### Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~700 tests, no network, ~30 s
+.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~1,440 tests, no network, ~75 s
 .\.venv\Scripts\ruff.exe check src                      # pyflakes rules only (ruff.toml)
 ```
 
 Run pytest from the repo root or from `src/` (`tests/conftest.py` puts `src/` on `sys.path`;
 the `tests/` folder is a package).
-A project PreToolUse hook (`.claude/settings.json` -> `.claude/hooks/precommit_check.py`) runs both
-commands before Claude's `git commit` and blocks it on failure (skipped when nothing under `src/` or
-`requirements*` changed); the judgement items are the `/precommit-check` skill
+A git pre-commit hook (`.githooks/pre-commit` -> `.claude/hooks/precommit_check.py --git`) runs both
+commands before every commit, Claude's or the user's, and aborts it on failure (skipped when nothing
+staged is under `src/` or `requirements*`; it tests the working tree, not only the staged content;
+`git commit --no-verify` bypasses it). Install it once per clone with
+`git config core.hooksPath .githooks`. The project PreToolUse hook (`.claude/settings.json` -> the same
+script, no argument) is the fallback for a clone without it: it runs the checks before Claude's
+`git commit` and does nothing when the git hook is installed, so they run once. The judgement items are
+the `/precommit-check` skill
 (`.claude/skills/precommit-check/SKILL.md`).
 Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`),
 never names on the `data_fetcher` facade. Widgets can be built and driven headlessly with
