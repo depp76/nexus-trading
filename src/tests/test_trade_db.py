@@ -3,6 +3,7 @@ tests/test_trade_db.py — SQLite CRUD, index, and batch upsert tests
 Uses a temporary DB so the real portfolio.db is never touched.
 """
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -346,6 +347,41 @@ class TestBackupTo(TempDBMixin, unittest.TestCase):
             for suffix in ("", "-wal", "-shm"):
                 if os.path.exists(dest + suffix):
                     os.unlink(dest + suffix)
+
+    @staticmethod
+    def _tickers(path: str) -> list:
+        conn = sqlite3.connect(path)
+        try:
+            return sorted(r[0] for r in conn.execute("SELECT ticker FROM trades"))
+        finally:
+            conn.close()
+
+    def test_backup_includes_a_commit_that_is_only_in_the_wal(self):
+        """While the app has the DB open, a commit stays in the -wal file (the
+        main file gets it at a checkpoint). A copy of the main file misses it;
+        the backup must not (test_behavior_review 2026-11-30 #2)."""
+        holder = sqlite3.connect(trade_db._DB_FILE)          # the running app: the DB is never closed
+        holder.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        holder.execute("SELECT COUNT(*) FROM trades").fetchall()
+        trade_db.upsert_trades([_make_record(ticker="WALONLY")])     # committed; no checkpoint while `holder` lives
+        plain_copy = self._tmp.name + ".plain.db"
+        dest = self._tmp.name + ".backup.db"
+        try:
+            shutil.copyfile(trade_db._DB_FILE, plain_copy)
+            self.assertEqual(self._tickers(plain_copy), [])          # the setup really left the row in the WAL
+            trade_db.backup_to(dest)
+            self.assertEqual(self._tickers(dest), ["WALONLY"])
+            conn = sqlite3.connect(dest)
+            try:
+                self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                conn.close()
+        finally:
+            holder.close()                                   # before tearDown deletes the DB file
+            for path in (plain_copy, dest):
+                for suffix in ("", "-wal", "-shm"):
+                    if os.path.exists(path + suffix):
+                        os.unlink(path + suffix)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """tests/test_thread_owner.py — ui.common.ThreadOwnerMixin bookkeeping and the
 bound-method slots that replaced the lambda connections on QThread.finished."""
+import os
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -102,9 +103,11 @@ class TestSignalSlotArity(unittest.TestCase):
     def test_auto_backup_covers_every_hand_entered_state_file(self):
         # Everything typed in by hand lives in portfolio.db (trades + asset
         # snapshots) and custom_settings.json; both must be in the list.
-        from threads.fetch_threads import _AUTO_BACKUP_FILES
-        from paths import DB_FILE, CUSTOM_SETTINGS_FILE
-        self.assertEqual(set(_AUTO_BACKUP_FILES), {DB_FILE, CUSTOM_SETTINGS_FILE})
+        # (the test session points these names at temporary files, conftest)
+        import threads.fetch_threads as ft
+        self.assertEqual(set(ft._AUTO_BACKUP_FILES), {ft.DB_FILE, ft.CUSTOM_SETTINGS_FILE})
+        self.assertEqual({os.path.basename(p) for p in ft._AUTO_BACKUP_FILES},
+                         {"portfolio.db", "custom_settings.json"})
 
     def test_history_tab_save_overrides_upserts_only_the_given_records(self):
         from ui.history_tab import TradingHistoryTab

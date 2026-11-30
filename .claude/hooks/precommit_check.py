@@ -16,6 +16,7 @@ checks run against the working tree, not only the staged content.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -56,8 +57,11 @@ def _needs_checks(paths: list[str]) -> bool:
 
 def _run(label: str, cmd: list[str]) -> str | None:
     """Run one check; return an error report or None when it passed."""
+    # Qt tests draw offscreen (no windows on the desktop during a commit).
+    env = dict(os.environ)
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
     res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                         encoding="utf-8", errors="replace")
+                         encoding="utf-8", errors="replace", env=env)
     if res.returncode == 0:
         return None
     lines = (res.stdout + res.stderr).strip().splitlines()

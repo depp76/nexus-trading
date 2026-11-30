@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from PyQt6.QtCore import QCoreApplication, Qt
 from PyQt6.QtWidgets import QApplication, QLabel
@@ -311,13 +312,33 @@ class TestTab(unittest.TestCase):
 
     def _tab(self, code="005930"):
         from ui.dialogs.stock_financials import StockFinancialsTab
-        t = StockFinancialsTab(code, "x", "KOSPI")
-        self.addCleanup(t.deleteLater)
-        self.addCleanup(t.shutdown)
-        t.ensure_loaded()
-        self.assertTrue(_pump(lambda: t._thread is not None and not t._thread.isRunning()))
-        _pump(lambda: False, 0.2)
+        # Wait for the tab to have handled the load result (not for a fixed time
+        # after the thread ended): the slot runs when the UI thread gets the signal.
+        handled = []
+        on_loaded = StockFinancialsTab._on_loaded
+
+        def record(tab, *args):
+            on_loaded(tab, *args)
+            handled.append(tab)
+
+        with patch.object(StockFinancialsTab, "_on_loaded", record):
+            t = StockFinancialsTab(code, "x", "KOSPI")
+            self.addCleanup(t.deleteLater)
+            self.addCleanup(t.shutdown)
+            t.ensure_loaded()
+            self.assertTrue(_pump(lambda: bool(handled)), "the tab never handled the load result")
         return t
+
+    def test_a_failed_read_shows_the_error_instead_of_the_loading_text(self):
+        """The load thread reports a failure through its signal; the tab must say
+        so (a different state from "no data yet") and stop saying it is loading."""
+        with patch("data_fetcher.company_financials", side_effect=RuntimeError("database is locked")):
+            t = self._tab()
+        text = t._scroll.widget().text()
+        self.assertIn("재무 데이터를 읽지 못했습니다", text)
+        self.assertIn("database is locked", text)
+        self.assertNotIn("불러오는 중", text)
+        self.assertIsNone(t._data)
 
     def test_check_row_names_another_axis_and_an_unsettled_period(self):
         """review_agy 2: regions stored as the segments say so, and a period

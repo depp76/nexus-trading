@@ -4,8 +4,9 @@ query's parsing and TR split (data/collectors/kis.py), the one-transaction save
 (trade_db.apply_kis_import) and the tab flow with the preview dialog.
 No network: the KIS calls are patched."""
 import datetime as dt
+import sqlite3
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PyQt6.QtWidgets import QApplication, QDialog
 
@@ -180,6 +181,54 @@ class TestKisCollector(unittest.TestCase):
             self.assertEqual([c[0] for c in calls], ["TTTC0081R"])
 
 
+class TestPaging(unittest.TestCase):
+    """The execution and the cost query each have their own continuation loop
+    (the balance's is tested in test_review_2026_11_20_history): a second page
+    must be asked for with the first reply's cursors and its rows kept
+    (test_behavior_review 2026-11-30 #3)."""
+    TODAY = dt.date(2026, 11, 18)
+
+    @staticmethod
+    def _reply(rows, cont, fk="", nk=""):
+        r = MagicMock()
+        r.json.return_value = {"rt_cd": "0", "output1": rows, "ctx_area_fk100": fk, "ctx_area_nk100": nk}
+        r.headers = {"tr_cont": cont}
+        return r
+
+    def _run(self, fetch, pages):
+        calls = []
+
+        def fake_get(path, tr_id, params, timeout, tr_cont=""):
+            calls.append((params["CTX_AREA_FK100"], params["CTX_AREA_NK100"], tr_cont))
+            return pages[len(calls) - 1]
+
+        with patch.object(kis, "_get_kis_account", return_value=("12345678", "01")), \
+                patch.object(kis, "_kis_get", side_effect=fake_get), patch.object(kis.time, "sleep"):
+            got = fetch(self.TODAY - dt.timedelta(days=3), today=self.TODAY)
+        return got, calls
+
+    def test_executions_read_every_page(self):
+        def row(day, odno, ticker):
+            return {"ord_dt": day, "ord_tmd": "093000", "odno": odno, "pdno": ticker, "prdt_name": ticker,
+                    "sll_buy_dvsn_cd": "02", "tot_ccld_qty": "10", "tot_ccld_amt": "1000", "avg_prvs": "100"}
+        got, calls = self._run(kis.fetch_kis_executions, [
+            self._reply([row("20261117", "0000001", "005930")], "M", fk="FK-1", nk="NK-1"),
+            self._reply([row("20261118", "0000002", "000660")], "D")])
+        self.assertEqual(calls, [("", "", ""), ("FK-1", "NK-1", "N")])
+        self.assertEqual([(e["date"], e["order_no"], e["ticker"]) for e in got],
+                         [("2026-11-17", "0000001", "005930"), ("2026-11-18", "0000002", "000660")])
+
+    def test_trade_costs_read_every_page(self):
+        def row(day, ticker, fee, tax):
+            return {"trad_dt": day, "pdno": ticker, "buy_amt": "0", "sll_amt": "1,000,000", "fee": fee, "tl_tax": tax}
+        got, calls = self._run(kis.fetch_kis_trade_costs, [
+            self._reply([row("20261117", "005930", "145", "2000")], "F", fk="FK-9", nk="NK-9"),
+            self._reply([row("20261118", "000660", "150", "1800")], "E")])
+        self.assertEqual(calls, [("", "", ""), ("FK-9", "NK-9", "N")])
+        self.assertEqual([(c["date"], c["ticker"], c["fee"], c["tax"]) for c in got],
+                         [("2026-11-17", "005930", 145.0, 2000.0), ("2026-11-18", "000660", 150.0, 1800.0)])
+
+
 class TestSaveAndTab(TempDBMixin, unittest.TestCase):
 
     def test_apply_saves_trades_and_marks_together(self):
@@ -200,6 +249,54 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             trade_db.apply_kis_import(bad, [("2026-11-20:1", 1.0, 1.0)])
         self.assertEqual(trade_db.load_kis_imports(), {})
         self.assertEqual(trade_db.load_all_trades(), [])
+
+    def _saved_state(self):
+        """Everything apply_kis_import writes, read through a new connection."""
+        conn = sqlite3.connect(trade_db._DB_FILE)
+        try:
+            trades = sorted(conn.execute("SELECT orig_key, ticker, qty, sell_qty, sell_date FROM trades"))
+            imports = sorted(conn.execute("SELECT order_key, qty, amount FROM kis_imports"))
+            pending = sorted(conn.execute("SELECT order_key, order_date FROM kis_pending"))
+        finally:
+            conn.close()
+        return trades, imports, pending
+
+    def _sql(self, statement: str) -> None:
+        conn = sqlite3.connect(trade_db._DB_FILE)
+        try:
+            conn.execute(statement)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_a_failure_after_the_trades_were_written_rolls_everything_back(self):
+        """The trades are written first and the order marks second: a failure of
+        the second write must undo the first (one transaction), and a retry must
+        save everything exactly once (test_behavior_review 2026-11-30 #1)."""
+        trade_db.upsert_trade(lot(None, "000660", "2026-10-01", 10, 100.0))
+        trade_db.upsert_trades([], kis_skipped=[("2026-11-20:9", "2026-11-20")])     # the sell was skipped before
+        open_lots = [t for t in trade_db.load_all_trades() if not t.get("sell_date")]
+        plan = plan_kis_import([ex("2026-11-20", "9", "000660", "sell", 4, 300.0),
+                                ex("2026-11-21", "3", "005930", "buy", 2, 50.0)], {}, open_lots)
+        keyless = [r for r in plan.records if not r.get("orig_key")]
+        self.assertEqual(len(keyless), 2)                # the split remainder and the new buy
+        self.assertTrue(any(r.get("orig_key") for r in plan.records))        # and an update of the stored lot
+        before = self._saved_state()
+
+        self._sql("CREATE TRIGGER fail_marks BEFORE INSERT ON kis_imports "
+                  "BEGIN SELECT RAISE(ABORT, 'kis_imports is broken'); END")
+        with self.assertRaises(sqlite3.Error):
+            trade_db.apply_kis_import(plan.records, plan.imports, plan.skipped)
+        self.assertEqual(self._saved_state(), before)                # no trade, no mark, the pending sell kept
+        self.assertTrue(all(r.get("orig_key") is None for r in keyless))     # no key of a rolled-back insert
+
+        self._sql("DROP TRIGGER fail_marks")
+        trade_db.apply_kis_import(plan.records, plan.imports, plan.skipped)
+        trades, imports, pending = self._saved_state()
+        self.assertEqual(sorted((t[1], t[2], t[3]) for t in trades),
+                         [("000660", 4.0, 4.0), ("000660", 6.0, 0.0), ("005930", 2.0, 0.0)])
+        self.assertEqual([i[0] for i in imports], ["2026-11-20:9", "2026-11-21:3"])
+        self.assertEqual(pending, [])                                # the imported sell is no longer pending
 
     def _tab(self):
         from ui.history_tab import TradingHistoryTab
