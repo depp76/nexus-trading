@@ -48,6 +48,42 @@ apply_matplotlib_font()
 # record a false "hold-out opened" line. Every test gets its own temporary file.
 import pytest  # noqa: E402
 
+# The app modules that keep a runtime path of their own, imported here so the sweep in
+# _isolated_runtime_files sees them even before a test imports them.
+import data.collectors.kis  # noqa: E402,F401
+import data.collectors.krx  # noqa: E402,F401
+import data.flows  # noqa: E402,F401
+import data.krx_calendar  # noqa: E402,F401
+import data.rates  # noqa: E402,F401
+import strategy.trend_following.snapshot  # noqa: E402,F401
+import ui.trend_following_tab  # noqa: E402,F401
+
+
+def _module_runtime_paths(base_dir: str, root: str):
+    """(module, name, path under `root`) for every upper-case str / Path constant of a
+    loaded app module (under src/, tests excepted) that points under the repo root
+    outside src/ -- a runtime file or folder."""
+    from pathlib import PurePath
+    base = os.path.abspath(base_dir)
+    base_l, src_l = base.lower(), _SRC_DIR.lower()
+    out = []
+    for mod_name, mod in list(sys.modules.items()):
+        f = os.path.abspath(getattr(mod, "__file__", None) or "").lower()
+        if not f.startswith(src_l + os.sep) or mod_name == "tests" or mod_name.startswith(("tests.", "conftest")):
+            continue
+        for name, value in list(vars(mod).items()):
+            if not name.lstrip("_").isupper() or not isinstance(value, (str, PurePath)):
+                continue
+            text = str(value)
+            if "\n" in text or not os.path.isabs(text):     # URLs and relative names are no runtime paths
+                continue
+            full = os.path.abspath(text)
+            low = full.lower()
+            if low.startswith(base_l + os.sep) and not low.startswith(src_l + os.sep):
+                new = os.path.join(root, os.path.relpath(full, base))
+                out.append((mod, name, type(value)(new) if isinstance(value, PurePath) else new))
+    return out
+
 
 @pytest.fixture(autouse=True)
 def _isolated_runtime_files(tmp_path, monkeypatch):
@@ -61,6 +97,22 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     import trade_db
     import threads.fetch_threads as fetch_threads
     import ui.universe_tab as universe_tab
+    from tests.subprocess_isolation import SECRET_ENV, redirected_paths
+    # Every paths.* runtime path, for the code that reads it at call time -- .env included,
+    # so data.dart.client.api_key_from_env cannot load the real keys into os.environ
+    # (reviews/gemini.md 2026-12-01 P0) -- and no secret variable, the KIS key folder empty.
+    for name, value in redirected_paths(paths, str(tmp_path / "runtime")).items():
+        monkeypatch.setattr(paths, name, value)
+    # ... and the module copies of them (`from paths import X`, or a path built from one at
+    # import, str or Path): KIS token, VKOSPI / JP10Y / CD91 / KRX calendar caches, flows,
+    # snapshots, reports (PR #106 review). Every loaded app module is swept, not a fixed list.
+    for mod, name, value in _module_runtime_paths(paths.BASE_DIR, str(tmp_path / "runtime")):
+        monkeypatch.setattr(mod, name, value)
+    for key in SECRET_ENV:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("KIS_KEY_PATH", str(tmp_path / "kis_keys"))
+    import data.collectors.kis as kis
+    monkeypatch.setattr(kis, "_KIS_KEYS_CACHE", {})
     monkeypatch.setitem(globals(), "_settings_ini", str(tmp_path / "qsettings.ini"))
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))
@@ -81,6 +133,8 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "DART_DB_FILE", str(tmp_path / "dart.db"))
     monkeypatch.setattr(paths, "DART_CACHE_DIR", str(tmp_path / "dart_cache"))
     monkeypatch.setattr(dart_sync, "api_key_from_env", lambda: None)
+    import data.dart.client as dart_client
+    monkeypatch.setattr(dart_client, "api_key_from_env", lambda: None)
 
 
 # Close and delete the top-level widgets a test module leaves open (2026-11-20). Many UI tests

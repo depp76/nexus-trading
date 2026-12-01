@@ -18,6 +18,7 @@ from data.dart.store import connect
 from data.dart.sync import SyncResult, collection_status, is_due, is_initial_load
 from ui.colors import DANGER, WARN
 from ui.dart_sync_thread import DartAutoSync, DartSyncThread
+from tests.subprocess_isolation import child_env
 
 _APP = QApplication.instance() or QApplication([])
 _SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -304,6 +305,10 @@ _CLOSE_SCRIPT = textwrap.dedent(r'''
     import os, sys, time
     tmp = sys.argv[1]
     sys.path.insert(0, sys.argv[2])
+    # QSettings(org, app) ignores setDefaultFormat and goes to the registry: the class
+    # itself is swapped, with the paths and the secrets (reviews/gemini.md 2026-12-01 P0).
+    from tests.subprocess_isolation import isolate, isolation_flag
+    isolate(tmp)
     import paths, trade_db
     paths.UNIVERSE_CACHE_FILE = os.path.join(tmp, "universe_cache.json")
     paths.CUSTOM_SETTINGS_FILE = os.path.join(tmp, "custom_settings.json")
@@ -311,9 +316,6 @@ _CLOSE_SCRIPT = textwrap.dedent(r'''
     paths.DART_CACHE_DIR = os.path.join(tmp, "dart")
     trade_db._DB_FILE = os.path.join(tmp, "portfolio.db")
     trade_db._ASSET_JSON = os.path.join(tmp, "trading_record.json")     # the name init_db() reads
-    from PyQt6.QtCore import QSettings
-    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tmp)
     import data.dart.sync as ds
     from data.dart.sync import SyncResult
     state = {"started": False}
@@ -348,6 +350,7 @@ _CLOSE_SCRIPT = textwrap.dedent(r'''
     end = time.monotonic() + 10
     while time.monotonic() < end and not (state["started"] and w.dart_sync.is_running()):
         app.processEvents(); time.sleep(0.01)
+    print(isolation_flag(tmp))
     print("RUNNING", w.dart_sync.is_running())
     t = w.dart_sync.thread
     t0 = time.monotonic()
@@ -362,10 +365,10 @@ _CLOSE_SCRIPT = textwrap.dedent(r'''
 class TestMainWindowClose(unittest.TestCase):
     def test_closing_the_window_stops_collection_within_2s(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
+            env = child_env(tmp)
             proc = subprocess.run([sys.executable, "-c", _CLOSE_SCRIPT, tmp, _SRC], cwd=_SRC, env=env,
                                   capture_output=True, text=True, encoding="utf-8", timeout=120)
-        for flag in ("RUNNING", "CLOSE_FAST", "STOPPED"):
+        for flag in ("ISOLATED", "RUNNING", "CLOSE_FAST", "STOPPED"):
             self.assertIn(f"{flag} True", proc.stdout,
                           f"{flag} failed\n--- stdout\n{proc.stdout}\n--- stderr\n{proc.stderr[-3000:]}")
 

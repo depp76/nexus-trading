@@ -18,6 +18,8 @@ import tempfile
 import textwrap
 import unittest
 
+from tests.subprocess_isolation import child_env
+
 _SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _SCRIPT = textwrap.dedent(r'''
@@ -25,17 +27,10 @@ _SCRIPT = textwrap.dedent(r'''
     from datetime import date
     tmp = sys.argv[1]
     sys.path.insert(0, sys.argv[2])
-    import PyQt6.QtCore as QtCore
-    from PyQt6.QtCore import QThread, QSettings
+    from tests.subprocess_isolation import isolate, isolation_flag
+    _INI = isolate(tmp)                     # temp INI, paths, no secrets (before any app import)
+    from PyQt6.QtCore import QThread
     QThread.start = lambda self, *a, **k: None
-    _INI = os.path.join(tmp, "settings.ini")
-
-    class _TempSettings(QSettings):
-        """Every QSettings(...) in this process reads and writes the temp INI."""
-        def __init__(self, *_args, **_kwargs):
-            super().__init__(_INI, QSettings.Format.IniFormat)
-
-    QtCore.QSettings = _TempSettings       # before any app module imports it
     import paths, trade_db
     paths.UNIVERSE_CACHE_FILE = os.path.join(tmp, "universe_cache.json")
     paths.CUSTOM_SETTINGS_FILE = os.path.join(tmp, "custom_settings.json")
@@ -52,6 +47,7 @@ _SCRIPT = textwrap.dedent(r'''
     w = main.MainWindow()
     w.global_auto_timer.stop()
     w.show(); app.processEvents()
+    print(isolation_flag(tmp))
     # The legacy-JSON import read the temp file, not a trading_record.json left in the repo.
     print("LEGACY_JSON_ISOLATED", [(r["date"], r["total"]) for r in trade_db.load_asset_records()]
           == [("2001-02-03", 12345.0)])
@@ -104,11 +100,11 @@ _SCRIPT = textwrap.dedent(r'''
 class TestLanguageSwitchWithoutRestart(unittest.TestCase):
     def test_switch_rebuilds_the_window_and_keeps_the_state(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
+            env = child_env(tmp)
             proc = subprocess.run([sys.executable, "-c", _SCRIPT, tmp, _SRC], cwd=_SRC, env=env,
                                   capture_output=True, text=True, encoding="utf-8", timeout=240)
         out = proc.stdout
-        for flag in ("LEGACY_JSON_ISOLATED", "RELOADED", "ONE_WINDOW", "STATE_KEPT", "NO_HANGUL", "SAVED_EN", "TEMP_INI_USED", "BACK_KO"):
+        for flag in ("ISOLATED", "LEGACY_JSON_ISOLATED", "RELOADED", "ONE_WINDOW", "STATE_KEPT", "NO_HANGUL", "SAVED_EN", "TEMP_INI_USED", "BACK_KO"):
             self.assertIn(f"{flag} True", out, f"{flag} failed\n--- stdout\n{out}\n--- stderr\n{proc.stderr[-3000:]}")
 
 

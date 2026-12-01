@@ -89,6 +89,19 @@ class TestPlan(unittest.TestCase):
         self.assertEqual((delta.records[0]["qty"], delta.records[0]["buy_amount"]), (5.0, 550.0))
         self.assertEqual(delta.imports, [(order_key(grown[0]), 15.0, 1550.0)])
 
+    def test_a_later_fill_is_grouped_by_its_own_price_not_the_order_average(self):
+        # reviews/codex.md 2026-12-01 P2: order A had 1 @100 imported, then 1 more
+        # filled @140 (cumulative 2 for 240, average 120); order B filled 1 @120.
+        a1 = ex("2026-11-20", "1", "005930", "buy", 1, 100.0)
+        first = plan_kis_import([a1], {}, [])
+        imported = {k: (q, a) for k, q, a in first.imports}
+        a2 = dict(a1, qty=2.0, amount=240.0, price=120.0)
+        b = ex("2026-11-20", "2", "005930", "buy", 1, 120.0)
+        plan = plan_kis_import([a2, b], imported, first.records)
+        new = sorted((r["buy_price"], r["qty"], r["buy_amount"]) for r in plan.records if r["orig_key"] is None)
+        self.assertEqual(new, [(120.0, 1.0, 120.0), (140.0, 1.0, 140.0)])
+        self.assertEqual(sorted(plan.imports), [(order_key(a2), 2.0, 240.0), (order_key(b), 1.0, 120.0)])
+
     def test_costs_go_into_the_amounts_like_the_kiwoom_records(self):
         # Kiwoom 2026-02-09 Samsung sells (verified against the statement on
         # 2026-11-24): 171 @167,600 and 269 @167,700 close five lots first in,
@@ -217,6 +230,43 @@ class TestPaging(unittest.TestCase):
         self.assertEqual(calls, [("", "", ""), ("FK-1", "NK-1", "N")])
         self.assertEqual([(e["date"], e["order_no"], e["ticker"]) for e in got],
                          [("2026-11-17", "0000001", "005930"), ("2026-11-18", "0000002", "000660")])
+
+    def _by_range(self, too_big):
+        """A fake inquire-daily-ccld: one row per day of the asked range on one page,
+        or a first page that says "more" when too_big(start, end)."""
+        calls = []
+
+        def fake_get(path, tr_id, params, timeout, tr_cont=""):
+            s, e = params["INQR_STRT_DT"], params["INQR_END_DT"]
+            calls.append((s, e))
+            first, last = dt.datetime.strptime(s, "%Y%m%d").date(), dt.datetime.strptime(e, "%Y%m%d").date()
+            days = [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
+            rows = [{"ord_dt": d.strftime("%Y%m%d"), "ord_tmd": "093000", "odno": d.strftime("%m%d"), "pdno": "005930",
+                     "prdt_name": "x", "sll_buy_dvsn_cd": "02", "tot_ccld_qty": "1", "tot_ccld_amt": "100",
+                     "avg_prvs": "100"} for d in days]
+            return self._reply(rows, "M" if too_big(first, last) else "D", fk="FK", nk="NK")
+        return calls, fake_get
+
+    def test_executions_past_the_page_limit_are_read_in_smaller_ranges(self):
+        # reviews/codex.md 2026-12-01 P1 + PR #106 review: a cut list let the import move its
+        # next start past the pages never read, and failing the whole range would fail every
+        # later run on it too. Here any range longer than two days is past the limit.
+        calls, fake_get = self._by_range(lambda s, e: (e - s).days >= 2)
+        with patch.object(kis, "_CCLD_MAX_PAGES", 1), patch.object(kis, "_get_kis_account", return_value=("1", "01")), \
+                patch.object(kis, "_kis_get", side_effect=fake_get), patch.object(kis.time, "sleep"):
+            got = kis.fetch_kis_executions(self.TODAY - dt.timedelta(days=6), today=self.TODAY)
+        self.assertEqual([e["date"] for e in got],
+                         [(self.TODAY - dt.timedelta(days=i)).isoformat() for i in range(6, -1, -1)])
+        self.assertEqual(calls[0], ("20261112", "20261118"))           # the whole range first, then halves
+
+    def test_a_single_day_past_the_page_limit_still_fails(self):
+        calls, fake_get = self._by_range(lambda s, e: True)
+        with patch.object(kis, "_CCLD_MAX_PAGES", 1), patch.object(kis, "_get_kis_account", return_value=("1", "01")), \
+                patch.object(kis, "_kis_get", side_effect=fake_get), patch.object(kis.time, "sleep"), \
+                self.assertRaises(RuntimeError) as cm:
+            kis.fetch_kis_executions(self.TODAY - dt.timedelta(days=1), today=self.TODAY)
+        self.assertIsInstance(cm.exception, kis.KIS_ERRORS)
+        self.assertIn("more than 1 pages for 2026-11-17..2026-11-17", str(cm.exception))
 
     def test_trade_costs_read_every_page(self):
         def row(day, ticker, fee, tax):
