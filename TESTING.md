@@ -1,0 +1,99 @@
+# TESTING.md
+
+The verification standard and the domain invariants of this repository. Every tool that writes or
+reviews code here (Claude Code, Gemini CLI, Codex CLI, a person) reads this file and judges a change
+against it first. Architecture and coding conventions are in `CLAUDE.md`; where the two overlap,
+the invariants below win.
+
+## 1. Commands and environment
+
+Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~1,470 tests, no network, ~75 s
+.\.venv\Scripts\ruff.exe check src                      # pyflakes rules only (ruff.toml)
+```
+
+- pytest also runs from `src/` (`tests/conftest.py` puts `src/` on `sys.path`; the `tests/` folder is a package).
+- Dev tooling is in `requirements-dev.txt` (`-r requirements.txt` + pytest + ruff); runtime pins are in `requirements.txt`.
+- The same two commands run as the git pre-commit hook and in GitHub Actions CI (`.github/workflows/`, Windows runner)
+  on every pull request and every push to `master`.
+- **Qt runs headless**: `tests/conftest.py` (since 2026-11-30) sets `QT_QPA_PLATFORM=offscreen` by default, so widgets
+  can be built and driven without a display (the tests construct tabs and dialogs that way) -- but nothing can be looked at.
+
+## 2. What "verified" means
+
+A change is verified when **all** of these hold:
+
+1. The full pytest suite passes and ruff reports 0 findings. Not a subset, not "the failures were there before".
+2. UI refactors (layout, widget structure, chart drawing) come with a throwaway characterisation script that dumps
+   widget / matplotlib-axes state before and after and diffs the two (done for `StockMaDialog` and
+   `TradingHistoryTab._build_ui` on 2026-09-19).
+3. Non-trivial changes to fetch logic come with a throwaway script comparing old vs. new behaviour on random inputs
+   (`git show cc28828:docs/history/changelog_optimization_2026-08-11.md` shows the pattern).
+
+## 3. Tests are never weakened
+
+- Never delete a test, loosen its assertion, add `skip`/`xfail`, or widen a tolerance to make a change pass.
+  A failing test means the change or the test's premise is wrong; fix the code, or change the test only when the
+  specified behaviour itself changed (by user decision) and say so in the commit message.
+- Never bypass the checks (`git commit --no-verify`, disabling the hook, deselecting tests with `-k`/`--deselect`
+  in the hook or CI) to get a change in.
+- A flaky test is a defect to fix, not to retry or skip.
+
+## 4. How tests are written
+
+- No network, no real credentials, no real runtime data. Every KIS, Naver, Yahoo, KRX, ECOS, DART and Gemini call is
+  patched; tests never reach the real `dart.db`, `portfolio.db`, the KIS key folder or the DART key.
+- Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`, ...),
+  never names on the `data_fetcher` facade.
+- `tests/conftest.py` gives every test temporary runtime files: it patches the names the code actually reads
+  (`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `threads.fetch_threads` backup
+  paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)
+  and replaces `QSettings` so `QSettings(org, app)` is a per-test INI file, not the registry
+  (`tests/test_isolation.py` checks all of it). **A module that gets a new runtime file adds its name there.**
+- Tests never load the saved UI-language setting and run in Korean; tests that assert the Korean UI strings or the
+  Korean variant descriptions (`variant_info.py`, `variant_picker.py`) assert those literals as written.
+- Test code, like all code, is written in English (identifiers, comments, docstrings, messages); the Korean literals
+  above are the exception.
+- Strategy tests live in `src/tests/strategy/<name>/` and run on synthetic price paths
+  (`tests/strategy/trend_following/helpers.synthetic_dataset`), never on downloaded data.
+
+## 5. Domain invariants
+
+A change that breaks one of these is a defect even when every test passes.
+
+**Money and records**
+- Nothing in the app places orders. Broker (KIS) calls are read-only queries: balances, executions, prices.
+- `portfolio.db` is the source of truth for trades and the weekly asset snapshots. Callers never generate `orig_key`
+  values (`trade_db.upsert_trade` claims one inside the INSERT); trade batches go through `upsert_trades()`;
+  a KIS import saves its trades and its `kis_imports` marks in one transaction (`apply_kis_import`).
+- Total Assets = valuation + deposit + CMA + cumulative net withdrawals (docs/ui.md 8.16, 8.37). A transfer between
+  the stock account and the CMA, and money put back after a withdrawal, never changes it on the day it happens;
+  only performance moves it. Total P/L = Total Assets − principal and includes the CMA interest
+  (= CMA balance − CMA money-in).
+- A figure KIS did not report (an unreadable deposit or CMA balance) is never stored as 0; the field keeps its value.
+- Persisted values (saved names, status codes, DB fields, settings keys) are never translated; only their display is.
+
+**Research integrity (strategy)**
+- `holdout_ledger.jsonl` is never deleted or edited. Loading a dataset past `DEV_END` (Strategy tab, `load_dataset`,
+  `load_snapshot`) is recorded there and counts as opening the hold-out (trend_following.md 9-23, 10-7).
+- No look-ahead: orders fill at the t+1 open; `data.dart.query.get_financials(code, as_of=)` returns only filings
+  received by `as_of`. Known exceptions (e.g. the current-constituent universe) are the ones recorded in the
+  spec's section 9, nothing else.
+- Every deviation of the code from the strategy spec is recorded in the spec's section 9, and the spec
+  (`src/strategy/<name>/<name>.md`) is updated in the same commit as the code.
+- Validation reruns use saved dataset snapshots (`snapshot.py`, SHA-256 manifest) for byte-identical results.
+
+**Data and layering**
+- `dart.db` is data collected over days within the API's daily limit (the client stops at 19,000 calls), not a cache:
+  readers open it with `store.open_readonly()`, never read-write just to query.
+- `data/` never imports `data_fetcher` or a `strategy` package; nothing below `data/market.py` imports
+  `from data.market`; strategy code imports `data.*` directly; screens get current signals only through
+  `strategy.signal_api` (the registry's providers), never by importing a strategy package.
+- Every network call the UI triggers runs in a `QThread` (`src/threads/`), never in a slot on the UI thread; a tab
+  registers each worker with `_track_thread` so shutdown stops it; `finished` signals connect to bound methods and
+  echo per-request context instead of capturing it in a lambda.
+- An inner `try` around one fetch/parse catches what that body can raise from outside (`data.cache.PAYLOAD_ERRORS`,
+  `collectors.kis.KIS_ERRORS`, `OSError`), not `Exception`; `except Exception` only at boundaries, marked
+  `# boundary:` / `# kept broad:` and logged with a traceback.
