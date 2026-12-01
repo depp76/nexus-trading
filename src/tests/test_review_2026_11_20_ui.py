@@ -22,6 +22,8 @@ from unittest.mock import MagicMock, patch
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
+from tests.subprocess_isolation import child_env
+
 app = QApplication.instance() or QApplication([])
 
 _SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -449,16 +451,10 @@ _MAIN_SCRIPT = textwrap.dedent(r'''
     from datetime import datetime
     tmp = sys.argv[1]
     sys.path.insert(0, sys.argv[2])
-    import PyQt6.QtCore as QtCore
-    from PyQt6.QtCore import QThread, QSettings
+    from tests.subprocess_isolation import isolate, isolation_flag
+    _INI = isolate(tmp)                     # temp INI, paths, no secrets (before any app import)
+    from PyQt6.QtCore import QThread
     QThread.start = lambda self, *a, **k: None
-    _INI = os.path.join(tmp, "settings.ini")
-
-    class _TempSettings(QSettings):
-        def __init__(self, *_args, **_kwargs):
-            super().__init__(_INI, QSettings.Format.IniFormat)
-
-    QtCore.QSettings = _TempSettings
     import paths, trade_db
     paths.UNIVERSE_CACHE_FILE = os.path.join(tmp, "universe_cache.json")
     paths.CUSTOM_SETTINGS_FILE = os.path.join(tmp, "custom_settings.json")
@@ -467,6 +463,7 @@ _MAIN_SCRIPT = textwrap.dedent(r'''
     import i18n
     i18n.save_language("ko")
     import main
+    print(isolation_flag(tmp))
     root = logging.getLogger()
     print("NO_FILE_HANDLER", not any(isinstance(h, logging.FileHandler) for h in root.handlers))
     log = os.path.join(tmp, "app.log")
@@ -515,11 +512,11 @@ _MAIN_SCRIPT = textwrap.dedent(r'''
 class TestMainWindow(unittest.TestCase):
     def test_logging_switch_guard_and_shutdown(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
+            env = child_env(tmp)
             proc = subprocess.run([sys.executable, "-c", _MAIN_SCRIPT, tmp, _SRC], cwd=_SRC, env=env,
                                   capture_output=True, text=True, encoding="utf-8", timeout=240)
         out = proc.stdout
-        for flag in ("NO_FILE_HANDLER", "ROTATING", "RELOAD_NAME", "ONE_SWITCH", "AGAIN_NOOP", "FAILURES_KEPT",
+        for flag in ("ISOLATED", "NO_FILE_HANDLER", "ROTATING", "RELOAD_NAME", "ONE_SWITCH", "AGAIN_NOOP", "FAILURES_KEPT",
                      "NO_TERMINATE"):
             self.assertIn(f"{flag} True", out, f"{flag} failed\n--- stdout\n{out}\n--- stderr\n{proc.stderr[-3000:]}")
 

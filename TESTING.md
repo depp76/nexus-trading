@@ -52,6 +52,13 @@ A change is verified when **all** of these hold:
   paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)
   and replaces `QSettings` so `QSettings(org, app)` is a per-test INI file, not the registry
   (`tests/test_isolation.py` checks all of it). **A module that gets a new runtime file adds its name there.**
+  Since 2026-12-01 it also moves every `paths.*` runtime path (`.env` included) to the test's temporary folder, drops
+  the secret environment variables and points `KIS_KEY_PATH` at an empty folder.
+- A test that runs the app in a child process (`import main`) is outside conftest: the parent starts it with
+  `tests.subprocess_isolation.child_env(tmp)`, the child script calls `isolate(tmp)` before any app import and prints
+  `isolation_flag(tmp)`, which the parent asserts as `ISOLATED True`.
+- Checks against the user's own collected data are tools, not tests: `tools/dart_verify.py` compares `dart.db` with
+  the 2025 verification figures (read-only, run on request).
 - Tests never load the saved UI-language setting and run in Korean; tests that assert the Korean UI strings or the
   Korean variant descriptions (`variant_info.py`, `variant_picker.py`) assert those literals as written.
 - Test code, like all code, is written in English (identifiers, comments, docstrings, messages); the Korean literals

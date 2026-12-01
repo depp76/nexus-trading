@@ -29,6 +29,22 @@ class TestRuntimeFilesAreTemporary(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(_inside_repo(value), value)
 
+    def test_no_paths_entry_points_into_the_repo(self):
+        # .env, app.log, caches, reports, ... (reviews/gemini.md 2026-12-01 P0): every runtime
+        # path read at call time is a temporary one.
+        from tests.subprocess_isolation import redirected_paths
+        self.assertEqual(redirected_paths(paths, "x"), {})
+        self.assertFalse(_inside_repo(paths.ENV_FILE))
+
+    def test_no_key_reaches_a_test(self):
+        from data.dart import client
+        from tests.subprocess_isolation import SECRET_ENV
+        self.assertIsNone(client.api_key_from_env())
+        self.assertEqual([k for k in SECRET_ENV if k != "KIS_KEY_PATH" and os.environ.get(k)], [])
+        key_dir = os.environ["KIS_KEY_PATH"]
+        self.assertFalse(_inside_repo(key_dir))
+        self.assertNotIn("trading mcp", key_dir.lower())
+
     def test_the_trade_db_of_a_test_starts_empty(self):
         import trade_db
         trade_db.init_db()
