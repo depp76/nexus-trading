@@ -53,6 +53,11 @@ class HoldoutGuardError(ValueError):
     or found without the explicit `allow_holdout` flag."""
 
 
+class HoldoutLedgerError(RuntimeError):
+    """The hold-out ledger could not be written, so the hold-out is not loaded
+    (trend_following.md 10-17: an opening is only allowed once it is on record)."""
+
+
 def check_dev_window(end, allow_holdout: bool = False, what: str = "end date") -> None:
     """Raise HoldoutGuardError when `end` lies after DEV_END and the holdout
     flag is off. Only the offending date is named, never any data."""
@@ -73,7 +78,9 @@ def record_holdout_open(start, end, source: str, details: dict | None = None,
     a script, a notebook -- and nothing records it a second time. `details` adds the caller's
     context (the Strategy tab: variants, markets, cost multipliers). Returns the record, or None
     when the window stays inside the development window. The ledger's folder is created when
-    missing; a write failure is logged, never raised -- the run itself still goes ahead.
+    missing. A write failure raises HoldoutLedgerError (spec 10-17, user decision 2026-12-01;
+    10-15 had it logged and the run went ahead): both loaders call this before handing out any
+    data, so a hold-out that is not on record is never loaded.
     `ledger` defaults to ``paths.HOLDOUT_LEDGER_FILE``, read at call time (tests point it at a
     temporary file; the real file is never deleted)."""
     if end is None or _to_date(end) <= DEV_END:
@@ -93,8 +100,10 @@ def record_holdout_open(start, end, source: str, details: dict | None = None,
         os.makedirs(folder, exist_ok=True)
         with open(ledger, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    except OSError:
+    except OSError as e:
         logger.error("Could not write the hold-out ledger %s", ledger, exc_info=True)
+        raise HoldoutLedgerError(f"could not write the hold-out ledger {ledger}: {e}; "
+                                 "the hold-out is not loaded") from e
     return rec
 
 

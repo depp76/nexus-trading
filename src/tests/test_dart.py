@@ -1459,6 +1459,26 @@ class TestReviewCodex3(_TmpMixin, unittest.TestCase):
         self.assertTrue(conn.execute("SELECT 1 FROM fin_unmapped WHERE rcept_no = '20250814000002' "
                                      "AND metric = 'revenue'").fetchone())
 
+    def test_a_metric_filter_does_not_change_the_quarters_version(self):
+        # reviews/codex.md 2026-12-01 P2 (user decision: the newest receipt decides): a
+        # correction without revenue made revenue-only queries fall back to the original's.
+        conn = self._conn()
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", _is_rows("100", "10", "8", "7", "20250515000001"))
+        corr = [r for r in _is_rows("", "11", "8", "7", "20250601000002") if r["account_id"] != "ifrs-full_Revenue"]
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", corr)
+
+        def q1(**kw):
+            return {r["metric"]: (r["value_q"], r["rcept_no"]) for r in
+                    query.get_financials(SAMSUNG, as_of="2025-06-02", conn=conn, **kw) if r["fiscal_q"] == 1}
+        full = q1()
+        self.assertNotIn("revenue", full)
+        self.assertEqual(full["op_income"], (11.0, "20250601000002"))
+        self.assertEqual(q1(metrics=["revenue"]), {})
+        self.assertEqual(q1(metrics=["op_income"]), {"op_income": full["op_income"]})
+        early = {r["metric"]: r["value_q"] for r in query.get_financials(SAMSUNG, as_of="2025-05-20", conn=conn,
+                                                                          metrics=["revenue"]) if r["fiscal_q"] == 1}
+        self.assertEqual(early, {"revenue": 100.0})          # before the correction the original still stands
+
     def test_reparsed_q1_recomputes_the_quarter_derived_from_it(self):
         conn = self._conn()
         fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", _is_rows("100", "10", "8", "7", "20250515000001"))

@@ -111,7 +111,10 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
       `as_of` that stored the quarter's own rows, and only its metrics -- a
       metric missing from a correction is missing, not the original's amount
       next to the correction's others (review_codex 4 P1). A later Q3's
-      restated Q4 (derived 2) still replaces its metric when newer."""
+      restated Q4 (derived 2) still replaces its metric when newer.
+    - `metrics` only filters the answer: the quarter's version is chosen over
+      every metric first, so a one-metric query returns exactly that metric's
+      rows of the full query (reviews/codex.md 2026-12-01 P2)."""
     with _reader(conn, db_path) as db:
         if db is None:
             return []
@@ -127,9 +130,10 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
             day = _as_of_day(as_of)
             sql += " AND rcept_dt <= ?"
             args.append(day)
-        if metrics:
-            sql += f" AND metric IN ({','.join('?' * len(metrics))})"
-            args.extend(metrics)
+        # No metric filter in the SQL: the quarter's version (its newest receipt) is chosen over
+        # every metric first, so asking for one metric gives what the full query gives for it.
+        # Filtering first let a correction without revenue drop out of the candidates and the
+        # superseded revenue come back (reviews/codex.md 2026-12-01 P2, user decision).
         rows = [dict(r) for r in db.execute(sql + " ORDER BY rcept_no", args)]
         version: dict = {}              # (fy, fq) -> the newest receipt with the quarter's own rows
         for r in rows:
@@ -159,8 +163,11 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
         fs, cur = b["fs_div"] != row["fs_div"], b["currency"] != row["currency"]
         return (None if (fs or cur) else b["value_q"]), fs, cur
 
+    wanted = set(metrics) if metrics else None
     out = []
     for (fy, fq, metric), row in sorted(latest.items()):
+        if wanted is not None and metric not in wanted:
+            continue
         prev_year, fs_changed, cur_changed = base((fy - 1, fq, metric), row)
         prev_q, _, _ = base((fy, fq - 1, metric) if fq > 1 else (fy - 1, 4, metric), row)
         period_end, cal_year, cal_q = calendar_period(fy, fq, fiscal_month)

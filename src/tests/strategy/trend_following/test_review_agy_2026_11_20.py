@@ -77,6 +77,18 @@ class TestSnapshotEdges(unittest.TestCase):
             lines = _ledger_lines()
         self.assertEqual([(x["source"], x["end"]) for x in lines], [("load_snapshot", ds.dates[-1].isoformat())])
 
+    def test_holdout_snapshot_is_not_loaded_when_the_ledger_cannot_be_written(self):
+        # trend_following.md 10-17 (user decision 2026-12-01): an opening not on record is refused.
+        ds = synthetic_dataset(first_day=date(2023, 6, 1), start=date(2024, 6, 3), n_days=480)
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "snap"
+            save_snapshot(ds, target, allow_holdout=True)
+            blocker = Path(d) / "a_file"
+            blocker.write_text("x", encoding="utf-8")
+            with patch.object(paths, "HOLDOUT_LEDGER_FILE", str(blocker / "ledger.jsonl")), \
+                    self.assertRaises(dataset_mod.HoldoutLedgerError):
+                load_snapshot(target, allow_holdout=True)
+
     def test_dev_window_snapshot_load_writes_nothing(self):
         ds = synthetic_dataset()
         with tempfile.TemporaryDirectory() as d:
