@@ -72,6 +72,21 @@ def _turn(metric, cur, prev_year):
     return None
 
 
+def _as_of_day(as_of) -> str:
+    """`as_of` as the "YYYY-MM-DD" text rcept_dt is compared with: a date / datetime,
+    or a "YYYY-MM-DD" / "YYYYMMDD" string. Anything else raises ValueError -- an
+    "20240515" compared as text would sort after every "2024-..." date and let
+    later filings through (reviews/gemini.md 2026-12-01 P1)."""
+    if isinstance(as_of, _dt.datetime):
+        return as_of.date().isoformat()
+    if isinstance(as_of, _dt.date):
+        return as_of.isoformat()
+    text = str(as_of).strip()
+    if len(text) == 8 and text.isdigit():
+        return _dt.datetime.strptime(text, "%Y%m%d").date().isoformat()
+    return _dt.date.fromisoformat(text[:10]).isoformat()      # "YYYY-MM-DD", or a datetime text
+
+
 def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connection | None = None,
                    db_path: str | None = None) -> list[dict]:
     """Rows {fiscal_year, fiscal_q, metric, fs_div, currency, value_q, value_ytd,
@@ -109,7 +124,7 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
                "rcept_dt FROM fin_std WHERE corp_code = ?")
         args: list = [corp]
         if as_of is not None:
-            day = (as_of.isoformat() if isinstance(as_of, (_dt.date, _dt.datetime)) else str(as_of))[:10]
+            day = _as_of_day(as_of)
             sql += " AND rcept_dt <= ?"
             args.append(day)
         if metrics:
@@ -360,7 +375,7 @@ def segment_periods(code: str, as_of=None, *, conn: sqlite3.Connection | None = 
             return {}
         day = None
         if as_of is not None:
-            day = (as_of.isoformat() if isinstance(as_of, (_dt.date, _dt.datetime)) else str(as_of))[:10]
+            day = _as_of_day(as_of)
         q_of = {"11013": 1, "11012": 2, "11014": 3, "11011": 4}
         out: dict = {}
 

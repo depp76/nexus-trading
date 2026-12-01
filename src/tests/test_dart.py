@@ -298,6 +298,24 @@ class TestSyncAndQuery(_TmpMixin, unittest.TestCase):
         aug = {(r["fiscal_q"], r["metric"]) for r in query.get_financials("005930", as_of="2025-08-20", conn=conn)}
         self.assertNotIn((2, "revenue"), aug)
 
+    def test_as_of_in_dart_digits_hides_later_reports_too(self):
+        # reviews/gemini.md 2026-12-01 P1: "20251110" compared as text sorts after every
+        # "2025-..." receipt day, so Q3 (received 2025-11-14) leaked into it.
+        self.sync("auto")
+        conn = connect(self.db)
+        self.addCleanup(conn.close)
+
+        def quarters(as_of):
+            return {(r["fiscal_year"], r["fiscal_q"]) for r in query.get_financials("005930", as_of=as_of, conn=conn)}
+        self.assertEqual(quarters("20251110"), quarters("2025-11-10"))
+        self.assertNotIn((2025, 3), quarters("20251110"))
+        self.assertEqual(quarters(dt.datetime(2025, 11, 10, 18, 0)), quarters("2025-11-10"))
+        for bad in ("2025/11/10", "251110", "soon"):
+            with self.subTest(as_of=bad), self.assertRaises(ValueError):
+                query.get_financials("005930", as_of=bad, conn=conn)
+        with self.assertRaises(ValueError):
+            query.segment_periods("005930", as_of="2025/11/10", conn=conn)
+
     def test_correction_selection_prefers_newest_receipt(self):
         conn = connect(self.db)
         self.addCleanup(conn.close)

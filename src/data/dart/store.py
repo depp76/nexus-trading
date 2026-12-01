@@ -388,12 +388,16 @@ def connect(path: str) -> sqlite3.Connection:
     """A read-write dart.db (WAL, rows by name) for the collector. The schema
     script and migrations run only when the stored version is not current."""
     conn = sqlite3.connect(path, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
-    old = _stored_version(conn)
-    if old != SCHEMA_VERSION:
-        conn.execute("PRAGMA journal_mode=WAL")
-        _migrate(conn, old)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=30000")
+        old = _stored_version(conn)
+        if old != SCHEMA_VERSION:
+            conn.execute("PRAGMA journal_mode=WAL")
+            _migrate(conn, old)
+    except BaseException:
+        conn.close()            # a failed migration must not leave the file open (reviews/gemini.md 2026-12-01)
+        raise
     return conn
 
 
