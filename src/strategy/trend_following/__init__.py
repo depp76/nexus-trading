@@ -25,7 +25,7 @@ from strategy.trend_following.config import (
 )
 from strategy.trend_following.costs import CostModel, TradeCost, DEFAULT_TAX_TABLE, tick_size, snap_to_tick
 from strategy.trend_following.signals import Features, compute_features, regime_state, weekly_check_days
-from strategy.trend_following.dataset import Dataset, PriceBook, ResearchCancelled, HoldoutGuardError, build_dataset, load_dataset
+from strategy.trend_following.dataset import Dataset, PriceBook, ResearchCancelled, HoldoutGuardError, HoldoutLedgerError, build_dataset, load_dataset
 from strategy.trend_following.snapshot import save_snapshot, load_snapshot, dataset_sha256
 from strategy.trend_following.backtest import (
     BacktestResult, Trade, Engine, Policy, TrendFollowingPolicy, run_backtest,
@@ -52,7 +52,7 @@ __all__ = [
     "BM_TR_TICKER", "BM_PRICE_FALLBACK_TICKER", "MARKETS", "US_MARKETS", "normalize_markets",
     "CostModel", "TradeCost", "DEFAULT_TAX_TABLE", "tick_size", "snap_to_tick",
     "Features", "compute_features", "regime_state", "weekly_check_days",
-    "Dataset", "PriceBook", "ResearchCancelled", "HoldoutGuardError", "build_dataset", "load_dataset",
+    "Dataset", "PriceBook", "ResearchCancelled", "HoldoutGuardError", "HoldoutLedgerError", "build_dataset", "load_dataset",
     "save_snapshot", "load_snapshot", "dataset_sha256",
     "BacktestResult", "Trade", "Engine", "Policy", "TrendFollowingPolicy", "run_backtest",
     "run_benchmarks", "run_bm1", "run_bm2", "run_bm3", "run_bm4",

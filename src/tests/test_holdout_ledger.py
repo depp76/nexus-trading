@@ -19,7 +19,7 @@ app = QApplication.instance() or QApplication([])
 import paths  # noqa: E402
 from strategy.trend_following import DEV_END, SPEC_VERSION, ResearchRequest  # noqa: E402
 from strategy.trend_following import dataset as dataset_mod  # noqa: E402
-from strategy.trend_following.dataset import load_dataset, record_holdout_open  # noqa: E402
+from strategy.trend_following.dataset import HoldoutLedgerError, load_dataset, record_holdout_open  # noqa: E402
 from threads.strategy_threads import TrendFollowingResearchThread, holdout_record  # noqa: E402
 
 
@@ -105,13 +105,41 @@ class TestHoldoutLedger(unittest.TestCase):
         self.assertEqual(rec["end"], "2025-06-30")
         self.assertEqual([x["end"] for x in self._lines(path)], ["2025-06-30"])
 
-    def test_unwritable_ledger_does_not_stop_the_run(self):
+    def _unwritable(self):
         blocker = os.path.join(self.dir, "a_file")
         with open(blocker, "w", encoding="utf-8") as fh:
             fh.write("x")
-        rec = record_holdout_open(date(2021, 1, 4), date(2025, 6, 30), "x",
-                                  ledger=os.path.join(blocker, "sub", "ledger.jsonl"))
-        self.assertEqual(rec["end"], "2025-06-30")
+        return os.path.join(blocker, "sub", "ledger.jsonl")       # a folder under a file: never writable
+
+    def test_unwritable_ledger_stops_the_opening(self):
+        # trend_following.md 10-17 (user decision 2026-12-01; 10-15 logged the failure and went
+        # ahead): an opening is only allowed once it is on record.
+        with self.assertRaises(HoldoutLedgerError) as cm:
+            record_holdout_open(date(2021, 1, 4), date(2025, 6, 30), "x", ledger=self._unwritable())
+        self.assertIsInstance(cm.exception.__cause__, OSError)
+        # inside the development window nothing is written, so nothing can fail
+        self.assertIsNone(record_holdout_open(date(2021, 1, 4), DEV_END, "x", ledger=self._unwritable()))
+
+    def test_load_dataset_fetches_nothing_when_the_ledger_cannot_be_written(self):
+        with patch.object(paths, "HOLDOUT_LEDGER_FILE", self._unwritable()), \
+                patch.object(dataset_mod, "get_historical_data") as fetch, \
+                self.assertRaises(HoldoutLedgerError):
+            load_dataset(date(2021, 1, 4), date(2025, 3, 31), allow_holdout=True)
+        fetch.assert_not_called()
+
+    def test_strategy_tab_run_reports_the_ledger_failure(self):
+        req = ResearchRequest(start=date(2021, 1, 4), end=date(2025, 6, 30), variant_ids=("C1",),
+                              allow_holdout=True)
+        t = TrendFollowingResearchThread(req)
+        got = []
+        t.finished.connect(lambda r, e: got.append((r, e)))
+        with patch.object(paths, "HOLDOUT_LEDGER_FILE", self._unwritable()), \
+                patch.object(dataset_mod, "get_historical_data") as fetch:
+            t.run()
+        fetch.assert_not_called()
+        self.assertEqual(len(got), 1)
+        self.assertIsNone(got[0][0])
+        self.assertIn("hold-out ledger", got[0][1])
 
 
 if __name__ == "__main__":

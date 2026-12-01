@@ -1371,7 +1371,7 @@ v07 계획의 30회를 **실행할 수 있게만** 했다. 백테스트(실데�
 | L3 `affordable_qty` | 1주씩 줄이던 루프를 같은 판정식의 이분 탐색으로. 4-1 비용 항이 모두 체결 금액의 음이 아닌 비감소 함수라 (부동소수 반올림에서도) 판정이 단조이므로 같은 수량을 돌려준다; 첫 후보가 되면 판정 1회(이전과 같음). 닫힌 식은 최소 수수료·유동성 연동 슬리피지 때문에 정확히 같은 정수를 보장할 수 없어 쓰지 않았다 | 반영 |
 | L3 상수·중복 | `strategy/common/inputs.py`의 미사용 `MARKET_INDEX`(KOSDAQ→KS11, `config.MARKET_INDEX`와 충돌) 삭제; `robustness.py`의 `_say`/`_stop` 사본을 `research.py`의 것으로; `planned_e2_runs` docstring의 "31행, C1~C3 없음" → 37행(v07) | 반영 |
 
-- 테스트: `tests/test_holdout_ledger.py`(로드 계층 기록 · 스레드 1회 · 직접 호출 · 폴더 생성 · 쓰기 실패 무시; 기록 파일은 임시 경로),
+- 테스트: `tests/test_holdout_ledger.py`(로드 계층 기록 · 스레드 1회 · 직접 호출 · 폴더 생성 · 쓰기 실패 무시(2026-12-01 10-17에서 중단으로 변경); 기록 파일은 임시 경로),
   `tests/strategy/trend_following/test_robustness_cache.py`(E1·E2·현금 이자 0·기본 매트릭스를 실행마다 따로 계산한 이전 방식과 `==` 비교,
   `with_check_weekday` = `compute_features`, 특성이 `score_*`/`gate_*` 필드를 읽지 않음, 팩터 IC 상관행렬 = 쌍별 계산),
   `tests/strategy/trend_following/test_review_agy_2026_11_20.py`(스냅샷 가장자리, 스냅샷 개봉 기록, 저유동성 청산 목록, `regime_on=None`, 문구,
@@ -1397,3 +1397,16 @@ v07 계획의 30회를 **실행할 수 있게만** 했다. 백테스트(실데�
 | M9-3 | BM3 단일(`TrendTimingPolicy`): 매도 주문이 대기 중(하한가로 미체결)일 때 종가 > MA면 매수를 큐에 넣음 | 예(코드) | ETF 하한가가 없는 기준선에서는 사실상 영향 없음(경로 미발생 추정) | 대기 매도가 있으면 매수 보류 | 미반영 — 사용자 결정 대기 |
 | M9-4 | BM2 `EqualWeightPolicy._targets`: 종목당 금액 = 자산 / n으로 매수 비용을 유보하지 않아 마지막 종목들이 `affordable_qty`로 부분 체결·누락 | 예(코드) | BM2 수치 소폭 변화(크기 미측정: 비용 1배 매수 비용률 0.115%만큼 자산이 모자라 마지막 종목이 덜 채워지고 그만큼 현금 잔류). BM2는 비교 기준이라 변형 판정에는 간접 | 비용률만큼 유보한 목표 금액(자산 / n / (1 + 매수 비용률)) | 미반영 — 사용자 결정 대기 |
 | M9-5 | 실시간 신호(`signal_provider`)가 KOSDAQ 종목에도 KS11(KOSPI)을 달력·L1·RS 기준으로 쓴다. 다중 시장 백테스트(9-25)는 KOSDAQ에 KQ11 | 예(코드, `INDEX_TICKER = "KS11"`) | 백테스트 영향 없음. Universe "전략 신호"·MA 차트 "전략 점검"에서 KOSDAQ 종목의 L1 상태·RS 순위(→ A 행 상위 순서, 하위 정렬)가 바뀜 | 종목 시장별 지수(`config.MARKET_INDEX`)로 RS·L1 계산, 화면에 시장별 L1 표시 | 미반영 — 사용자 결정 대기 |
+
+### 10-17. 홀드아웃 원장 쓰기 실패 시 로드 중단 (사용자 결정, 2026-12-01)
+
+10-15(M10)는 원장 쓰기 실패(`OSError`)를 로그로만 남기고 로드를 계속했다. 그러면 홀드아웃을 실제로 열었는데 원장에는 기록이 없는
+상태가 생겨 10-7의 개봉 기록이 실제와 달라진다(2026-12-01 Codex 리뷰 P1). 사용자 결정으로 **기록된 개봉만 허용**한다.
+
+- `dataset.record_holdout_open`이 원장을 쓰지 못하면 `HoldoutLedgerError`(`RuntimeError`, `strategy.trend_following`에서 export)를 낸다.
+  `load_dataset`은 첫 수집 전에, `snapshot.load_snapshot`은 데이터셋을 만들기 전에 부르므로 두 로더 모두 홀드아웃 데이터를 돌려주지 않는다.
+- Strategy 탭 실행은 그 오류를 실행 오류로 표시한다(`TrendFollowingResearchThread`의 기존 예외 처리). 개발 구간 안의 로드는 원장을 쓰지
+  않으므로 영향이 없다.
+- 결과 영향 없음: 원장 쓰기가 성공하는 한 동작이 같다.
+- 테스트: `tests/test_holdout_ledger.py`(쓰기 실패 → 오류, `load_dataset`이 아무것도 수집하지 않음, 스레드가 오류 표시),
+  `tests/strategy/trend_following/test_review_agy_2026_11_20.py`(스냅샷 로드 거부).
