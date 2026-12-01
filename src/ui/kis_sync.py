@@ -111,10 +111,13 @@ def _new_deltas(executions: list, imported: dict) -> list:
 
 def _group_fills(deltas: list) -> list:
     """Sum the deltas per (date, ticker, side, price); buys before sells on a
-    day, then by ticker and price."""
+    day, then by ticker and price. The price is the delta's own (delta amount /
+    delta qty), not the order's cumulative average: a later fill of an order
+    imported before must not share a row with another order that happens to
+    match that average (reviews/codex.md 2026-12-01 P2)."""
     groups: dict = {}
     for e, dq, da, key in deltas:
-        px = round(float(e["price"]), 4)
+        px = round(da / dq, 4)
         g = groups.setdefault((e["date"], e["ticker"], e["side"], px),
                               {"date": e["date"], "ticker": e["ticker"], "side": e["side"], "name": e["name"],
                                "px": px, "qty": 0.0, "amount": 0.0, "imports": []})

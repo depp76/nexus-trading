@@ -89,6 +89,19 @@ class TestPlan(unittest.TestCase):
         self.assertEqual((delta.records[0]["qty"], delta.records[0]["buy_amount"]), (5.0, 550.0))
         self.assertEqual(delta.imports, [(order_key(grown[0]), 15.0, 1550.0)])
 
+    def test_a_later_fill_is_grouped_by_its_own_price_not_the_order_average(self):
+        # reviews/codex.md 2026-12-01 P2: order A had 1 @100 imported, then 1 more
+        # filled @140 (cumulative 2 for 240, average 120); order B filled 1 @120.
+        a1 = ex("2026-11-20", "1", "005930", "buy", 1, 100.0)
+        first = plan_kis_import([a1], {}, [])
+        imported = {k: (q, a) for k, q, a in first.imports}
+        a2 = dict(a1, qty=2.0, amount=240.0, price=120.0)
+        b = ex("2026-11-20", "2", "005930", "buy", 1, 120.0)
+        plan = plan_kis_import([a2, b], imported, first.records)
+        new = sorted((r["buy_price"], r["qty"], r["buy_amount"]) for r in plan.records if r["orig_key"] is None)
+        self.assertEqual(new, [(120.0, 1.0, 120.0), (140.0, 1.0, 140.0)])
+        self.assertEqual(sorted(plan.imports), [(order_key(a2), 2.0, 240.0), (order_key(b), 1.0, 120.0)])
+
     def test_costs_go_into_the_amounts_like_the_kiwoom_records(self):
         # Kiwoom 2026-02-09 Samsung sells (verified against the statement on
         # 2026-11-24): 171 @167,600 and 269 @167,700 close five lots first in,
@@ -217,6 +230,16 @@ class TestPaging(unittest.TestCase):
         self.assertEqual(calls, [("", "", ""), ("FK-1", "NK-1", "N")])
         self.assertEqual([(e["date"], e["order_no"], e["ticker"]) for e in got],
                          [("2026-11-17", "0000001", "005930"), ("2026-11-18", "0000002", "000660")])
+
+    def test_executions_past_the_page_limit_fail_instead_of_coming_back_cut(self):
+        # reviews/codex.md 2026-12-01 P1: a cut list let the import move its next
+        # start past the pages never read.
+        row = {"ord_dt": "20261117", "ord_tmd": "093000", "odno": "0000001", "pdno": "005930", "prdt_name": "x",
+               "sll_buy_dvsn_cd": "02", "tot_ccld_qty": "10", "tot_ccld_amt": "1000", "avg_prvs": "100"}
+        with patch.object(kis, "_CCLD_MAX_PAGES", 1), self.assertRaises(RuntimeError) as cm:
+            self._run(kis.fetch_kis_executions, [self._reply([row], "M", fk="FK", nk="NK")])
+        self.assertIsInstance(cm.exception, kis.KIS_ERRORS)
+        self.assertIn("more than 1 pages", str(cm.exception))
 
     def test_trade_costs_read_every_page(self):
         def row(day, ticker, fee, tax):

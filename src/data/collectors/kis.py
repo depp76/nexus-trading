@@ -519,8 +519,11 @@ def _fetch_ccld_range(tr_id: str, cano: str, prdt: str, start, end) -> list:
             return rows
         fk, nk = d.get("ctx_area_fk100", ""), d.get("ctx_area_nk100", "")
         time.sleep(0.1)           # KIS allows ~20 calls a second; stay well under
-    logger.warning("[inquire-daily-ccld] stopped after %d pages", _CCLD_MAX_PAGES)
-    return rows
+    # A cut-off list would lose the pages after it for good: the import would
+    # move its next start past them (reviews/codex.md 2026-12-01 P1). Fail the
+    # whole query instead, so nothing is imported and the next run asks again.
+    raise RuntimeError(f"[inquire-daily-ccld {tr_id}] more than {_CCLD_MAX_PAGES} pages for "
+                       f"{start:%Y-%m-%d}..{end:%Y-%m-%d}; executions not imported")
 
 
 def parse_execution(row: dict) -> dict | None:
