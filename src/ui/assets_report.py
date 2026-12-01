@@ -7,11 +7,12 @@ fetching) and rendered by ui.dialogs.AssetsReportDialog.
 
 Cash has no dated history in the app (Trading History keeps only the current
 Deposit and the cumulative Withdrawal in QSettings), so it is rolled back
-from an anchor: `end_cash` = current deposit + cumulative withdrawals, i.e.
+from an anchor: `end_cash` = current deposit + CMA balance + cumulative withdrawals, i.e.
 the cash there would be had nothing been withdrawn, which then gets every buy
 dated after a point added back and every sell after it taken out. The result
 is the same "withdrawals added back" view as Trading History's Cumulative
-Assets; external deposits/withdrawals dated in between are not modelled.
+Assets; external deposits/withdrawals and CMA interest dated in between are not
+modelled (a stock-account <-> CMA transfer moves no cash: both sides are in the anchor).
 """
 from bisect import bisect_right
 

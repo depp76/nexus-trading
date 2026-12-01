@@ -919,9 +919,12 @@ class KisAccountThread(QThread):
     (a date), plus the market of every traded ticker from the KRX listing.
 
     finished(result, error): error is "" when the balance came back; result is
-    {"deposit", "holdings", "holdings_complete", "executions", "costs", "markets", "exec_error", "auto"}
+    {"deposit", "cma", "holdings", "holdings_complete", "executions", "costs", "markets", "exec_error",
+    "cma_error", "auto"}
     -- a failed execution or trade-cost query leaves the deposit usable and says
-    why in exec_error; `costs` are the fees and taxes KIS charged
+    why in exec_error; `cma` is the CMA account's balance (data.collectors.kis.fetch_cma_balance,
+    docs/ui.md 8.37), read on a manual query only and NaN when it was not read or
+    failed (why in cma_error); `costs` are the fees and taxes KIS charged
     (data.collectors.kis.fetch_kis_trade_costs); `auto` echoes the constructor
     flag (the tab's unattended sync, docs/ui.md 8.28).
     (Replaces AccountDepositThread, which fetched the deposit alone; that REST call
@@ -934,7 +937,7 @@ class KisAccountThread(QThread):
         self._auto = auto
 
     def run(self):
-        from data_fetcher import fetch_account_balance, fetch_kis_executions, fetch_kis_trade_costs
+        from data_fetcher import fetch_account_balance, fetch_cma_balance, fetch_kis_executions, fetch_kis_trade_costs
         try:
             bal = fetch_account_balance()
         except Exception as e:
@@ -942,9 +945,17 @@ class KisAccountThread(QThread):
             logger.warning("KIS account balance fetch failed", exc_info=True)
             self.finished.emit({"auto": self._auto}, str(e))
             return
-        result = {"deposit": float(bal["deposit"]), "holdings": bal["holdings"],
+        result = {"deposit": float(bal["deposit"]), "cma": float("nan"), "holdings": bal["holdings"],
                   "holdings_complete": bal.get("holdings_complete", True), "executions": [],
-                  "costs": [], "markets": {}, "exec_error": "", "auto": self._auto}
+                  "costs": [], "markets": {}, "exec_error": "", "cma_error": "", "auto": self._auto}
+        # The unattended sync never touches the cash fields, so it skips the CMA call.
+        if not self._auto:
+            try:
+                result["cma"] = float(fetch_cma_balance())
+            except Exception as e:
+                # boundary: the stock account's figures stay usable without the CMA.
+                logger.warning("KIS CMA balance fetch failed", exc_info=True)
+                result["cma_error"] = str(e)
         try:
             result["executions"] = fetch_kis_executions(self._start)
             if result["executions"]:

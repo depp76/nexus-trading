@@ -194,7 +194,8 @@ def _stamp_position_weights(open_data: list, closed_data: list, nav: float) -> N
 
 
 def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
-                        withdrawal: float, principal: float, today=None) -> dict:
+                        withdrawal: float, principal: float, cma: float = 0.0,
+                        cma_principal: float = 0.0, today=None) -> dict:
     """Aggregate the Trading History positions for the dashboard cards.
 
     Mutates the records in place the same way the tab used to:
@@ -208,7 +209,10 @@ def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
     Returns a dict with the KR / US / total cost, evaluation, P/L and P/L %
     figures, the live NAV (`nav`) and its cumulative counterpart including
     past withdrawals (`cumulative_asset`), that cumulative figure's P/L
-    versus `principal`, and the deposit ratio. Pure function (no Qt) so it
+    versus `principal`, and the deposit ratio. `cma` is the CMA account's
+    balance (docs/ui.md 8.37): part of the NAV like the deposit, but not of the
+    trading capital; `cma_interest` is that balance minus `cma_principal` (what
+    was moved into the CMA), 0 while no principal is entered. Pure function (no Qt) so it
     is unit-testable; the tab only renders the result.
     """
     today = today or _dt.date.today()
@@ -223,7 +227,7 @@ def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
     # withdrawals back in, so it's the all-time wealth figure `total_pl` is
     # benchmarked against (review_agy.md #1 -- these two used to be
     # conflated under one "total" that neither KPI card's label matched).
-    nav = eval_total + deposit
+    nav = eval_total + deposit + cma
     cumulative_asset = nav + withdrawal
     total_pl = cumulative_asset - principal
 
@@ -245,5 +249,6 @@ def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
         "total_pl_pct": _pct(total_pl, principal) if principal > 0 else 0.0,
         "deposit_pct": _pct(deposit, nav) if nav > 0 else 0.0,
         "capital": capital,
+        "cma_interest": cma - cma_principal if cma_principal > 0 else 0.0,
         "pos_pl_pct_capital": _pct(eval_total - cost_total, capital) if capital > 0 else 0.0,
     }

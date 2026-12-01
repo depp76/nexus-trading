@@ -150,7 +150,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # QTimer on top of that (roadmap 6-1b).
         self._rt_price_thread = None
 
-    _SETTINGS_KEYS = ("principal", "deposit", "withdrawal")
+    _SETTINGS_KEYS = ("principal", "deposit", "withdrawal", "cma", "cma_principal")
     # QSettings scope the app shipped with before roadmap 6-2f; read once so the
     # user does not lose the saved principal/deposit/withdrawal on upgrade.
     _LEGACY_SETTINGS_SCOPE = ("MyCompany", "PortfolioManager")
@@ -170,18 +170,17 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _load_settings(self):
         self._migrate_legacy_settings()
-        principal   = self._settings.value("trading_history/principal", "")
-        deposit     = self._settings.value("trading_history/deposit", "")
-        withdrawal  = self._settings.value("trading_history/withdrawal", "")
-        if principal:
-            self._principal_edit.setText(str(principal))
-            _fmt_num_edit(self._principal_edit, str(principal))
-        if deposit:
-            self._deposit_edit.setText(str(deposit))
-            _fmt_num_edit(self._deposit_edit, str(deposit))
-        if withdrawal:
-            self._withdrawal_edit.setText(str(withdrawal))
-            _fmt_num_edit(self._withdrawal_edit, str(withdrawal))
+        for key, edit in self._money_edits().items():
+            value = self._settings.value(f"trading_history/{key}", "")
+            if value:
+                edit.setText(str(value))
+                _fmt_num_edit(edit, str(value))
+
+    def _money_edits(self) -> dict:
+        """QSettings key -> its input field (the tab's editable KPI cells)."""
+        return {"principal": self._principal_edit, "deposit": self._deposit_edit,
+                "withdrawal": self._withdrawal_edit, "cma": self._cma_edit,
+                "cma_principal": self._cma_principal_edit}
 
     # ---UI construction ---
     def _build_ui(self):
@@ -249,8 +248,29 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         cell("deposit", tr("예수금", "Deposit"), "", self._deposit_edit)
         self._withdrawal_edit = self._make_money_input(tr("예: 5,000,000", "e.g. 5,000,000"))
         cell("withdrawal", tr("출금", "Withdrawal"), "", self._withdrawal_edit)
-        self._withdrawal_edit.setToolTip(tr("순출금: 뺀 돈 − 다시 넣은 돈(다시 넣은 돈은 예수금으로)",
-                                            "Net withdrawal: money taken out − money put back (which goes to the deposit)"))
+        self._withdrawal_edit.setToolTip(tr("순출금: 뺀 돈 − 다시 넣은 돈(예수금이나 CMA로 다시 넣은 돈 모두; "
+                                            "CMA로 넣었으면 CMA 투입금에도 더함). "
+                                            "주식 계좌와 CMA 사이의 이체는 출금이 아닙니다.",
+                                            "Net withdrawal: money taken out − money put back (into the deposit or the CMA; "
+                                            "money put into the CMA is also added to CMA In). "
+                                            "Transfers between the stock account and the CMA are not withdrawals."))
+        # The CMA (user decision 2026-12-01, docs/ui.md 8.37): a separate KIS
+        # account where idle cash is kept. Its balance is part of 총자산 like
+        # the deposit, so moving money between the two changes nothing; KIS
+        # 조회 fills it. KIS has no transfer history, so the interest is the
+        # balance minus 투입금 (money moved in), which the user corrects on a
+        # transfer; the first KIS 조회 fills an empty 투입금 with the balance.
+        self._cma_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
+        cell("cma", "CMA", "", self._cma_edit)
+        self._cma_edit.setToolTip(tr("CMA 계좌 잔고 (KIS 조회가 채웁니다)",
+                                     "CMA account balance (filled by KIS Sync)"))
+        self._cma_principal_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
+        cell("cma_principal", tr("CMA 투입금", "CMA In"), "", self._cma_principal_edit)
+        self._cma_principal_edit.setToolTip(tr(
+            "CMA로 옮긴 돈 − CMA에서 뺀 돈. 주식 계좌↔CMA 이체 때 고쳐 주세요 (비어 있으면 첫 KIS 조회의 잔고로 채움)",
+            "Money moved into the CMA − money taken out. Update it on a transfer "
+            "(an empty field takes the balance of the first KIS Sync)"))
+        cell("cma_interest", tr("CMA 이자", "CMA Interest"))
 
         # Figures only, all at the KPI size (user direction 2026-11-16): no
         # line under any value, so the empty sub-labels take no height.
@@ -259,7 +279,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # The inputs as tall as a figure label, so their numbers sit on the same
         # line as the figures beside them (a 28 px field rode ~5 px higher).
         figure_h = self._kpi_labels["total_asset"][0].sizeHint().height()
-        for edit in (self._principal_edit, self._deposit_edit, self._withdrawal_edit):
+        for edit in self._money_edits().values():
             edit.setFixedHeight(figure_h)
             edit.setTextMargins(0, 0, 0, 0)
 
@@ -267,7 +287,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # they can be typed into (user report 2026-11-16: "출금을 편집할 수
         # 없는 것으로 아는데"). A dashed underline marks them, solid accent
         # while editing; the tooltip says what goes in.
-        for edit in (self._principal_edit, self._deposit_edit, self._withdrawal_edit):
+        for edit in self._money_edits().values():
             edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             edit.setStyleSheet(
                 f"QLineEdit {{ border:none; border-bottom:1px dashed {LINE_STRONG}; padding:0px; background:transparent; }}"
@@ -331,8 +351,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # KIS 조회 (was 예수금 조회; 2026-11-18, docs/ui.md 8.28): deposit + executed orders in one go.
         self._fetch_dep_btn = make_button(
             tr("KIS 조회", "KIS Sync"), on_click=self._fetch_kis_account,
-            tooltip=tr("KIS 계좌의 예수금과 새 체결 내역을 가져와 확인 후 반영합니다",
-                       "Fetch the KIS account's deposit and new executions; applied after a review"))
+            tooltip=tr("KIS 계좌의 예수금·CMA 잔고와 새 체결 내역을 가져와 확인 후 반영합니다",
+                       "Fetch the KIS deposit, the CMA balance and new executions; applied after a review"))
         # No 다시 읽기 (Reload) button since 2026-11-18 (user decision, docs/ui.md 8.27): every
         # Trading Universe refresh runs _reload_current (MainWindow wires refresh_started),
         # this tab refreshes itself after its own edits, and portfolio.db is not edited
@@ -828,10 +848,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     # ---Input handler ---
     def _flush_settings(self):
-        """Flush principal/deposit/withdrawal to QSettings (called by debounce timer)."""
-        self._settings.setValue("trading_history/principal",  self._principal_edit.text())
-        self._settings.setValue("trading_history/deposit",    self._deposit_edit.text())
-        self._settings.setValue("trading_history/withdrawal", self._withdrawal_edit.text())
+        """Flush the money inputs to QSettings (called by debounce timer)."""
+        for key, edit in self._money_edits().items():
+            self._settings.setValue(f"trading_history/{key}", edit.text())
 
     def flush_pending_settings(self) -> None:
         """Write a debounced principal/deposit/withdrawal edit now (language
@@ -851,26 +870,28 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         except Exception as e:  # boundary: Qt slot
             logger.error("Error in _on_deposit_changed: %s", e, exc_info=True)
 
-    def _get_deposit(self) -> float:
-        raw = self._deposit_edit.text().replace(',', '').strip()
+    @staticmethod
+    def _amount_of(edit: QLineEdit) -> float:
+        raw = edit.text().replace(',', '').strip()
         try:
             return float(raw) if raw else 0.0
         except ValueError:
             return 0.0
+
+    def _get_deposit(self) -> float:
+        return self._amount_of(self._deposit_edit)
 
     def _get_withdrawal(self) -> float:
-        raw = self._withdrawal_edit.text().replace(',', '').strip()
-        try:
-            return float(raw) if raw else 0.0
-        except ValueError:
-            return 0.0
+        return self._amount_of(self._withdrawal_edit)
 
     def _get_principal(self) -> float:
-        raw = self._principal_edit.text().replace(',', '').strip()
-        try:
-            return float(raw) if raw else 0.0
-        except ValueError:
-            return 0.0
+        return self._amount_of(self._principal_edit)
+
+    def _get_cma(self) -> float:
+        return self._amount_of(self._cma_edit)
+
+    def _get_cma_principal(self) -> float:
+        return self._amount_of(self._cma_principal_edit)
 
     def _kis_query_start(self) -> _dt.date:
         """First day to ask KIS for executions: the last imported order's day (an
@@ -991,6 +1012,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             val = float("nan")
             deposit_msg = tr("계좌 예수금을 읽지 못해 예수금 칸은 그대로 두었습니다",
                              "The account deposit was unreadable; Deposit was left as it was")
+        deposit_msg += self._apply_kis_cma(result)
         if result.get("exec_error"):
             self.status_message.emit(deposit_msg)
             QMessageBox.warning(self, _TITLE, tr(
@@ -1027,6 +1049,21 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self.load_from_db()          # one source of truth after a multi-row change
         self.status_message.emit(deposit_msg + tr(f" · 체결 {n}건 반영", f" · {n} execution(s) applied"))
 
+    def _apply_kis_cma(self, result: dict) -> str:
+        """Put a manual KIS 조회's CMA balance into the CMA field (and into an
+        empty 투입금, the first time; docs/ui.md 8.37); returns the status-bar
+        addition. A failed or unreadable balance leaves both fields alone."""
+        if result.get("cma_error"):
+            return tr(" · CMA 조회 실패 (CMA 칸은 그대로)", " · CMA fetch failed (CMA left as it was)")
+        val = result.get("cma", float("nan"))
+        if not (isinstance(val, (int, float)) and math.isfinite(val)):
+            return tr(" · CMA 잔고를 읽지 못해 그대로 두었습니다", " · CMA balance unreadable, left as it was")
+        self._cma_edit.setText(f"{int(val):,}")
+        if not self._cma_principal_edit.text().strip():
+            self._cma_principal_edit.setText(f"{int(val):,}")
+        self._on_deposit_changed()
+        return f" · CMA {int(val):,} KRW"
+
     # ---Summary ---
     def _refresh_summary(self):
         """Recompute the position aggregates (ui.history_calc.summarize_positions)
@@ -1034,10 +1071,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         deposit    = self._get_deposit()
         withdrawal = self._get_withdrawal()
         principal  = self._get_principal()
+        cma, cma_principal = self._get_cma(), self._get_cma_principal()
 
         agg = summarize_positions(
             self._open_data, self._closed_data,
             deposit=deposit, withdrawal=withdrawal, principal=principal,
+            cma=cma, cma_principal=cma_principal,
         )
         cumulative_asset, total_pl = agg["cumulative_asset"], agg["total_pl"]
         # Account valuation + cumulative withdrawals (user direction
@@ -1067,18 +1106,35 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # (원금의 n배, 운용 자금 대비 %) are on the tooltips.
         times = tr(f" · 원금의 {cumulative_asset / principal:.2f}배", f" · {cumulative_asset / principal:.2f}x principal")             if principal > 0 else ""
         set_kpi("total_asset", f"{cumulative_asset:,.0f}",
-                tooltip=tr(f"평가액 {agg['eval_total']:,.0f} + 예수금 {deposit:,.0f} + 출금 {withdrawal:,.0f}",
-                           f"Valuation {agg['eval_total']:,.0f} + cash {deposit:,.0f} + withdrawals {withdrawal:,.0f}") + times)
+                tooltip=tr(f"평가액 {agg['eval_total']:,.0f} + 예수금 {deposit:,.0f} + CMA {cma:,.0f} + 출금 {withdrawal:,.0f}",
+                           f"Valuation {agg['eval_total']:,.0f} + cash {deposit:,.0f} + CMA {cma:,.0f} "
+                           f"+ withdrawals {withdrawal:,.0f}") + times)
+        # The tab's purpose is the return on the whole wealth -- stocks and the
+        # CMA together (user direction 2026-12-01, docs/ui.md 8.37): 총 손익
+        # already holds the CMA interest (the CMA is in 총자산); the tooltip
+        # shows the split.
+        cma_interest = agg["cma_interest"]
+        split = tr(f"\n= 주식 등 {total_pl - cma_interest:+,.0f} + CMA 이자 {cma_interest:+,.0f}",
+                   f"\n= stocks etc. {total_pl - cma_interest:+,.0f} + CMA interest {cma_interest:+,.0f}")
         set_kpi("total_pl", f"{total_pl:+,.0f}", _pos_color(total_pl),
-                 tooltip=tr(f"총자산 ({cumulative_asset:,.0f}) - 원금 ({principal:,.0f})", f"Total Assets ({cumulative_asset:,.0f}) - Principal ({principal:,.0f})"))
+                 tooltip=tr(f"총자산 ({cumulative_asset:,.0f}) - 원금 ({principal:,.0f})",
+                            f"Total Assets ({cumulative_asset:,.0f}) - Principal ({principal:,.0f})") + split)
         set_kpi("total_pl_pct", f"{agg['total_pl_pct']:+.1f}%", _pos_color(agg["total_pl_pct"]),
-                tooltip=tr("총 손익 ÷ 원금", "Total P/L ÷ principal"))
+                tooltip=tr("총 손익(주식 + CMA) ÷ 원금", "Total P/L (stocks + CMA) ÷ principal"))
         set_kpi("cost_basis", f"{agg['cost_total']:,.0f}", tooltip=tr("보유 종목 매입액", "Cost of the open positions"))
         set_kpi("eval_total", f"{agg['eval_total']:,.0f}", tooltip=tr("보유 종목 현재가 평가액", "Open positions at the current price"))
         pos_pl, capital = agg["pos_pl"], agg["capital"]
         set_kpi("pos_pl", f"{pos_pl:+,.0f}", _pos_color(pos_pl) if pos_pl else None,
                 tooltip=tr(f"평가액 − 매입 원가 = 운용 자금 {capital:,.0f}(예수금 + 매입 원가)의 {agg['pos_pl_pct_capital']:+.1f}%",
                            f"Valuation − cost = {agg['pos_pl_pct_capital']:+.1f}% of the trading capital {capital:,.0f} (deposit + cost)"))
+        if cma_principal > 0:
+            interest = agg["cma_interest"]
+            set_kpi("cma_interest", f"{interest:+,.0f}", _pos_color(interest) if interest else None,
+                    tooltip=tr(f"CMA {cma:,.0f} − 투입금 {cma_principal:,.0f} ({interest / cma_principal * 100:+.2f}%)",
+                               f"CMA {cma:,.0f} − money in {cma_principal:,.0f} ({interest / cma_principal * 100:+.2f}%)"))
+        else:
+            set_kpi("cma_interest", "—", tooltip=tr("CMA 투입금을 넣으면 이자가 계산됩니다",
+                                                    "Enter the CMA money-in to see the interest"))
 
     def _stock_history_rows(self, company: str, is_open: bool):
         """(matches, total P/L, total buy, total sell) of one company's closed
