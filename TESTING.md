@@ -52,7 +52,8 @@ A change is verified when **all** of these hold:
   paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)
   and replaces `QSettings` so `QSettings(org, app)` is a per-test INI file, not the registry
   (`tests/test_isolation.py` checks all of it). **A module that gets a new runtime file adds its name there.**
-  Since 2026-12-01 it also moves every `paths.*` runtime path (`.env` included) to the test's temporary folder, drops
+  Since 2026-12-01 it also moves every `paths.*` runtime path (`.env` included) and every loaded app module's copy of one
+  (an upper-case str / Path constant under the repo root outside `src/`, `_module_runtime_paths`) to the test's temporary folder, drops
   the secret environment variables and points `KIS_KEY_PATH` at an empty folder.
 - A test that runs the app in a child process (`import main`) is outside conftest: the parent starts it with
   `tests.subprocess_isolation.child_env(tmp)`, the child script calls `isolate(tmp)` before any app import and prints

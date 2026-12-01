@@ -36,10 +36,31 @@ class TestRuntimeFilesAreTemporary(unittest.TestCase):
         self.assertEqual(redirected_paths(paths, "x"), {})
         self.assertFalse(_inside_repo(paths.ENV_FILE))
 
+    def test_no_module_copy_of_a_runtime_path_points_into_the_repo(self):
+        # `from paths import X` copies, str or Path (PR #106 review): the conftest sweep
+        # leaves none of them under the repo root.
+        import sys
+        from tests.conftest import _module_runtime_paths
+        import data.collectors.kis as kis
+        import strategy.trend_following.snapshot as snapshot
+        import ui.trend_following_tab as tft
+        left = [(getattr(m, "__name__", "?"), n) for m, n, _v in _module_runtime_paths(paths.BASE_DIR, "x")]
+        self.assertEqual(left, [])
+        for value in (kis.KIS_TOKEN_CACHE_FILE, snapshot.SNAPSHOT_ROOT, tft.REPORTS_DIR,
+                      sys.modules["data.rates"].CD91_CACHE_FILE, sys.modules["data.krx_calendar"].KRX_CALENDAR_CACHE_FILE):
+            with self.subTest(value=str(value)):
+                self.assertFalse(_inside_repo(str(value)))
+
     def test_no_key_reaches_a_test(self):
+        # The real api_key_from_env (conftest replaces the module's with a stub), loaded
+        # afresh from its file: it reads paths.ENV_FILE, which must not be the repo's .env.
+        import importlib.util
         from data.dart import client
         from tests.subprocess_isolation import SECRET_ENV
-        self.assertIsNone(client.api_key_from_env())
+        spec = importlib.util.spec_from_file_location("_fresh_dart_client", client.__file__)
+        fresh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fresh)
+        self.assertIsNone(fresh.api_key_from_env())
         self.assertEqual([k for k in SECRET_ENV if k != "KIS_KEY_PATH" and os.environ.get(k)], [])
         key_dir = os.environ["KIS_KEY_PATH"]
         self.assertFalse(_inside_repo(key_dir))

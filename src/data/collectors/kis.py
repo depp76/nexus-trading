@@ -493,8 +493,33 @@ _CCLD_MAX_PAGES = 50
 _SIDE_CODES = {"01": "sell", "02": "buy"}
 
 
+class _CcldPageLimit(RuntimeError):
+    """start..end holds more than _CCLD_MAX_PAGES pages of inquire-daily-ccld rows."""
+
+
 def _fetch_ccld_range(tr_id: str, cano: str, prdt: str, start, end) -> list:
-    """Every executed-order row of inquire-daily-ccld for start..end (dates), all pages."""
+    """Every executed-order row of inquire-daily-ccld for start..end (dates), all pages.
+
+    A range past the page limit is split in two halves, each read the same way,
+    down to single days; only one day that still does not fit raises (a
+    _CcldPageLimit, a KIS_ERRORS member). A cut-off list would lose the pages
+    after it for good -- the import moves its next start past them -- and
+    failing the whole range instead would fail every later run on the same
+    range too (reviews/codex.md 2026-12-01 P1, PR #106 review)."""
+    try:
+        return _fetch_ccld_pages(tr_id, cano, prdt, start, end)
+    except _CcldPageLimit:
+        if start >= end:
+            raise
+        mid = start + (end - start) // 2
+        logger.info("[inquire-daily-ccld %s] %s..%s split at %s (page limit)", tr_id, start, end, mid)
+        return (_fetch_ccld_range(tr_id, cano, prdt, start, mid)
+                + _fetch_ccld_range(tr_id, cano, prdt, mid + timedelta(days=1), end))
+
+
+def _fetch_ccld_pages(tr_id: str, cano: str, prdt: str, start, end) -> list:
+    """The rows of one inquire-daily-ccld query for start..end, following the
+    continuation up to _CCLD_MAX_PAGES pages; _CcldPageLimit past that."""
     rows: list = []
     fk = nk = ""
     for _page in range(_CCLD_MAX_PAGES):
@@ -519,11 +544,8 @@ def _fetch_ccld_range(tr_id: str, cano: str, prdt: str, start, end) -> list:
             return rows
         fk, nk = d.get("ctx_area_fk100", ""), d.get("ctx_area_nk100", "")
         time.sleep(0.1)           # KIS allows ~20 calls a second; stay well under
-    # A cut-off list would lose the pages after it for good: the import would
-    # move its next start past them (reviews/codex.md 2026-12-01 P1). Fail the
-    # whole query instead, so nothing is imported and the next run asks again.
-    raise RuntimeError(f"[inquire-daily-ccld {tr_id}] more than {_CCLD_MAX_PAGES} pages for "
-                       f"{start:%Y-%m-%d}..{end:%Y-%m-%d}; executions not imported")
+    raise _CcldPageLimit(f"[inquire-daily-ccld {tr_id}] more than {_CCLD_MAX_PAGES} pages for "
+                         f"{start:%Y-%m-%d}..{end:%Y-%m-%d}; executions not imported")
 
 
 def parse_execution(row: dict) -> dict | None:
