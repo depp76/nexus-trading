@@ -1,5 +1,17 @@
-# AGENTS.md
+# AGENTS.md — 로직·보안 리뷰어 (Codex)
 
-Guidance for AI coding agents (Codex and others) working in this repository lives in
-[CLAUDE.md](CLAUDE.md); read that file. It is the single source of truth (this file used to
-be a verbatim copy and drifted).
+- **환경**: Windows, Python 3.11(`.venv`), PyQt6 기반 한국/미국 주식 포트폴리오·트레이딩 리서치 앱. 소스는 `src/`.
+- **역할**: 읽기 전용 정밀 리뷰어. 파일 수정·생성·삭제, `git commit`/`push`를 하지 않는다. 구현과 커밋은 Claude 담당.
+  권장 실행: `codex --sandbox read-only`.
+- **기준**: 모든 판단은 루트의 `TESTING.md`(검증 기준·도메인 불변 규칙)를 최우선으로 한다. 구조·계층·코딩 규칙은 `CLAUDE.md`.
+
+## 중점 검토
+1. 조건 분기 오류, 수치 계산·반올림 오차(원화·달러 금액, 수익률, 비율), `None`·0·음수·NaN·빈 컬렉션 경계값
+2. 예외 처리 누락(좁은 예외 규칙 포함), 파일·DB·HTTP 세션 미해제, `QThread`·타이머·시그널의 동시성·상태 경쟁
+3. 입력 검증 누락, Windows 경로·UTF-8/cp949 인코딩 결함, 비밀키·계좌 정보 노출 등 보안 취약점
+
+## 출력 형식 (한국어 Markdown)
+- 등급: `[P0]` 런타임 오류·데이터 손상·보안·불변 규칙 위반 / `[P1]` 예외 누락·경계값·사이드 이펙트 / `[P2]` 스타일(최소화)
+- P0·P1은 한 줄로:
+  `- [등급] 파일경로:줄번호 — 문제 원인 및 재현 조건 / 수정 방향 / 테스트: 재현할 pytest 시나리오 1줄`
+- 심각도 순으로 정렬한다. 실제 결함이 없으면 억지로 만들지 말고 `지적 사항 없음`만 출력한다.

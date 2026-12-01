@@ -61,38 +61,16 @@ working directory:
 
 ### Verification
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~1,450 tests, no network, ~75 s
-.\.venv\Scripts\ruff.exe check src                      # pyflakes rules only (ruff.toml)
-```
+**Test commands, the verification standard and the domain invariants are in the root `TESTING.md`; follow it**
+(shared with the Gemini and Codex reviewers, `GEMINI.md` / `AGENTS.md`).
 
-Run pytest from the repo root or from `src/` (`tests/conftest.py` puts `src/` on `sys.path`;
-the `tests/` folder is a package).
-A git pre-commit hook (`.githooks/pre-commit` -> `.claude/hooks/precommit_check.py --git`) runs both
-commands before every commit, Claude's or the user's, and aborts it on failure (skipped when nothing
-staged is under `src/` or `requirements*`; it tests the working tree, not only the staged content;
-`git commit --no-verify` bypasses it). Install it once per clone with
-`git config core.hooksPath .githooks`. The project PreToolUse hook (`.claude/settings.json` -> the same
-script, no argument) is the fallback for a clone without it: it runs the checks before Claude's
-`git commit` and does nothing when the git hook is installed, so they run once. The judgement items are
-the `/precommit-check` skill
-(`.claude/skills/precommit-check/SKILL.md`).
-Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`),
-never names on the `data_fetcher` facade. `tests/conftest.py` (since 2026-11-30) sets `QT_QPA_PLATFORM=offscreen`
-by default and gives every test temporary runtime files: it patches the names the code actually reads
-(`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `threads.fetch_threads` backup
-paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)
-and replaces `QSettings` so `QSettings(org, app)` is a per-test INI file, not the registry
-(`tests/test_isolation.py` checks all of it). A module that gets a new runtime file adds its name there.
-Widgets can be built and driven headlessly with
-`QT_QPA_PLATFORM=offscreen` (the tests construct tabs and dialogs that way), but nothing can be
-looked at, so for UI refactors write a throwaway characterisation script that dumps widget /
-matplotlib-axes state before and after and diff the two (done for `StockMaDialog` and
-`TradingHistoryTab._build_ui` on 2026-09-19); for non-trivial changes to fetch logic
-write a throwaway script comparing old vs. new behaviour on random inputs
-(`git show cc28828:docs/history/changelog_optimization_2026-08-11.md` shows the pattern).
-Dev tooling is in `requirements-dev.txt`
-(`-r requirements.txt` + pytest + ruff); runtime pins are in `requirements.txt`.
+Commit mechanics (Claude-specific): a git pre-commit hook (`.githooks/pre-commit` ->
+`.claude/hooks/precommit_check.py --git`) runs the `TESTING.md` commands before every commit, Claude's or the
+user's, and aborts it on failure (skipped when nothing staged is under `src/` or `requirements*`; it tests the
+working tree, not only the staged content). Install it once per clone with `git config core.hooksPath .githooks`.
+The project PreToolUse hook (`.claude/settings.json` -> the same script, no argument) is the fallback for a clone
+without it: it runs the checks before Claude's `git commit` and does nothing when the git hook is installed, so
+they run once. The judgement items are the `/precommit-check` skill (`.claude/skills/precommit-check/SKILL.md`).
 
 ## Architecture
 
