@@ -23,14 +23,14 @@ def _series(n=46):
     asset[20] = 97.1                                   # the peak
     usd = [a + 3 for a in asset]
     kospi = [a - 1 for a in asset]                     # close to the others at the end
-    totals = [390_800_000 * (1 + a / 100) for a in asset]
-    usd_totals = [270_674 * (1 + u / 100) for u in usd]
+    totals = [400_000_000 * (1 + a / 100) for a in asset]
+    usd_totals = [300_000 * (1 + u / 100) for u in usd]
     return dates, kospi, asset, usd, totals, usd_totals
 
 
 class TestHelpers(unittest.TestCase):
     def test_amount_in_eok(self):
-        self.assertEqual(fmt_krw(633_711_856), "6.34억")
+        self.assertEqual(fmt_krw(123_456_789), "1.23억")
 
     def test_labels_are_pushed_apart_but_stay_centred(self):
         out = spread_labels([62.2, 62.0, 61.0], 5.0)
