@@ -672,9 +672,10 @@ def _load_fx(markets, end: date, progress) -> tuple[pl.DataFrame | None, float]:
         return None, 0.0
     _say(progress, tr("USD/KRW 환율 이력 불러오는 중...", "Loading USD/KRW history..."))
     fx_frame = _cut_frame(get_usd_krw_history(), end)
-    if fx_frame is None or fx_frame.is_empty():
+    closes = None if fx_frame is None or fx_frame.is_empty() else fx_frame.get_column("Close").drop_nulls()
+    if closes is None or closes.is_empty():         # all-null closes were an IndexError (reviews/gemini.md 2026-12-01)
         raise RuntimeError("USD/KRW history unavailable: US prices cannot be converted to KRW")
-    return fx_frame, float(fx_frame.get_column("Close").drop_nulls()[-1])
+    return fx_frame, float(closes[-1])
 
 
 def _multi_market_universe(markets, universe_size: int, usd_krw: float, progress, should_stop

@@ -62,6 +62,14 @@ from ui.dialogs.holdings_summary import show_holdings_summary
 _BTN_H = BTN_H   # inputs on the toolbar line up with the buttons
 
 
+def _is_quote(price) -> bool:
+    """A usable real-time price: a finite number above 0 (0 / None / NaN is no quote)."""
+    try:
+        return math.isfinite(price) and price > 0
+    except TypeError:
+        return False
+
+
 def _make_rw_edit(placeholder: str = "") -> QLineEdit:
     e = QLineEdit()
     e.setPlaceholderText(placeholder)
@@ -701,7 +709,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             if ticker in prices_dict:
                 new_price = prices_dict[ticker]
                 # A 0 is no quote; keep the last one (review 2026-11-23 #2).
-                if new_price and new_price > 0 and r.get("curr_price", 0.0) != new_price:
+                if _is_quote(new_price) and r.get("curr_price", 0.0) != new_price:
                     r["curr_price"] = new_price
                     updated = True
 
@@ -711,7 +719,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 ticker = r.get("ticker", "")
                 if ticker in prices_dict:
                     new_price = prices_dict[ticker]
-                    if r.get("curr_price", 0.0) != new_price:
+                    # Same guard as the open positions: a 0 / NaN would turn the
+                    # opportunity-cost % into -100% (reviews/gemini.md 2026-12-01).
+                    if _is_quote(new_price) and r.get("curr_price", 0.0) != new_price:
                         r["curr_price"] = new_price
                         # Update curr_pl_pct for historical closed items (opportunity cost %)
                         sell_price = r.get("sell_price", 0.0)
@@ -872,11 +882,14 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     @staticmethod
     def _amount_of(edit: QLineEdit) -> float:
+        """The field's number; 0 when empty, unreadable or not finite ("nan" and
+        "inf" parse as floats and would carry into Total Assets, reviews/gemini.md 2026-12-01)."""
         raw = edit.text().replace(',', '').strip()
         try:
-            return float(raw) if raw else 0.0
+            val = float(raw) if raw else 0.0
         except ValueError:
             return 0.0
+        return val if math.isfinite(val) else 0.0
 
     def _get_deposit(self) -> float:
         return self._amount_of(self._deposit_edit)
