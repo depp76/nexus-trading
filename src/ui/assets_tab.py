@@ -314,7 +314,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         # "실시간": the live estimate from Trading History, not a saved
         # weekly record (docs/ui.md 8.16).
         live_asset_title = QLabel(tr("현재 총자산(실시간):", "Current Total Assets (live):"))
-        live_asset_title.setToolTip(tr("계좌 평가액 + 누적 출금액 (Trading History 기준 실시간 추정)", "Account valuation + cumulative withdrawals (live estimate from Trading History)"))
+        live_asset_title.setToolTip(tr("계좌 평가액 + CMA + 누적 출금액 (Trading History 기준 실시간 추정)", "Account valuation + CMA + cumulative withdrawals (live estimate from Trading History)"))
         live_asset_title.setFont(create_font(FONT_BODY, style_name="Semilight"))
 
         # docs/ui.md issue #7 (mockup): these were QLineEdit(readOnly), which
@@ -653,9 +653,10 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             retire_thread(self, "_report_thread")
 
     # ---Early/mid-month report (graph dialog's "Report" button) ---
-    # Trading History keeps Principal/Deposit/Withdrawal in this QSettings
-    # scope; the report reads Deposit + Withdrawal as its cash anchor
-    # (ui/assets_report.py docstring).
+    # Trading History keeps Principal/Deposit/Withdrawal/CMA in this QSettings
+    # scope; the report reads Deposit + CMA + Withdrawal as its cash anchor
+    # (ui/assets_report.py docstring; the CMA since docs/ui.md 8.37, so a
+    # transfer between the stock account and the CMA moves no cash).
     _SETTINGS_SCOPE = ("PortfolioManagement", "PortfolioManagement")
 
     @staticmethod
@@ -691,7 +692,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             QMessageBox.warning(parent, _TITLE, tr(f"리포트 데이터를 불러오지 못했습니다.\n{error or 'KOSPI 시세가 없습니다.'}", f"Could not load the report data.\n{error or 'No KOSPI history.'}"))
             return
         settings = QSettings(*self._SETTINGS_SCOPE)
-        end_cash = self._settings_amount(settings, "deposit") + self._settings_amount(settings, "withdrawal")
+        end_cash = sum(self._settings_amount(settings, key) for key in ("deposit", "cma", "withdrawal"))
         points = report_dates([d for d, _ in kospi], self._report_start, datetime.now().strftime("%Y-%m-%d"))
         rows = build_report(trades, end_cash, points, closes, kospi, usd_krw)
         if not rows:

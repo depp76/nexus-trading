@@ -441,6 +441,50 @@ def fetch_account_balance() -> dict:
     return {"deposit": _deposit_of(summary), "holdings": holdings, "holdings_complete": complete}
 
 
+# The CMA (docs/ui.md 8.37): a separate KIS account under the same 8-digit CANO
+# as kis_account.txt, told apart by its product code -- "21" for the user's
+# account (checked against the live API on 2026-12-01: -21 answers
+# inquire-account-balance with the CMA balance, -01 is the stock account).
+# KIS_CMA_PRDT_CD overrides it.
+_CMA_PRDT_CD_DEFAULT = "21"
+
+
+def _cma_product_code() -> str:
+    code = os.environ.get("KIS_CMA_PRDT_CD", _CMA_PRDT_CD_DEFAULT).strip()
+    if len(code) != 2 or not code.isdigit():
+        raise ValueError(f"KIS_CMA_PRDT_CD must be two digits, found {code!r}")
+    return code
+
+
+def _cma_balance_of(summary) -> float:
+    """The CMA account's total from an inquire-account-balance output2 object:
+    tot_asst_amt (cash + whatever the CMA holds, RP / 발행어음 included), NaN
+    when the reply has no readable figure -- never a made-up 0."""
+    if not isinstance(summary, dict):
+        return float("nan")
+    total = _to_float_or_none(summary.get("tot_asst_amt"))
+    return total if total is not None else float("nan")
+
+
+def fetch_cma_balance() -> float:
+    """The CMA balance in KRW via KIS 투자계좌자산현황조회 (inquire-account-balance,
+    CTRP6548R) on the CMA product code (_cma_product_code). NaN when KIS sends
+    no readable total. Raises a KIS_ERRORS member on failure (a CMA account that
+    does not exist answers rt_cd != "0")."""
+    cano, _ = _get_kis_account()
+    params = {"CANO": cano, "ACNT_PRDT_CD": _cma_product_code(),
+              "INQR_DVSN_1": "", "BSPR_BF_DT_APLY_YN": ""}
+    r = _kis_get("/uapi/domestic-stock/v1/trading/inquire-account-balance", "CTRP6548R", params, timeout=10)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(f"[inquire-account-balance] KIS API error: {d.get('msg1', d)}")
+    summary = d.get("output2")
+    if isinstance(summary, list):            # documented as an object; accept a one-row list too
+        summary = summary[0] if summary else None
+    return _cma_balance_of(summary)
+
+
 # inquire-daily-ccld comes as two TRs: TTTC0081R for the last three months and
 # CTSC9215R for anything older. Days at or after today - _CCLD_RECENT_DAYS go to
 # the first (a little inside three months, so a range edge never falls between).
