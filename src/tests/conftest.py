@@ -61,6 +61,17 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     import trade_db
     import threads.fetch_threads as fetch_threads
     import ui.universe_tab as universe_tab
+    from tests.subprocess_isolation import SECRET_ENV, redirected_paths
+    # Every paths.* runtime path, for the code that reads it at call time -- .env included,
+    # so data.dart.client.api_key_from_env cannot load the real keys into os.environ
+    # (reviews/gemini.md 2026-12-01 P0) -- and no secret variable, the KIS key folder empty.
+    for name, value in redirected_paths(paths, str(tmp_path / "runtime")).items():
+        monkeypatch.setattr(paths, name, value)
+    for key in SECRET_ENV:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("KIS_KEY_PATH", str(tmp_path / "kis_keys"))
+    import data.collectors.kis as kis
+    monkeypatch.setattr(kis, "_KIS_KEYS_CACHE", {})
     monkeypatch.setitem(globals(), "_settings_ini", str(tmp_path / "qsettings.ini"))
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))
@@ -81,6 +92,8 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "DART_DB_FILE", str(tmp_path / "dart.db"))
     monkeypatch.setattr(paths, "DART_CACHE_DIR", str(tmp_path / "dart_cache"))
     monkeypatch.setattr(dart_sync, "api_key_from_env", lambda: None)
+    import data.dart.client as dart_client
+    monkeypatch.setattr(dart_client, "api_key_from_env", lambda: None)
 
 
 # Close and delete the top-level widgets a test module leaves open (2026-11-20). Many UI tests
