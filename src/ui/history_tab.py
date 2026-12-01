@@ -223,7 +223,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # the formulas are on the tooltips; only figures stay under a value
         # (원금의 n배, 투자금의 n%).
         cell("total_asset", tr("총자산", "Total Assets"))
-        self._principal_edit = self._make_money_input(tr("예: 350,000,000", "e.g. 350,000,000"))
+        self._principal_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
         cell("principal", tr("원금", "Principal"), "", self._principal_edit)
         # Re-deposits (user decision 2026-11-16): money taken out and put back
         # into the account lowers 출금 (net withdrawal) and lands in 예수금, so

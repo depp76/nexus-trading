@@ -49,7 +49,7 @@ _MIN_LABEL_GAP = 0.045     # end labels closer than this share of the y range ar
 
 
 def fmt_krw(amount: float) -> str:
-    """KRW amount for a label: 6.34억 (Korean UI) / KRW 633.7M (English UI)."""
+    """KRW amount for a label: 1.23억 (Korean UI) / KRW 123.5M (English UI)."""
     return tr(f"{amount / 1e8:,.2f}억", f"KRW {amount / 1e6:,.1f}M")
 
 
