@@ -52,9 +52,9 @@ SOURCE_LABELS = {
 INCOME_KINDS = ("dividend", "interest", "cma_interest", "other")
 
 # What each kind does to the stock account's cash and to the CMA's.
-_STOCK_SIGN = {"deposit": 1, "withdrawal": -1, "to_cma": -1, "from_cma": 1,
+STOCK_SIGN = {"deposit": 1, "withdrawal": -1, "to_cma": -1, "from_cma": 1,
                "dividend": 1, "interest": 1, "other": 1, "cma_interest": 0}
-_CMA_SIGN = {"to_cma": 1, "from_cma": -1, "cma_interest": 1}
+CMA_SIGN = {"to_cma": 1, "from_cma": -1, "cma_interest": 1}
 
 
 def _order_key(flow: dict):
@@ -104,8 +104,8 @@ def reconcile(flows: list[dict], trades: list[dict], *, deposit: float, cma: flo
         if f["date"] < start or f.get("source") == KIWOOM_SOURCE:
             continue
         amount = float(f["amount"])
-        exp_dep += _STOCK_SIGN[f["kind"]] * amount
-        exp_cma += _CMA_SIGN.get(f["kind"], 0) * amount
+        exp_dep += STOCK_SIGN[f["kind"]] * amount
+        exp_cma += CMA_SIGN.get(f["kind"], 0) * amount
     for t in trades:
         if (t.get("buy_date") or "") >= start:
             exp_dep -= float(t.get("buy_amount") or 0.0)

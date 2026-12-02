@@ -141,7 +141,7 @@ def make_button(text: str, role: str | None = None, on_click: Callable | None = 
 # the result does not depend on which tab is built first.
 TOOLBAR_MIN_BTN_W = 80
 _TOOLBAR_MODULES = ("ui.universe_tab", "ui.history_tab", "ui.assets_tab", "ui.cash_flow_tab",
-                    "ui.trend_following_tab")
+                    "ui.asset_trend_tab", "ui.trend_following_tab")
 _TOOLBAR_LABELS: set[str] = set()
 
 

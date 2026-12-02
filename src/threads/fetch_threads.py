@@ -1019,6 +1019,52 @@ class KisCashThread(QThread):
         self.finished.emit(result, "")
 
 
+class AssetTrendThread(QThread):
+    """The Asset Trend tab's inputs (docs/ui.md 8.40): the cash-flow ledger,
+    the trades, the Total Assets tab's typed weekly totals and a daily close
+    for every traded ticker, plus USD/KRW and KOSPI. The tab does the maths
+    (ui.asset_trend_calc).
+
+    progress(text); finished(result, error): result is {"flows", "trades",
+    "old", "prices" (ticker -> {date: close}), "kospi", "fx"}, error "" on
+    success."""
+    progress = pyqtSignal(str)
+    finished = pyqtSignal(object, str)
+
+    def run(self):
+        import trade_db
+        from data_fetcher import get_usd_krw_history
+        try:
+            flows = trade_db.load_cash_flows()
+            trades = trade_db.load_all_trades()
+            old = {r["date"]: r["total"] for r in trade_db.load_asset_records()}
+            starts = [f["date"] for f in flows] + [t["buy_date"] for t in trades if t.get("buy_date")]
+            start = min(starts) if starts else start_date()
+            tickers = sorted({t["ticker"] for t in trades if t.get("ticker")})
+            prices = {}
+            for i, ticker in enumerate(tickers, 1):
+                if self.isInterruptionRequested():
+                    return
+                self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})", f"Loading prices... ({i}/{len(tickers)})"))
+                prices[ticker] = self._closes(get_historical_data(ticker, start))
+            result = {"flows": flows, "trades": trades, "old": old, "prices": prices,
+                      "kospi": self._closes(get_historical_data("KS11", start)),
+                      "fx": self._closes(get_usd_krw_history())}
+        except Exception as e:
+            # boundary: the thread must always emit finished; the error text is shown to the user.
+            logger.warning("Asset trend inputs failed", exc_info=True)
+            self.finished.emit({}, str(e))
+            return
+        self.finished.emit(result, "")
+
+    @staticmethod
+    def _closes(df) -> dict:
+        """{YYYY-MM-DD: close}; empty when the frame has no Date/Close."""
+        if df is None or df.is_empty() or "Date" not in df.columns or "Close" not in df.columns:
+            return {}
+        return {str(d): float(c) for d, c in zip(df["Date"], df["Close"]) if c is not None}
+
+
 # ---------------------------------------------------------------------------
 # Auto-backup thread (runs on app start)
 # ---------------------------------------------------------------------------
