@@ -13,7 +13,8 @@ KOSPI and USD) and "Strategy" (research backtests; one sub-tab per strategy pack
 only Trend Following). Nothing places orders. A fifth tab, "Cash Flow" (since 2026-12-02, docs/ui.md 8.39), is the
 cash-flow ledger being built step by step beside Trading History / Total Assets, which stay as they are until
 the user approves switching over; a sixth, "Asset Trend" (P2, docs/ui.md 8.40), rebuilds the weekly total assets
-from that ledger, the trades and daily closes, with a TWR on the securities accounts.
+from that ledger, the trades and daily closes, with a TWR on the securities accounts and the total P/L split into
+realized, unrealized and income by year and by stock (P3, 8.41).
 
 **Strategy layer: reset on 2026-09-28 and rebuilt from
 `src/strategy/trend_following/trend_following.md`; the spec is now at v07 (2026-11-18: the C-series trend line
@@ -176,7 +177,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `auto_lightweight_tick`, `total_asset_updated`).
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
-  `RealtimePriceThread`, `KisCashThread`, `AssetTrendThread` (Asset Trend's ledger, trades and daily closes) (Cash Flow's KIS 대조: deposit + CMA balance), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
+  `RealtimePriceThread`, `KisCashThread` (Cash Flow's KIS 대조: deposit + CMA balance, the account's rights and the held stocks' dividend
+  schedule, docs/ui.md 8.42), `AssetTrendThread` (Asset Trend's ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
   `TickerValidateThread`, `AssetMetricsPreloadThread`, `AssetReportThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
   `GeminiStockReportThread`, `AutoBackupThread`; `strategy_threads.py` holds
   `TrendFollowingResearchThread`, which loads the dataset and runs the research matrix, and

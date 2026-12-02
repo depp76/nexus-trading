@@ -28,6 +28,7 @@ import bisect
 import datetime as _dt
 
 from data_fetcher import is_us_market
+from i18n import tr
 from ui.cash_flow_calc import CMA_SIGN, STOCK_SIGN, replay
 
 _EXTERNAL = {"deposit": 1, "withdrawal": -1}
@@ -56,6 +57,25 @@ def _held_qty(t: dict, date: str) -> float:
     if sell_date and sell_date <= date:
         qty -= float(t.get("sell_qty") or 0.0)
     return max(qty, 0.0)
+
+
+def _close(t: dict, day: str, prices: dict, fx: Series, us_tickers: set[str]) -> tuple[float, bool]:
+    """The lot's close in KRW on `day` and whether it came from a price
+    series (False: the buy price stands in)."""
+    series = prices.get(t.get("ticker") or "")
+    close = series.at(day) if series else None
+    if close is not None and t.get("ticker") in us_tickers:
+        rate = fx.at(day) if fx else None
+        close = close * rate if rate else None
+    if close is None:
+        return float(t.get("buy_price") or 0.0), False
+    return close, True
+
+
+def _cost(t: dict, qty: float) -> float:
+    """The part of the lot's buy amount (fees included) that `qty` shares carry."""
+    full = float(t.get("qty") or 0.0)
+    return float(t.get("buy_amount") or 0.0) * qty / full if full else 0.0
 
 
 def valuation_days(flows: list[dict], trades: list[dict], calendar: list[str], today: str) -> list[str]:
@@ -109,13 +129,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             qty = _held_qty(t, day)
             if not qty:
                 continue
-            series = prices.get(t.get("ticker") or "")
-            close = series.at(day) if series else None
-            if close is not None and t.get("ticker") in us_tickers:
-                rate = fx.at(day) if fx else None
-                close = close * rate if rate else None
-            if close is None:
-                close, stale = float(t.get("buy_price") or 0.0), stale + 1
+            close, ok = _close(t, day, prices, fx, us_tickers)
+            stale += not ok
             stocks += qty * close
         securities = cash + stocks + cma
         out.append({"date": day, "cash": cash, "stocks": stocks, "cma": cma, "securities": securities,
@@ -204,4 +219,85 @@ def build(inputs: dict, today: str) -> dict:
     daily = chain_twr(daily_values(flows, trades, prices, fx, days, us))
     return {"daily": daily, "weekly": weekly_rows(daily, kospi, inputs.get("old", {})),
             "summary": summary(daily, kospi, today[:4]),
+            "breakdown": pl_breakdown(flows, trades, prices, fx, us, today),
             "missing": sorted(t for t, s in prices.items() if not s)}
+
+
+_INCOME_PARTS = ("dividend", "interest", "cma_interest", "other")
+PL_PARTS = ("realized", "unrealized", *_INCOME_PARTS)
+
+
+def unrealized_at(trades: list[dict], prices: dict, fx: Series, us_tickers: set[str], day: str) -> float:
+    """Value of the lots held at `day`'s close minus what they cost."""
+    out = 0.0
+    for t in trades:
+        qty = _held_qty(t, day)
+        if qty:
+            out += qty * _close(t, day, prices, fx, us_tickers)[0] - _cost(t, qty)
+    return out
+
+
+def _realized(t: dict) -> float:
+    if not t.get("sell_date"):
+        return 0.0
+    return float(t.get("sell_amount") or 0.0) - _cost(t, float(t.get("sell_qty") or 0.0))
+
+
+def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series, us_tickers: set[str],
+                 today: str) -> dict:
+    """Where the total P/L (total assets - principal) came from (P3, docs/ui.md 8.41).
+
+    total - principal = sells - buys + holdings + income (see the module
+    docstring: the withdrawal total minus the principal is the withdrawals
+    minus the deposits), which splits exactly into realized P/L (each sale
+    minus its share of the buy amount; fees and taxes inside both),
+    unrealized P/L of what is held, and the income kinds of the ledger.
+
+    Returns {"total": {part: amount, "sum": ...}, "years": [{"year", parts...,
+    "sum"}] (unrealized = its change over the year), "stocks": [{"ticker",
+    "name", "realized", "unrealized", "dividend", "sum"}] (largest first)}."""
+    def empty():
+        return dict.fromkeys(PL_PARTS, 0.0)
+    years: dict[str, dict] = {}
+    stocks: dict[str, dict] = {}
+    names = {}
+    for t in trades:
+        ticker = t.get("ticker") or t.get("company") or ""
+        names.setdefault(ticker, t.get("company") or ticker)
+        st = stocks.setdefault(ticker, {"realized": 0.0, "unrealized": 0.0, "dividend": 0.0})
+        r = _realized(t)
+        if r or t.get("sell_date"):
+            st["realized"] += r
+            years.setdefault(t["sell_date"][:4], empty())["realized"] += r
+        held = _held_qty(t, today)
+        if held:
+            st["unrealized"] += held * _close(t, today, prices, fx, us_tickers)[0] - _cost(t, held)
+    by_name = {t.get("company"): (t.get("ticker") or t.get("company")) for t in trades}
+    for f in flows:
+        if f["kind"] not in _INCOME_PARTS or f["date"] > today:
+            continue
+        years.setdefault(f["date"][:4], empty())[f["kind"]] += float(f["amount"])
+        if f["kind"] == "dividend":
+            ticker = by_name.get(f.get("name") or "") or (f.get("name") or tr("(종목 없음)", "(no stock)"))
+            names.setdefault(ticker, f.get("name") or ticker)
+            stocks.setdefault(ticker, {"realized": 0.0, "unrealized": 0.0, "dividend": 0.0})["dividend"] += \
+                float(f["amount"])
+    prev = 0.0
+    for year in sorted(years):
+        end = today if year == today[:4] else f"{year}-12-31"
+        now = unrealized_at(trades, prices, fx, us_tickers, end)
+        years[year]["unrealized"] = now - prev
+        prev = now
+    total = empty()
+    year_rows = []
+    for year in sorted(years):
+        row = years[year]
+        row["sum"] = sum(row[k] for k in PL_PARTS)
+        for k in PL_PARTS:
+            total[k] += row[k]
+        year_rows.append({"year": year, **row})
+    total["sum"] = sum(total[k] for k in PL_PARTS)
+    stock_rows = [{"ticker": k, "name": names.get(k, k), **v, "sum": v["realized"] + v["unrealized"] + v["dividend"]}
+                  for k, v in stocks.items()]
+    stock_rows.sort(key=lambda r: r["sum"], reverse=True)
+    return {"total": total, "years": year_rows, "stocks": stock_rows}

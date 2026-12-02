@@ -5,7 +5,9 @@ import unittest
 
 from PyQt6.QtWidgets import QApplication
 
-from ui.asset_trend_calc import Series, build, chain_twr, daily_values, summary, valuation_days, weekly_rows
+from ui.asset_trend_calc import (
+    PL_PARTS, Series, build, chain_twr, daily_values, pl_breakdown, summary, valuation_days, weekly_rows,
+)
 
 app = QApplication.instance() or QApplication([])
 
@@ -86,6 +88,47 @@ class TestDailyValues(unittest.TestCase):
         self.assertEqual(build({}, "2026-01-16")["daily"], [])
 
 
+class TestPlBreakdown(unittest.TestCase):
+
+    FLOWS = FLOWS + [{"id": 6, "date": "2025-12-30", "kind": "deposit", "amount": 100.0, "source": "manual"},
+                     {"id": 7, "date": "2025-12-31", "kind": "dividend", "amount": 7.0, "name": "AAA"},
+                     {"id": 8, "date": "2026-01-15", "kind": "dividend", "amount": 3.0, "name": "Gone Co"},
+                     {"id": 9, "date": "2026-01-16", "kind": "interest", "amount": -1.0}]
+    TRADES = TRADES + [{"ticker": "OLD", "company": "Old Co", "market": "KOSPI", "buy_date": "2025-12-30",
+                        "buy_price": 10.0, "qty": 4.0, "buy_amount": 40.0, "sell_date": "2026-01-05",
+                        "sell_qty": 4.0, "sell_amount": 30.0}]
+    PRICES = dict(PRICES, OLD={"2025-12-30": 10.0, "2025-12-31": 12.0})
+
+    def _run(self):
+        prices = {t: Series(p) for t, p in self.PRICES.items()}
+        return prices, pl_breakdown(self.FLOWS, self.TRADES, prices, Series(FX), {"QQQM"}, "2026-01-16")
+
+    def test_parts_add_up_to_total_pl(self):
+        prices, b = self._run()
+        days = valuation_days(self.FLOWS, self.TRADES, CAL, "2026-01-16")
+        last = daily_values(self.FLOWS, self.TRADES, prices, Series(FX), days, {"QQQM"})[-1]
+        self.assertAlmostEqual(b["total"]["sum"], last["total"] - last["principal"])
+        self.assertAlmostEqual(b["total"]["sum"], sum(b["total"][k] for k in PL_PARTS))
+        # AAA: 5 sold for 599 against half of 1001; OLD: 30 against 40.
+        self.assertAlmostEqual(b["total"]["realized"], (599 - 500.5) + (30 - 40))
+        # Held: AAA 5 x 130 - 500.5, QQQM 1650 - 1400, ZZZ at cost.
+        self.assertAlmostEqual(b["total"]["unrealized"], (650 - 500.5) + 250)
+        self.assertEqual((b["total"]["dividend"], b["total"]["interest"], b["total"]["cma_interest"]), (10.0, -1.0, 5.0))
+
+    def test_years_and_stocks(self):
+        _, b = self._run()
+        y = {r["year"]: r for r in b["years"]}
+        self.assertEqual(sorted(y), ["2025", "2026"])
+        self.assertAlmostEqual(y["2025"]["unrealized"], 8.0)                    # OLD 4 x 12 - 40 at 2025-12-31
+        self.assertAlmostEqual(y["2025"]["unrealized"] + y["2026"]["unrealized"], b["total"]["unrealized"])
+        self.assertEqual(y["2025"]["dividend"], 7.0)
+        s = {r["ticker"]: r for r in b["stocks"]}
+        self.assertAlmostEqual(s["AAA"]["sum"], 98.5 + 149.5 + 7)
+        self.assertEqual(s["OLD"]["name"], "Old Co")
+        self.assertEqual(s["Gone Co"]["dividend"], 3.0)                         # a dividend with no trade keeps its name
+        self.assertEqual([r["ticker"] for r in b["stocks"]][:2], ["AAA", "QQQM"])  # 255 > 250, largest first
+
+
 class TestAssetTrendTab(unittest.TestCase):
 
     def test_show_result(self):
@@ -99,3 +142,6 @@ class TestAssetTrendTab(unittest.TestCase):
         self.assertEqual(tab._kpi.cells["principal"][0].text(), "2,000")
         self.assertIn("ZZZ", tab._footer.text())
         self.assertEqual(len(tab.fig.axes), 2)
+        self.assertEqual(tab._pl_table.item(tab._pl_table.rowCount() - 1, 0).text(), "전체")
+        self.assertEqual(tab._stock_table.rowCount(), 3)
+        self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first

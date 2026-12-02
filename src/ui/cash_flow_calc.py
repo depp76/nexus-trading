@@ -21,6 +21,8 @@ the securities accounts and the income they earned. From it:
 """
 from __future__ import annotations
 
+import datetime as _dt
+
 from i18n import tr
 
 # The stock account at KIS took its first money on this day (user, 2026-12-02);
@@ -118,14 +120,147 @@ def reconcile(flows: list[dict], trades: list[dict], *, deposit: float, cma: flo
             "expected_cma": exp_cma, "cma_gap": gap(cma, exp_cma)}
 
 
-def suggest(result: dict, date: str) -> list[dict]:
+# ---dividends (docs/ui.md 8.42) ---
+# KIS has no API for the deposit interest or the CMA interest, and none for
+# the account's transfers; for dividends it has the market's schedule
+# (ksdinfo/dividend) and the account's rights (period-rights, not yet seen
+# with data). A dividend is found from either, so a large dividend is no
+# longer taken for a deposit.
+DIVIDEND_MATCH_DAYS = 5      # a ledger dividend this close to the pay day is the same one
+
+
+def withholding_net(gross: float) -> float:
+    """A Korean cash dividend after withholding: 14% income tax and 10% of it
+    as local tax, each cut to 10 KRW (matched 14 of 16 Kiwoom dividends to the
+    won, 2026-12-02; the other two were a tax-free one and a wrong quantity)."""
+    income = int(gross * 0.14) // 10 * 10
+    return gross - income - int(income * 0.1) // 10 * 10
+
+
+def _weekdays_before(day: str, n: int) -> str:
+    d = _dt.date.fromisoformat(day)
+    while n:
+        d -= _dt.timedelta(days=1)
+        if d.weekday() < 5:
+            n -= 1
+    return d.isoformat()
+
+
+def held_qty(trades: list[dict], ticker: str, day: str) -> float:
+    """Shares of `ticker` held at the end of `day` by the trade records."""
+    qty = 0.0
+    for t in trades:
+        if t.get("ticker") != ticker or (t.get("buy_date") or "9999") > day:
+            continue
+        qty += float(t.get("qty") or 0.0)
+        if t.get("sell_date") and t["sell_date"] <= day:
+            qty -= float(t.get("sell_qty") or 0.0)
+    return max(qty, 0.0)
+
+
+def _already_recorded(flows: list[dict], name: str, pay_date: str) -> bool:
+    day = _dt.date.fromisoformat(pay_date)
+    return any(f["kind"] == "dividend" and f.get("name") == name
+               and abs((_dt.date.fromisoformat(f["date"]) - day).days) <= DIVIDEND_MATCH_DAYS for f in flows)
+
+
+def expected_dividends(schedule: dict[str, list[dict]], trades: list[dict], flows: list[dict], *,
+                       start: str, today: str) -> list[dict]:
+    """Dividends paid from `start` to `today` that the ledger lacks, from the
+    schedule (ticker -> data_fetcher.fetch_ksd_dividends rows): the shares
+    held two weekdays before the record day (T+2 settlement) x the dividend
+    per share, net of withholding. Each: {"date", "ticker", "name", "qty",
+    "per_share", "gross", "amount", "basis": "schedule"}."""
+    names = {t.get("ticker"): t.get("company") or t.get("ticker") for t in trades}
+    out = []
+    for ticker, rows in schedule.items():
+        for row in rows:
+            pay = row.get("pay_date") or ""
+            if not pay or not start <= pay <= today or not row.get("per_share"):
+                continue
+            qty = held_qty(trades, ticker, _weekdays_before(row["record_date"], 2))
+            name = names.get(ticker) or row.get("name") or ticker
+            if not qty or _already_recorded(flows, name, pay):
+                continue
+            gross = qty * row["per_share"]
+            out.append({"date": pay, "ticker": ticker, "name": name, "qty": qty, "per_share": row["per_share"],
+                        "gross": gross, "amount": withholding_net(gross), "basis": "schedule"})
+    return sorted(out, key=lambda d: (d["date"], d["name"]))
+
+
+def rights_dividends(rows: list[dict], trades: list[dict], flows: list[dict], *, start: str,
+                     today: str) -> list[dict]:
+    """Paid cash from the account's rights (data_fetcher.fetch_kis_period_rights
+    rows): a row with a cash payment day and an allocated amount, net of its
+    tax_amt. The field meanings come from the KIS example's names only, so
+    these rows go to the user like any other suggestion."""
+    names = {t.get("ticker"): t.get("company") for t in trades}
+    out = []
+    for row in rows:
+        pay = str(row.get("cash_dfrm_dt") or "")
+        try:
+            gross = float(str(row.get("last_alct_amt") or "0").replace(",", ""))
+            tax = float(str(row.get("tax_amt") or "0").replace(",", ""))
+        except ValueError:
+            continue
+        if len(pay) != 8 or gross <= 0:
+            continue
+        pay = f"{pay[:4]}-{pay[4:6]}-{pay[6:]}"
+        ticker = str(row.get("shtn_pdno") or row.get("pdno") or "")[-6:]
+        name = names.get(ticker) or str(row.get("prdt_name") or "").strip() or ticker
+        if not start <= pay <= today or _already_recorded(flows, name, pay):
+            continue
+        out.append({"date": pay, "ticker": ticker, "name": name, "qty": None, "per_share": None,
+                    "gross": gross, "amount": gross - tax, "basis": "rights"})
+    return out
+
+
+def merge_dividends(from_rights: list[dict], from_schedule: list[dict]) -> list[dict]:
+    """The account's own rows first; a schedule estimate only for a dividend
+    the rights did not report (same stock, pay days within a few days)."""
+    out = list(from_rights)
+    for d in from_schedule:
+        day = _dt.date.fromisoformat(d["date"])
+        if not any(r["ticker"] == d["ticker"] and abs((_dt.date.fromisoformat(r["date"]) - day).days)
+                   <= DIVIDEND_MATCH_DAYS for r in from_rights):
+            out.append(d)
+    return sorted(out, key=lambda d: (d["date"], d["name"]))
+
+
+def _dividend_memo(d: dict) -> str:
+    if d["basis"] == "rights":
+        return tr("KIS 권리현황", "KIS rights")
+    gross_used = d["amount"] == d["gross"]
+    return tr(f"배당일정 추정: {d['qty']:,.0f}주 × {d['per_share']:,.0f}원"
+              + (" (비과세로 보임)" if gross_used else " − 원천징수 15.4%"),
+              f"Schedule estimate: {d['qty']:,.0f} sh x {d['per_share']:,.0f} KRW"
+              + (" (looks tax-free)" if gross_used else " - 15.4% withholding"))
+
+
+def suggest(result: dict, date: str, dividends: list[dict] = ()) -> list[dict]:
     """Ledger rows that would close the gaps `reconcile` found, dated `date`
-    (the user can change any of them before saving). A small stock-account
-    gap is deposit interest, a larger one a deposit or withdrawal; a CMA gap
-    under CMA_SMALL_GAP is CMA interest, a larger one money put straight in
-    (or taken straight out of) the CMA."""
+    (the user can change any of them before saving). Dividends found from
+    KIS (`merge_dividends`) come first, each on its pay day, and their sum is
+    taken out of the stock-account gap; when what is left is the withholding
+    tax of a schedule estimate (give or take SMALL_GAP of interest), that
+    dividend was tax-free and its gross amount is used. A small remaining stock-account gap is deposit interest,
+    a larger one a deposit or withdrawal; a CMA gap under CMA_SMALL_GAP is
+    CMA interest, a larger one money put straight in (or taken straight out
+    of) the CMA."""
     out = []
     g = result.get("deposit_gap")
+    divs = [dict(d) for d in dividends]
+    if divs and g is not None:
+        g -= sum(d["amount"] for d in divs)
+        for d in divs:
+            tax = d["gross"] - d["amount"]
+            # Interest can arrive in the same gap, so "the tax is what is left" is
+            # read within SMALL_GAP; a tax that small cannot be told from interest.
+            if d["basis"] == "schedule" and tax > SMALL_GAP and abs(g - tax) <= SMALL_GAP:
+                d["amount"], g = d["gross"], g - tax
+    for d in divs:
+        out.append({"date": d["date"], "kind": "dividend", "amount": d["amount"], "name": d["name"],
+                    "memo": _dividend_memo(d)})
     if g:
         if abs(g) <= SMALL_GAP:
             out.append({"date": date, "kind": "interest", "amount": g})
@@ -142,7 +277,8 @@ def suggest(result: dict, date: str) -> list[dict]:
             out += [{"date": date, "kind": "from_cma", "amount": -g},
                     {"date": date, "kind": "withdrawal", "amount": -g}]
     for row in out:
-        row.update(source="kis_check", memo=tr("KIS 대조로 찾은 차이", "Gap found by the KIS check"))
+        row.setdefault("memo", tr("KIS 대조로 찾은 차이", "Gap found by the KIS check"))
+        row["source"] = "kis_check"
     return out
 
 

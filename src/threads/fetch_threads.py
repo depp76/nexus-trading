@@ -992,16 +992,24 @@ class KisAccountThread(QThread):
 
 
 class KisCashThread(QThread):
-    """The Cash Flow tab's KIS 대조 (docs/ui.md 8.39): the stock account's
-    deposit and the CMA balance, nothing else.
+    """The Cash Flow tab's KIS 대조 (docs/ui.md 8.39, 8.42): the stock
+    account's deposit, the CMA balance, the account's rights (period-rights)
+    and the dividend schedule of `tickers` (record dates from `start` minus
+    half a year, so a dividend paid after `start` is covered).
 
-    finished(result, error): result is {"deposit", "cma", "cma_error"}; error
-    is "" when the deposit came back. A failed CMA call leaves cma NaN and
-    says why in cma_error, so the stock account can still be checked."""
+    finished(result, error): result is {"deposit", "cma", "cma_error",
+    "rights", "schedule" (ticker -> rows), "dividend_error"}; error is ""
+    when the deposit came back. A failed CMA or dividend call leaves its part
+    empty and says why, so the rest can still be checked."""
     finished = pyqtSignal(object, str)
 
+    def __init__(self, tickers=(), start: str = ""):
+        super().__init__()
+        self._tickers = list(tickers)
+        self._start = start
+
     def run(self):
-        from data_fetcher import fetch_account_balance, fetch_cma_balance
+        from data_fetcher import fetch_account_balance, fetch_cma_balance, fetch_kis_period_rights, fetch_ksd_dividends
         try:
             deposit = float(fetch_account_balance()["deposit"])
         except Exception as e:
@@ -1009,13 +1017,32 @@ class KisCashThread(QThread):
             logger.warning("KIS deposit fetch failed", exc_info=True)
             self.finished.emit({}, str(e))
             return
-        result = {"deposit": deposit, "cma": float("nan"), "cma_error": ""}
+        result = {"deposit": deposit, "cma": float("nan"), "cma_error": "", "rights": [], "schedule": {},
+                  "dividend_error": ""}
         try:
             result["cma"] = float(fetch_cma_balance())
         except Exception as e:
             # boundary: the stock account's check stays usable without the CMA.
             logger.warning("KIS CMA balance fetch failed", exc_info=True)
             result["cma_error"] = str(e)
+        today = _dt.date.today().isoformat()
+        if self._start:
+            try:
+                result["rights"] = fetch_kis_period_rights(self._start, today)
+            except Exception as e:
+                # boundary: the dividends are a convenience; the balances are still checked.
+                logger.warning("KIS period-rights fetch failed", exc_info=True)
+                result["dividend_error"] = str(e)
+            since = (_dt.date.fromisoformat(self._start) - _dt.timedelta(days=183)).isoformat()
+            for ticker in self._tickers:
+                if self.isInterruptionRequested():
+                    return
+                try:
+                    result["schedule"][ticker] = fetch_ksd_dividends(ticker, since, today)
+                except Exception as e:
+                    # boundary: one stock's schedule must not stop the others.
+                    logger.warning("KIS dividend schedule fetch failed for %s", ticker, exc_info=True)
+                    result["dividend_error"] = str(e)
         self.finished.emit(result, "")
 
 

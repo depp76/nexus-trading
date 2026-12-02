@@ -42,6 +42,8 @@ from data.collectors.yahoo import (
 from data.collectors.kis import (
     fetch_account_balance,
     fetch_cma_balance,
+    fetch_kis_period_rights,
+    fetch_ksd_dividends,
     fetch_kis_executions,
     fetch_kis_trade_costs,
     fetch_investor_trend,

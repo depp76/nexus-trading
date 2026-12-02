@@ -20,11 +20,13 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QHBoxLayout, QHeaderView, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
 
 from i18n import tr
 from threads.fetch_threads import AssetTrendThread
-from ui.asset_trend_calc import build
+from ui.asset_trend_calc import PL_PARTS, build
 from ui.colors import LOSS, PROFIT
 from ui.common import (
     KpiStrip, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, make_button, make_footer_label,
@@ -43,6 +45,12 @@ COLUMNS = [tr("주", "Week"), tr("주식 평가", "Stocks"), tr("예수금", "Ca
            tr("주간 수익률", "Week TWR"), tr("누적 TWR", "Cum. TWR"), tr("KOSPI 누적", "KOSPI Cum."),
            tr("기존 기록", "Old Record"), tr("차이", "Diff")]
 _MONEY_KEYS = ("stocks", "cash", "cma", "securities", "withdrawal", "total", "principal")
+_PART_LABELS = {"realized": tr("실현 손익", "Realized"), "unrealized": tr("평가 손익", "Unrealized"),
+                "dividend": tr("배당", "Dividends"), "interest": tr("예탁금 이자", "Deposit Interest"),
+                "cma_interest": tr("CMA 이자", "CMA Interest"), "other": tr("기타", "Other")}
+PL_COLUMNS = [tr("연도", "Year"), *(_PART_LABELS[k] for k in PL_PARTS), tr("합계", "Total")]
+STOCK_COLUMNS = [tr("종목", "Stock"), tr("코드", "Code"), _PART_LABELS["realized"], _PART_LABELS["unrealized"],
+                 _PART_LABELS["dividend"], tr("합계", "Total")]
 
 _LBL_SECURITIES = tr("증권 계좌 자산", "Securities")
 _LBL_WITHDRAWN = tr("출금 (다른 자산)", "Withdrawn (other assets)")
@@ -80,7 +88,20 @@ class AssetTrendTab(ThreadOwnerMixin, QWidget):
         self.canvas = FigureCanvas(self.fig)
         self.canvas.setMinimumHeight(260)
         split.addWidget(self.canvas)
-        split.addWidget(self._build_table())
+        self._tabs = QTabWidget()
+        self._tabs.addTab(self._build_table(), tr("주간", "Weekly"))
+        self._pl_table = self._make_table(PL_COLUMNS, tr("새로고침을 누르면 총 손익을 나눠 보여 줍니다.",
+                                                         "Press Refresh to split the total P/L."))
+        self._pl_table.setToolTip(tr("총 손익(총자산 − 원금) = 실현 손익 + 평가 손익 + 배당 + 이자 + 기타. "
+                                     "연도 행의 평가 손익은 그해 동안의 증감.",
+                                     "Total P/L (total − principal) = realized + unrealized + dividends + interest + "
+                                     "other. A year row's unrealized P/L is its change over the year."))
+        self._tabs.addTab(self._pl_table, tr("손익 분해", "P/L Breakdown"))
+        self._stock_table = self._make_table(STOCK_COLUMNS, tr("새로고침을 누르면 종목별 손익이 계산됩니다.",
+                                                               "Press Refresh to compute P/L by stock."))
+        self._stock_table.setSortingEnabled(True)
+        self._tabs.addTab(self._stock_table, tr("종목별", "By Stock"))
+        split.addWidget(self._tabs)
         split.setSizes([420, 360])
         root.addWidget(split, 1)
         self._footer = make_footer_label(tr("새로고침을 누르면 시세를 불러와 계산합니다.", "Press Refresh to load prices and compute."))
@@ -104,12 +125,17 @@ class AssetTrendTab(ThreadOwnerMixin, QWidget):
         return strip
 
     def _build_table(self) -> QTableWidget:
-        table = QTableWidget(0, len(COLUMNS))
-        setup_table(table, empty_text=tr("새로고침을 누르면 주간 자산이 계산됩니다.", "Press Refresh to compute the weekly assets."))
-        table.setHorizontalHeaderLabels(COLUMNS)
+        self._table = self._make_table(COLUMNS, tr("새로고침을 누르면 주간 자산이 계산됩니다.",
+                                                   "Press Refresh to compute the weekly assets."))
+        return self._table
+
+    @staticmethod
+    def _make_table(columns: list[str], empty_text: str) -> QTableWidget:
+        table = QTableWidget(0, len(columns))
+        setup_table(table, empty_text=empty_text)
+        table.setHorizontalHeaderLabels(columns)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._table = table
         return table
 
     # ---loading ---
@@ -141,6 +167,7 @@ class AssetTrendTab(ThreadOwnerMixin, QWidget):
         self._result = result
         self._fill_kpis(result.get("summary") or {})
         self._fill_table(result.get("weekly") or [])
+        self._fill_breakdown(result.get("breakdown") or {})
         self._draw(result.get("weekly") or [])
         self._update_footer(result)
         self.status_message.emit(tr("자산 추이 계산 완료", "Asset trend ready"))
@@ -186,6 +213,43 @@ class AssetTrendTab(ThreadOwnerMixin, QWidget):
                     table.setItem(r, c, item)
         finally:
             table.setUpdatesEnabled(True)
+
+    def _fill_breakdown(self, b: dict):
+        if not b:
+            return
+        table = self._pl_table
+        table.setUpdatesEnabled(False)
+        try:
+            rows = [(r["year"], r) for r in b["years"]] + [(tr("전체", "All"), b["total"])]
+            table.setRowCount(len(rows))
+            for r, (label, row) in enumerate(rows):
+                table.setItem(r, 0, QTableWidgetItem(label))
+                for c, key in enumerate((*PL_PARTS, "sum"), 1):
+                    table.setItem(r, c, self._money(row[key]))
+            bold = table.item(len(rows) - 1, 0).font()
+            bold.setBold(True)
+            for c in range(table.columnCount()):
+                table.item(len(rows) - 1, c).setFont(bold)
+        finally:
+            table.setUpdatesEnabled(True)
+        table = self._stock_table
+        table.setSortingEnabled(False)
+        table.setUpdatesEnabled(False)
+        try:
+            table.setRowCount(len(b["stocks"]))
+            for r, row in enumerate(b["stocks"]):
+                table.setItem(r, 0, QTableWidgetItem(row["name"]))
+                table.setItem(r, 1, QTableWidgetItem(row["ticker"]))
+                for c, key in enumerate(("realized", "unrealized", "dividend", "sum"), 2):
+                    table.setItem(r, c, self._money(row[key]))
+        finally:
+            table.setUpdatesEnabled(True)
+            table.setSortingEnabled(True)
+            table.sortItems(len(STOCK_COLUMNS) - 1, Qt.SortOrder.DescendingOrder)   # largest total first
+
+    @classmethod
+    def _money(cls, v: float) -> NumericItem:
+        return cls._num(f"{v:+,.0f}" if round(v) else "0", v, colored=round(v))
 
     @staticmethod
     def _num(text: str, key: float, colored=None) -> NumericItem:

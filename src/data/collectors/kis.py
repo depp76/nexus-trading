@@ -485,6 +485,65 @@ def fetch_cma_balance() -> float:
     return _cma_balance_of(summary)
 
 
+def _ymd(day: str) -> str:
+    return day.replace("-", "")
+
+
+def fetch_ksd_dividends(code: str, start: str, end: str) -> list[dict]:
+    """One stock's dividend schedule from KIS 예탁원정보(배당일정)
+    (ksdinfo/dividend, HHKDB669102C0): market-wide data, not the account's.
+    Returns [{"record_date", "pay_date" (YYYY-MM-DD, "" before it is set),
+    "per_share", "kind", "name"}] for record dates in start..end; a stock has
+    a handful a year, so one page is enough. Raises a KIS_ERRORS member on
+    failure. Checked live on 2026-12-02: per_sto_divi_amt is KRW per share,
+    divi_pay_dt "YYYY/MM/DD"."""
+    params = {"CTS": " ", "GB1": "0", "F_DT": _ymd(start), "T_DT": _ymd(end), "SHT_CD": code, "HIGH_GB": " "}
+    r = _kis_get("/uapi/domestic-stock/v1/ksdinfo/dividend", "HHKDB669102C0", params, timeout=10)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(f"[ksdinfo/dividend] KIS API error: {d.get('msg1', d)}")
+    out = []
+    for row in d.get("output1") or []:
+        rec = row.get("record_date") or ""
+        if len(rec) != 8 or row.get("sht_cd") != code:
+            continue
+        out.append({"record_date": f"{rec[:4]}-{rec[4:6]}-{rec[6:]}",
+                    "pay_date": (row.get("divi_pay_dt") or "").replace("/", "-"),
+                    "per_share": _to_float(row.get("per_sto_divi_amt")),
+                    "kind": row.get("divi_kind") or "", "name": row.get("isin_name") or ""})
+    return out
+
+
+def fetch_kis_period_rights(start: str, end: str) -> list[dict]:
+    """The stock account's rights (dividends among them) from KIS
+    기간별계좌권리현황조회 (period-rights, CTRGA011R), raw rows.
+
+    Not yet seen with data (2026-12-02: the account had held no stock over a
+    record date, KIS answers KIER2620 "no data", returned here as []). The
+    fields the KIS example names -- prdt_name, pdno, rght_type_cd,
+    cash_dfrm_dt (cash payment day), last_alct_amt, tax_amt -- are read by
+    ui.cash_flow_calc.rights_dividends; every row is logged so their meaning
+    can be checked against the first real dividend."""
+    cano, prdt = _get_kis_account()
+    params = {"INQR_DVSN": "03", "CUST_RNCNO25": "", "HMID": "", "CANO": cano, "ACNT_PRDT_CD": prdt,
+              "INQR_STRT_DT": _ymd(start), "INQR_END_DT": _ymd(end), "RGHT_TYPE_CD": "", "PDNO": "",
+              "PRDT_TYPE_CD": "", "CTX_AREA_NK100": "", "CTX_AREA_FK100": ""}
+    r = _kis_get("/uapi/domestic-stock/v1/trading/period-rights", "CTRGA011R", params, timeout=10)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("msg_cd") == "KIER2620":                 # 조회할 자료가 없습니다
+        return []
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(f"[period-rights] KIS API error: {d.get('msg1', d)}")
+    rows = d.get("output") or []
+    for row in rows:
+        logger.info("[period-rights] %s", row)
+    if r.headers.get("tr_cont") in ("F", "M"):
+        logger.info("[period-rights] more pages than the first were not read (%s..%s)", start, end)
+    return rows
+
+
 # inquire-daily-ccld comes as two TRs: TTTC0081R for the last three months and
 # CTSC9215R for anything older. Days at or after today - _CCLD_RECENT_DAYS go to
 # the first (a little inside three months, so a range edge never falls between).

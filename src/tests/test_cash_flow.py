@@ -12,7 +12,10 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 import trade_db
 from data.kiwoom_statement import check_balances, ledger_entries, parse_statement_text
 from tests.test_trade_db import TempDBMixin
-from ui.cash_flow_calc import compare_with_history, reconcile, replay, suggest
+from ui.cash_flow_calc import (
+    compare_with_history, expected_dividends, merge_dividends, reconcile, replay, rights_dividends, suggest,
+    withholding_net,
+)
 
 app = QApplication.instance() or QApplication([])
 
@@ -54,6 +57,57 @@ class TestReplay(unittest.TestCase):
         _rows, t = replay([_f("2025-01-01", "deposit", 100, 1)])
         out = compare_with_history(t, {"principal": 100.0, "withdrawal": 5.0})
         self.assertEqual([(a, b) for _l, a, b in out], [(100, 100), (0, 5), (0, 0)])
+
+
+class TestDividends(unittest.TestCase):
+    """docs/ui.md 8.42: dividends found from the KIS schedule / rights."""
+    TRADES = [{"ticker": "005930", "company": "삼성전자", "buy_date": "2026-09-20", "qty": 850.0,
+               "sell_date": "", "sell_qty": 0.0},
+              {"ticker": "316140", "company": "우리금융지주", "buy_date": "2026-09-20", "qty": 800.0,
+               "sell_date": "2026-10-05", "sell_qty": 800.0}]
+    SCHEDULE = {"005930": [{"record_date": "2026-09-30", "pay_date": "2026-11-27", "per_share": 374.0, "kind": "분기"},
+                           {"record_date": "2026-12-31", "pay_date": "", "per_share": 0.0, "kind": "결산"}],
+                "316140": [{"record_date": "2026-09-30", "pay_date": "2026-11-20", "per_share": 760.0, "kind": "분기"}]}
+
+    def test_withholding_matches_real_kiwoom_dividends(self):
+        # 2026-08-28 삼성전자 850 x 374, 2025-04-18 DB하이텍 60 x 1230 (actual ledger amounts).
+        self.assertEqual(withholding_net(850 * 374), 268_950)
+        self.assertEqual(withholding_net(60 * 1230), 62_440)
+
+    def test_schedule_estimate(self):
+        divs = expected_dividends(self.SCHEDULE, self.TRADES, [], start="2026-09-13", today="2026-12-02")
+        self.assertEqual([(d["date"], d["name"], d["qty"], d["amount"]) for d in divs],
+                         [("2026-11-20", "우리금융지주", 800.0, withholding_net(608_000)),
+                          ("2026-11-27", "삼성전자", 850.0, 268_950)])
+        # Held on 09-28 (two weekdays before the record day) even though sold later.
+        recorded = [{"date": "2026-11-26", "kind": "dividend", "amount": 1.0, "name": "삼성전자"}]
+        divs = expected_dividends(self.SCHEDULE, self.TRADES, recorded, start="2026-09-13", today="2026-12-02")
+        self.assertEqual([d["name"] for d in divs], ["우리금융지주"])
+        self.assertEqual(expected_dividends(self.SCHEDULE, self.TRADES, [], start="2026-09-13", today="2026-11-25")[0]
+                         ["name"], "우리금융지주")                                 # not paid yet: left out
+
+    def test_suggest_takes_dividends_out_of_the_gap(self):
+        divs = expected_dividends(self.SCHEDULE, self.TRADES, [], start="2026-09-13", today="2026-12-02")
+        gap = 608_000 + 268_950 + 1_234                                       # Woori tax-free, plus interest
+        rows = suggest({"deposit_gap": gap, "cma_gap": 0}, "2026-12-02", divs)
+        self.assertEqual([(r["kind"], r["amount"], r.get("name", "")) for r in rows],
+                         [("dividend", 608_000, "우리금융지주"), ("dividend", 268_950, "삼성전자"),
+                          ("interest", 1_234, "")])
+        self.assertIn("비과세", rows[0]["memo"])
+        self.assertTrue(all(r["source"] == "kis_check" for r in rows))
+        # Without the dividends the same gap would have been a deposit.
+        self.assertEqual(suggest({"deposit_gap": gap, "cma_gap": 0}, "2026-12-02")[0]["kind"], "deposit")
+
+    def test_rights_rows_win_over_the_schedule(self):
+        rights = rights_dividends([{"pdno": "005930", "prdt_name": "삼성전자", "cash_dfrm_dt": "20261127",
+                                    "last_alct_amt": "317900", "tax_amt": "48950"},
+                                   {"pdno": "005930", "cash_dfrm_dt": "", "last_alct_amt": "5"}],
+                                  self.TRADES, [], start="2026-09-13", today="2026-12-02")
+        self.assertEqual([(d["date"], d["amount"], d["basis"]) for d in rights], [("2026-11-27", 268_950, "rights")])
+        sched = expected_dividends(self.SCHEDULE, self.TRADES, [], start="2026-09-13", today="2026-12-02")
+        merged = merge_dividends(rights, sched)
+        self.assertEqual([(d["name"], d["basis"]) for d in merged],
+                         [("우리금융지주", "schedule"), ("삼성전자", "rights")])
 
 
 class TestReconcile(unittest.TestCase):

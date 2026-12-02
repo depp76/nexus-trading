@@ -25,8 +25,10 @@ from PyQt6.QtWidgets import (
 import trade_db
 from i18n import tr
 from threads.fetch_threads import KisCashThread
+from data_fetcher import is_kr_code
 from ui.cash_flow_calc import (
-    INCOME_KINDS, KIND_LABELS, SOURCE_LABELS, compare_with_history, reconcile, replay, suggest,
+    INCOME_KINDS, KIND_LABELS, KIS_START, SOURCE_LABELS, compare_with_history, expected_dividends, merge_dividends,
+    reconcile, replay, rights_dividends, suggest,
 )
 from ui.colors import LOSS, PROFIT
 from ui.common import (
@@ -270,7 +272,7 @@ class CashFlowTab(ThreadOwnerMixin, QWidget):
     def run_kis_check(self):
         self.check_btn.setEnabled(False)
         self.status_message.emit(tr("KIS 예수금·CMA 잔고 조회 중...", "Fetching the KIS deposit and CMA balance..."))
-        thread = KisCashThread()
+        thread = KisCashThread(self._dividend_tickers(), KIS_START)
         thread.finished.connect(self._on_kis_cash)
         self._track_thread(thread, "_kis_thread")
         thread.start()
@@ -283,9 +285,17 @@ class CashFlowTab(ThreadOwnerMixin, QWidget):
             self.status_message.emit(tr(f"KIS 조회 실패: {error}", f"KIS fetch failed: {error}"))
             QMessageBox.warning(self, _TITLE, tr(f"KIS 조회에 실패했습니다.\n{error}", f"The KIS fetch failed.\n{error}"))
             return
-        check = reconcile(self._flows, trade_db.load_all_trades(), deposit=result["deposit"], cma=result["cma"])
+        trades = trade_db.load_all_trades()
+        check = reconcile(self._flows, trades, deposit=result["deposit"], cma=result["cma"])
         self.status_message.emit(self._check_summary(result, check))
-        proposals = suggest(check, QDate.currentDate().toString("yyyy-MM-dd"))
+        today = QDate.currentDate().toString("yyyy-MM-dd")
+        dividends = merge_dividends(
+            rights_dividends(result.get("rights") or [], trades, self._flows, start=KIS_START, today=today),
+            expected_dividends(result.get("schedule") or {}, trades, self._flows, start=KIS_START, today=today))
+        proposals = suggest(check, today, dividends)
+        if result.get("dividend_error"):
+            self.status_message.emit(tr(f"배당 조회 일부 실패: {result['dividend_error']}",
+                                        f"Part of the dividend lookup failed: {result['dividend_error']}"))
         if not proposals:
             QMessageBox.information(self, _TITLE, self._check_summary(result, check) + "\n\n"
                                     + tr("장부와 KIS 잔고가 일치합니다.", "The ledger matches the KIS balances."))
@@ -298,6 +308,14 @@ class CashFlowTab(ThreadOwnerMixin, QWidget):
             if dlg.exec() and self._save_new([dict(dlg.values(), source="kis_check")]):
                 saved += 1
         self.status_message.emit(tr(f"KIS 대조: 기록 {saved}건 추가", f"KIS check: {saved} entries added"))
+
+    @staticmethod
+    def _dividend_tickers() -> list[str]:
+        """KR stocks held at any time since KIS_START: the ones that can have
+        paid a dividend into the KIS account."""
+        return sorted({t["ticker"] for t in trade_db.load_all_trades()
+                       if t.get("ticker") and is_kr_code(t["ticker"])
+                       and (not t.get("sell_date") or t["sell_date"] >= KIS_START)})
 
     @staticmethod
     def _check_summary(result: dict, check: dict) -> str:
