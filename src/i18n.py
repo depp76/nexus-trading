@@ -16,6 +16,8 @@ No Qt widgets here and no imports from `ui`/`data`/`strategy`, so any layer
 """
 from __future__ import annotations
 
+import logging
+
 LANGUAGES = ("ko", "en")
 DEFAULT_LANGUAGE = "ko"
 LANGUAGE_NAMES = {"ko": "한국어", "en": "English"}
@@ -52,6 +54,7 @@ def saved_language() -> str:
     try:
         value = _settings().value(_SETTINGS_KEY, DEFAULT_LANGUAGE)
     except Exception:  # kept broad: any settings-backend failure means the default language
+        logging.getLogger(__name__).debug("saved UI language unreadable, using the default", exc_info=True)
         return DEFAULT_LANGUAGE
     return value if value in LANGUAGES else DEFAULT_LANGUAGE
 

@@ -5,6 +5,7 @@ Replaces data/collectors/kiwoom.py. Real (live) trading environment only.
 """
 import os
 import json
+import re
 import threading
 import time
 import logging
@@ -267,16 +268,42 @@ def _drop_kis_token(token: str) -> None:
             _save_kis_token_cache({})
 
 
+_URL_QUERY = re.compile(r"\?[^\s'\")>]*")
+
+
+def _without_query(text: str) -> str:
+    """`text` with every URL query string cut off: the account calls carry
+    CANO / ACNT_PRDT_CD there, and a requests error message quotes the URL."""
+    return _URL_QUERY.sub("", text)
+
+
 def _kis_get(path: str, tr_id: str, params: dict, timeout: float, tr_cont: str = ""):
     """GET a KIS REST endpoint with fresh headers. A reply refusing the token
     (HTTP 401 / EGW00121 / EGW00123) drops the cached token and retries once
-    with a new one. Returns the response unchecked (callers raise_for_status)."""
+    with a new one. Returns the response unchecked (callers raise_for_status).
+
+    The account number never reaches a log or an error window through the
+    request URL (review 2026-12-02): a transport error is raised again with
+    the query string cut from its message, and the response's url loses it,
+    so raise_for_status() names the path only."""
     r = None
     for attempt in range(2):
         headers = _kis_headers(tr_id)
         if tr_cont:
             headers["tr_cont"] = tr_cont
-        r = _KIS_SESSION.get(f"{_KIS_BASE_URL}{path}", headers=headers, params=params, timeout=timeout)
+        try:
+            r = _KIS_SESSION.get(f"{_KIS_BASE_URL}{path}", headers=headers, params=params, timeout=timeout)
+        except requests.RequestException as e:
+            if "?" not in str(e):
+                raise
+            try:
+                clean = type(e)(_without_query(str(e)))
+            except TypeError:                # a subclass with its own constructor
+                clean = requests.RequestException(_without_query(str(e)))
+            raise clean from None            # the chained original would print the URL again
+        url = getattr(r, "url", None)
+        if isinstance(url, str) and "?" in url:
+            r.url = url.split("?", 1)[0]
         if attempt == 0 and _token_rejected(r):
             logger.warning("[KIS %s] access token refused; reissuing and retrying once", tr_id)
             _drop_kis_token(str(headers.get("authorization", "")).removeprefix("Bearer "))
@@ -485,6 +512,65 @@ def fetch_cma_balance() -> float:
     return _cma_balance_of(summary)
 
 
+def _ymd(day: str) -> str:
+    return day.replace("-", "")
+
+
+def fetch_ksd_dividends(code: str, start: str, end: str) -> list[dict]:
+    """One stock's dividend schedule from KIS 예탁원정보(배당일정)
+    (ksdinfo/dividend, HHKDB669102C0): market-wide data, not the account's.
+    Returns [{"record_date", "pay_date" (YYYY-MM-DD, "" before it is set),
+    "per_share", "kind", "name"}] for record dates in start..end; a stock has
+    a handful a year, so one page is enough. Raises a KIS_ERRORS member on
+    failure. Checked live on 2026-12-02: per_sto_divi_amt is KRW per share,
+    divi_pay_dt "YYYY/MM/DD"."""
+    params = {"CTS": " ", "GB1": "0", "F_DT": _ymd(start), "T_DT": _ymd(end), "SHT_CD": code, "HIGH_GB": " "}
+    r = _kis_get("/uapi/domestic-stock/v1/ksdinfo/dividend", "HHKDB669102C0", params, timeout=10)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(f"[ksdinfo/dividend] KIS API error: {d.get('msg1', d)}")
+    out = []
+    for row in d.get("output1") or []:
+        rec = row.get("record_date") or ""
+        if len(rec) != 8 or row.get("sht_cd") != code:
+            continue
+        out.append({"record_date": f"{rec[:4]}-{rec[4:6]}-{rec[6:]}",
+                    "pay_date": (row.get("divi_pay_dt") or "").replace("/", "-"),
+                    "per_share": _to_float(row.get("per_sto_divi_amt")),
+                    "kind": row.get("divi_kind") or "", "name": row.get("isin_name") or ""})
+    return out
+
+
+def fetch_kis_period_rights(start: str, end: str) -> list[dict]:
+    """The stock account's rights (dividends among them) from KIS
+    기간별계좌권리현황조회 (period-rights, CTRGA011R), raw rows.
+
+    Not yet seen with data (2026-12-02: the account had held no stock over a
+    record date, KIS answers KIER2620 "no data", returned here as []). The
+    fields the KIS example names -- prdt_name, pdno, rght_type_cd,
+    cash_dfrm_dt (cash payment day), last_alct_amt, tax_amt -- are read by
+    ui.cash_flow_calc.rights_dividends; every row is logged so their meaning
+    can be checked against the first real dividend."""
+    cano, prdt = _get_kis_account()
+    params = {"INQR_DVSN": "03", "CUST_RNCNO25": "", "HMID": "", "CANO": cano, "ACNT_PRDT_CD": prdt,
+              "INQR_STRT_DT": _ymd(start), "INQR_END_DT": _ymd(end), "RGHT_TYPE_CD": "", "PDNO": "",
+              "PRDT_TYPE_CD": "", "CTX_AREA_NK100": "", "CTX_AREA_FK100": ""}
+    r = _kis_get("/uapi/domestic-stock/v1/trading/period-rights", "CTRGA011R", params, timeout=10)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("msg_cd") == "KIER2620":                 # 조회할 자료가 없습니다
+        return []
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(f"[period-rights] KIS API error: {d.get('msg1', d)}")
+    rows = d.get("output") or []
+    for row in rows:
+        logger.info("[period-rights] %s", row)
+    if r.headers.get("tr_cont") in ("F", "M"):
+        logger.info("[period-rights] more pages than the first were not read (%s..%s)", start, end)
+    return rows
+
+
 # inquire-daily-ccld comes as two TRs: TTTC0081R for the last three months and
 # CTSC9215R for anything older. Days at or after today - _CCLD_RECENT_DAYS go to
 # the first (a little inside three months, so a range edge never falls between).
@@ -673,6 +759,8 @@ def fetch_investor_trend(ticker: str, days: int = 60) -> list:
         if d.get("rt_cd") != "0":
             raise RuntimeError(d.get("msg1", "unknown error"))
         items = d.get("output", [])
+        if not isinstance(items, list):      # "output": null with rt_cd 0: no usable reply, ask Naver
+            raise ValueError(f"unexpected inquire-investor output: {type(items).__name__}")
     except KIS_ERRORS:
         logger.warning("[fetch_investor_trend] KIS inquire-investor failed, falling back to Naver", exc_info=True)
         return _fetch_investor_trend_naver(ticker, days)

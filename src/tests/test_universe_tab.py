@@ -191,7 +191,7 @@ class TestStatusFilterButton(unittest.TestCase):
     def test_every_toolbar_button_has_one_fixed_width(self):
         tab = self.tab
         btns = [*tab._market_buttons.values(), tab.tg_filter_btn, tab.filters_btn,
-                tab.add_ticker_btn, tab.signal_btn, tab.refresh_btn]
+                tab.add_ticker_btn, tab.signal_btn]
         widths = {b.width() for b in btns}
         self.assertEqual(len(widths), 1)
         for b in btns:
@@ -625,3 +625,53 @@ class TestNasdaqKeyMigration(unittest.TestCase):
     def test_market_index_overlay_maps_to_ndx(self):
         from data.market import INDEX_TICKERS, MARKET_INDEX_LABELS
         self.assertEqual(INDEX_TICKERS[MARKET_INDEX_LABELS["NASDAQ 150"]][0], "^NDX")
+
+
+class TestAutoTickWithoutRefreshButton(unittest.TestCase):
+    """User direction 2026-12-02: no refresh button; the 60 s tick runs the
+    full refresh when there are no rows, the last one failed or the day moved,
+    and the price-only update otherwise."""
+
+    def _tab(self):
+        from ui.universe_tab import UniverseTab
+        with patch("ui.universe_tab.safe_load_json", side_effect=_no_disk):
+            tab = UniverseTab()
+        tab.all_data = [_stock("005930", 1)]
+        return tab
+
+    def test_no_refresh_button(self):
+        from PyQt6.QtWidgets import QPushButton
+        tab = self._tab()
+        self.assertFalse(hasattr(tab, "refresh_btn"))
+        self.assertFalse(any(b.text() == "새로고침" for b in tab.findChildren(QPushButton)))
+
+    def test_tick_runs_the_full_refresh_until_one_succeeds_today(self):
+        import datetime as dt
+        tab = self._tab()
+        with patch.object(tab, "refresh_data") as full, \
+                patch("ui.universe_tab.UniverseLightweightFetchThread") as light:
+            tab.auto_update_tick()                                   # no successful full refresh yet
+            full.assert_called_once()
+            light.assert_not_called()
+            full.reset_mock()
+            tab._full_ok_day = dt.date.today() - dt.timedelta(days=1)
+            tab._full_started_at = dt.datetime.now() - dt.timedelta(minutes=5)
+            tab.auto_update_tick()                                   # tried 5 minutes ago: prices only
+            full.assert_not_called()
+            light.reset_mock()
+            tab._lw_fetch_thread = None
+            tab._full_started_at = dt.datetime.now() - dt.timedelta(minutes=11)
+            tab.auto_update_tick()                                   # yesterday's indicators
+            full.assert_called_once()
+            full.reset_mock()
+            tab._full_ok_day = dt.date.today()
+            tab.auto_update_tick()
+            full.assert_not_called()
+            light.assert_called_once()
+
+    def test_tick_waits_for_a_running_full_refresh(self):
+        tab = self._tab()
+        tab._full_running = True
+        with patch.object(tab, "refresh_data") as full:
+            tab.auto_update_tick()
+        full.assert_not_called()

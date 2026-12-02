@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 import polars as pl
 
 from data.cache import _KIS_SESSION
-from data.collectors.kis import KIS_ERRORS, _KIS_BASE_URL, _kis_headers
+from data.collectors.kis import KIS_ERRORS, _KIS_BASE_URL, _drop_kis_token, _kis_headers, _token_rejected
 
 logger = logging.getLogger(__name__)
 
@@ -52,15 +52,22 @@ def rows_to_frame(rows: list[dict]) -> pl.DataFrame:
 
 
 def _get_page(ticker: str, start: date, cursor: date, attempts: int = 4, adjusted: bool = False) -> dict:
-    """One KIS page; HTTP errors (KIS answers 500 or a rt_cd error under bursts) are retried with a growing pause."""
+    """One KIS page; HTTP errors (KIS answers 500 or a rt_cd error under bursts) are retried with a growing pause.
+    A reply refusing the access token drops the cached one first, so the retry is made with a new token
+    (as collectors.kis._kis_get does; review 2026-12-02)."""
     params = {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": ticker,
               "FID_INPUT_DATE_1": start.strftime("%Y%m%d"), "FID_INPUT_DATE_2": cursor.strftime("%Y%m%d"),
               "FID_PERIOD_DIV_CODE": "D", "FID_ORG_ADJ_PRC": "0" if adjusted else "1"}
     for k in range(attempts):
         try:
+            headers = _kis_headers("FHKST03010100")
             r = _KIS_SESSION.get(
                 f"{_KIS_BASE_URL}/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
-                headers=_kis_headers("FHKST03010100"), params=params, timeout=10)
+                headers=headers, params=params, timeout=10)
+            if _token_rejected(r):
+                _drop_kis_token(str(headers.get("authorization", "")).removeprefix("Bearer "))
+                if k < attempts - 1:
+                    continue                    # at once, with the token the next _kis_headers issues
             r.raise_for_status()
             body = r.json()
             if body.get("rt_cd") == "0":

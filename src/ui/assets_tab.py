@@ -1,941 +1,649 @@
-"""ui/assets_tab.py — TradingRecordTab (Phase 4 split)
+"""ui/assets_tab.py — TradingRecordTab, the "Total Assets" tab (docs/ui.md 8.44).
 
-Split out from: main.py (2026-08-29 feat/3-1-modularize, Phase 4)
-Contains:
-  TradingRecordTab
+Total assets rebuilt from the records instead of typed in week by week (the
+Asset Trend tab merged into this one on 2026-12-02, user decision): the
+securities accounts -- cash from the cash-flow ledger and the trades, the
+stocks at each day's close, the CMA -- plus the withdrawals that became
+other assets. Maths in the Qt-free ui.assets_calc; inputs from
+AssetTrendThread.
+
+KPI strip: the live total Trading History sends (update_live_asset) and this
+week's P/L | securities · withdrawn · principal · total P/L | TWR (since the
+start, annualised, this year) and KOSPI this year. Chart: the accounts as
+stacked areas and the TWR against KOSPI. Below: 주간 (the weekly table:
+won and dollar figures side by side, the dollar ones at the day's 매매기준율)
+| 손익 분해 | 종목별, the parts columns always shown. The currency button
+turns the KPI strip and the chart into USD (USD TWR, KOSPI in USD).
+
+No refresh button (user direction 2026-12-02): the first show computes, then
+MainWindow's 60-second auto-update tick (auto_update_tick) recomputes with
+today's live prices; an unchanged result repaints nothing and a changed one
+keeps the table's scroll position. The 구성 and 그래프 buttons went the same
+day (the parts are always shown; TotalAssetsGraphDialog was removed).
+
+The weekly records typed before the merge stay in portfolio.db
+(asset_records) but are no longer shown (user decision 2026-12-02).
 """
-from i18n import tr
-import logging
-import math
+from __future__ import annotations
+
+import bisect
 import datetime as _dt
-from datetime import datetime
+import logging
 
+import matplotlib.dates as mdates
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
+from matplotlib.ticker import FuncFormatter
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
-    QLabel, QHeaderView, QMessageBox,
-    QInputDialog, QMenu, QFrame,
+    QHBoxLayout, QHeaderView, QLabel, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
-from PyQt6.QtCore import Qt, QSettings, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QKeySequence, QShortcut
 
-
-import trade_db
-from threads.fetch_threads import AssetMetricsPreloadThread, AssetReportThread
+from i18n import tr
+from threads.fetch_threads import AssetTrendThread
+from ui.assets_calc import PL_PARTS, build
+from ui.colors import LOSS, PROFIT
+from ui.common import (
+    KpiStrip, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, install_table_keys, make_button,
+    make_footer_label, register_toolbar_labels, setup_table, stale_sender,
+)
 from ui.table_headers import GroupedHeaderView
-from ui.table_items import ColSpec, NumericItem
-from ui.dialogs import TotalAssetsGraphDialog, AssetsReportDialog, AddRecordDialog
-from ui.assets_report import report_dates, build_report
-from ui.colors import PROFIT, LOSS
-from ui.theme import TEXT, TEXT_SUB, TEXT_MUTED
+from ui.table_items import NumericItem
+from ui.theme import ACCENT, HDR_BG, SURFACE, TEXT, TEXT_FAINT, TEXT_MUTED, TEXT_SUB
 
 logger = logging.getLogger(__name__)
 
-# Age after which a table refresh asks AssetMetricsPreloadThread for a new
-# rate/KOSPI snapshot (same window as data.cache._HIST_CACHE_STALE_TTL).
-_METRICS_STALE_AFTER = _dt.timedelta(minutes=30)
+_TITLE = "Total Assets"     # message boxes are titled with the tab name (docs/ui.md 8.5)
 
-
-class _AssetsTable(QTableWidget):
-    """QTableWidget subclass so resize/show can drive a column-stretch
-    callback directly (docs/ui.md 1.5), the same pattern StockTable uses --
-    more reliable than a QEvent.Resize event filter for catching every
-    layout-driven resize (e.g. the initial layout pass before the window is
-    shown maximized)."""
-
-    def __init__(self, stretch_cb):
-        super().__init__()
-        self._stretch_cb = stretch_cb
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._stretch_cb()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._stretch_cb()
-
-
-from ui.common import (
-    FONT_BODY,
-    create_font, ThreadOwnerMixin, make_button, setup_table, TAB_MARGINS, TAB_SPACING,
-    install_table_keys, fix_toolbar_widths, register_toolbar_labels, retire_thread, stale_sender,
-)
-
-
-# Message boxes are titled with the tab name (docs/ui.md 8.5).
-_TITLE = "Total Assets"
-
-# The currency cycle button (user direction 2026-11-16, like History's cycle
-# buttons): (value, label), the first is the default and shows unchecked.
+# Cycle buttons (value, label); the first is the default and shows unchecked.
 _CURRENCY_STATES = (("KRW", tr("통화(KRW)", "Currency (KRW)")), ("USD", tr("통화(USD)", "Currency (USD)")))
-_GROUP_GAP = 12      # between toolbar groups (docs/ui.md 8.17: 12~16px)
+_GROUP_GAP = 12
+
+# The weekly table: (key, label). 날짜 · 총자산 · KOSPI 대비 are one header
+# cell over both rows; the rest sit under a group. No week column (user
+# direction 2026-12-02): the date says which week it is. The USD group shows
+# the dollar figures next to the won ones whatever the currency button says
+# (user direction 2026-12-02), each at that day's 매매기준율.
+COLUMNS = [
+    ("date", tr("날짜", "Date")),
+    ("kospi", tr("종가", "Close")), ("kospi_week", tr("주간 %", "Weekly %")), ("kospi_cum", tr("누적 %", "Cum. %")),
+    ("total", tr("총자산", "Total Assets")), ("excess", tr("KOSPI 대비", "vs KOSPI")),
+    ("week_flow", tr("입출금", "Flows")), ("week_pl", tr("손익", "P/L")), ("week_twr", "%"),
+    ("cum_pl", tr("손익", "P/L")), ("twr", "TWR"),
+    ("fx", tr("환율", "Rate")), ("total_usd", tr("총자산", "Total")), ("cum_pl_usd", tr("누적 손익", "Cum. P/L")),
+    ("twr_usd", "TWR"), ("excess_usd", tr("KOSPI 대비", "vs KOSPI")),
+    ("stocks", tr("주식", "Stocks")), ("cash", tr("예수금", "Cash")), ("cma", "CMA"),
+    ("withdrawal", tr("출금", "Withdrawn")), ("principal", tr("원금", "Principal")),
+]
+COL = {key: i for i, (key, _label) in enumerate(COLUMNS)}
+_GROUPS = [("KOSPI", COL["kospi"], 3, TEXT_SUB), (tr("주간", "Weekly"), COL["week_flow"], 3, TEXT_SUB),
+           (tr("누적", "Cumulative"), COL["cum_pl"], 2, TEXT_SUB), ("USD", COL["fx"], 5, TEXT_SUB),
+           (tr("구성", "Parts"), COL["stocks"], 5, TEXT_SUB)]
+_MERGED = (COL["date"], COL["total"], COL["excess"])
+
+_PART_LABELS = {"realized": tr("실현 손익", "Realized"), "unrealized": tr("평가 손익", "Unrealized"),
+                "dividend": tr("배당", "Dividends"), "interest": tr("예탁금 이자", "Deposit Interest"),
+                "cma_interest": tr("CMA 이자", "CMA Interest"), "other": tr("기타", "Other")}
+PL_COLUMNS = [tr("연도", "Year"), *(_PART_LABELS[k] for k in PL_PARTS), tr("합계", "Total")]
+STOCK_COLUMNS = [tr("종목", "Stock"), tr("코드", "Code"), _PART_LABELS["realized"], _PART_LABELS["unrealized"],
+                 _PART_LABELS["dividend"], tr("합계", "Total")]
 
 
-# ---Pure maths behind TradingRecordTab._compute_records_metrics (docs/ui.md 4) ---
-def _safe_parse_date(d):
-    """YYYY-MM-DD -> date, or None for a malformed date."""
-    try:
-        return _dt.datetime.strptime(d, "%Y-%m-%d").date()
-    except (ValueError, TypeError):
-        return None
+def _pct(v) -> str:
+    return "-" if v is None else f"{v * 100:+.1f}%"
 
 
-def _change(curr, base):
-    """(curr - base, the same as a % of base or None when base is 0)."""
-    amt = curr - base
-    pct = amt / base * 100 if base else None
-    return amt, pct
-
-
-def _weekly_changes(i: int, records: list, parsed_dates: list, rate_cache: dict, total, usd_val) -> tuple:
-    """(is_weekly, weekly_amt, weekly_pct, weekly_usd_amt, weekly_usd_pct) of
-    record i against record i-1 when that one is within 7 calendar days.
-    Records are always sorted ascending by date, so i-1 is the only candidate
-    (O(N) total). A failure leaves whatever was computed before it."""
-    weekly_pct = None
-    weekly_amt = None
-    weekly_usd_amt = None
-    weekly_usd_pct = None
-    is_weekly = False
-    try:
-        if i > 0 and parsed_dates[i] is not None and parsed_dates[i - 1] is not None:
-            prev_rec = records[i - 1]
-            is_weekly = (parsed_dates[i] - parsed_dates[i - 1]).days <= 7
-            if is_weekly:
-                prev     = prev_rec["total"]
-                r_prev   = rate_cache.get(prev_rec["date"], 0)
-                prev_usd = prev / r_prev if r_prev > 0 else 0
-
-                weekly_amt = total - prev
-                if prev:
-                    weekly_pct = weekly_amt / prev * 100
-
-                weekly_usd_amt = usd_val - prev_usd
-                if prev_usd:
-                    weekly_usd_pct = weekly_usd_amt / prev_usd * 100
-    except Exception:  # kept broad: one bad stored row must not break the table
-        logger.debug("Weekly change calculation failed at row index=%d", i, exc_info=True)
-    return is_weekly, weekly_amt, weekly_pct, weekly_usd_amt, weekly_usd_pct
-
-
-def _kospi_changes(i: int, is_weekly: bool, records: list, kospi_cache: dict, k_val, first_kospi) -> tuple:
-    """(weekly %, cumulative %) of the KOSPI close; None where not computable."""
-    k_weekly_pct = None
-    if i > 0 and is_weekly:
-        prev_k = kospi_cache.get(records[i - 1]["date"], 0)
-        if prev_k > 0 and k_val > 0:
-            k_weekly_pct = (k_val - prev_k) / prev_k * 100
-    k_cum_pct = ((k_val - first_kospi) / first_kospi * 100) if first_kospi > 0 and k_val > 0 else None
-    return k_weekly_pct, k_cum_pct
-
-
-def _records_metrics(records: list, first_total, parsed_dates: list, rate_cache: dict, kospi_cache: dict) -> list:
-    """One metrics dict per record (see TradingRecordTab._compute_records_metrics)."""
-    r0 = rate_cache.get(records[0]["date"], 0)
-    first_usd_total = records[0]["total"] / r0 if r0 > 0 else 0
-    first_kospi = kospi_cache.get(records[0]["date"], 0)
-
-    out = []
-    for i, rec in enumerate(records):
-        date_str = rec["date"]
-        total    = rec["total"]
-
-        usd_rate = rate_cache.get(date_str, 0)
-        usd_val = total / usd_rate if usd_rate > 0 else 0
-
-        # Weekly: compare to the immediately preceding record if it is within 7 calendar days.
-        is_weekly, weekly_amt, weekly_pct, weekly_usd_amt, weekly_usd_pct = _weekly_changes(
-            i, records, parsed_dates, rate_cache, total, usd_val)
-
-        # Cumulative: relative to the very first record
-        cumulative_pct = None
-        cumulative_amt = None
-        cumulative_usd_pct = None
-        cumulative_usd_amt = None
-        if i > 0:
-            cumulative_amt, cumulative_pct = _change(total, first_total)
-            cumulative_usd_amt, cumulative_usd_pct = _change(usd_val, first_usd_total)
-
-        k_val = kospi_cache.get(date_str, 0.0)
-        k_weekly_pct, k_cum_pct = _kospi_changes(i, is_weekly, records, kospi_cache, k_val, first_kospi)
-
-        # docs/ui.md 4.2 "vs KOSPI": the asset's own cumulative return
-        # minus KOSPI's, per currency. None wherever either side is None
-        # (row 0, or KOSPI/rate data not warmed yet).
-        excess_krw = (cumulative_pct - k_cum_pct) if cumulative_pct is not None and k_cum_pct is not None else None
-        excess_usd = (cumulative_usd_pct - k_cum_pct) if cumulative_usd_pct is not None and k_cum_pct is not None else None
-
-        week_label = f"W{parsed_dates[i].isocalendar()[1]:02d}" if parsed_dates[i] is not None else ""
-
-        out.append({
-            "date": date_str, "week_label": week_label,
-            "kospi_close": k_val, "kospi_weekly_pct": k_weekly_pct, "kospi_cum_pct": k_cum_pct,
-            "total_krw": total, "weekly_amt_krw": weekly_amt, "weekly_pct_krw": weekly_pct,
-            "cum_amt_krw": cumulative_amt, "cum_pct_krw": cumulative_pct,
-            "usd_rate": usd_rate, "total_usd": usd_val,
-            "weekly_amt_usd": weekly_usd_amt, "weekly_pct_usd": weekly_usd_pct,
-            "cum_amt_usd": cumulative_usd_amt, "cum_pct_usd": cumulative_usd_pct,
-            "excess_pct_krw": excess_krw, "excess_pct_usd": excess_usd,
-            "manual": bool(rec.get("manual", False)),
-        })
-    return out
+def _color(v):
+    return (PROFIT if v > 0 else LOSS) if v else None
 
 
 class TradingRecordTab(ThreadOwnerMixin, QWidget):
-    """Tab for recording periodic total-asset snapshots with weekly/cumulative return calculations."""
-    status_message = pyqtSignal(str)   # -> MainWindow's status bar (docs/ui.md 8.5)
-
-
-    # docs/ui.md 4.2/4.3: KRW-7-col + USD-6-col = 15 columns collapsed to a
-    # single currency toggle + 10 columns (the one place label/min-width/
-    # weight live -- see _stretch_columns). Total Assets' own sub-label
-    # ("KRW"/"USD") is relabeled live by _apply_currency_toggle(); the rest
-    # are fixed.
-    # Layout (user direction 2026-11-18, docs/ui.md 8.30): 주차 | 날짜 | KOSPI
-    # (종가 · 주간 % · 누적 %) | 총자산(KRW) | KOSPI 대비(%) | 주간 손익 | 누적 손익.
-    # 주차, 날짜, 총자산 and KOSPI 대비 are one header cell over both rows
-    # (_MERGED); their label is the _COLUMNS label (총자산's carries the currency,
-    # _current_sub_labels).
-    _GROUPS = [
-        ("KOSPI", 2, 3, TEXT_SUB),
-        (tr("주간 손익", "Weekly P/L"), 7, 2, TEXT_SUB),
-        (tr("누적 손익", "Cumulative P/L"), 9, 2, TEXT_SUB),
-    ]
-    # Group and sub-labels are Korean (docs/ui.md's own table: 종가/주간 %/
-    # 누적 %) with an English partner for the English UI (docs/ui.md 8.20).
-    _COLUMNS = [
-        ColSpec("week",       tr("주차", "Week"),               56, 0.5, None, None),
-        ColSpec("date",       tr("날짜", "Date"),               96, 0.9, None, None),
-        ColSpec("kospi",      tr("종가", "Close"),             80, 0.8, None, None),
-        ColSpec("kospi_wk",   tr("주간 %", "Weekly %"),          70, 0.7, None, None),
-        ColSpec("kospi_cum",  tr("누적 %", "Cumulative %"),      80, 0.8, None, None),
-        ColSpec("total",      tr("총자산(KRW)", "Total Assets (KRW)"), 120, 1.1, None, None),
-        ColSpec("excess",     tr("KOSPI 대비(%)", "vs KOSPI (%)"), 100, 0.9, None, None),
-        ColSpec("weekly_amt", tr("금액", "Amount"),           100, 1.0, None, None),
-        ColSpec("weekly_pct", "%",                 70, 0.7, None, None),
-        ColSpec("cum_amt",    tr("금액", "Amount"),           100, 1.0, None, None),
-        ColSpec("cum_pct",    "%",                 70, 0.7, None, None),
-    ]
-    # Derived rather than hardcoded so a reorder of _COLUMNS can't silently
-    # desync the column checks below (review_agy.md #5).
-    COL = {c.key: i for i, c in enumerate(_COLUMNS)}
-    COL_TOTAL_ASSETS = COL["total"]
-    COL_DATE = COL["date"]            # carries the record's date in UserRole (sorted rows)
-    _MERGED = (COL["week"], COL["date"], COL["total"], COL["excess"])
+    status_message = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._records: list[dict] = []   # [{"date": str, "total": float, "manual": bool}, ...]
-        # USD/KRW rate and KOSPI-close lookups hit the network on their first
-        # call per session (fx.py/market.py's own staleness-aware caches), so
-        # the first table render skips them (see _refresh_table_impl) and
-        # AssetMetricsPreloadThread warms those caches in the background
-        # instead of blocking __init__ (roadmap 2026-09-18, review.md 1-2).
-        self._metrics_ready = False
-        self._metrics_thread = None
-        self._report_thread = None
-        self._report_start = ""
-        self._graph_dlg = None   # the open TotalAssetsGraphDialog, parent of the Report
-        self._date_metrics_cache: dict = {}   # {date: (usd_krw, kospi_close)} from the worker
-        self._live_usd_krw = 0.0
-        self._metrics_fetched_at = None
-        self._currency = "KRW"          # docs/ui.md 4.3 toggle
-        self._current_live_asset = 0.0
-        self._add_dlg = None             # the open AddRecordDialog (gets live updates)
-        self._build_ui()
-        self._load_records()
-        self._start_metrics_preload()
+        self._thread = None
+        self._result: dict = {}
+        self._loaded_once = False
+        self._currency = "KRW"
+        self._live_total = 0.0
+        self._auto = False            # the running computation is a 60 s tick
+        self._updated_at = None       # when the last result came in
 
-    # ---UI ---
-    def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setSpacing(TAB_SPACING)
         root.setContentsMargins(*TAB_MARGINS)
-        # Order (docs/ui.md 8.17, 2026-11-16): one toolbar row -> weekly
-        # table. The record input moved into AddRecordDialog; the inline trend
-        # chart was dropped the same day (user direction: the 그래프 button
-        # opens the graph), so the table takes the whole height.
+        root.setSpacing(TAB_SPACING)
         root.addLayout(self._build_toolbar())
-        self._build_table()
-        root.addWidget(self._table, 1)
+        root.addWidget(self._build_kpi_strip())
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setChildrenCollapsible(False)
+        self.fig = Figure(figsize=(9, 5), constrained_layout=True)
+        self.canvas = FigureCanvas(self.fig)
+        self.canvas.setMinimumHeight(240)
+        self._hover = None            # the chart's hover artists, rebuilt with every draw
+        self.hovered = None           # index of the week under the mouse, or None
+        self.canvas.mpl_connect("motion_notify_event", self._on_motion)
+        self.canvas.mpl_connect("axes_leave_event", self._on_leave)
+        split.addWidget(self.canvas)
+        self._tabs = QTabWidget()
+        self._tabs.addTab(self._build_table(), tr("주간", "Weekly"))
+        self._pl_table = self._make_table(PL_COLUMNS, tr("탭을 열면 총 손익을 나눠 보여 줍니다.",
+                                                         "The total P/L is split when the tab opens."))
+        self._pl_table.setToolTip(tr("총 손익(총자산 − 원금) = 실현 손익 + 평가 손익 + 배당 + 이자 + 기타. "
+                                     "연도 행의 평가 손익은 그해 동안의 증감. 원화 기준.",
+                                     "Total P/L (total − principal) = realized + unrealized + dividends + interest + "
+                                     "other. A year row's unrealized P/L is its change over the year. In KRW."))
+        self._tabs.addTab(self._pl_table, tr("손익 분해", "P/L Breakdown"))
+        self._stock_table = self._make_table(STOCK_COLUMNS, tr("탭을 열면 종목별 손익이 계산됩니다.",
+                                                               "P/L by stock is computed when the tab opens."))
+        self._stock_table.setSortingEnabled(True)
+        self._tabs.addTab(self._stock_table, tr("종목별", "By Stock"))
+        split.addWidget(self._tabs)
+        split.setSizes([380, 420])
+        root.addWidget(split, 1)
+        self._footer = make_footer_label(tr("탭을 열면 시세를 불러와 계산합니다.", "Prices are loaded and computed when the tab opens."))
+        root.addWidget(self._footer)
 
+    # ---layout ---
     def _build_toolbar(self) -> QHBoxLayout:
-        """The tab's one toolbar row (user direction 2026-11-16, like Universe
-        and History): currency cycle, USD/KRW rate | the live figures |
-        Graph, and Add Record (the primary) last (Export was removed by
-        user direction 2026-11-16). Every button has
-        the width shared with the other tabs' toolbars."""
         row = QHBoxLayout()
         row.setSpacing(6)
-        self._currency_btn = make_button(
-            _CURRENCY_STATES[0][1], checkable=True,
-            tooltip=tr("표와 차트의 통화 전환 (KRW ↔ USD)",
-                       "Switch the table and chart between KRW and USD"),
-            on_click=self._on_currency_clicked)
+        self._currency_btn = make_button(_CURRENCY_STATES[0][1], checkable=True, on_click=self._on_currency_clicked,
+                                         tooltip=tr("KPI와 차트를 원화 ↔ 달러 기준으로 전환 (주간 표는 둘 다 보여 줌)",
+                                                    "Switch the KPIs and the chart between KRW and USD "
+                                                    "(the weekly table shows both)"))
         row.addWidget(self._currency_btn)
         row.addSpacing(_GROUP_GAP)
-        self._rate_lbl = QLabel("USD/KRW: -")
-        self._rate_lbl.setFont(create_font(FONT_BODY, style_name="Semilight"))
-        self._rate_lbl.setStyleSheet(f"color: {TEXT_MUTED};")
+        self._rate_lbl = QLabel(tr("매매기준율: -", "USD/KRW base rate: -"))
+        self._rate_lbl.setObjectName("muted")
         row.addWidget(self._rate_lbl)
-        row.addSpacing(_GROUP_GAP)
-
-        # The live figures are read-only, not a saved record: their own
-        # group behind a divider (docs/ui.md 8.16).
-        divider = QFrame()
-        divider.setFrameShape(QFrame.Shape.VLine)
-        divider.setObjectName("kpiDivider")
-        row.addWidget(divider)
-        row.addSpacing(8)
-        live_asset_title, live_diff_title = self._build_live_labels()
-        row.addWidget(live_asset_title)
-        row.addWidget(self.live_asset_lbl)
-        row.addSpacing(_GROUP_GAP)
-        row.addWidget(live_diff_title)
-        row.addWidget(self.live_diff_lbl)
         row.addStretch()
-
-        self._graph_btn = make_button(tr("그래프", "Graph"), on_click=self._show_graph)
-        # Add Record is this tab's one primary action (docs/ui.md 1.6 / 8.1),
-        # last. Delete lives on the table's right-click menu and the Delete
-        # key, as in the other tabs -- never an always-visible button.
-        self._add_btn = make_button(tr("기록 추가", "Add Record"), "primary", self._on_add_record_clicked,
-                                    tooltip=tr("주간 기록을 추가하거나 바꿉니다",
-                                               "Add or replace a weekly record"))
-        row.addWidget(self._graph_btn)
-        row.addSpacing(_GROUP_GAP)
-        row.addWidget(self._add_btn)
-        fix_toolbar_widths([self._currency_btn, self._graph_btn, self._add_btn])
+        fix_toolbar_widths([self._currency_btn])
         return row
 
-    def _build_live_labels(self) -> tuple:
-        """The live (read-only) figures: returns their two caption labels;
-        the values are self.live_asset_lbl / self.live_diff_lbl."""
-        # "실시간": the live estimate from Trading History, not a saved
-        # weekly record (docs/ui.md 8.16).
-        live_asset_title = QLabel(tr("현재 총자산(실시간):", "Current Total Assets (live):"))
-        live_asset_title.setToolTip(tr("계좌 평가액 + CMA + 누적 출금액 (Trading History 기준 실시간 추정)", "Account valuation + CMA + cumulative withdrawals (live estimate from Trading History)"))
-        live_asset_title.setFont(create_font(FONT_BODY, style_name="Semilight"))
+    def _build_kpi_strip(self) -> KpiStrip:
+        strip = KpiStrip()
+        self._kpi = strip
+        strip.add("live", tr("총자산(실시간)", "Total (live)"))
+        strip.add("week_pl", tr("이번 주 손익", "This Week P/L"))
+        strip.add_divider()
+        strip.add("securities", tr("증권 계좌", "Securities"))
+        strip.add("withdrawal", tr("출금", "Withdrawn"))
+        strip.add("principal", tr("원금", "Principal"))
+        strip.add("total_pl", tr("총 손익", "Total P/L"))
+        strip.add_divider()
+        strip.add("twr", tr("TWR (누적)", "TWR (cum.)"))
+        strip.add("twr_annual", tr("TWR (연환산)", "TWR (ann.)"))
+        strip.add("twr_ytd", tr("TWR (올해)", "TWR (YTD)"))
+        strip.add("kospi_ytd", tr("KOSPI (올해)", "KOSPI (YTD)"))
+        for _val, sub in strip.cells.values():
+            sub.hide()
+        return strip
 
-        # docs/ui.md issue #7 (mockup): these were QLineEdit(readOnly), which
-        # look editable (bordered, input-shaped) despite never accepting
-        # input -- plain KPI-style labels now, matching History's KPI strip.
-        self.live_asset_lbl = QLabel("-")
-        self.live_asset_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.live_asset_lbl.setFont(create_font(FONT_BODY, QFont.Weight.Bold))
-        self.live_asset_lbl.setStyleSheet(f"color:{TEXT};")
-        self.live_asset_lbl.setMinimumWidth(120)
+    def _build_table(self) -> QTableWidget:
+        table = QTableWidget(0, len(COLUMNS))
+        setup_table(table, empty_text=tr("탭을 열면 주간 자산이 계산됩니다.", "The weekly assets are computed when the tab opens."))
+        self._grouped_hdr = GroupedHeaderView(_GROUPS, self._sub_labels(), table, group_h=22, sub_h=18,
+                                              sortable=True, merged=_MERGED)
+        table.setHorizontalHeader(self._grouped_hdr)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._grouped_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self._grouped_hdr.setSortIndicator(COL["date"], Qt.SortOrder.DescendingOrder)
+        install_table_keys(table)
+        self._table = table
+        return table
 
-        live_diff_title = QLabel(tr("주간 손익:", "Weekly P/L:"))
-        live_diff_title.setFont(create_font(FONT_BODY, style_name="Semilight"))
+    @staticmethod
+    def _make_table(columns: list[str], empty_text: str) -> QTableWidget:
+        table = QTableWidget(0, len(columns))
+        setup_table(table, empty_text=empty_text)
+        table.setHorizontalHeaderLabels(columns)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        install_table_keys(table)
+        return table
 
-        self.live_diff_lbl = QLabel("-")
-        self.live_diff_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.live_diff_lbl.setFont(create_font(FONT_BODY, QFont.Weight.Bold))
-        self.live_diff_lbl.setStyleSheet(f"color:{TEXT};")
-        self.live_diff_lbl.setMinimumWidth(150)
-        return live_asset_title, live_diff_title
-
-    def _build_table(self):
-        """Table (docs/ui.md 4.2/4.5: one spec -- label/min-width/weight --
-        instead of a separate _COLS_SUB list and a flat widths=[...] list)."""
-        self._table = _AssetsTable(self._stretch_columns)
-        setup_table(self._table, empty_text=tr("주간 기록이 없습니다 -- 기록 추가를 누르세요", "No weekly records yet -- click Add Record"))
-        self._table.setColumnCount(len(self._COLUMNS))
-
-        self._grouped_hdr = GroupedHeaderView(
-            self._GROUPS, self._current_sub_labels(), self._table, group_h=22, sub_h=18, sortable=True,
-            merged=self._MERGED,
-        )
-        self._table.setHorizontalHeader(self._grouped_hdr)
-        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        # docs/ui.md issue #9 (mockup): "정렬이 꺼져 있다" -- every column is
-        # sortable now (a superset of the doc's minimum ask, Weekly P/L and
-        # vs KOSPI). Default stays chronological (most recent first, matching
-        # Trading History's own default) -- pinned explicitly rather than
-        # relying on QHeaderView's own default indicator state, since
-        # setSortingEnabled(True) immediately applies whatever that is.
-        self._grouped_hdr.setSortIndicator(self.COL_DATE, Qt.SortOrder.DescendingOrder)
-        self._table.setSortingEnabled(True)
-        for col_idx, spec in enumerate(self._COLUMNS):
-            self._table.horizontalHeader().setSectionResizeMode(col_idx, QHeaderView.ResizeMode.Interactive)
-            self._table.setColumnWidth(col_idx, spec.min_width)
-        self._table.cellDoubleClicked.connect(self._on_cell_double_clicked)
-        # Ctrl+C copies the selected weeks, Enter edits like a double-click
-        # (docs/ui.md 1.8 / 8.6).
-        install_table_keys(self._table, on_activate=self._on_cell_double_clicked)
-        self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self._table.customContextMenuRequested.connect(self._on_table_context_menu)
-        self._delete_shortcut = QShortcut(QKeySequence.StandardKey.Delete, self._table)
-        self._delete_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
-        self._delete_shortcut.activated.connect(self._delete_selected)
-
-    def _on_table_context_menu(self, pos):
-        if not self._table.selectedIndexes():
-            return
-        menu = QMenu(self._table)
-        delete_action = menu.addAction(tr("기록 삭제...", "Delete Record..."))
-        if menu.exec(self._table.viewport().mapToGlobal(pos)) is delete_action:
-            self._delete_selected()
-
-    def _stretch_columns(self):
-        """Distributes column widths from _COLUMNS (min-width + weight),
-        the same system Universe's StockTable uses (docs/ui.md 1.5, Phase 3)
-        -- replaces the flat widths=[...] list this table used to hardcode."""
-        if self._table.rowCount() == 0:
-            return
-        vp_w = int(self._table.viewport().width() * 0.99)
-        if vp_w <= 0:
-            return
-        total_weight = sum(c.weight for c in self._COLUMNS)
-        unit = vp_w / total_weight
-        widths = {i: max(c.min_width, int(c.weight * unit)) for i, c in enumerate(self._COLUMNS)}
-        # Rounding residual - absorb into the Date column using exact
-        # arithmetic, same rationale as StockTable._stretch_columns.
-        residual = vp_w - sum(widths.values())
-        d = self.COL_DATE
-        widths[d] = max(self._COLUMNS[d].min_width, widths[d] + residual)
-        if getattr(self, '_last_col_widths', None) == widths:
-            return
-        self._last_col_widths = widths
-        for col, w in widths.items():
-            self._table.setColumnWidth(col, w)
-
-    def _current_sub_labels(self) -> list:
-        labels = [c.label for c in self._COLUMNS]
-        cur = self._currency                            # "KRW" or "USD"
-        labels[self.COL_TOTAL_ASSETS] = tr(f"총자산({cur})", f"Total Assets ({cur})")
+    @staticmethod
+    def _sub_labels() -> list[str]:
+        labels = [label for _key, label in COLUMNS]
+        labels[COL["total"]] = tr("총자산(KRW)", "Total Assets (KRW)")
         return labels
 
+    # ---loading ---
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._loaded_once:
+            self._loaded_once = True
+            self.refresh()
 
-    # ---Language switch (docs/ui.md 8.20): MainWindow rebuilds every tab in
-    # the new language and carries this state over. Plain values only (the
-    # ui classes themselves are re-imported).
+    def refresh(self, auto: bool = False):
+        """Recompute from the ledger, the trades, the closes and today's live
+        prices. `auto` (the 60 s tick) reports no progress and no result in
+        the status bar."""
+        if self._thread is not None and self._thread.isRunning():
+            return
+        self._auto = auto
+        thread = AssetTrendThread()
+        if not auto:
+            thread.progress.connect(self.status_message)
+        thread.finished.connect(self._on_inputs)
+        self._track_thread(thread, "_thread")
+        thread.start()
+
+    def auto_update_tick(self):
+        """MainWindow's 60-second auto-update tick: recompute once the tab has
+        loaded (a tab never opened is left alone)."""
+        if self._loaded_once:
+            self.refresh(auto=True)
+
+    def _on_inputs(self, inputs: dict, error: str):
+        if stale_sender(self, "_thread"):
+            return
+        if error:
+            if not self._auto:
+                self.status_message.emit(tr(f"총자산 계산 실패: {error}", f"Total assets failed: {error}"))
+            self._footer.setText(tr(f"불러오기 실패: {error}", f"Load failed: {error}"))
+            return
+        self.show_result(build(inputs, _dt.date.today().isoformat()), auto=self._auto)
+
+    def show_result(self, result: dict, auto: bool = False):
+        """Show a computed result. An auto update that changed nothing only
+        moves the footer's time; one that did keeps the table where it was."""
+        self._updated_at = _dt.datetime.now()
+        if auto and self._result and _same_result(result, self._result):
+            self._update_footer(result)
+            return
+        self._result = result
+        self._render(keep_view=auto)
+        if not auto:
+            self.status_message.emit(tr("총자산 계산 완료", "Total assets ready"))
+
+    def _render(self, keep_view: bool = False):
+        result = self._result
+        s = result.get("summary") or {}
+        fx = s.get("fx")
+        name = "USD/KRW (Yahoo): " if result.get("fx_source") == "yahoo" else tr("매매기준율: ", "USD/KRW base rate: ")
+        self._rate_lbl.setText(name + (f"{fx:,.1f}" if fx else "-"))
+        self._fill_kpis(s)
+        tables = (self._table, self._pl_table, self._stock_table)
+        scroll = [(t.verticalScrollBar().value(), t.horizontalScrollBar().value()) for t in tables]
+        hovered = self.hovered
+        self._fill_table(result.get("weekly") or [], scroll_to_latest=not keep_view)
+        self._fill_breakdown(result.get("breakdown") or {})
+        self._draw(result.get("weekly") or [])
+        if keep_view:
+            for t, (v, h) in zip(tables, scroll):
+                t.verticalScrollBar().setValue(v)
+                t.horizontalScrollBar().setValue(h)
+            if hovered is not None and hovered < len(result.get("weekly") or []):
+                self.show_hover(hovered)
+        self._update_footer(result)
+
+    # ---currency ---
+    @property
+    def _usd(self) -> bool:
+        return self._currency == "USD"
+
+    def _on_currency_clicked(self, _checked: bool = False):
+        self._set_currency("USD" if self._currency == "KRW" else "KRW")
+
+    def _set_currency(self, value: str):
+        self._currency = value
+        self._currency_btn.setText(dict(_CURRENCY_STATES)[value])
+        self._currency_btn.setChecked(value != _CURRENCY_STATES[0][0])
+        if self._result:
+            self._render()
+        else:
+            self._update_live_kpis()
+
+    # ---values in the chosen currency ---
+    def _money(self, krw: float | None, rate: float | None, usd: float | None = None) -> float | None:
+        """The amount in the chosen currency: `usd` when given (a USD figure
+        computed on its own), else `krw` over the rate."""
+        if not self._usd:
+            return krw
+        if usd is not None:
+            return usd
+        return krw / rate if krw is not None and rate else None
+
+    def _fmt(self, v: float | None, signed: bool = False, usd: bool | None = None) -> str:
+        """`v` as won or, when `usd` (default: the currency button), dollars."""
+        if v is None:
+            return "-"
+        if self._usd if usd is None else usd:
+            sign = ("+" if v > 0 else "-" if v < 0 else "") if signed else ("-" if v < 0 else "")
+            return f"{sign}${abs(v):,.0f}"
+        return f"{v:+,.0f}" if signed else f"{v:,.0f}"
+
+    def _sfx(self, key: str) -> str:
+        return key + "_usd" if self._usd else key
+
+    # ---KPI strip ---
+    def _fill_kpis(self, s: dict):
+        if not s:
+            # Nothing left to value (the last trade and ledger row were deleted):
+            # the figures of the result before must not stay (review 2026-12-02).
+            for key in ("securities", "withdrawal", "principal", "total_pl", "twr", "twr_annual", "twr_ytd",
+                        "kospi_ytd"):
+                self._kpi.set_value(key, "-", tooltip="")
+            self._update_live_kpis()
+            return
+        fx = s.get("fx")
+        set_value = self._kpi.set_value
+        set_value("securities", self._fmt(self._money(s["securities"], fx, s.get("securities_usd"))))
+        set_value("withdrawal", self._fmt(self._money(s["withdrawal"], fx, s.get("withdrawal_usd"))))
+        set_value("principal", self._fmt(self._money(s["principal"], fx, s.get("principal_usd"))),
+                  tooltip=tr("달러 기준 원금은 입금한 날의 환율로 바꿔 더한 값", "The USD principal adds each deposit at its day's rate")
+                  if self._usd else "")
+        pl = self._money(s["total_pl"], fx, s.get("total_pl_usd"))
+        set_value("total_pl", self._fmt(pl, signed=True), _color(pl), tooltip=tr("총자산 − 원금", "Total assets − principal"))
+        twr = s.get(self._sfx("twr"))
+        set_value("twr", _pct(twr), _color(twr), tooltip=tr(
+            f"{s['since']}부터, 증권 계좌 자산 기준 시간가중수익률 (같은 기간 KOSPI {_pct(s.get(self._sfx('kospi')))})",
+            f"Since {s['since']}, time-weighted return of the securities "
+            f"(KOSPI over the same span {_pct(s.get(self._sfx('kospi')))})"))
+        for key in ("twr_annual", "twr_ytd", "kospi_ytd"):
+            src = {"twr_annual": "twr_usd_annual", "twr_ytd": "twr_usd_ytd", "kospi_ytd": "kospi_usd_ytd"}[key] \
+                if self._usd else key
+            v = s.get(src)
+            set_value(key, _pct(v), _color(v))
+        self._update_live_kpis()
+
+    def update_live_asset(self, current_total: float):
+        """Trading History's live total (its total_asset_updated signal)."""
+        self._live_total = current_total
+        self._update_live_kpis()
+
+    def _update_live_kpis(self):
+        s = (self._result or {}).get("summary") or {}
+        weekly = (self._result or {}).get("weekly") or []
+        fx = s.get("fx")
+        live = self._live_total or s.get("total")
+        if not live:
+            self._kpi.set_value("live", "-")
+            self._kpi.set_value("week_pl", "-")
+            return
+        self._kpi.set_value("live", self._fmt(self._money(live, fx)), tooltip=tr(
+            "Trading History의 실시간 총자산 (평가액 + 예수금 + CMA + 출금)",
+            "Trading History's live total (valuation + cash + CMA + withdrawn)"))
+        this_week = _dt.date.today().isocalendar()[:2]
+        before = [w for w in weekly if _dt.date.fromisoformat(w["date"]).isocalendar()[:2] < this_week]
+        if not before or not s:
+            self._kpi.set_value("week_pl", "-")
+            return
+        last = before[-1]
+        if self._usd:
+            pl = (live / fx - s["principal_usd"] - last["cum_pl_usd"]) if fx and last.get("cum_pl_usd") is not None else None
+        else:
+            pl = live - s["principal"] - last["cum_pl"]
+        self._kpi.set_value("week_pl", self._fmt(pl, signed=True), _color(pl), tooltip=tr(
+            f"{last['date']} 종가 대비 총 손익의 변화 (입출금 제외)",
+            f"Change of the total P/L since the {last['date']} close (flows excluded)"))
+
+    # ---weekly table ---
+    def _fill_table(self, weekly: list[dict], scroll_to_latest: bool = True):
+        """Won columns in won and the USD group in dollars, whatever the
+        currency button says (it only switches the KPIs and the chart)."""
+        table = self._table
+        table.setSortingEnabled(False)
+        table.setUpdatesEnabled(False)
+        try:
+            table.setRowCount(len(weekly))
+            for r, w in enumerate(weekly):
+                rate = w.get("fx")
+                order = _dt.date.fromisoformat(w["date"]).toordinal()
+                cells = {
+                    "date": self._center(w["date"], order),
+                    "kospi": self._num(f"{w['kospi']:,.0f}" if w.get("kospi") else "-", w.get("kospi") or 0.0),
+                    "kospi_week": self._pct_item(w.get("kospi_week")),
+                    "kospi_cum": self._pct_item(w.get("kospi_cum")),
+                    "total": self._amount(w["total"]),
+                    "excess": self._pct_item(w.get("excess")),
+                    "week_flow": self._amount(w["week_flow"], signed=True, plain=True),
+                    "week_pl": self._amount(w["week_pl"], signed=True),
+                    "week_twr": self._pct_item(w.get("week_twr")),
+                    "cum_pl": self._amount(w["cum_pl"], signed=True),
+                    "twr": self._pct_item(w.get("twr")),
+                    "fx": self._num(f"{rate:,.1f}" if rate else "-", rate or float("-inf")),
+                    "total_usd": self._amount(w.get("total_usd"), usd=True),
+                    "cum_pl_usd": self._amount(w.get("cum_pl_usd"), signed=True, usd=True),
+                    "twr_usd": self._pct_item(w.get("twr_usd")),
+                    "excess_usd": self._pct_item(w.get("excess_usd")),
+                }
+                for key in ("stocks", "cash", "cma", "withdrawal", "principal"):
+                    cells[key] = self._amount(w[key])
+                for key, item in cells.items():
+                    table.setItem(r, COL[key], item)
+        finally:
+            table.setUpdatesEnabled(True)
+            table.setSortingEnabled(True)
+        if scroll_to_latest:
+            self._scroll_to_latest()
+
+    def _scroll_to_latest(self):
+        """Bring the newest week into view whatever the sort order (user
+        direction 2026-12-02): the top row when sorted newest first."""
+        table = self._table
+        rows = [(table.item(r, COL["date"]).text(), r) for r in range(table.rowCount())
+                if table.item(r, COL["date"]) is not None]
+        if not rows:
+            return
+        table.scrollToItem(table.item(max(rows)[1], COL["date"]), QTableWidget.ScrollHint.PositionAtCenter)
+        if max(rows)[1] == 0:
+            table.scrollToTop()
+
+    @staticmethod
+    def _center(text: str, order: int) -> NumericItem:
+        item = NumericItem(text, order)
+        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        return item
+
+    @staticmethod
+    def _num(text: str, key: float, color=None) -> NumericItem:
+        item = NumericItem(text, key)
+        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        if color:
+            item.setForeground(QColor(color))
+        return item
+
+    def _amount(self, v: float | None, signed: bool = False, plain: bool = False, usd: bool = False) -> NumericItem:
+        """A table amount: won unless `usd` (the table ignores the currency button)."""
+        if v is None:
+            return self._num("-", float("-inf"))
+        if signed and not round(v):
+            return self._num("" if plain else "0", 0.0)
+        return self._num(self._fmt(v, signed, usd), v, None if plain else (_color(round(v)) if signed else None))
+
+    def _pct_item(self, v: float | None) -> NumericItem:
+        return self._num(_pct(v), v if v is not None else float("-inf"), _color(v))
+
+    # ---P/L breakdown (KRW) ---
+    def _fill_breakdown(self, b: dict):
+        if not b:
+            return
+        table = self._pl_table
+        table.setUpdatesEnabled(False)
+        try:
+            rows = [(r["year"], r) for r in b["years"]] + [(tr("전체", "All"), b["total"])]
+            table.setRowCount(len(rows))
+            for r, (label, row) in enumerate(rows):
+                table.setItem(r, 0, QTableWidgetItem(label))
+                for c, key in enumerate((*PL_PARTS, "sum"), 1):
+                    table.setItem(r, c, self._krw(row[key]))
+            bold = table.item(len(rows) - 1, 0).font()
+            bold.setBold(True)
+            for c in range(table.columnCount()):
+                table.item(len(rows) - 1, c).setFont(bold)
+        finally:
+            table.setUpdatesEnabled(True)
+        table = self._stock_table
+        table.setSortingEnabled(False)
+        table.setUpdatesEnabled(False)
+        try:
+            table.setRowCount(len(b["stocks"]))
+            for r, row in enumerate(b["stocks"]):
+                table.setItem(r, 0, QTableWidgetItem(row["name"]))
+                table.setItem(r, 1, QTableWidgetItem(row["ticker"]))
+                for c, key in enumerate(("realized", "unrealized", "dividend", "sum"), 2):
+                    table.setItem(r, c, self._krw(row[key]))
+        finally:
+            table.setUpdatesEnabled(True)
+            table.setSortingEnabled(True)
+            table.sortItems(len(STOCK_COLUMNS) - 1, Qt.SortOrder.DescendingOrder)   # largest total first
+
+    @classmethod
+    def _krw(cls, v: float) -> NumericItem:
+        return cls._num(f"{v:+,.0f}" if round(v) else "0", v, _color(round(v)))
+
+    # ---chart ---
+    def _draw(self, weekly: list[dict]):
+        self.fig.clear()
+        self._hover = None
+        self.hovered = None
+        if not weekly:
+            self.canvas.draw_idle()
+            return
+        ax1, ax2 = self.fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [3, 2]})
+        x = [_dt.date.fromisoformat(w["date"]) for w in weekly]
+        unit = 1.0 if self._usd else 1e8
+
+        def val(w, key):
+            v = self._money(w[key], w.get("fx"))
+            return v / unit if v is not None else float("nan")
+        sec = [val(w, "securities") for w in weekly]
+        tot = [val(w, "total") for w in weekly]
+        ax1.fill_between(x, 0, sec, color=ACCENT, alpha=0.55, label=tr("증권 계좌 자산", "Securities"), linewidth=0)
+        ax1.fill_between(x, sec, tot, color=TEXT_FAINT, alpha=0.35, label=tr("출금 (다른 자산)", "Withdrawn (other assets)"),
+                         linewidth=0)
+        if self._usd:
+            ax1.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"${v / 1e3:,.0f}k"))
+        else:
+            ax1.set_ylabel(tr("억 원", "100M KRW"))
+        ax1.legend(loc="upper left", fontsize=8, frameon=False)
+        ax1.grid(alpha=0.2)
+        twr_key, k_key = self._sfx("twr"), self._sfx("kospi_cum")
+        ax2.plot(x, [w[twr_key] * 100 for w in weekly], color=PROFIT, linewidth=1.6,
+                 label=tr(f"누적 TWR ({self._currency})", f"Cumulative TWR ({self._currency})"))
+        kx = [(xi, w[k_key] * 100) for xi, w in zip(x, weekly) if w.get(k_key) is not None]
+        if kx:
+            ax2.plot([k[0] for k in kx], [k[1] for k in kx], color=TEXT_MUTED, linewidth=1.2,
+                     label="KOSPI" + (" (USD)" if self._usd else ""))
+        ax2.axhline(0, color=TEXT_FAINT, linewidth=0.8)
+        ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:+.0f}%"))
+        ax2.legend(loc="upper left", fontsize=8, frameon=False)
+        ax2.grid(alpha=0.2)
+        ax2.xaxis.set_major_formatter(mdates.DateFormatter("%y-%m"))
+        self._add_hover(ax1, ax2, x, sec, tot, weekly)
+        self.canvas.draw_idle()
+
+    # ---chart hover: a marker on every line at the week under the mouse ---
+    def _add_hover(self, ax1, ax2, x, sec, tot, weekly):
+        twr_key, k_key = self._sfx("twr"), self._sfx("kospi_cum")
+        nan = float("nan")
+        series = [(ax1, sec, ACCENT), (ax1, tot, TEXT_FAINT),
+                  (ax2, [w[twr_key] * 100 for w in weekly], PROFIT),
+                  (ax2, [w[k_key] * 100 if w.get(k_key) is not None else nan for w in weekly], TEXT_MUTED)]
+        markers = []
+        for ax, values, color in series:
+            (m,) = ax.plot([x[-1]], [values[-1]], "o", markersize=7, color=color, markerfacecolor=SURFACE,
+                           markeredgewidth=2, zorder=8, visible=False)
+            markers.append((m, values))
+        lines = [ax.axvline(x[-1], color=TEXT_FAINT, linewidth=0.8, linestyle=":", zorder=7, visible=False)
+                 for ax in (ax1, ax2)]
+        box = ax1.annotate("", xy=(0, 1), xycoords="axes fraction", xytext=(8, -8), textcoords="offset points",
+                           ha="left", va="top", fontsize=8.5, color=TEXT, zorder=9, visible=False, linespacing=1.6,
+                           bbox={"boxstyle": "round,pad=0.5", "fc": HDR_BG, "ec": TEXT_FAINT, "alpha": 0.95})
+        self._hover = {"x": x, "num": mdates.date2num(x), "weekly": weekly, "markers": markers, "lines": lines,
+                       "box": box, "axes": (ax1, ax2)}
+
+    def hover_text(self, i: int) -> str:
+        """The value box of week i: date, total, securities, P/L of the week,
+        TWR and KOSPI, in the chosen currency."""
+        w = self._result["weekly"][i]
+        rate = w.get("fx")
+        k = w.get(self._sfx("kospi_cum"))
+        return "\n".join([
+            w["date"],
+            tr("총자산", "Total") + "  " + self._fmt(self._money(w["total"], rate, w.get("total_usd"))),
+            tr("증권 계좌", "Securities") + "  " + self._fmt(self._money(w["securities"], rate)),
+            tr("주간 손익", "Week P/L") + "  " + self._fmt(self._money(w["week_pl"], rate, w.get("week_pl_usd")), signed=True),
+            f"TWR  {_pct(w.get(self._sfx('twr')))}   KOSPI  {_pct(k)}",
+        ])
+
+    def show_hover(self, i: int | None):
+        h = self._hover
+        if h is None or i == self.hovered:
+            return
+        self.hovered = i
+        visible = i is not None
+        for m, values in h["markers"]:
+            if visible:
+                m.set_data([h["x"][i]], [values[i]])
+            m.set_visible(visible and values[i] == values[i])        # NaN (no KOSPI) shows no marker
+        for line in h["lines"]:
+            if visible:
+                line.set_xdata([h["x"][i], h["x"][i]])
+            line.set_visible(visible)
+        if visible:
+            # The box sits in the corner away from the mouse.
+            right = i > len(h["x"]) / 2
+            h["box"].set_text(self.hover_text(i))
+            h["box"].xy = (0, 1) if right else (1, 1)
+            h["box"].set_position((8, -46) if right else (-8, -8))     # left: below the legend
+            h["box"].set_ha("left" if right else "right")
+        h["box"].set_visible(visible)
+        self.canvas.draw_idle()
+
+    def _on_motion(self, event):
+        h = self._hover
+        if h is None or event.inaxes not in h["axes"] or event.xdata is None:
+            self.show_hover(None)
+            return
+        num = h["num"]
+        j = bisect.bisect_left(num, event.xdata)
+        if j >= len(num):
+            j = len(num) - 1
+        elif j > 0 and event.xdata - num[j - 1] < num[j] - event.xdata:
+            j -= 1
+        self.show_hover(j)
+
+    def _on_leave(self, _event):
+        self.show_hover(None)
+
+    def _update_footer(self, result: dict):
+        s = result.get("summary") or {}
+        missing = result.get("missing") or []
+        parts = [tr(f"기준일 {s.get('date', '-')}", f"As of {s.get('date', '-')}"),
+                 tr("증권 계좌 = 장부의 입출금 − 매수 + 매도 + 보유 종목 × 종가 + CMA · 주간 손익은 입출금 제외",
+                    "Securities = ledger flows − buys + sells + holdings × close + CMA · weekly P/L excludes flows"),
+                 {"base": tr("달러 환산 = 그날 매매기준율", "USD at the day's base rate"),
+                  "mixed": tr("달러 환산 = 그날 매매기준율 (그 이전은 Yahoo 종가)",
+                              "USD at the day's base rate (Yahoo's close before it starts)"),
+                  "yahoo": tr("매매기준율을 못 읽어 Yahoo 환율 종가로 환산", "Base rates unavailable: USD at Yahoo's close")
+                  }.get(result.get("fx_source") or "base")]
+        if self._updated_at is not None:
+            parts.append(tr(f"1분마다 자동 갱신 · 최근 {self._updated_at:%H:%M:%S}",
+                            f"Auto-updated every minute · last {self._updated_at:%H:%M:%S}"))
+        if missing:
+            parts.append(tr(f"시세 없는 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",
+                            f"{len(missing)} tickers without prices valued at cost ({', '.join(missing)})"))
+        self._footer.setText("   ·   ".join(parts))
+
+    # ---language switch (main.switch_language) ---
     def export_state(self) -> dict:
         return {"currency": self._currency}
 
     def import_state(self, state: dict) -> None:
-        self._on_currency_changed(state["currency"])
-
-    def _on_currency_clicked(self, _checked: bool = False):
-        self._on_currency_changed("USD" if self._currency == "KRW" else "KRW")
-
-    def _on_currency_changed(self, text: str):
-        self._currency = text
-        self._currency_btn.setText(dict(_CURRENCY_STATES).get(text, _CURRENCY_STATES[0][1]))
-        self._currency_btn.setChecked(text != _CURRENCY_STATES[0][0])
-        self._grouped_hdr.set_sub_labels(self._current_sub_labels())
-        self._refresh_table()
-
-    def _update_rate_label(self, rate: float):
-        self._rate_lbl.setText(f"USD/KRW: {rate:,.1f}" if rate > 0 else "USD/KRW: -")
-
-    # ---Friday date helpers ---
-    @staticmethod
-    def _friday_dates(start_year: int | None = None) -> list[tuple[str, str]]:
-        """Return list of (label, iso_date) for every Friday from W01 of
-        `start_year` (default: the current year) to today."""
-        today = _dt.date.today()
-        year  = start_year or today.year
-        # First Friday on or after Jan 1 of start_year
-        jan1  = _dt.date(year, 1, 1)
-        days_until_fri = (4 - jan1.weekday()) % 7   # weekday(): Mon=0 - Fri=4
-        first_fri = jan1 + _dt.timedelta(days=days_until_fri)
-
-        results = []
-        cur = first_fri
-        while cur <= today:
-            week_num = cur.isocalendar()[1]
-            label = f"W{week_num:02d} ({cur.strftime('%Y-%m-%d')})"
-            results.append((label, cur.strftime("%Y-%m-%d")))
-            cur += _dt.timedelta(weeks=1)
-        return results
-
-    def _record_fridays(self) -> list[tuple[str, str]]:
-        """The Fridays AddRecordDialog offers: from W01 of the current year,
-        or of the earliest year in the records so a past week can still be
-        re-recorded (review_agy.md #3), to today."""
-        years = []
-        for r in self._records:
-            d = _safe_parse_date(r.get("date", ""))
-            if d is not None:
-                years.append(d.year)
-        return self._friday_dates(min([_dt.date.today().year, *years]))
-
-    # ---SQLite asset_records load/save ---
-    def _load_records(self):
-        try:
-            self._records = trade_db.load_asset_records()
-        except Exception as e:  # boundary: tab load; any DB failure shows an empty table
-            logger.error("[TradingRecord] Load error: %s", e, exc_info=True)
-            self._records = []
-        self._refresh_table()
-
-    def _save_records(self, records: list | None = None) -> bool:
-        """Save `records` (default: the current list) and make them the
-        tab's records only once the save succeeded, so a failed save leaves
-        the screen showing what the DB holds (review_agy M12-5)."""
-        records = self._records if records is None else records
-        try:
-            trade_db.save_asset_records(records)
-        except Exception as e:
-            # boundary: any DB failure is reported to the user and nothing changes.
-            logger.error("[TradingRecord] Save error: %s", e, exc_info=True)
-            QMessageBox.warning(self, _TITLE, tr(f"총자산 기록을 저장하지 못했습니다:\n{e}", f"Failed to save asset records:\n{e}"))
-            return False
-        self._records = records
-        return True
-
-    # ---Background metrics warm-up (roadmap 2026-09-18, review.md 1-2) ---
-    def _start_metrics_preload(self):
-        """(Re)build the rate/KOSPI snapshot for every record date in the
-        background; a run already in flight is left to finish (its reply
-        triggers another request if dates were added meanwhile)."""
-        if self._metrics_thread is not None and self._metrics_thread.isRunning():
-            return
-        dates = [r["date"] for r in self._records]
-        thread = self._track_thread(AssetMetricsPreloadThread(dates), '_metrics_thread')
-        thread.finished.connect(self._on_metrics_preloaded)
-        thread.start()
-
-    def _on_metrics_preloaded(self, snapshot: dict, rate: float):
-        if stale_sender(self, "_metrics_thread"):
-            return
-        # This run is over even if its QThread has not returned from run()
-        # yet: forget it first, so the refresh below can start the next one
-        # for dates added meanwhile instead of seeing it "running" (review_agy M6).
-        self._metrics_thread = None
-        self._date_metrics_cache.update(snapshot)
-        self._live_usd_krw = rate
-        self._metrics_fetched_at = datetime.now()
-        self._metrics_ready = True
-        self._refresh_table()
-
-    def _metrics_need_refresh(self) -> bool:
-        if self._metrics_fetched_at is None:
-            return False  # the first run is already on its way from __init__
-        if datetime.now() - self._metrics_fetched_at >= _METRICS_STALE_AFTER:
-            return True
-        return any(r["date"] not in self._date_metrics_cache for r in self._records)
-
-    # ---CRUD ---
-    def _on_add_record_clicked(self):
-        """기록 추가 (user direction 2026-11-16): the week and total in a
-        dialog; it auto-fills the latest Friday from the live total (4.5)."""
-        existing = {r["date"]: r["total"] for r in self._records}
-        dlg = AddRecordDialog(self._record_fridays(), self._current_live_asset, existing, self)
-        self._add_dlg = dlg
-        try:
-            accepted = dlg.exec() == AddRecordDialog.DialogCode.Accepted
-        finally:
-            self._add_dlg = None
-        if accepted:
-            self._save_record(*dlg.values())
-
-    def _save_record(self, date_str: str, total: float, is_manual: bool):
-        """Add the week's record or replace it. `is_manual`: the value was
-        typed rather than auto-filled from the live total (docs/ui.md 4.5)."""
-        new = {"date": date_str, "total": total, "manual": is_manual}
-        records = [r for r in self._records if r["date"] != date_str] + [new]
-        records.sort(key=lambda r: r["date"])
-        if self._save_records(records):
-            self._refresh_table()
-
-    def _delete_selected(self):
-        # Same visual-row-vs-self._records mismatch as
-        # _on_cell_double_clicked (review_agy.md #1): collect the selected
-        # rows' bound dates instead of popping by position.
-        rows = {idx.row() for idx in self._table.selectedIndexes()}
-        if not rows:
-            return
-        dates_to_delete = set()
-        for row in rows:
-            item = self._table.item(row, self.COL_DATE)
-            if item is not None:
-                dates_to_delete.add(item.data(Qt.ItemDataRole.UserRole))
-        if not dates_to_delete:
-            return
-        reply = QMessageBox.question(
-            self, _TITLE, tr(f"기록 {len(dates_to_delete)}건을 삭제할까요?", f"Delete {len(dates_to_delete)} record(s)?"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-        if self._save_records([r for r in self._records if r.get("date") not in dates_to_delete]):
-            self._refresh_table()
-
-    def _rate_kospi_for_date(self, date_str: str) -> tuple:
-        """USD/KRW rate + KOSPI close for a date from the snapshot
-        AssetMetricsPreloadThread built; (0.0, 0.0) ("-") until it has the date.
-
-        This used to call get_usd_krw_rate_for_date/get_index_close_for_date
-        here on the UI thread, which re-fetched from the network whenever their
-        caches went stale (review_codex.md #9); it now never does I/O and only
-        schedules a background refresh for a missing date.
-        """
-        if date_str not in self._date_metrics_cache:
-            self._start_metrics_preload()
-            return (0.0, 0.0)
-        return self._date_metrics_cache[date_str]
-
-    def _show_graph(self):
-        if len(self._records) == 0:
-            self.status_message.emit(tr("그래프: 아직 그릴 기록이 없습니다", "Graph: no records to plot yet"))
-            return
-        # Same guard as _refresh_table_impl: until AssetMetricsPreloadThread
-        # has warmed the USD/KRW and KOSPI caches, _rate_kospi_for_date()
-        # would do its first-call network fetch right here on the UI thread.
-        if not self._metrics_ready:
-            self.status_message.emit(tr("그래프: 시세를 불러오는 중입니다 -- 잠시 후 다시 시도하세요", "Graph: prices are still loading -- try again in a moment"))
-            return
-
-        dates = []
-        kospi_returns = []
-        kospi_levels = []
-        asset_returns = []
-        usd_asset_returns = []
-        totals = []
-        usd_totals = []
-
-        first_total = None
-        first_kospi = None
-        first_usd_total = None
-
-        for rec in self._records:
-            date_str = rec["date"]
-            total = rec["total"]
-
-            usd_rate, kospi = self._rate_kospi_for_date(date_str)
-
-            # A week without a USD/KRW rate is a gap in the USD line (NaN), not
-            # a $0 week drawn as a -100% drop (review_agy M12-3).
-            usd_val = total / usd_rate if usd_rate > 0 else math.nan
-
-            if first_total is None:
-                first_total = total
-                first_kospi = kospi
-            if first_usd_total is None and math.isfinite(usd_val):
-                first_usd_total = usd_val
-
-            dates.append(date_str)
-            
-            # KOSPI return
-            k_pct = ((kospi - first_kospi) / first_kospi * 100) if first_kospi and first_kospi > 0 and kospi > 0 else 0.0
-            kospi_returns.append(k_pct)
-            kospi_levels.append(kospi if kospi and kospi > 0 else None)
-            
-            # Asset return
-            a_pct = ((total - first_total) / first_total * 100) if first_total and first_total > 0 else 0.0
-            asset_returns.append(a_pct)
-            
-            # USD Asset return
-            if not math.isfinite(usd_val):
-                u_pct = math.nan
-            elif first_usd_total and first_usd_total > 0:
-                u_pct = (usd_val - first_usd_total) / first_usd_total * 100
-            else:
-                u_pct = 0.0
-            usd_asset_returns.append(u_pct)
-            
-            totals.append(total)
-            usd_totals.append(usd_val)
-            
-        dlg = TotalAssetsGraphDialog(dates, kospi_returns, asset_returns, usd_asset_returns, totals, usd_totals, self,
-                                     on_report=self._start_report, kospi_levels=kospi_levels)
-        self._graph_dlg = dlg
-        try:
-            dlg.exec()
-        finally:
-            self._graph_dlg = None
-            # The report belongs to the closed graph: stop it rather than pop
-            # its dialog up over another tab later (review_agy M6).
-            retire_thread(self, "_report_thread")
-
-    # ---Early/mid-month report (graph dialog's "Report" button) ---
-    # Trading History keeps Principal/Deposit/Withdrawal/CMA in this QSettings
-    # scope; the report reads Deposit + CMA + Withdrawal as its cash anchor
-    # (ui/assets_report.py docstring; the CMA since docs/ui.md 8.37, so a
-    # transfer between the stock account and the CMA moves no cash).
-    _SETTINGS_SCOPE = ("PortfolioManagement", "PortfolioManagement")
-
-    @staticmethod
-    def _settings_amount(settings: QSettings, key: str) -> float:
-        raw = str(settings.value(f"trading_history/{key}", "") or "").replace(",", "").strip()
-        try:
-            val = float(raw)
-        except ValueError:
-            return 0.0
-        return val if math.isfinite(val) else 0.0
-
-    def _start_report(self):
-        if self._report_thread is not None and self._report_thread.isRunning():
-            return
-        first = self._records[0]["date"] if self._records else datetime.now().strftime("%Y-01-01")
-        self._report_start = first[:8] + "01"
-        if self._graph_dlg is not None:
-            self._graph_dlg.report_btn.setEnabled(False)
-            self._graph_dlg.report_btn.setText(tr("불러오는 중...", "Loading..."))
-        thread = self._track_thread(AssetReportThread(self._report_start), '_report_thread')
-        thread.finished.connect(self._on_report_fetched)
-        thread.start()
-
-    def _on_report_fetched(self, trades: list, closes: dict, kospi: list, usd_krw: dict, error: str):
-        if stale_sender(self, "_report_thread"):
-            return      # its graph dialog was closed (review_agy M6)
-        self._report_thread = None
-        parent = self._graph_dlg or self
-        if self._graph_dlg is not None:
-            self._graph_dlg.report_btn.setEnabled(True)
-            self._graph_dlg.report_btn.setText(tr("리포트", "Report"))
-        if error or not kospi:
-            QMessageBox.warning(parent, _TITLE, tr(f"리포트 데이터를 불러오지 못했습니다.\n{error or 'KOSPI 시세가 없습니다.'}", f"Could not load the report data.\n{error or 'No KOSPI history.'}"))
-            return
-        settings = QSettings(*self._SETTINGS_SCOPE)
-        end_cash = sum(self._settings_amount(settings, key) for key in ("deposit", "cma", "withdrawal"))
-        points = report_dates([d for d, _ in kospi], self._report_start, datetime.now().strftime("%Y-%m-%d"))
-        rows = build_report(trades, end_cash, points, closes, kospi, usd_krw)
-        if not rows:
-            QMessageBox.information(parent, _TITLE, tr("기록된 기간에 거래일이 없습니다.", "No trading days in the recorded period."))
-            return
-        AssetsReportDialog(rows, parent).exec()
-
-    def _on_cell_double_clicked(self, row, col):
-        # COL_TOTAL_ASSETS is "Total Assets" (docs/ui.md 4.2) in both the old
-        # 15-column and new 10-column layout; this previously checked col == 1
-        # (KOSPI's close-price column), a stale index from before this
-        # table had separate KOSPI weekly/cumulative columns in between.
-        if col == self.COL_TOTAL_ASSETS:
-            # Look up by the date bound to the date column's UserRole, not the
-            # visual row index -- the table is sorted (default: newest
-            # first) while self._records stays ascending, so `row` doesn't
-            # index the record the user actually double-clicked
-            # (review_agy.md #1).
-            date_item = self._table.item(row, self.COL_DATE)
-            if date_item is None:
-                return
-            target_date = date_item.data(Qt.ItemDataRole.UserRole)
-            rec = next((r for r in self._records if r.get("date") == target_date), None)
-            if rec is None:
-                return
-            current_val = rec.get("total", 0)
-            text, ok = QInputDialog.getText(self, tr("총자산 수정", "Edit Total Assets"), tr("새 총자산 금액을 입력하세요:", "Enter new Total Assets amount:"), text=f"{current_val:,.0f}")
-            if ok:
-                try:
-                    val = float(text.replace(',', '').strip())
-                    if not math.isfinite(val):
-                        raise ValueError(val)
-                except ValueError:
-                    QMessageBox.warning(self, _TITLE, tr("숫자 형식이 올바르지 않습니다.", "Invalid number format."))
-                    return
-                # A direct table edit is as "manual" as typing over the
-                # auto-filled input (docs/ui.md 4.5).
-                edited = dict(rec, total=val, manual=True)
-                if self._save_records([edited if r is rec else r for r in self._records]):
-                    self._refresh_table()
-
-    # ---Table rendering ---
-    # docs/ui.md issue #9 (mockup): "정렬이 꺼져 있다" -- sorting is enabled
-    # below now, so every numeric cell needs a real sort key independent of
-    # its display text. Plain QTableWidgetItem(text) has none (Qt falls back
-    # to comparing the display string), which is exactly the bug
-    # ui.table_items.NumericItem exists to avoid -- see its docstring.
-    @staticmethod
-    def _pct_item(val: float | None) -> QTableWidgetItem:
-        if val is None:
-            it = NumericItem("-", float('-inf'))
-            it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            return it
-        it = NumericItem(f"{val:+.2f}%", val)
-        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if val > 0:
-            it.setForeground(QColor(PROFIT))
-        elif val < 0:
-            it.setForeground(QColor(LOSS))
-        return it
-
-    @staticmethod
-    def _amt_item(val: float | None) -> QTableWidgetItem:
-        if val is None:
-            it = NumericItem("-", float('-inf'))
-            it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            return it
-        it = NumericItem(f"{val:+,.0f}", val)
-        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if val > 0:
-            it.setForeground(QColor(PROFIT))
-        elif val < 0:
-            it.setForeground(QColor(LOSS))
-        return it
-
-    @staticmethod
-    def _amt_usd_item(val: float | None) -> QTableWidgetItem:
-        if val is None:
-            it = NumericItem("-", float('-inf'))
-            it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            return it
-        sign = "+" if val > 0 else "-" if val < 0 else ""
-        it = NumericItem(f"{sign}${abs(val):,.0f}", val)
-        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if val > 0:
-            it.setForeground(QColor(PROFIT))
-        elif val < 0:
-            it.setForeground(QColor(LOSS))
-        return it
-
-    def _refresh_table(self):
-        tbl = self._table
-        tbl.setUpdatesEnabled(False)  # UI Batch Repaint Optimization
-        try:
-            self._refresh_table_impl()
-        finally:
-            tbl.setUpdatesEnabled(True)
-
-    def _compute_records_metrics(self) -> list:
-        """One structured dict per record with every KRW/USD/KOSPI metric
-        this tab displays (docs/ui.md 4) -- shared by table rendering
-        (which shows a currency-aware subset) and the graph dialog, so the
-        underlying math lives in exactly one place.
-        """
-        records = self._records
-        n = len(records)
-        if n == 0:
-            return []
-
-        first_total = records[0]["total"]
-
-        # Pre-compute all USD/KRW rates and index prices in one pass.
-        # Skipped until the background preload thread warms the underlying
-        # caches (self._metrics_ready) so this first render never blocks the
-        # UI thread on a network fetch; rows just show "-" until it lands and
-        # _on_metrics_preloaded() re-runs this with real values.
-        rate_cache: dict = {}
-        kospi_cache: dict = {}
-        if self._metrics_ready:
-            for rec in records:
-                d = rec["date"]
-                if d not in rate_cache:
-                    rate_cache[d], kospi_cache[d] = self._rate_kospi_for_date(d)
-
-        # Pre-parse each record's date once (was parsed separately for the
-        # weekly KRW/USD block and again for the weekly KOSPI block below).
-        # A malformed date yields None so that record is simply treated as
-        # non-weekly rather than aborting the whole refresh.
-        parsed_dates = [_safe_parse_date(rec["date"]) for rec in records]
-        return _records_metrics(records, first_total, parsed_dates, rate_cache, kospi_cache)
-
-    def _refresh_table_impl(self):
-        metrics = self._compute_records_metrics()
-        # docs/ui.md issue #9: sorting is enabled on this table now, so the
-        # full rebuild below must not run while Qt could auto-resort
-        # mid-loop (the same class of bug Phase 2's fix addressed for
-        # Universe -- setItem(i, ...) writing into row i only means what we
-        # think it means while sorting is off).
-        self._table.setSortingEnabled(False)
-        self._table.setRowCount(0)
-        self._table.setRowCount(len(metrics))
-
-        usd = (self._currency == "USD")
-        c = self.COL
-        for i, m in enumerate(metrics):
-            # Week and date in their own columns (2026-11-18, docs/ui.md 8.30;
-            # was one "W46 · 2026-11-13" cell, 4.6). The week sorts by date,
-            # so W01 of a new year follows W52.
-            parsed = _safe_parse_date(m["date"])
-            ordinal = parsed.toordinal() if parsed is not None else 0
-            w_it = NumericItem(m["week_label"], ordinal)
-            w_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            w_it.setData(Qt.ItemDataRole.UserRole, m["date"])
-            self._table.setItem(i, c["week"], w_it)
-            d_it = NumericItem(m["date"], ordinal)
-            d_it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            if m["manual"]:
-                d_it.setToolTip(tr("직접 입력/수정한 값", "Manually entered/edited"))
-            # Sorting is enabled on this table (default indicator: newest
-            # first), which reorders visual rows without touching
-            # self._records -- indexing self._records by the visual row
-            # (as _on_cell_double_clicked/_delete_selected used to) silently
-            # edits/deletes a different date's record (review_agy.md #1).
-            # UserRole carries the real date so those lookups go by date,
-            # not position.
-            d_it.setData(Qt.ItemDataRole.UserRole, m["date"])
-            self._table.setItem(i, c["date"], d_it)
-
-            k_it = NumericItem(f"{m['kospi_close']:,.0f}" if m['kospi_close'] > 0 else "-", m['kospi_close'])
-            k_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self._table.setItem(i, c["kospi"], k_it)
-            self._table.setItem(i, c["kospi_wk"], self._pct_item(m["kospi_weekly_pct"]))
-            self._table.setItem(i, c["kospi_cum"], self._pct_item(m["kospi_cum_pct"]))
-
-            if usd:
-                total_val = m["total_usd"]
-                total_it = NumericItem(f"$ {total_val:,.0f}" if total_val > 0 else "-", total_val)
-                weekly_amt_it = self._amt_usd_item(m["weekly_amt_usd"])
-                weekly_pct_it = self._pct_item(m["weekly_pct_usd"])
-                cum_amt_it    = self._amt_usd_item(m["cum_amt_usd"])
-                cum_pct_it    = self._pct_item(m["cum_pct_usd"])
-                excess_it     = self._pct_item(m["excess_pct_usd"])
-            else:
-                total_val = m["total_krw"]
-                total_it = NumericItem(f"{total_val:,.0f}", total_val)
-                weekly_amt_it = self._amt_item(m["weekly_amt_krw"])
-                weekly_pct_it = self._pct_item(m["weekly_pct_krw"])
-                cum_amt_it    = self._amt_item(m["cum_amt_krw"])
-                cum_pct_it    = self._pct_item(m["cum_pct_krw"])
-                excess_it     = self._pct_item(m["excess_pct_krw"])
-            total_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self._table.setItem(i, c["total"], total_it)
-            self._table.setItem(i, c["excess"], excess_it)
-            self._table.setItem(i, c["weekly_amt"], weekly_amt_it)
-            self._table.setItem(i, c["weekly_pct"], weekly_pct_it)
-            self._table.setItem(i, c["cum_amt"], cum_amt_it)
-            self._table.setItem(i, c["cum_pct"], cum_pct_it)
-
-        self._table.setSortingEnabled(True)
-
-        if self._metrics_ready:
-            self._update_rate_label(self._live_usd_krw)
-            if self._metrics_need_refresh():
-                self._start_metrics_preload()
-
-        self._stretch_columns()
-        self._update_live_asset_labels()
-
-    def update_live_asset(self, current_total: float):
-        self._current_live_asset = current_total
-        self._update_live_asset_labels()
-        if self._add_dlg is not None:
-            self._add_dlg.set_live_total(current_total)
-
-    def _update_live_asset_labels(self):
-        
-        curr_val = getattr(self, '_current_live_asset', 0.0)
-        if curr_val > 0:
-            self.live_asset_lbl.setText(f"{curr_val:,.0f}")
-        else:
-            self.live_asset_lbl.setText("-")
-            
-        if curr_val > 0 and self._records:
-            last_record = self._records[-1]
-            last_total = last_record.get('total', 0.0)
-            if last_total > 0:
-                diff = curr_val - last_total
-                ratio = (diff / last_total) * 100
-                color = PROFIT if diff > 0 else (LOSS if diff < 0 else TEXT)
-                sign = "+" if diff > 0 else ""
-                self.live_diff_lbl.setText(f"{sign}{diff:,.0f} ({sign}{ratio:.2f}%)")
-                self.live_diff_lbl.setStyleSheet(f"color: {color};")
-            else:
-                self.live_diff_lbl.setText("-")
-                self.live_diff_lbl.setStyleSheet(f"color:{TEXT};")
-        else:
-            self.live_diff_lbl.setText("-")
-            self.live_diff_lbl.setStyleSheet(f"color:{TEXT};")
+        self._set_currency(state.get("currency", "KRW"))
 
 
-# Every label this tab's toolbar buttons can show (the shared toolbar width,
-# ui.common.toolbar_button_width).
-register_toolbar_labels(
-    *(label for _, label in _CURRENCY_STATES),
-    tr("그래프", "Graph"), tr("기록 추가", "Add Record"),
-)
+def _same_result(a: dict, b: dict) -> bool:
+    """True when two results show the same numbers (an auto update that
+    found nothing new)."""
+    keys = ("weekly", "summary", "breakdown", "missing", "fx_source")
+    return all(a.get(k) == b.get(k) for k in keys)
+
+
+# Every label this tab's toolbar buttons can show (the shared toolbar width).
+register_toolbar_labels(*(label for _, label in _CURRENCY_STATES))

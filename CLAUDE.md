@@ -8,9 +8,14 @@ A single-user PyQt6 desktop app for tracking a Korean/US equity portfolio, with 
 top-level tabs: "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
 NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs/ui.md 2.1. The NASDAQ toggle
 ("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
-(manually-entered trade log backed by SQLite), "Total Assets" (weekly asset snapshots vs.
-KOSPI and USD) and "Strategy" (research backtests; one sub-tab per strategy package, currently
-only Trend Following). Nothing places orders.
+(manually-entered trade log backed by SQLite), "Total Assets" (total assets rebuilt day by day from the
+cash-flow ledger, the trades and daily closes, weekly vs. KOSPI in KRW or USD; docs/ui.md 8.44) and "Strategy" (research backtests; one sub-tab per strategy package, currently
+only Trend Following). Nothing places orders. The cash-flow ledger (`cash_flows`, docs/ui.md 8.39) feeds Trading
+History's 원금 / 출금 / CMA 투입금 since 2026-12-02 (read-only cells that open the 입출금 장부 window; its KIS 조회
+then checks the balances against the ledger, records interest unattended and offers the rest, 8.43 -- it was a
+"Cash Flow" tab for a day). Total Assets takes a TWR on the securities accounts (and a USD TWR) and splits the total
+P/L into realized, unrealized and income by year and by stock (8.40, 8.41); it was the "Asset Trend" tab until it
+replaced the typed weekly records on 2026-12-02 (8.44).
 
 **Strategy layer: reset on 2026-09-28 and rebuilt from
 `src/strategy/trend_following/trend_following.md`; the spec is now at v07 (2026-11-18: the C-series trend line
@@ -115,7 +120,11 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Update" checkbox starts and stops it and everything downstream), the app stylesheet, and
   logging setup (root INFO; `app.log` gets INFO and above, the console WARNING and above).
 - **`src/ui/`**: `universe_tab.py` (`UniverseTab`), `history_tab.py` (`TradingHistoryTab`),
-  `assets_tab.py` (`TradingRecordTab`), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
+  `assets_tab.py` (`TradingRecordTab`), `cash_flow_calc.py` (Qt-free: the `cash_flows` ledger's re-deposit rule,
+  the KIS check's gaps, dividend estimates and `split_auto`; docs/ui.md 8.39, 8.42, 8.43; its windows are
+  `dialogs/cash_ledger.py` `CashLedgerDialog`, `dialogs/cash_check.py` `CashCheckDialog`, `dialogs/cash_flow.py`
+  `CashFlowDialog`), `assets_calc.py` (Qt-free maths of `TradingRecordTab`: daily values, the KRW/USD TWR, weekly rows,
+  summary, P/L breakdown; docs/ui.md 8.40, 8.41, 8.44), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
   `STRATEGY_TABS` pages (built from `strategy.registry.STRATEGIES`) switched by each page's strategy selector; merges their `collect_threads_to_stop()`), `trend_following_tab.py`
   (`TrendFollowingTab`: run toolbar (전략 selector | 시장 toggles KOSPI·KOSDAQ·NASDAQ·NYSE | 기간 | 매매전략... | 중지 백테스트, one line or two fixed lines by width; buttons at the shared toolbar width) + status line, rules and run conditions in `ui/dialogs/trend_conditions.py` `TrendConditionsDialog` (`TrendConditions`); docs/ui.md 8.19 -> result head (basis, "다음 실행에 적용", Reset (`clear_result`), Save) ->
   `TrendFollowingResearchThread` -> variant/cost segments, KPI cards, NAV + drawdown chart,
@@ -146,8 +155,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   from `#muted`/`#faint`; never a hardcoded hex for something `theme.py` has a rule for; the
   `QCalendarWidget` rules have no current caller and are kept for the next `QDateEdit`),
   `dialogs/` (one module per
-  dialog group: `index_ma`, `stock_ma`, `trade_edit`, `trade_history`, `assets_graph`,
-  `holdings_summary`, `assets_report`, `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `add_record`, `signal_conditions` (신호 추가); import from `ui.dialogs`;
+  dialog group: `index_ma`, `stock_ma`, `trade_edit`, `trade_history`,
+  `holdings_summary`, `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger`; import from `ui.dialogs`;
   `StockMaDialog` is split into mixins over shared dialog state since 2026-11-15: `stock_ma_plot`
   (panels, slots, margins, end labels, toggles), `stock_ma_hover` (crosshair/hover), `stock_ma_view`
   (pan/zoom/period/autofit), plus `stock_ma_side` (right panel), `stock_ma_consts`, `stock_ma_helpers`;
@@ -155,9 +164,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   DART results and segments, numbers from the Qt-free `ui/dart_financials_model.py`; docs/ui.md 8.34),
   `history_table.py` (cell factories, `fill_table_rows`, `SectionTable` + the column
   `SECTIONS` for the history grid), `history_calc.py` (pure P/L maths, no Qt:
-  `compute_pl_fields`, `build_monthly_rows`, `summarize_positions`), `assets_report.py` (pure maths for the Total Assets graph's
-  early/mid-month "Report": holdings and cash rolled back from Deposit + Withdrawal, next
-  to KOSPI), `common.py`
+  `compute_pl_fields`, `build_monthly_rows`, `summarize_positions`), `common.py`
   (`create_font` + the `FONT_*` point-size scale, `FONT_FAMILIES` / `FONT_FAMILY_CSS`,
   `apply_matplotlib_font`, status color constants,
   input validators, `make_button`/`BTN_H` (every push button), `register_toolbar_labels`/`toolbar_button_width`/`fix_toolbar_widths` (the one toolbar button width shared by Universe, History, Total Assets and Strategy; each tab module registers its labels), `setup_table`/`TABLE_ROW_H` (every data
@@ -170,8 +177,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `auto_lightweight_tick`, `total_asset_updated`).
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
-  `RealtimePriceThread`, `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
-  `TickerValidateThread`, `AssetMetricsPreloadThread`, `AssetReportThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
+  `RealtimePriceThread`, `KisCashThread` (Trading History's cash check after a KIS 조회: deposit + CMA balance, the account's rights and
+  the held stocks' dividend schedule, docs/ui.md 8.42, 8.43), `AssetTrendThread` (Total Assets' ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
+  `TickerValidateThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
   `GeminiStockReportThread`, `AutoBackupThread`; `strategy_threads.py` holds
   `TrendFollowingResearchThread`, which loads the dataset and runs the research matrix, and
   `SignalPicksThread` / `StrategyCheckThread`, the `signal_api` universe run and one-stock check;
@@ -201,7 +209,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   -> `listing.py`
   (`get_stock_listing`, day-scoped single-flight cache), `history.py` (`get_historical_data`
   routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR), `fx.py`
-  (`get_usd_krw_rate`) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
+  (`get_usd_krw_rate`; `get_usd_krw_base_history`, the daily 매매기준율 from Naver cached in
+  `cache/usd_krw_base.json`, which Total Assets converts with) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk
   universe) -> `market.py` (per-market universe builds, single-stock lookup, index/MA
   series; it re-exports nothing since 2026-11-30). Keep new code in the lowest
@@ -258,16 +267,20 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   lists only the names callers outside `data/` use (about 30; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
-- **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table and,
+- **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
+  Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
   since 2026-11-18, `kis_imports` (KIS orders already imported by Trading History's KIS 조회 —
   `apply_kis_import()` saves trades and these marks in one transaction; `ui/kis_sync.py` plans the import),
-  since 2026-09-19, `asset_records` (the Total Assets tab's weekly snapshots —
-  `load_asset_records()` / `save_asset_records()`, a full replace per save). Prefer
+  since 2026-09-19, `asset_records` (the weekly totals typed into Total Assets until 2026-12-02 —
+  `load_asset_records()` / `save_asset_records()`, a full replace per save; kept, no screen reads it since). Prefer
   `upsert_trades()` for trade batches. Do not generate `orig_key` values in callers:
   `upsert_trade()` without a key claims a collision-free one inside the INSERT and writes it
   back into the record. `init_db()` runs before any tab is built (`MainWindow`) because
-  `TradingRecordTab` reads the DB in its constructor. `backup_to()` is the online-backup
+  `TradingHistoryTab` reads the DB in its constructor. `backup_to()` is the online-backup
   entry point `AutoBackupThread` uses.
+- **`src/data/kiwoom_statement.py`** + **`tools/import_kiwoom_statements.py`**: the one-time import of the old Kiwoom
+  account's statement PDFs (password asked for; pdfplumber is a dev dependency) into `cash_flows`; every entry is
+  checked against the statement's balance chain before anything is written.
 - **`tools/register_secret.py`**: standalone CLI for pushing secrets to Google Cloud Secret
   Manager; unrelated to the app runtime. Finished documents are deleted rather than archived (user direction, 2026-11-26):
   `docs/history/` (old roadmap sections and rows, superseded ui.md sections, the 2026-08 changelog and

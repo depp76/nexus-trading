@@ -572,7 +572,7 @@ class TestLevelMigration(_TmpMixin, unittest.TestCase):
         conn = connect(self.db)
         self.addCleanup(conn.close)
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM seg_fetch").fetchone()[0], 0)
-        self.assertEqual(conn.execute("SELECT value FROM sync_state WHERE key = 'schema_version'").fetchone()[0], "13")
+        self.assertEqual(conn.execute("SELECT value FROM sync_state WHERE key = 'schema_version'").fetchone()[0], "14")
         # Both levels may now hold the same name in one period.
         seg.store_segments(conn, "C", 2025, 4, "r1", "d", seg.Candidate("biz_product", [("DX", 2.0), ("DS", 1.0)]),
                            "ytd", 0.0, "ok", "biz_product", level="product")

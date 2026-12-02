@@ -13,6 +13,11 @@ Cross-tab communication (mirrors the TradingHistoryTab pattern from Phase 4):
   status_message — short-lived progress text, forwarded to MainWindow's
     native status bar via _on_thread_status_message (same as
     TradingHistoryTab.status_message).
+  No refresh button (user direction 2026-12-02): the app start runs the full
+  refresh, a market switched on is fetched on its own, and the 60 s tick
+  (auto_update_tick) updates prices -- or runs the full refresh again when
+  there are no rows, the last one failed or the day has changed.
+
   refresh_started — emitted whenever refresh_data() runs, so MainWindow can
     also reload the Trading History tab (mirrors the original unconditional
     call to trading_history_tab._reload_current() inside refresh_data()).
@@ -107,6 +112,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # once it is loaded; KOSPI + KOSDAQ by default, the US ones off.
         self._markets = set(DEFAULT_UNIVERSE_MARKETS)
         self._markets_pending = False     # a market was switched on while a fetch ran
+        self._full_running = False        # a full refresh (refresh_data) is running
+        self._full_ok_day = None          # the day of the last full refresh that had no failure
+        self._full_started_at = None      # when the last full refresh started (the retry spacing)
         self._status_filter_idx = 0      # index into _STATUS_FILTER_STATES
         self._add_market = "KOSPI"       # last market picked in the Add Ticker dialog
         self._ranges = {}                # 신호 포착 panel, ticked conditions: column key -> [lo, hi] (docs/ui.md 8.9)
@@ -214,9 +222,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         for m, label in MARKETS.items():
             text = self._MARKET_BUTTON_TEXT.get(m, label)
             btn = self._filter_button(text.replace("&", "&&"), checked=(m in DEFAULT_UNIVERSE_MARKETS))
-            btn.setToolTip(tr(f"{label}: 켜면 새로고침 때 상위 {UNIVERSE_MARKET_SIZES[m]}종목을 받아 표시합니다 "
+            btn.setToolTip(tr(f"{label}: 켜면 상위 {UNIVERSE_MARKET_SIZES[m]}종목을 받아 표시합니다 "
                               "(최소 한 시장 선택).",
-                              f"{label}: when on, Refresh fetches and shows its top {UNIVERSE_MARKET_SIZES[m]} names "
+                              f"{label}: when on, fetches and shows its top {UNIVERSE_MARKET_SIZES[m]} names "
                               "(at least one market stays on).")
                            + self._MARKET_TOOLTIP_NOTE.get(m, ""))
             btn.clicked.connect(lambda checked, mk=m: self._on_market_toggled(mk, checked))
@@ -240,11 +248,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._signal_menu = self._build_signal_menu()
         self.signal_btn.setMenu(self._signal_menu)
         bar.addWidget(self.signal_btn)
-        bar.addSpacing(self._GROUP_GAP)   # analysis | primary action
-
-        # Refresh is this tab's one primary action (docs/ui.md 1.6 / 8.1).
-        self.refresh_btn = make_button(tr("새로고침", "Refresh"), "primary", self.refresh_data)
-        bar.addWidget(self.refresh_btn)
+        # No refresh button (user direction 2026-12-02): the 60 s tick refreshes.
 
     def _build_table(self, universe_layout: QVBoxLayout) -> None:
         self.table = StockTable()
@@ -302,7 +306,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         label change resizes a button. This tab's labels are registered at
         the bottom of this module."""
         fix_toolbar_widths([*self._market_buttons.values(), self.tg_filter_btn, self.filters_btn,
-                            self.add_ticker_btn, self.signal_btn, self.refresh_btn])
+                            self.add_ticker_btn, self.signal_btn])
 
     # ---Markets (docs/ui.md 2.1) ---
     def selected_markets(self) -> list:
@@ -349,7 +353,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         on while it ran (a market that refresh itself failed to load is not
         retried here); a second switch while one fetch runs is picked up when
         it ends."""
-        if not self.refresh_btn.isEnabled():
+        if self._full_running:
             return
         running = getattr(self, "_market_fetch_thread", None)
         if running is not None and running.isRunning():
@@ -714,7 +718,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 "picks": self._last_picks, "signal_cache": self._signal_cache,
                 "pinned": bool(self._signal_order), "signal_variant": self._signal_variant,
                 "ranges_off": dict(self._ranges_off), "add_market": self._add_market,
-                "refreshing": not self.refresh_btn.isEnabled()}
+                "refreshing": self._full_running}
 
     def import_state(self, state: dict) -> None:
         if state.get("all_data"):
@@ -910,8 +914,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if not items:
             self._sync_signal_checks(None)
             ms = "/".join(signal_api.markets(vid))
-            self.status_text_changed.emit(tr(f"전략 신호: 계산할 {ms} 종목이 없습니다 -- 먼저 유니버스를 새로고침하세요",
-                                             f"Signals: no {ms} rows to compute -- Refresh the universe first"))
+            self.status_text_changed.emit(tr(f"전략 신호: 계산할 {ms} 종목이 없습니다 -- 유니버스 시세를 받은 뒤 다시 시도하세요",
+                                             f"Signals: no {ms} rows to compute -- try again once the universe has loaded"))
             return
         cached = self._signal_cache.get(vid)
         if cached is not None:                  # today's run (here or from an MA chart's "계산")
@@ -1024,8 +1028,13 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.filter_table()
         self.table.scrollToTop()
 
+    # A full refresh that failed is retried by the 60 s tick at most this often
+    # (a source that stays down would otherwise mean a full fetch every minute).
+    _FULL_RETRY_S = 600
+
     def refresh_data(self):
-        self.refresh_btn.setEnabled(False)
+        self._full_running = True
+        self._full_started_at = datetime.now()
         # Rows to fall back on for any part the refresh fails to fetch
         # (docs/ui.md 8.8): a failed refresh used to leave those rows out of
         # the table and the cache, or empty both when the network was down.
@@ -1054,14 +1063,19 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.refresh_started.emit()
 
     def auto_update_tick(self):
-        """Called every 60s by MainWindow's global auto timer (roadmap: Auto Update checkbox)."""
-        if not self.refresh_btn.isEnabled():
+        """Called every 60s by MainWindow's global auto timer (roadmap: Auto Update checkbox).
+        A full refresh when there are no rows, the last full refresh failed
+        or it ran on an earlier day (the indicators move with the daily bars;
+        there is no refresh button since 2026-12-02); else the prices only."""
+        if self._full_running:
             return
         market_fetch = getattr(self, "_market_fetch_thread", None)
         if market_fetch is not None and market_fetch.isRunning():
             return          # rows are being added; the tick's copy would drop them
 
-        if self.all_data:
+        now = datetime.now()
+        retry_due = self._full_started_at is None or (now - self._full_started_at).total_seconds() >= self._FULL_RETRY_S
+        if self.all_data and (self._full_ok_day == now.date() or not retry_due):
             # If all_data is already populated, do a lightweight in-place update for Universe
             if getattr(self, '_lw_fetch_thread', None) is not None and self._lw_fetch_thread.isRunning():
                 return
@@ -1075,7 +1089,6 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
             self.auto_lightweight_tick.emit()
         else:
-            # If empty, do a full refresh
             self.refresh_data()
 
     def _on_universe_lightweight_failed(self, reason: str):
@@ -1201,7 +1214,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
     def on_finished_all(self, all_data):
         if stale_sender(self, "fetch_thread"):
-            return      # a refresh replaced by a newer one; that one re-enables the button
+            return      # a refresh replaced by a newer one; that one clears _full_running
         failure = getattr(self, "_full_failure", None)
         self._full_failure = None
         try:
@@ -1232,6 +1245,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             else:
                 self.update_total_status()
                 self.update_last_sync_time()
+                self._full_ok_day = datetime.now().date()
 
             # Cache the newly fetched data (the user-added tickers below are
             # appended by _render_startup_batch, which saves again)
@@ -1249,7 +1263,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             logger.error("Data sort/load error in on_finished_all", exc_info=True)
             self.status_text_changed.emit(tr(f"데이터 정렬/불러오기 오류: {e}", f"Data sort/load error: {e}"))
         finally:
-            self.refresh_btn.setEnabled(True)
+            self._full_running = False
             # a market switched on while the refresh ran
             self._fetch_missing_markets(only=self._markets - getattr(self, "_refresh_markets", self._markets))
 
@@ -1260,5 +1274,5 @@ register_toolbar_labels(
     *(UniverseTab._MARKET_BUTTON_TEXT.get(m, label).replace("&", "&&") for m, label in MARKETS.items()),
     *(label for _, label in UniverseTab._STATUS_FILTER_STATES),
     tr("신호 포착", "Signal Scan"), tr("신호 포착 (99)", "Signal Scan (99)"),
-    tr("종목 추가", "Add Ticker"), tr("전략 신호", "Signals"), tr("새로고침", "Refresh"),
+    tr("종목 추가", "Add Ticker"), tr("전략 신호", "Signals"),
 )

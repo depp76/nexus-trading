@@ -25,6 +25,7 @@ from __future__ import annotations
 import html
 import io
 import logging
+import math
 import os
 import re
 import zipfile
@@ -60,6 +61,8 @@ def _amount(cell: str):
     try:
         v = float(t)
     except ValueError:
+        return None
+    if not math.isfinite(v):            # float() reads "NaN" / "INF" / "Infinity": text, not an amount
         return None
     return -v if neg else v
 

@@ -77,9 +77,6 @@ def _all_tabs_patched():
     # once before (roadmap.md 2026-09-20); cheap insurance against a repeat
     # if this fixture grows to cover an editing action later.
     with patch("ui.universe_tab.safe_load_json", side_effect=_no_disk), \
-         patch("ui.assets_tab.trade_db.load_asset_records", return_value=[]), \
-         patch("ui.assets_tab.trade_db.save_asset_records"), \
-         patch("ui.assets_tab.TradingRecordTab._start_metrics_preload"), \
          patch("trade_db.load_all_trades", return_value=[]), \
          patch("trade_db.upsert_trade"), \
          patch("trade_db.upsert_trades"), \

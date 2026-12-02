@@ -24,11 +24,7 @@ from data_fetcher import (
     fetch_all_indices_mas,
     fetch_stock_ma_multi,
     _fetch_naver_info,
-    get_usd_krw_rate,
-    get_usd_krw_rate_for_date,
-    get_index_close_for_date,
     get_historical_data,
-    is_us_market,
     start_date,
     INDEX_TICKERS,
     MARKET_INDEX_MARKETS,
@@ -299,112 +295,6 @@ class TickerValidateThread(QThread):
             err = str(e)
 
         self.finished.emit(is_valid, company, err or "")
-
-
-# ---------------------------------------------------------------------------
-# Asset-tab metrics preload thread (USD/KRW + KOSPI history warm-up)
-# ---------------------------------------------------------------------------
-class AssetMetricsPreloadThread(QThread):
-    """Builds TradingRecordTab's USD/KRW-rate and KOSPI-close snapshot off the UI thread.
-
-    get_usd_krw_rate_for_date()/get_index_close_for_date() trigger a full
-    network fetch (fdr.DataReader('USD/KRW') / get_historical_data("KS11", ...))
-    on their first call per session and again whenever their cache goes stale,
-    so the tab never calls them itself: this thread looks up every requested
-    date plus the current rate and emits the result, and the tab renders from
-    that snapshot only (review_codex.md #9). A failed lookup yields 0.0, which
-    the tab shows as "-".
-    """
-    finished = pyqtSignal(dict, float)  # {date: (usd_krw, kospi_close)}, current usd_krw
-
-    def __init__(self, dates=()):
-        super().__init__()
-        self._dates = list(dict.fromkeys(dates))
-
-    def run(self):
-        try:
-            rate = float(get_usd_krw_rate())
-        except Exception:
-            # boundary: get_usd_krw_rate already falls back on fetch errors; a bug must not kill the preload.
-            rate = 0.0
-            logger.warning("AssetMetricsPreloadThread: USD/KRW fetch failed", exc_info=True)
-        try:
-            get_historical_data("KS11", start_date())
-        except Exception:
-            # boundary: get_historical_data returns an empty frame on fetch errors; a bug must not kill the preload.
-            logger.warning("AssetMetricsPreloadThread: KOSPI warm-up failed", exc_info=True)
-        snapshot = {}
-        for d in self._dates:
-            try:
-                usd = float(get_usd_krw_rate_for_date(d))
-            except Exception:
-                # boundary: a failed lookup is shown as "-" (0.0); see the class docstring.
-                logger.warning("AssetMetricsPreloadThread: USD/KRW lookup failed for %s", d, exc_info=True)
-                usd = 0.0
-            try:
-                kospi = float(get_index_close_for_date("KS11", d))
-            except Exception:
-                # boundary: as above.
-                logger.warning("AssetMetricsPreloadThread: KOSPI lookup failed for %s", d, exc_info=True)
-                kospi = 0.0
-            snapshot[d] = (usd, kospi)
-        self.finished.emit(snapshot, rate)
-
-
-class AssetReportThread(QThread):
-    """Fetches what the Total Assets "Report" needs (ui/assets_report.py):
-    the trade log, KOSPI closes from `start`, each traded ticker's daily
-    closes and the USD/KRW rate per KOSPI trading day. The tab does the
-    (pure, cheap) report maths on the UI thread from what this emits.
-    A ticker whose history fails is left out of `closes` (valued at cost).
-    """
-    # trades, {ticker: [(date, close)]}, [(date, kospi_close)], {date: usd_krw}, error
-    finished = pyqtSignal(list, dict, list, dict, str)
-
-    def __init__(self, start: str):
-        super().__init__()
-        self._start = start
-
-    @staticmethod
-    def _series(df) -> list:
-        if df is None or df.is_empty():
-            return []
-        return [(str(d)[:10], float(c)) for d, c in zip(df.get_column("Date"), df.get_column("Close"))
-                if c is not None]
-
-    def run(self):
-        import trade_db
-        try:
-            trades = trade_db.load_all_trades()
-            kospi = self._series(get_historical_data("KS11", self._start))
-        except Exception as e:
-            # boundary: the thread must always emit finished; covers trade_db (sqlite3) and the KOSPI fetch.
-            logger.warning("AssetReportThread: trades/KOSPI load failed", exc_info=True)
-            self.finished.emit([], {}, [], {}, str(e))
-            return
-        # Only tickers held at some point on or after start.
-        tickers = {t["ticker"] for t in trades
-                   if t.get("ticker") and not (t.get("sell_date") and str(t["sell_date"])[:10] < self._start)}
-        closes = {}
-        for tk in sorted(tickers):
-            try:
-                series = self._series(get_historical_data(tk, self._start))
-            except Exception:
-                # boundary: a ticker whose history fails is left out (valued at cost), see the class docstring.
-                logger.warning("AssetReportThread: history failed for %s", tk, exc_info=True)
-                continue
-            if series:
-                closes[tk] = series
-        usd_krw = {}
-        if any(is_us_market(t.get("market")) for t in trades if t.get("ticker") in closes):
-            for d, _ in kospi:
-                try:
-                    usd_krw[d] = float(get_usd_krw_rate_for_date(d))
-                except Exception:
-                    # boundary: a failed rate is 0.0, as for the other lookups of this thread.
-                    logger.warning("AssetReportThread: USD/KRW lookup failed for %s", d, exc_info=True)
-                    usd_krw[d] = 0.0
-        self.finished.emit(trades, closes, kospi, usd_krw, "")
 
 
 # ---------------------------------------------------------------------------
@@ -989,6 +879,175 @@ class KisAccountThread(QThread):
             # kept broad: a listing failure only leaves the market blank (the price fetch resolves it later).
             logger.warning("KIS executions: market lookup failed", exc_info=True)
         return out
+
+
+class KisCashThread(QThread):
+    """Trading History's cash check after a KIS 조회 (docs/ui.md 8.39, 8.42,
+    8.43): the stock account's deposit and the CMA balance (or `balances`,
+    the {"deposit", "cma", "cma_error"} KisAccountThread has just read), the
+    account's rights (period-rights) and the dividend schedule of `tickers`
+    (record dates from `start` minus half a year, so a dividend paid after
+    `start` is covered). `auto` is echoed back: the unattended sync's check.
+
+    finished(result, error): result is {"deposit", "cma", "cma_error",
+    "rights", "schedule" (ticker -> rows), "dividend_error", "auto"}; error is ""
+    when the deposit came back. A failed CMA or dividend call leaves its part
+    empty and says why, so the rest can still be checked."""
+    finished = pyqtSignal(object, str)
+
+    def __init__(self, tickers=(), start: str = "", balances: dict | None = None, auto: bool = False):
+        super().__init__()
+        self._tickers = list(tickers)
+        self._start = start
+        self._balances = balances
+        self._auto = auto
+
+    def run(self):
+        from data_fetcher import fetch_account_balance, fetch_cma_balance, fetch_kis_period_rights, fetch_ksd_dividends
+        result = {"cma": float("nan"), "cma_error": "", "rights": [], "schedule": {}, "dividend_error": "",
+                  "auto": self._auto}
+        if self._balances is not None:
+            result.update({k: self._balances[k] for k in ("deposit", "cma", "cma_error") if k in self._balances})
+        else:
+            try:
+                result["deposit"] = float(fetch_account_balance()["deposit"])
+            except Exception as e:
+                # boundary: the thread must always emit finished; the error text is shown to the user.
+                logger.warning("KIS deposit fetch failed", exc_info=True)
+                self.finished.emit({"auto": self._auto}, str(e))
+                return
+            try:
+                result["cma"] = float(fetch_cma_balance())
+            except Exception as e:
+                # boundary: the stock account's check stays usable without the CMA.
+                logger.warning("KIS CMA balance fetch failed", exc_info=True)
+                result["cma_error"] = str(e)
+        today = _dt.date.today().isoformat()
+        if self._start:
+            try:
+                result["rights"] = fetch_kis_period_rights(self._start, today)
+            except Exception as e:
+                # boundary: the dividends are a convenience; the balances are still checked.
+                logger.warning("KIS period-rights fetch failed", exc_info=True)
+                result["dividend_error"] = str(e)
+            since = (_dt.date.fromisoformat(self._start) - _dt.timedelta(days=183)).isoformat()
+            for ticker in self._tickers:
+                if self.isInterruptionRequested():
+                    return
+                try:
+                    result["schedule"][ticker] = fetch_ksd_dividends(ticker, since, today)
+                except Exception as e:
+                    # boundary: one stock's schedule must not stop the others.
+                    logger.warning("KIS dividend schedule fetch failed for %s", ticker, exc_info=True)
+                    result["dividend_error"] = str(e)
+        self.finished.emit(result, "")
+
+
+class AssetTrendThread(QThread):
+    """The Total Assets tab's inputs (docs/ui.md 8.40, 8.44): the cash-flow
+    ledger, the trades and a daily close for every traded ticker, plus USD/KRW
+    and KOSPI. The tab does the maths (ui.assets_calc).
+
+    USD/KRW is the day's 매매기준율 (user direction 2026-12-02); days before
+    that series starts, or every day when it cannot be read, take Yahoo's
+    close (`fx_source` says which: "base", "mixed" or "yahoo").
+
+    Today's close of every stock held and of KOSPI is the live price (Naver
+    for KR codes, Yahoo for the rest) when one comes back: the daily-history
+    cache keeps today's first bar, so the 60-second auto update would
+    otherwise repeat the same numbers all day (user direction 2026-12-02).
+
+    progress(text); finished(result, error): result is {"flows", "trades",
+    "prices" (ticker -> {date: close}), "kospi", "fx", "fx_source"}, error ""
+    on success."""
+    progress = pyqtSignal(str)
+    finished = pyqtSignal(object, str)
+
+    def run(self):
+        import trade_db
+        from data_fetcher import get_usd_krw_base_history, get_usd_krw_history
+        try:
+            flows = trade_db.load_cash_flows()
+            trades = trade_db.load_all_trades()
+            starts = [f["date"] for f in flows] + [t["buy_date"] for t in trades if t.get("buy_date")]
+            start = min(starts) if starts else start_date()
+            tickers = sorted({t["ticker"] for t in trades if t.get("ticker")})
+            prices = {}
+            for i, ticker in enumerate(tickers, 1):
+                if self.isInterruptionRequested():
+                    return
+                self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})", f"Loading prices... ({i}/{len(tickers)})"))
+                prices[ticker] = self._closes(get_historical_data(ticker, start))
+            self.progress.emit(tr("매매기준율 불러오는 중...", "Loading USD/KRW base rates..."))
+            fx_start = (_dt.date.fromisoformat(start) - _dt.timedelta(days=10)).isoformat()   # a rate for a weekend start
+            fx, fx_source = self.merge_fx(get_usd_krw_base_history(fx_start), self._closes(get_usd_krw_history()),
+                                          fx_start)
+            kospi = self._closes(get_historical_data("KS11", start))
+            self._overlay_live(trades, prices, kospi, _dt.date.today().isoformat())
+            result = {"flows": flows, "trades": trades, "prices": prices,
+                      "kospi": kospi, "fx": fx, "fx_source": fx_source}
+        except Exception as e:
+            # boundary: the thread must always emit finished; the error text is shown to the user.
+            logger.warning("Asset trend inputs failed", exc_info=True)
+            self.finished.emit({}, str(e))
+            return
+        self.finished.emit(result, "")
+
+    @staticmethod
+    def held_tickers(trades: list[dict], today: str) -> set[str]:
+        """Tickers with shares left at `today`."""
+        held = {}
+        for t in trades:
+            if not t.get("ticker") or (t.get("buy_date") or "9999") > today:
+                continue
+            qty = float(t.get("qty") or 0.0)
+            if t.get("sell_date") and t["sell_date"] <= today:
+                qty -= float(t.get("sell_qty") or 0.0)
+            held[t["ticker"]] = held.get(t["ticker"], 0.0) + qty
+        return {k for k, q in held.items() if q > 0}
+
+    def _overlay_live(self, trades: list[dict], prices: dict, kospi: dict, today: str) -> None:
+        """Write today's live price over today's close (in place); a quote
+        that does not come back leaves the history's value."""
+        from data_fetcher import (
+            fetch_naver_realtime_index_prices, fetch_naver_realtime_prices, is_kr_code, yf_quote_batch,
+        )
+        held = sorted(self.held_tickers(trades, today))
+        kr = [t for t in held if is_kr_code(t)]
+        us = [t for t in held if not is_kr_code(t)]
+        live = {}
+        try:
+            live.update(fetch_naver_realtime_prices(kr) if kr else {})
+            for sym, q in (yf_quote_batch(us, timeout=10) if us else {}).items():
+                if isinstance(q, dict) and q.get("regularMarketPrice"):
+                    live[sym] = float(q["regularMarketPrice"])
+            k = fetch_naver_realtime_index_prices(("KOSPI",)).get("KOSPI")
+        except Exception:
+            # boundary: live prices are a refinement; yf_quote_batch raises arbitrary types.
+            logger.warning("Live prices for Total Assets failed", exc_info=True)
+            return
+        for ticker, price in live.items():
+            if ticker in prices and price and price > 0:
+                prices[ticker][today] = price
+        if k and k > 0:
+            kospi[today] = k
+
+    @staticmethod
+    def merge_fx(base: dict, yahoo: dict, start: str) -> tuple[dict, str]:
+        """The base rates from `start` on, with Yahoo's closes only for the
+        days before the first of them."""
+        if not base:
+            return yahoo, "yahoo"
+        first = min(base)
+        earlier = {d: v for d, v in yahoo.items() if start <= d < first}
+        return {**earlier, **base}, ("mixed" if earlier else "base")
+
+    @staticmethod
+    def _closes(df) -> dict:
+        """{YYYY-MM-DD: close}; empty when the frame has no Date/Close."""
+        if df is None or df.is_empty() or "Date" not in df.columns or "Close" not in df.columns:
+            return {}
+        return {str(d): float(c) for d, c in zip(df["Date"], df["Close"]) if c is not None}
 
 
 # ---------------------------------------------------------------------------

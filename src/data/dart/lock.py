@@ -112,9 +112,13 @@ class SyncLock:
     def _reclaim_if_stale(self) -> bool:
         """Remove the existing lock when its owner is gone or it is too old."""
         info = self._read()
+        try:
+            started, pid = float(info.get("started", 0)), int(info.get("pid", -1))
+        except (AttributeError, TypeError, ValueError):
+            info = None                 # not a lock this code wrote: judged by the file's age below
         if isinstance(info, dict):
-            age = self._clock() - float(info.get("started", 0))
-            alive = pid_alive(int(info.get("pid", -1)))
+            age = self._clock() - started
+            alive = pid_alive(pid)
             if alive and age < self.stale_after:
                 return False
             logger.warning("Reclaiming stale DART sync lock (pid %s, alive=%s, age %.0f s)",

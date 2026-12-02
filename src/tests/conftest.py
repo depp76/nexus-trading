@@ -135,6 +135,15 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setattr(dart_sync, "api_key_from_env", lambda: None)
     import data.dart.client as dart_client
     monkeypatch.setattr(dart_client, "api_key_from_env", lambda: None)
+    # Trading History's cash check after a KIS 조회 (docs/ui.md 8.43) runs a
+    # KisCashThread; a test never starts it (it would outlive the tab). The
+    # flow is tested by calling _on_cash_checked with a made-up result.
+    import ui.history_tab as history_tab
+    monkeypatch.setattr(history_tab.KisCashThread, "start", lambda self: None)
+    # Total Assets loads its inputs (every traded ticker's closes) on the first
+    # show; tests feed show_result instead (docs/ui.md 8.44).
+    import ui.assets_tab as assets_tab
+    monkeypatch.setattr(assets_tab.AssetTrendThread, "start", lambda self: None)
 
 
 # Close and delete the top-level widgets a test module leaves open (2026-11-20). Many UI tests

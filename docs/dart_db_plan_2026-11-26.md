@@ -70,7 +70,7 @@ CREATE TABLE fin_std (
   metric TEXT NOT NULL,              -- revenue / op_income / net_income / net_income_owners
   value_q REAL,                      -- 분기(3개월) 값
   value_ytd REAL,                    -- 누적 값
-  derived INTEGER DEFAULT 0,         -- 4분기 등 계산값이면 1
+  derived INTEGER DEFAULT 0,         -- 4분기 등 계산값이면 1 (다시 계산할 행은 q_derived, 스키마 14 -- 4장 3번)
   rcept_no TEXT NOT NULL,
   rcept_dt TEXT NOT NULL,
   PRIMARY KEY (corp_code, fiscal_year, fiscal_q, metric, rcept_no)
@@ -350,6 +350,16 @@ CREATE TABLE sync_run (
    - 회사 고유 확장 태그(`entity…`)는 `account_map` 설정 파일로 보완하고, 매핑되지 않은 회사는 목록으로 남긴다.
 2. **손익계산서 위치**: IS가 없고 CIS(포괄손익계산서)에만 있는 회사가 있다 → IS 우선, 없으면 CIS.
 3. **분기값**: 1분기는 `thstrm_amount`, 반기·3분기는 3개월값 `thstrm_amount`와 누적 `thstrm_add_amount`를 함께 저장. **4분기 = 사업보고서 연간값 − 3분기 누적**, `derived = 1`.
+   - **`q_derived`(스키마 14, 2026-12-02 코드 리뷰)**: `derived = 1`은 화면의 "†계산값" 표시로, ① 4분기, ② 반기·3분기의 3개월값을
+     `누적 − 직전 분기 누적`으로 구한 경우, ③ 비지배지분 줄이 없어 지배주주순이익을 순이익 줄에서 읽은 경우(`owners_from_net_income`)를 모두 뜻한다.
+     앞 분기를 (다시) 저장할 때 **다시 계산하는 행은 ②뿐**이어야 하므로 따로 `fin_std.q_derived = 1`로 표시하고,
+     `_recompute_derived_following`은 `q_derived = 1`(3개월값)과 `ytd_derived = 1`(누적)만 고친다. 전에는 `derived = 1` 전부를 다시 계산해,
+     ③의 보고된 3개월값이 직전 분기에 같은 연결 구분 행이 없으면 NULL로 지워졌다. 4분기는 `derive_q4`가 매번 처음부터 다시 만든다(표시와 무관).
+     `derived`의 값과 뜻, `v_fin_latest` · `v_fin_growth` · `get_financials`가 주는 열은 그대로다.
+   - **이관(`store._add_q_derived`, 열이 없을 때 한 번)**: 반기·3분기의 `derived = 1` 행 중 ③이 아닌 것은 `q_derived = 1`. ③인 행은 같은 접수번호의
+     `net_income` 행을 본다(같은 줄에서 읽었으므로) — 그 행이 뺄셈이거나(`derived = 1`) 3개월값이 없으면 `q_derived = 1`, 보고값이면 0,
+     그 행이 없으면 0(다시 계산하지 않는 쪽). 예전 규칙이 지운 ③의 3개월값은 그 `net_income` 행의 보고된 3개월값으로 되돌린다.
+     행을 지우지 않고 API를 다시 부르지 않는다.
 4. **연결 우선**: CFS 조회 → `013`이면 OFS. 실제 사용한 구분을 `fs_div`에 기록하고, 같은 회사에서 기간마다 구분이 바뀌면 경고.
 5. **정정보고서**: 새 접수번호로 저장하고 이전 행은 지우지 않는다. `filing.superseded_by`로 최신본을 가리키고, 뷰는 최신본만, 백테스트 조회는 '그날까지 접수된 최신본'을 쓴다.
 6. **단위·통화**: API 금액은 원 단위. 외화 표시 회사는 `currency`를 보존하고 증감률만 계산(원화 환산은 하지 않음).

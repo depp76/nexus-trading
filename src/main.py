@@ -285,8 +285,7 @@ class MainWindow(QMainWindow):
         self.tabs.setCornerWidget(self._status_corner, Qt.Corner.TopRightCorner)
         main_layout.addWidget(self.tabs)
 
-        # Schema + one-time JSON migrations before any tab reads the DB
-        # (TradingRecordTab loads asset_records in its constructor).
+        # Schema + one-time JSON migrations before any tab reads the DB.
         trade_db.init_db()
 
         # 1. Trading Universe Tab
@@ -297,9 +296,14 @@ class MainWindow(QMainWindow):
         self.trading_history_tab = TradingHistoryTab()
         self.tabs.addTab(self.trading_history_tab, "Trading History")
 
-        # 3. Total Assets Tab (Trading Record)
+        # 3. Total Assets Tab: rebuilt from the cash-flow ledger, the trades and
+        # daily closes (docs/ui.md 8.44; the "Asset Trend" tab merged into it
+        # on 2026-12-02).
         self.trading_record_tab = TradingRecordTab()
         self.tabs.addTab(self.trading_record_tab, "Total Assets")
+
+        # The cash-flow ledger (docs/ui.md 8.39) was a "Cash Flow" tab until
+        # 2026-12-02; it is Trading History's 입출금 장부 window now (8.43).
 
         # 4. Strategy Tab (research backtests; strategy.trend_following, spec v03).
         # Rebuilt from scratch on 2026-09-28 after the old strategy layer was reset.
@@ -528,6 +532,8 @@ class MainWindow(QMainWindow):
 
     def _on_global_auto_timer(self):
         self.universe_tab.auto_update_tick()
+        # Total Assets recomputes with today's live prices (no refresh button; docs/ui.md 8.44).
+        self.trading_record_tab.auto_update_tick()
         # Unattended KIS execution import (rate-limited inside; docs/ui.md 8.28).
         self.trading_history_tab.auto_kis_sync_tick()
 

@@ -750,3 +750,28 @@ def fetch_quarterly_financials(ticker: str, market: str):
         # boundary: contract is [] on any failure, and the US branch goes through yahooquery, which raises arbitrary types.
         logger.error("Quarterly financials fetch failed for ticker=%s", ticker, exc_info=True)
         return []
+
+
+# Naver's daily USD/KRW quotes: the 매매기준율 (base rate) Hana Bank posts, the
+# figure the "closePrice" field carries next to the cash/remittance rates.
+_NAVER_FX_URL = "https://m.stock.naver.com/front-api/marketIndex/prices"
+NAVER_FX_PAGE_SIZE = 60     # the endpoint refuses more
+
+
+def fetch_naver_usd_krw_base_page(page: int) -> dict[str, float]:
+    """{YYYY-MM-DD: base rate} of one page of Naver's daily USD/KRW quotes,
+    newest first (page 1 holds today's latest notice); empty past the
+    oldest page. Raises PAYLOAD_ERRORS on a failed or odd reply."""
+    res = _NAVER_SESSION.get(_NAVER_FX_URL, params={"category": "exchange", "reutersCode": "FX_USDKRW",
+                                                    "page": page, "pageSize": NAVER_FX_PAGE_SIZE}, timeout=8)
+    res.raise_for_status()
+    rows = res.json().get("result") or []
+    if not isinstance(rows, list):
+        raise ValueError(f"unexpected USD/KRW reply: {str(rows)[:120]}")
+    out = {}
+    for r in rows:
+        day = str(r.get("localTradedAt") or "")[:10]
+        rate = float(str(r.get("closePrice") or "0").replace(",", ""))
+        if len(day) == 10 and rate > 0:
+            out[day] = rate
+    return out
