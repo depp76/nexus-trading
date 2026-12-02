@@ -196,6 +196,9 @@ class MainWindow(QMainWindow):
 
         if initial_refresh:
             self.universe_tab.refresh_data()
+            # KIS 조회 once at start (user direction 2026-12-02, docs/ui.md 8.28),
+            # after the event loop is up so a preview opens over the shown window.
+            QTimer.singleShot(0, self.trading_history_tab.run_startup_kis_sync)
 
         self._install_tab_shortcuts()
         self._start_auto_backup(run_backup)

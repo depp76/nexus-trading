@@ -142,6 +142,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._kis_dialog = None          # the last KIS 조회 preview (tests drive it)
         self._kis_preview_open = False   # a manual preview is waiting: the auto sync stays out
         self._kis_auto_last = None       # time.monotonic() of the last unattended sync start
+        self._kis_startup = False        # the running KIS 조회 is the one at app start (no modal on failure)
         self._row_data: list = []   # (kind, rec) per visible table row
         self._settings = QSettings("PortfolioManagement", "PortfolioManagement")
         self._settings_save_timer = QTimer(self)
@@ -923,15 +924,26 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             return min(days)
         return _dt.date.today() - _dt.timedelta(days=_KIS_FIRST_LOOKBACK_DAYS)
 
-    def _fetch_kis_account(self):
-        """KIS 조회: deposit, holdings and executions off the UI thread (roadmap 6-1c)."""
+    def _fetch_kis_account(self, startup: bool = False):
+        """KIS 조회: deposit, holdings and executions off the UI thread (roadmap 6-1c).
+        `startup` (run_startup_kis_sync): a failure goes to the status bar only."""
         if self._deposit_thread is not None and self._deposit_thread.isRunning():
             return
+        self._kis_startup = startup
         self._fetch_dep_btn.setEnabled(False)
         self.status_message.emit(tr("KIS에서 예수금·체결 내역 조회 중...", "Fetching deposit and executions from KIS..."))
         self._track_thread(KisAccountThread(self._kis_query_start()), '_deposit_thread')
         self._deposit_thread.finished.connect(self._on_kis_account_fetched)
         self._deposit_thread.start()
+
+    def run_startup_kis_sync(self):
+        """KIS 조회 once at app start (user direction 2026-12-02, docs/ui.md 8.28):
+        the button's own flow (Deposit/CMA filled, preview when there are new
+        executions), but a failure is reported on the status bar, not in a
+        modal. It counts as the unattended sync's latest run, so the first
+        auto-update tick does not query KIS again right after it."""
+        self._kis_auto_last = time.monotonic()
+        self._fetch_kis_account(startup=True)
 
     def auto_kis_sync_tick(self):
         """Global auto-update tick (MainWindow): import new KIS executions without
@@ -946,6 +958,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         if self._kis_auto_last is not None and now - self._kis_auto_last < _KIS_AUTO_INTERVAL_S:
             return
         self._kis_auto_last = now
+        self._kis_startup = False
         self._fetch_dep_btn.setEnabled(False)
         self._track_thread(KisAccountThread(self._kis_query_start(), auto=True), '_deposit_thread')
         self._deposit_thread.finished.connect(self._on_kis_account_fetched)
@@ -1004,10 +1017,16 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         if sender is not None and sender is not self._deposit_thread:
             return
         self._fetch_dep_btn.setEnabled(True)
+        startup, self._kis_startup = self._kis_startup, False
         if result.get("auto"):
             self._on_kis_auto_fetched(result, err)
             return
         if err:
+            if startup:
+                logger.warning("KIS sync at start failed: %s", err)
+                self.status_message.emit(tr("시작 시 KIS 조회 실패 (KIS 조회 버튼으로 다시 시도)",
+                                            "KIS sync at start failed (retry with KIS Sync)"))
+                return
             self.status_message.emit(tr("KIS 조회 실패", "KIS fetch failed"))
             QMessageBox.critical(self, _TITLE, tr(f"KIS 계좌를 조회하지 못했습니다:\n{err}",
                                                   f"Failed to query the KIS account:\n{err}"))
@@ -1027,6 +1046,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                              "The account deposit was unreadable; Deposit was left as it was")
         deposit_msg += self._apply_kis_cma(result)
         if result.get("exec_error"):
+            if startup:
+                logger.warning("KIS sync at start: executions failed: %s", result["exec_error"])
+                self.status_message.emit(deposit_msg + tr(" · 체결 내역 조회 실패", " · executions could not be fetched"))
+                return
             self.status_message.emit(deposit_msg)
             QMessageBox.warning(self, _TITLE, tr(
                 f"체결 내역을 조회하지 못했습니다:\n{result['exec_error']}",
