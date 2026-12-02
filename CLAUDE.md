@@ -14,7 +14,7 @@ only Trend Following). Nothing places orders. The cash-flow ledger (`cash_flows`
 History's 원금 / 출금 / CMA 투입금 since 2026-12-02 (read-only cells that open the 입출금 장부 window; its KIS 조회
 then checks the balances against the ledger, records interest unattended and offers the rest, 8.43 -- it was a
 "Cash Flow" tab for a day). Total Assets takes a TWR on the securities accounts (and a USD TWR) and splits the total
-P/L into realized, unrealized and income by year and by stock (8.40, 8.41); it was the "Asset Trend" tab until it
+P/L into realized, unrealized and income by month and by stock (8.40, 8.41, 8.44); it was the "Asset Trend" tab until it
 replaced the typed weekly records on 2026-12-02 (8.44).
 
 **Strategy layer: reset on 2026-09-28 and rebuilt from
