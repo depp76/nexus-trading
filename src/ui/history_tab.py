@@ -264,14 +264,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         cell("pos_pl", tr("평가 손익", "Position P/L"))
         self._deposit_edit = self._make_money_input(tr("예: 10,000,000", "e.g. 10,000,000"))
         cell("deposit", tr("예수금", "Deposit"), "", self._deposit_edit)
-        self._withdrawal_edit = self._make_money_input(tr("예: 5,000,000", "e.g. 5,000,000"))
-        cell("withdrawal", tr("출금", "Withdrawal"), "", self._withdrawal_edit)
-        self._withdrawal_edit.setToolTip(tr("순출금: 뺀 돈 − 다시 넣은 돈(예수금이나 CMA로 다시 넣은 돈 모두; "
-                                            "CMA로 넣었으면 CMA 투입금에도 더함). "
-                                            "주식 계좌와 CMA 사이의 이체는 출금이 아닙니다.",
-                                            "Net withdrawal: money taken out − money put back (into the deposit or the CMA; "
-                                            "money put into the CMA is also added to CMA In). "
-                                            "Transfers between the stock account and the CMA are not withdrawals."))
         # The CMA (user decision 2026-12-01, docs/ui.md 8.37): a separate KIS
         # account where idle cash is kept. Its balance is part of 총자산 like
         # the deposit, so moving money between the two changes nothing; KIS
@@ -289,6 +281,17 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             "Money moved into the CMA − money taken out. Update it on a transfer "
             "(an empty field takes the balance of the first KIS Sync)"))
         cell("cma_interest", tr("CMA 이자", "CMA Interest"))
+        # 출금 last, after a divider (user direction 2026-12-02): it changes
+        # rarely and is not part of the investing itself.
+        card.add_divider()
+        self._withdrawal_edit = self._make_money_input(tr("예: 5,000,000", "e.g. 5,000,000"))
+        cell("withdrawal", tr("출금", "Withdrawal"), "", self._withdrawal_edit)
+        self._withdrawal_edit.setToolTip(tr("순출금: 뺀 돈 − 다시 넣은 돈(예수금이나 CMA로 다시 넣은 돈 모두; "
+                                            "CMA로 넣었으면 CMA 투입금에도 더함). "
+                                            "주식 계좌와 CMA 사이의 이체는 출금이 아닙니다.",
+                                            "Net withdrawal: money taken out − money put back (into the deposit or the CMA; "
+                                            "money put into the CMA is also added to CMA In). "
+                                            "Transfers between the stock account and the CMA are not withdrawals."))
 
         # Figures only, all at the KPI size (user direction 2026-11-16): no
         # line under any value, so the empty sub-labels take no height.
