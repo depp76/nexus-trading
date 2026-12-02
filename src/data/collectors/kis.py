@@ -5,6 +5,7 @@ Replaces data/collectors/kiwoom.py. Real (live) trading environment only.
 """
 import os
 import json
+import re
 import threading
 import time
 import logging
@@ -267,16 +268,42 @@ def _drop_kis_token(token: str) -> None:
             _save_kis_token_cache({})
 
 
+_URL_QUERY = re.compile(r"\?[^\s'\")>]*")
+
+
+def _without_query(text: str) -> str:
+    """`text` with every URL query string cut off: the account calls carry
+    CANO / ACNT_PRDT_CD there, and a requests error message quotes the URL."""
+    return _URL_QUERY.sub("", text)
+
+
 def _kis_get(path: str, tr_id: str, params: dict, timeout: float, tr_cont: str = ""):
     """GET a KIS REST endpoint with fresh headers. A reply refusing the token
     (HTTP 401 / EGW00121 / EGW00123) drops the cached token and retries once
-    with a new one. Returns the response unchecked (callers raise_for_status)."""
+    with a new one. Returns the response unchecked (callers raise_for_status).
+
+    The account number never reaches a log or an error window through the
+    request URL (review 2026-12-02): a transport error is raised again with
+    the query string cut from its message, and the response's url loses it,
+    so raise_for_status() names the path only."""
     r = None
     for attempt in range(2):
         headers = _kis_headers(tr_id)
         if tr_cont:
             headers["tr_cont"] = tr_cont
-        r = _KIS_SESSION.get(f"{_KIS_BASE_URL}{path}", headers=headers, params=params, timeout=timeout)
+        try:
+            r = _KIS_SESSION.get(f"{_KIS_BASE_URL}{path}", headers=headers, params=params, timeout=timeout)
+        except requests.RequestException as e:
+            if "?" not in str(e):
+                raise
+            try:
+                clean = type(e)(_without_query(str(e)))
+            except TypeError:                # a subclass with its own constructor
+                clean = requests.RequestException(_without_query(str(e)))
+            raise clean from None            # the chained original would print the URL again
+        url = getattr(r, "url", None)
+        if isinstance(url, str) and "?" in url:
+            r.url = url.split("?", 1)[0]
         if attempt == 0 and _token_rejected(r):
             logger.warning("[KIS %s] access token refused; reissuing and retrying once", tr_id)
             _drop_kis_token(str(headers.get("authorization", "")).removeprefix("Bearer "))
@@ -732,6 +759,8 @@ def fetch_investor_trend(ticker: str, days: int = 60) -> list:
         if d.get("rt_cd") != "0":
             raise RuntimeError(d.get("msg1", "unknown error"))
         items = d.get("output", [])
+        if not isinstance(items, list):      # "output": null with rt_cd 0: no usable reply, ask Naver
+            raise ValueError(f"unexpected inquire-investor output: {type(items).__name__}")
     except KIS_ERRORS:
         logger.warning("[fetch_investor_trend] KIS inquire-investor failed, falling back to Naver", exc_info=True)
         return _fetch_investor_trend_naver(ticker, days)

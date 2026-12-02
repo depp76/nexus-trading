@@ -532,6 +532,8 @@ class MainWindow(QMainWindow):
 
     def _on_global_auto_timer(self):
         self.universe_tab.auto_update_tick()
+        # Total Assets recomputes with today's live prices (no refresh button; docs/ui.md 8.44).
+        self.trading_record_tab.auto_update_tick()
         # Unattended KIS execution import (rate-limited inside; docs/ui.md 8.28).
         self.trading_history_tab.auto_kis_sync_tick()
 

@@ -8,7 +8,6 @@ tests/test_language_switch.py does: importing main loads the saved UI
 language and a switch re-imports every ui module, which must not leak into
 the other test modules.
 """
-import math
 import os
 import subprocess
 import sys
@@ -291,22 +290,6 @@ class TestStrategyCheckSectionLifecycle(unittest.TestCase):
         sec.set_variant("A0")
         self.assertIsNone(sec._ctx.track)
         self.assertEqual(len(sec._threads), 1)
-
-
-# ---------------------------------------------------------------------------
-# M12-3: Total Assets graph
-# ---------------------------------------------------------------------------
-class TestGraphDialogGap(unittest.TestCase):
-    def test_nan_usd_week_shows_a_dash(self):
-        from ui.dialogs.assets_graph import TotalAssetsGraphDialog
-        nan = math.nan
-        dlg = TotalAssetsGraphDialog(["2026-01-02", "2026-01-09", "2026-01-16"], [0.0, 1.0, 2.0],
-                                     [0.0, 5.0, 6.0], [0.0, 4.0, nan], [1e8, 1.05e8, 1.06e8],
-                                     [70000.0, 72000.0, nan])
-        self.addCleanup(dlg.close)
-        self.assertTrue(dlg.end_label_texts()[1][0].endswith(" -"))
-        self.assertTrue(dlg.tooltip_lines(2)[2][0].endswith(" -"))
-        self.assertEqual(len(dlg._end_label_artists), 2)         # no label for the missing value
 
 
 # ---------------------------------------------------------------------------

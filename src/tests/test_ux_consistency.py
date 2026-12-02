@@ -99,14 +99,8 @@ class TestTabButtons(unittest.TestCase):
     def test_assets_tab_has_no_delete_button(self):
         from ui.assets_tab import TradingRecordTab
         tab = TradingRecordTab()
-        self._check(tab, "새로고침")
+        self.assertEqual([b.text() for b in tab.findChildren(QPushButton) if b.objectName() == "primary"], [])
         self.assertFalse(any("Delete" in b.text() for b in tab.findChildren(QPushButton)))
-
-        # 8.5: informational results go to the status bar, not a modal box.
-        messages = []
-        tab.status_message.connect(messages.append)
-        tab._show_graph()                # nothing computed yet
-        self.assertEqual(len(messages), 1, messages)
 
 
 class TestTableKeys(unittest.TestCase):
@@ -359,14 +353,13 @@ class TestButtonOrderAndSizing(unittest.TestCase):
         tab.show()
         app.processEvents()
         y = lambda w: w.mapTo(tab, w.rect().center()).y()   # noqa: E731
-        self.assertEqual(y(tab.refresh_btn), y(tab.search_input))       # filters | actions + primary
-        self.assertEqual(y(tab.add_ticker_btn), y(tab.refresh_btn))     # Add Ticker opens a dialog (2026-11-16)
+        self.assertEqual(y(tab.signal_btn), y(tab.search_input))        # filters | actions (no refresh, 2026-12-02)
+        self.assertEqual(y(tab.add_ticker_btn), y(tab.signal_btn))      # Add Ticker opens a dialog (2026-11-16)
         x = lambda w: w.mapTo(tab, w.rect().topLeft()).x()   # noqa: E731
         # 종목 추가 right of the search box; 전략 신호 then the primary at the right end (2026-11-16)
         self.assertLess(x(tab.search_input), x(tab.add_ticker_btn))
         self.assertLess(x(tab.add_ticker_btn), x(next(iter(tab._market_buttons.values()))))
         self.assertLess(x(tab.filters_btn), x(tab.signal_btn))
-        self.assertLess(x(tab.signal_btn), x(tab.refresh_btn))
         self.assertEqual(tab.signal_btn.text(), "전략 신호")
         tab.hide()
 

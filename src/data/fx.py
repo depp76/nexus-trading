@@ -1,12 +1,18 @@
-"""data/fx.py — USD/KRW rate (Yahoo daily chart) with a session cache."""
-from datetime import datetime, timedelta
+"""data/fx.py — USD/KRW rate (Yahoo daily chart) with a session cache, and
+the daily 매매기준율 (base rate) series Total Assets converts with."""
+from datetime import date, datetime, timedelta
+import json
 import logging
+import os
+import threading
 import time
 import pandas as pd
 import polars as pl
 import requests
 
-from data.cache import _USD_KRW_CACHE, _USD_KRW_LOCK, _hist_df_is_stale
+import paths
+from data.cache import PAYLOAD_ERRORS, _USD_KRW_CACHE, _USD_KRW_LOCK, _hist_df_is_stale
+from data.collectors.naver import fetch_naver_usd_krw_base_page
 from data.frames import _to_polars
 
 logger = logging.getLogger(__name__)
@@ -114,3 +120,79 @@ def get_usd_krw_rate_for_date(date_str: str) -> float:
         except (ValueError, pl.exceptions.PolarsError):
             logger.debug("get_usd_krw_rate_for_date failed for date=%s", date_str, exc_info=True)
     return get_usd_krw_rate()
+
+
+# ---------------------------------------------------------------------------
+# 매매기준율: the daily USD/KRW base rate (Naver, Hana Bank's notice), cached
+# in cache/usd_krw_base.json. Past days never change, so a refresh reads only
+# the pages newer than the cache (today's row is re-read: the bank posts
+# several notices a day and the latest stands).
+# ---------------------------------------------------------------------------
+_BASE_LOCK = threading.Lock()
+_BASE_MEMO: dict = {"rows": None, "fetched_at": None}
+_BASE_TTL = timedelta(minutes=30)
+_BASE_MAX_PAGES = 200           # ~48 years at 60 rows a page; a guard, not a limit reached
+
+
+def _load_base_cache() -> dict[str, float]:
+    try:
+        with open(paths.USD_KRW_BASE_CACHE_FILE, encoding="utf-8") as f:
+            return {k: float(v) for k, v in json.load(f).items()}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, TypeError, AttributeError):
+        logger.debug("USD/KRW base-rate cache unreadable, ignoring", exc_info=True)
+        return {}
+
+
+def _save_base_cache(rows: dict[str, float]) -> None:
+    path = paths.USD_KRW_BASE_CACHE_FILE
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dict(sorted(rows.items())), f)
+        os.replace(tmp, path)
+    except OSError:
+        logger.warning("USD/KRW base-rate cache save failed", exc_info=True)
+
+
+def get_usd_krw_base_history(start: str) -> dict[str, float]:
+    """{YYYY-MM-DD: 매매기준율} from `start` (YYYY-MM-DD) to today, business
+    days only. A failed download returns what the cache holds (possibly
+    nothing); the caller fills the gaps."""
+    with _BASE_LOCK:
+        rows = _BASE_MEMO["rows"]
+        fresh = _BASE_MEMO["fetched_at"] is not None and datetime.now() - _BASE_MEMO["fetched_at"] < _BASE_TTL
+        if rows is None:
+            rows = _load_base_cache()
+        if not (fresh and rows and min(rows) <= start):
+            rows = _update_base_rows(dict(rows), start)
+            _BASE_MEMO["rows"], _BASE_MEMO["fetched_at"] = rows, datetime.now()
+        return {d: v for d, v in rows.items() if d >= start}
+
+
+def _update_base_rows(rows: dict[str, float], start: str) -> dict[str, float]:
+    """Read pages newest first until they reach what the cache already holds
+    (and the cache reaches back to `start`) or `start` itself."""
+    cached = dict(rows)
+    covered_back = bool(rows) and min(rows) <= start
+    newest_cached = max(rows) if rows else None
+    today = date.today().isoformat()
+    try:
+        for page in range(1, _BASE_MAX_PAGES + 1):
+            got = fetch_naver_usd_krw_base_page(page)
+            if not got:
+                break
+            rows.update(got)
+            oldest = min(got)
+            if oldest <= start or (covered_back and newest_cached and oldest < min(newest_cached, today)):
+                break
+    except PAYLOAD_ERRORS as e:
+        # The pages read so far are dropped: kept, they could leave a hole between
+        # themselves and the cache that the next refresh (which stops at the first
+        # page reaching the newest day held) would never fill (review 2026-12-02).
+        logger.warning("USD/KRW base-rate fetch failed, using %d cached days: %s", len(cached), e)
+        return cached
+    _save_base_cache({d: v for d, v in rows.items() if d < today})
+    return rows

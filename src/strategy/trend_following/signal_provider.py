@@ -325,13 +325,15 @@ def check_stock(variant_id: str, ticker: str, book: PriceBook | None, index_clos
     if any(r.ok for r in exits):
         verdict, text = "exit", tr("청산 신호", "Exit signal")
     elif v.mode == "high52":
-        rank = picks.rank_of(ticker) if picks is not None and picks.variant_id == variant_id else None
+        # Another variant's universe run says nothing about this one's rank.
+        same = picks if picks is not None and picks.variant_id == variant_id else None
+        rank = same.rank_of(ticker) if same is not None else None
         if eligible and rank and rank[0] == "top" and rank[1] <= p.max_positions:
             verdict, text = "hold", tr(f"보유 대상 (상위 {rank[1]})", f"Held (Top {rank[1]})")
         elif eligible:
             verdict = "none"
             text = (tr(f"조건 통과 · 상위 {rank[1]}", f"Eligible · Top {rank[1]}") if rank and rank[0] == "top"
-                    else tr("조건 통과 (순위는 유니버스 계산)", "Eligible (rank needs a universe run)") if picks is None
+                    else tr("조건 통과 (순위는 유니버스 계산)", "Eligible (rank needs a universe run)") if same is None
                     else tr("조건 통과 · 상위 10 밖", "Eligible · outside the top 10"))
         else:
             verdict, text = "none", tr("조건 미달", "Not eligible")

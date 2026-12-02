@@ -597,7 +597,7 @@ class _Job:
         # file is needed (review_agy M1); a segment-only target sorts by the Universe.
         rank = self._rank(set(by_stock)) if by_stock else (lambda _s: 0)
         tpos = {c: i for i, c in enumerate(targets)}
-        stocks = sorted(set(by_stock) | target_set, key=lambda c: (rank(c), tpos.get(c, len(tpos)), c))
+        stocks = sorted(set(by_stock) | target_set, key=lambda c: (rank(c), tpos.get(c, len(tpos)), c or ""))   # a company without a stock code
         q_of = fil.Q_BY_REPRT
         total = len(groups)
         i = 0

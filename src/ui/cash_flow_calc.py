@@ -96,22 +96,25 @@ def replay(flows: list[dict]) -> tuple[list[dict], dict]:
 
 
 def reconcile(flows: list[dict], trades: list[dict], *, deposit: float, cma: float,
-              start: str = KIS_START) -> dict:
+              start: str = KIS_START, today: str = "") -> dict:
     """The KIS balances against what the ledger explains since `start`:
     expected deposit = stock-account cash flows - buys + sells (trade amounts
     carry their fees and taxes), expected CMA = moves in - moves out + CMA
-    interest. A NaN balance (not read) leaves its gap None."""
+    interest. A NaN balance (not read) leaves its gap None. With `today`, a
+    flow, buy or sell dated after it is left out: it has not reached the
+    balances yet (review 2026-12-02)."""
+    end = today or "9999-12-31"
     exp_dep = exp_cma = 0.0
     for f in flows:
-        if f["date"] < start or f.get("source") == KIWOOM_SOURCE:
+        if f["date"] < start or f["date"] > end or f.get("source") == KIWOOM_SOURCE:
             continue
         amount = float(f["amount"])
         exp_dep += STOCK_SIGN[f["kind"]] * amount
         exp_cma += CMA_SIGN.get(f["kind"], 0) * amount
     for t in trades:
-        if (t.get("buy_date") or "") >= start:
+        if start <= (t.get("buy_date") or "") <= end:
             exp_dep -= float(t.get("buy_amount") or 0.0)
-        if (t.get("sell_date") or "") >= start:
+        if start <= (t.get("sell_date") or "") <= end:
             exp_dep += float(t.get("sell_amount") or 0.0)
 
     def gap(actual, expected):
@@ -243,10 +246,12 @@ def suggest(result: dict, date: str, dividends: list[dict] = ()) -> list[dict]:
     KIS (`merge_dividends`) come first, each on its pay day, and their sum is
     taken out of the stock-account gap; when what is left is the withholding
     tax of a schedule estimate (give or take SMALL_GAP of interest), that
-    dividend was tax-free and its gross amount is used. A small remaining stock-account gap is deposit interest,
-    a larger one a deposit or withdrawal; a CMA gap under CMA_SMALL_GAP is
-    CMA interest, a larger one money put straight in (or taken straight out
-    of) the CMA."""
+    dividend was tax-free and its gross amount is used. A small remaining stock-account gap is deposit interest
+    (a small negative one too, but `split_auto` never records that unasked),
+    a larger one a deposit or withdrawal; a positive CMA gap under
+    CMA_SMALL_GAP is CMA interest, a larger one money put straight into the
+    CMA, and a negative one of any size money taken straight out of it --
+    interest is never negative (review 2026-12-02)."""
     out = []
     g = result.get("deposit_gap")
     divs = [dict(d) for d in dividends]
@@ -268,7 +273,7 @@ def suggest(result: dict, date: str, dividends: list[dict] = ()) -> list[dict]:
             out.append({"date": date, "kind": "deposit" if g > 0 else "withdrawal", "amount": abs(g)})
     g = result.get("cma_gap")
     if g:
-        if abs(g) < CMA_SMALL_GAP:
+        if 0 < g < CMA_SMALL_GAP:
             out.append({"date": date, "kind": "cma_interest", "amount": g})
         elif g > 0:
             out += [{"date": date, "kind": "deposit", "amount": g},
@@ -290,7 +295,8 @@ def check_proposals(result: dict, flows: list[dict], trades: list[dict], today: 
     """(reconcile's figures, the rows to offer) from a KisCashThread result:
     dividends from the account's rights, else from the schedule, then what is
     left of the gaps (`suggest`)."""
-    check = reconcile(flows, trades, deposit=result["deposit"], cma=result.get("cma", float("nan")))
+    check = reconcile(flows, trades, deposit=result.get("deposit", float("nan")),
+                      cma=result.get("cma", float("nan")), today=today)
     dividends = merge_dividends(
         rights_dividends(result.get("rights") or [], trades, flows, start=KIS_START, today=today),
         expected_dividends(result.get("schedule") or {}, trades, flows, start=KIS_START, today=today))
@@ -302,18 +308,25 @@ def split_auto(proposals: list[dict]) -> tuple[list[dict], list[dict]]:
     interest is recorded unasked (user decision 2026-12-02): `suggest` calls a
     stock-account gap interest only up to SMALL_GAP and a CMA gap only under
     CMA_SMALL_GAP; deposits, withdrawals and dividends change what the user
-    owns or are estimates, so they wait."""
+    owns or are estimates, so they wait. So does a negative "interest": money
+    that left an account is not income, and recording it unasked would turn
+    an unrecorded withdrawal into a loss (review 2026-12-02)."""
+    def is_auto(p):
+        return p["kind"] in AUTO_KINDS and float(p["amount"]) > 0
     auto = [dict(p, memo=tr("자동 기록 (KIS 대조)", "Recorded automatically (KIS check)"))
-            for p in proposals if p["kind"] in AUTO_KINDS]
-    return auto, [p for p in proposals if p["kind"] not in AUTO_KINDS]
+            for p in proposals if is_auto(p)]
+    return auto, [p for p in proposals if not is_auto(p)]
 
 
 def check_summary(result: dict, check: dict) -> str:
     """Two lines: each account's KIS balance, the ledger's figure and the gap."""
-    lines = [tr(f"주식 계좌 예수금 {result['deposit']:,.0f} (장부 기준 {check['expected_deposit']:,.0f}, "
-                f"차이 {check['deposit_gap']:+,.0f})",
-                f"Stock deposit {result['deposit']:,.0f} (ledger {check['expected_deposit']:,.0f}, "
-                f"gap {check['deposit_gap']:+,.0f})")]
+    if check["deposit_gap"] is None:        # KIS sent no readable deposit: only the CMA is checked
+        lines = [tr("주식 계좌 예수금을 읽지 못했습니다", "Stock deposit unreadable")]
+    else:
+        lines = [tr(f"주식 계좌 예수금 {result['deposit']:,.0f} (장부 기준 {check['expected_deposit']:,.0f}, "
+                    f"차이 {check['deposit_gap']:+,.0f})",
+                    f"Stock deposit {result['deposit']:,.0f} (ledger {check['expected_deposit']:,.0f}, "
+                    f"gap {check['deposit_gap']:+,.0f})")]
     if check["cma_gap"] is None:
         lines.append(tr(f"CMA 잔고를 읽지 못했습니다 {result.get('cma_error', '')}",
                         f"CMA balance unreadable {result.get('cma_error', '')}"))

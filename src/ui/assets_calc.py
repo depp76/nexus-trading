@@ -24,7 +24,8 @@ at the close: r = (S_d - F_d) / S_{d-1} - 1. CMA moves and income are
 inside the securities and never a flow.
 
 **In USD** (user direction 2026-12-02): every amount divided by that day's
-USD/KRW; the USD TWR chains the same way on USD values, so it carries the
+USD/KRW -- the day's 매매기준율 (AssetTrendThread), which also turns US closes
+into won; the USD TWR chains the same way on USD values, so it carries the
 currency's move. The USD principal adds each day's new principal at that
 day's rate, so the USD P/L is total_usd - principal_usd.
 
@@ -146,9 +147,13 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             stocks += qty * close
         securities = cash + stocks + cma
         rate = fx.at(day) if fx else None
-        if rate and principal != prev_principal:
-            principal_usd += (principal - prev_principal) / rate
-        prev_principal = principal
+        # A day without a rate keeps its new principal waiting: it is added at
+        # the first rate that follows instead of being left out of the USD
+        # principal for good, which showed it as USD profit (review 2026-12-02).
+        if rate:
+            if principal != prev_principal:
+                principal_usd += (principal - prev_principal) / rate
+            prev_principal = principal
         out.append({"date": day, "cash": cash, "stocks": stocks, "cma": cma, "securities": securities,
                     "principal": principal, "withdrawal": withdrawal, "total": securities + withdrawal,
                     "flow": flow, "stale": stale, "fx": rate, "principal_usd": principal_usd})
@@ -222,8 +227,10 @@ def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
             row["week_pl"] = row["cum_pl"] - prev["cum_pl"]
             row["week_pl_usd"] = (row["cum_pl_usd"] - prev["cum_pl_usd"]
                                   if row["cum_pl_usd"] is not None and prev["cum_pl_usd"] is not None else None)
-            row["week_twr"] = (1 + row["twr"]) / (1 + prev["twr"]) - 1.0
-            row["week_twr_usd"] = (1 + row["twr_usd"]) / (1 + prev["twr_usd"]) - 1.0
+            # A cumulative growth of 0 (everything lost) has no weekly rate after it.
+            row["week_twr"] = (1 + row["twr"]) / (1 + prev["twr"]) - 1.0 if 1 + prev["twr"] else None
+            row["week_twr_usd"] = ((1 + row["twr_usd"]) / (1 + prev["twr_usd"]) - 1.0
+                                   if 1 + prev["twr_usd"] else None)
             pk = prev["kospi"]
             pk_usd = pk / prev["fx"] if pk and prev.get("fx") else None
             row["kospi_week"] = k / pk - 1.0 if k and pk else None
@@ -276,8 +283,9 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
 
 def build(inputs: dict, today: str) -> dict:
     """Everything the tab shows, from AssetTrendThread's result: {"daily",
-    "weekly", "summary", "missing"} (missing = held tickers without a price
-    series, valued at their buy price)."""
+    "weekly", "summary", "missing", "fx_source"} (missing = held tickers
+    without a price series, valued at their buy price; fx_source = where
+    USD/KRW came from, passed through)."""
     flows, trades = inputs.get("flows", []), inputs.get("trades", [])
     prices = {t: Series(p) for t, p in inputs.get("prices", {}).items()}
     kospi, fx = Series(inputs.get("kospi", {})), Series(inputs.get("fx", {}))
@@ -287,7 +295,8 @@ def build(inputs: dict, today: str) -> dict:
     return {"daily": daily, "weekly": weekly_rows(daily, kospi),
             "summary": summary(daily, kospi, today[:4]),
             "breakdown": pl_breakdown(flows, trades, prices, fx, us, today),
-            "missing": sorted(t for t, s in prices.items() if not s)}
+            "missing": sorted(t for t, s in prices.items() if not s),
+            "fx_source": inputs.get("fx_source", "base")}
 
 
 _INCOME_PARTS = ("dividend", "interest", "cma_interest", "other")
@@ -304,8 +313,9 @@ def unrealized_at(trades: list[dict], prices: dict, fx: Series, us_tickers: set[
     return out
 
 
-def _realized(t: dict) -> float:
-    if not t.get("sell_date"):
+def _realized(t: dict, today: str) -> float:
+    """The lot's realized P/L; 0 for a lot not sold by `today`."""
+    if not t.get("sell_date") or t["sell_date"] > today:
         return 0.0
     return float(t.get("sell_amount") or 0.0) - _cost(t, float(t.get("sell_qty") or 0.0))
 
@@ -321,8 +331,12 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
     unrealized P/L of what is held, and the income kinds of the ledger.
 
     Returns {"total": {part: amount, "sum": ...}, "years": [{"year", parts...,
-    "sum"}] (unrealized = its change over the year), "stocks": [{"ticker",
-    "name", "realized", "unrealized", "dividend", "sum"}] (largest first)}."""
+    "sum"}] (unrealized = its change over the year; every year from the first
+    buy or income to today's, so a year without a sale or income still shows
+    what its holdings did and the parts add up to the total P/L -- review
+    2026-12-02), "stocks": [{"ticker", "name", "realized", "unrealized",
+    "dividend", "sum"}] (largest first)}. A sale dated after `today` has not
+    happened yet: the lot is still held."""
     def empty():
         return dict.fromkeys(PL_PARTS, 0.0)
     years: dict[str, dict] = {}
@@ -332,8 +346,8 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
         ticker = t.get("ticker") or t.get("company") or ""
         names.setdefault(ticker, t.get("company") or ticker)
         st = stocks.setdefault(ticker, {"realized": 0.0, "unrealized": 0.0, "dividend": 0.0})
-        r = _realized(t)
-        if r or t.get("sell_date"):
+        r = _realized(t, today)
+        if t.get("sell_date") and t["sell_date"] <= today:
             st["realized"] += r
             years.setdefault(t["sell_date"][:4], empty())["realized"] += r
         held = _held_qty(t, today)
@@ -349,6 +363,10 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
             names.setdefault(ticker, f.get("name") or ticker)
             stocks.setdefault(ticker, {"realized": 0.0, "unrealized": 0.0, "dividend": 0.0})["dividend"] += \
                 float(f["amount"])
+    starts = [t["buy_date"][:4] for t in trades if t.get("buy_date") and t["buy_date"] <= today] + list(years)
+    if starts:
+        for y in range(int(min(starts)), int(today[:4]) + 1):
+            years.setdefault(str(y), empty())
     prev = 0.0
     for year in sorted(years):
         end = today if year == today[:4] else f"{year}-12-31"

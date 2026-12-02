@@ -14,6 +14,7 @@ every saved edit so Trading History re-reads the figures.
 from __future__ import annotations
 
 import logging
+import sqlite3
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QShortcut
@@ -105,7 +106,11 @@ class CashLedgerDialog(QDialog):
     # ---data ---
     def load(self):
         """Re-read the ledger and redraw everything."""
-        self._flows = trade_db.load_cash_flows()
+        try:
+            self._flows = trade_db.load_cash_flows()
+        except sqlite3.Error as e:
+            self._db_failed(tr("장부를 읽지 못했습니다", "Could not read the ledger"), e)
+            return
         rows, self._totals = replay(self._flows)
         self._rows = list(reversed(rows))
         self._fill_table()
@@ -178,8 +183,18 @@ class CashLedgerDialog(QDialog):
         except ValueError as e:
             QMessageBox.warning(self, _TITLE, str(e))
             return False
+        except sqlite3.Error as e:
+            self._db_failed(tr("기록을 저장하지 못했습니다", "Could not save the entry"), e)
+            return False
         self._reload()
         return True
+
+    def _db_failed(self, what: str, e: Exception) -> None:
+        """A locked or failing portfolio.db: log it and tell the user; the
+        window keeps what it shows (same handling as Trading History's
+        _save_cash_rows)."""
+        logger.error("Cash ledger: %s", what, exc_info=True)
+        QMessageBox.warning(self, _TITLE, f"{what}:\n{e}")
 
     def _reload(self):
         self.load()
@@ -200,6 +215,9 @@ class CashLedgerDialog(QDialog):
         except ValueError as e:
             QMessageBox.warning(self, _TITLE, str(e))
             return
+        except sqlite3.Error as e:
+            self._db_failed(tr("기록을 고치지 못했습니다", "Could not update the entry"), e)
+            return
         self._reload()
 
     def _delete_selected(self):
@@ -212,9 +230,12 @@ class CashLedgerDialog(QDialog):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if reply != QMessageBox.StandardButton.Yes:
             return
-        for row in targets:
-            trade_db.delete_cash_flow(row["id"])
-        self._reload()
+        try:
+            for row in targets:
+                trade_db.delete_cash_flow(row["id"])
+        except sqlite3.Error as e:
+            self._db_failed(tr("기록을 삭제하지 못했습니다", "Could not delete the entry"), e)
+        self._reload()       # the rows deleted before a failure are gone: show what is left
 
     def _on_context_menu(self, pos):
         r = self._table.rowAt(pos.y())

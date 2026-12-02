@@ -170,8 +170,9 @@ class StockTable(QTableWidget):
         # because the last column's own grid line already sits on the
         # viewport's last pixel and a frame border there would make 2 px.
         self.setStyleSheet("QTableWidget { border-right: none; }")
-        self._empty_hint = _EmptyHint(self, tr("아직 불러온 종목이 없습니다 -- 새로고침으로 유니버스를 받습니다",
-                                                  "No stocks loaded yet -- Refresh fetches the universe"))
+        self._empty_hint = _EmptyHint(self, tr("아직 불러온 종목이 없습니다 -- 유니버스를 받는 중이거나 다음 자동 갱신 때 받습니다",
+                                                  "No stocks loaded yet -- the universe is being fetched or comes "
+                                                  "with the next auto-update"))
         # Default delegate for the plain text columns: no focus frame on the
         # clicked cell (2026-11-25); the columns below override it.
         self._plain_delegate = NoFocusDelegate(self)

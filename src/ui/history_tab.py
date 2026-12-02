@@ -491,8 +491,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # The rebuilt tab reads principal/deposit/withdrawal from QSettings, so
         # an edit still inside the 400 ms debounce is written first (review_agy H17).
         self.flush_pending_settings()
+        # The rows a cash check left for the user wait on the toolbar button; they
+        # are plain dicts and would otherwise be gone until the next check.
         return {"period": self._period_filter, "by_month": self._sort_by_date,
-                "hide_stale": self._hide_stale_closed, "search": self._search_edit.text()}
+                "hide_stale": self._hide_stale_closed, "search": self._search_edit.text(),
+                "cash_pending": [dict(r) for r in self._cash_pending],
+                "cash_summary": getattr(self, "_cash_summary", "")}
 
     def import_state(self, state: dict) -> None:
         self._search_edit.blockSignals(True)
@@ -501,6 +505,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._hide_stale_closed = state["hide_stale"]
         self._on_grouping_changed("month" if state["by_month"] else "buy")
         self._on_period_filter_changed(state["period"])
+        if state.get("cash_pending"):
+            self._cash_summary = state.get("cash_summary", "")
+            self._set_cash_pending(state["cash_pending"])
 
     def _on_grouping_changed(self, key: str):
         self._sort_by_date = key == "month"

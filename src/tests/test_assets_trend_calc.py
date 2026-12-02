@@ -207,21 +207,56 @@ class TestTotalAssetsTab(unittest.TestCase):
             tab._scroll_to_latest()
         self.assertEqual(scroll.call_args.args[0].text(), "2026-01-16")
 
-    def test_parts_columns_toggle(self):
+    def test_parts_always_shown_and_no_extra_buttons(self):
+        """User direction 2026-12-02: no 구성 / 그래프 / 새로고침 buttons."""
+        from PyQt6.QtWidgets import QPushButton
         tab, col = self._tab()
-        self.assertTrue(tab._table.isColumnHidden(col["stocks"]))
-        tab._on_parts_clicked()
         self.assertFalse(tab._table.isColumnHidden(col["stocks"]))
-        self.assertEqual(tab.export_state(), {"currency": "KRW", "show_parts": True})
+        self.assertEqual([b.text() for b in tab.findChildren(QPushButton)], ["통화(KRW)"])
+        self.assertEqual(tab.export_state(), {"currency": "KRW"})
+
+    def test_auto_update_keeps_the_view_and_skips_an_unchanged_result(self):
+        from unittest.mock import patch
+        tab, col = self._tab()
+        inputs = {"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX}
+        with patch.object(tab, "_render") as render:
+            tab.show_result(build(inputs, "2026-01-16"), auto=True)          # same numbers
+        render.assert_not_called()
+        self.assertIn("자동 갱신", tab._footer.text())
+        prices = {**PRICES, "AAA": {**PRICES["AAA"], "2026-01-16": PRICES["AAA"]["2026-01-16"] * 2}}
+        with patch.object(tab, "_scroll_to_latest") as scroll:
+            tab.show_result(build({**inputs, "prices": prices}, "2026-01-16"), auto=True)
+        scroll.assert_not_called()                                              # the view stays put
+        self.assertNotEqual(tab._result["summary"]["total"], build(inputs, "2026-01-16")["summary"]["total"])
+
+    def test_auto_tick_waits_for_the_first_show(self):
+        from unittest.mock import patch
+        tab, _col = self._tab()
+        with patch.object(tab, "refresh") as refresh:
+            tab.auto_update_tick()
+            refresh.assert_not_called()
+            tab._loaded_once = True
+            tab.auto_update_tick()
+            refresh.assert_called_once_with(auto=True)
+
+    def test_table_shows_krw_and_usd_side_by_side(self):
+        """User direction 2026-12-02: one table, the USD group at the day's rate."""
+        tab, col = self._tab()
+        w = tab._result["weekly"][-1]                                          # 2026-01-16, rate 1500
+        self.assertEqual(tab._table.item(0, col["fx"]).text(), "1,500.0")
+        self.assertEqual(tab._table.item(0, col["total"]).text(), f"{w['total']:,.0f}")
+        self.assertEqual(tab._table.item(0, col["total_usd"]).text(), f"${w['total'] / 1500:,.0f}")
+        self.assertEqual(tab._table.item(0, col["twr_usd"]).text(), f"{w['twr_usd'] * 100:+.1f}%")
+        self.assertFalse(tab._table.isColumnHidden(col["total_usd"]))
 
     def test_usd_switch(self):
         tab, col = self._tab()
+        before = [tab._table.item(0, c).text() for c in range(tab._table.columnCount())]
         tab._on_currency_clicked()
         self.assertEqual(tab._kpi.cells["principal"][0].text(), f"${2000 / 1400:,.0f}")
-        self.assertTrue(tab._table.item(0, col["total"]).text().startswith("$"))
+        self.assertEqual([tab._table.item(0, c).text() for c in range(tab._table.columnCount())], before)
         s = tab._result["summary"]
         self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr_usd'] * 100:+.1f}%")
-        self.assertIn("USD", tab._grouped_hdr._sub_labels[col["total"]])
         tab.import_state({"currency": "KRW"})
         self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr'] * 100:+.1f}%")
 
@@ -247,10 +282,90 @@ class TestSharedToolbarWidth(unittest.TestCase):
         h._settings_save_timer.stop()
         a = TradingRecordTab()
         buttons = [*u._market_buttons.values(), u.tg_filter_btn, u.filters_btn, u.add_ticker_btn,
-                   u.signal_btn, u.refresh_btn,
+                   u.signal_btn,
                    h._period_btn, h._group_btn, h._stale_btn, h._summary_btn, h._fetch_dep_btn,
                    h._add_trade_btn,
-                   a._currency_btn, a._parts_btn, a._graph_btn, a.refresh_btn]
+                   a._currency_btn]
         self.assertEqual({b.width() for b in buttons}, {toolbar_button_width()})
         for b in buttons:
             self.assertGreaterEqual(b.width(), b.sizeHint().width(), b.text())
+
+
+class TestBaseRateSource(unittest.TestCase):
+    """USD/KRW is the day's 매매기준율 (user direction 2026-12-02)."""
+
+    def test_merge_fx(self):
+        from threads.fetch_threads import AssetTrendThread
+        yahoo = {"2025-01-02": 1470.0, "2025-02-20": 1440.0, "2025-02-24": 1441.0}
+        fx, src = AssetTrendThread.merge_fx({"2025-02-24": 1430.2}, yahoo, "2025-02-14")
+        self.assertEqual(fx, {"2025-02-20": 1440.0, "2025-02-24": 1430.2})   # base wins, Yahoo only before it
+        self.assertEqual(src, "mixed")
+        self.assertEqual(AssetTrendThread.merge_fx({"2025-02-14": 1.0}, yahoo, "2025-02-14")[1], "base")
+        self.assertEqual(AssetTrendThread.merge_fx({}, yahoo, "2025-02-14"), (yahoo, "yahoo"))
+
+    def test_history_reads_only_new_pages_and_keeps_the_cache(self):
+        import datetime as dt
+        import json
+        import os
+        import tempfile
+        from unittest.mock import patch
+        import data.fx as fx
+        import paths
+        today = dt.date.today()
+        days = [(today - dt.timedelta(days=i)).isoformat() for i in range(200)]
+        pages = [dict.fromkeys(days[i:i + 60], 1300.0) for i in range(0, 200, 60)]
+        calls = []
+
+        def page(n):
+            calls.append(n)
+            return pages[n - 1] if n <= len(pages) else {}
+        with tempfile.TemporaryDirectory() as tmp,                 patch.object(paths, "USD_KRW_BASE_CACHE_FILE", os.path.join(tmp, "fx.json")),                 patch.object(fx, "fetch_naver_usd_krw_base_page", page),                 patch.dict(fx._BASE_MEMO, {"rows": None, "fetched_at": None}):
+            got = fx.get_usd_krw_base_history(days[150])
+            self.assertEqual(calls, [1, 2, 3])
+            self.assertEqual(min(got), days[150])
+            with open(paths.USD_KRW_BASE_CACHE_FILE, encoding="utf-8") as f:
+                self.assertNotIn(today.isoformat(), json.load(f))             # today's notice is re-read
+            fx._BASE_MEMO.update(rows=None, fetched_at=None)                   # a new session: cache on disk only
+            calls.clear()
+            fx.get_usd_krw_base_history(days[150])
+            self.assertEqual(calls, [1])
+
+    def test_failed_download_serves_the_cache(self):
+        from unittest.mock import patch
+        import requests
+        import data.fx as fx
+
+        def boom(_n):
+            raise requests.ConnectionError("offline")
+        with patch.object(fx, "fetch_naver_usd_krw_base_page", boom),                 patch.object(fx, "_load_base_cache", lambda: {"2025-03-04": 1460.0}),                 patch.dict(fx._BASE_MEMO, {"rows": None, "fetched_at": None}):
+            self.assertEqual(fx.get_usd_krw_base_history("2025-03-01"), {"2025-03-04": 1460.0})
+
+
+class TestLivePriceOverlay(unittest.TestCase):
+    """Today's close is the live price for the 60 s auto update (2026-12-02)."""
+
+    def test_held_tickers(self):
+        from threads.fetch_threads import AssetTrendThread
+        trades = [{"ticker": "A", "buy_date": "2026-01-02", "qty": 5, "sell_date": "2026-01-05", "sell_qty": 5},
+                  {"ticker": "B", "buy_date": "2026-01-02", "qty": 5, "sell_date": "2026-01-05", "sell_qty": 2},
+                  {"ticker": "C", "buy_date": "2026-02-01", "qty": 1}]
+        self.assertEqual(AssetTrendThread.held_tickers(trades, "2026-01-10"), {"B"})
+
+    def test_overlay_writes_today_and_keeps_history_on_failure(self):
+        from unittest.mock import patch
+        from threads.fetch_threads import AssetTrendThread
+        trades = [{"ticker": "005930", "buy_date": "2026-01-02", "qty": 1},
+                  {"ticker": "QQQM", "buy_date": "2026-01-02", "qty": 1}]
+        prices = {"005930": {"2026-01-09": 100.0}, "QQQM": {"2026-01-09": 200.0}}
+        kospi = {"2026-01-09": 3000.0}
+        t = AssetTrendThread()
+        with patch("data_fetcher.fetch_naver_realtime_prices", return_value={"005930": 105.0}), \
+                patch("data_fetcher.yf_quote_batch", return_value={"QQQM": {"regularMarketPrice": 210.0}}), \
+                patch("data_fetcher.fetch_naver_realtime_index_prices", return_value={"KOSPI": 3050.0}):
+            t._overlay_live(trades, prices, kospi, "2026-01-12")
+        self.assertEqual(prices["005930"]["2026-01-12"], 105.0)
+        self.assertEqual(prices["QQQM"]["2026-01-12"], 210.0)
+        self.assertEqual(kospi["2026-01-12"], 3050.0)
+        with patch("data_fetcher.fetch_naver_realtime_prices", side_effect=RuntimeError("x")):
+            t._overlay_live(trades, prices, kospi, "2026-01-13")
+        self.assertNotIn("2026-01-13", prices["005930"])

@@ -10,8 +10,16 @@ logger = logging.getLogger(__name__)
 
 
 def cancel_thread(thread) -> None:
-    """Ask a worker that supports it (TrendFollowingResearchThread,
-    SignalPicksThread) to stop at its next check; a no-op for the rest."""
+    """Ask a worker to stop at its next check: its own cancel() when it has
+    one (TrendFollowingResearchThread, SignalPicksThread) and Qt's
+    interruption request, which the loops of KisCashThread and
+    AssetTrendThread read (review 2026-12-02: nothing ever requested it). A
+    no-op for a worker that checks neither."""
+    if isinstance(thread, QThread):
+        try:
+            thread.requestInterruption()
+        except RuntimeError:          # the C++ object is gone
+            pass
     cancel = getattr(thread, "cancel", None)
     if callable(cancel):
         try:

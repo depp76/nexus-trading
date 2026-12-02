@@ -948,14 +948,24 @@ class AssetTrendThread(QThread):
     ledger, the trades and a daily close for every traded ticker, plus USD/KRW
     and KOSPI. The tab does the maths (ui.assets_calc).
 
+    USD/KRW is the day's 매매기준율 (user direction 2026-12-02); days before
+    that series starts, or every day when it cannot be read, take Yahoo's
+    close (`fx_source` says which: "base", "mixed" or "yahoo").
+
+    Today's close of every stock held and of KOSPI is the live price (Naver
+    for KR codes, Yahoo for the rest) when one comes back: the daily-history
+    cache keeps today's first bar, so the 60-second auto update would
+    otherwise repeat the same numbers all day (user direction 2026-12-02).
+
     progress(text); finished(result, error): result is {"flows", "trades",
-    "prices" (ticker -> {date: close}), "kospi", "fx"}, error "" on success."""
+    "prices" (ticker -> {date: close}), "kospi", "fx", "fx_source"}, error ""
+    on success."""
     progress = pyqtSignal(str)
     finished = pyqtSignal(object, str)
 
     def run(self):
         import trade_db
-        from data_fetcher import get_usd_krw_history
+        from data_fetcher import get_usd_krw_base_history, get_usd_krw_history
         try:
             flows = trade_db.load_cash_flows()
             trades = trade_db.load_all_trades()
@@ -968,15 +978,69 @@ class AssetTrendThread(QThread):
                     return
                 self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})", f"Loading prices... ({i}/{len(tickers)})"))
                 prices[ticker] = self._closes(get_historical_data(ticker, start))
+            self.progress.emit(tr("매매기준율 불러오는 중...", "Loading USD/KRW base rates..."))
+            fx_start = (_dt.date.fromisoformat(start) - _dt.timedelta(days=10)).isoformat()   # a rate for a weekend start
+            fx, fx_source = self.merge_fx(get_usd_krw_base_history(fx_start), self._closes(get_usd_krw_history()),
+                                          fx_start)
+            kospi = self._closes(get_historical_data("KS11", start))
+            self._overlay_live(trades, prices, kospi, _dt.date.today().isoformat())
             result = {"flows": flows, "trades": trades, "prices": prices,
-                      "kospi": self._closes(get_historical_data("KS11", start)),
-                      "fx": self._closes(get_usd_krw_history())}
+                      "kospi": kospi, "fx": fx, "fx_source": fx_source}
         except Exception as e:
             # boundary: the thread must always emit finished; the error text is shown to the user.
             logger.warning("Asset trend inputs failed", exc_info=True)
             self.finished.emit({}, str(e))
             return
         self.finished.emit(result, "")
+
+    @staticmethod
+    def held_tickers(trades: list[dict], today: str) -> set[str]:
+        """Tickers with shares left at `today`."""
+        held = {}
+        for t in trades:
+            if not t.get("ticker") or (t.get("buy_date") or "9999") > today:
+                continue
+            qty = float(t.get("qty") or 0.0)
+            if t.get("sell_date") and t["sell_date"] <= today:
+                qty -= float(t.get("sell_qty") or 0.0)
+            held[t["ticker"]] = held.get(t["ticker"], 0.0) + qty
+        return {k for k, q in held.items() if q > 0}
+
+    def _overlay_live(self, trades: list[dict], prices: dict, kospi: dict, today: str) -> None:
+        """Write today's live price over today's close (in place); a quote
+        that does not come back leaves the history's value."""
+        from data_fetcher import (
+            fetch_naver_realtime_index_prices, fetch_naver_realtime_prices, is_kr_code, yf_quote_batch,
+        )
+        held = sorted(self.held_tickers(trades, today))
+        kr = [t for t in held if is_kr_code(t)]
+        us = [t for t in held if not is_kr_code(t)]
+        live = {}
+        try:
+            live.update(fetch_naver_realtime_prices(kr) if kr else {})
+            for sym, q in (yf_quote_batch(us, timeout=10) if us else {}).items():
+                if isinstance(q, dict) and q.get("regularMarketPrice"):
+                    live[sym] = float(q["regularMarketPrice"])
+            k = fetch_naver_realtime_index_prices(("KOSPI",)).get("KOSPI")
+        except Exception:
+            # boundary: live prices are a refinement; yf_quote_batch raises arbitrary types.
+            logger.warning("Live prices for Total Assets failed", exc_info=True)
+            return
+        for ticker, price in live.items():
+            if ticker in prices and price and price > 0:
+                prices[ticker][today] = price
+        if k and k > 0:
+            kospi[today] = k
+
+    @staticmethod
+    def merge_fx(base: dict, yahoo: dict, start: str) -> tuple[dict, str]:
+        """The base rates from `start` on, with Yahoo's closes only for the
+        days before the first of them."""
+        if not base:
+            return yahoo, "yahoo"
+        first = min(base)
+        earlier = {d: v for d, v in yahoo.items() if start <= d < first}
+        return {**earlier, **base}, ("mixed" if earlier else "base")
 
     @staticmethod
     def _closes(df) -> dict:

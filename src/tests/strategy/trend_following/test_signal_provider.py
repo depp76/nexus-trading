@@ -143,6 +143,15 @@ class TestStockCheck(unittest.TestCase):
         self.assertIn("상위 1", ranked.verdict_text)
         self.assertTrue(any(r.value.endswith("%") for r in ranked.entry))
 
+    def test_b_rank_ignores_another_variants_universe_run(self):
+        # Picks of A0 say nothing about B's rank: the wording is the "no universe run" one,
+        # not "outside the top 10" (review 2026-12-02).
+        other = pick_signals("A0", self.ds.stocks, self.ds.index_close, self.ds.flow_fi)
+        c = self._check("B", "UP", picks=other)
+        self.assertEqual(c.verdict, "none")
+        self.assertIn("순위는 유니버스 계산", c.verdict_text)
+        self.assertNotIn("상위 10 밖", c.verdict_text)
+
     def test_c_rows_need_a_universe_run(self):
         book, _dates = score_book()
         self.assertEqual(check_stock("C1", "UP", book, None).verdict, "na")

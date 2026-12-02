@@ -155,7 +155,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   from `#muted`/`#faint`; never a hardcoded hex for something `theme.py` has a rule for; the
   `QCalendarWidget` rules have no current caller and are kept for the next `QDateEdit`),
   `dialogs/` (one module per
-  dialog group: `index_ma`, `stock_ma`, `trade_edit`, `trade_history`, `assets_graph`,
+  dialog group: `index_ma`, `stock_ma`, `trade_edit`, `trade_history`,
   `holdings_summary`, `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger`; import from `ui.dialogs`;
   `StockMaDialog` is split into mixins over shared dialog state since 2026-11-15: `stock_ma_plot`
   (panels, slots, margins, end labels, toggles), `stock_ma_hover` (crosshair/hover), `stock_ma_view`
@@ -209,7 +209,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   -> `listing.py`
   (`get_stock_listing`, day-scoped single-flight cache), `history.py` (`get_historical_data`
   routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR), `fx.py`
-  (`get_usd_krw_rate`) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
+  (`get_usd_krw_rate`; `get_usd_krw_base_history`, the daily 매매기준율 from Naver cached in
+  `cache/usd_krw_base.json`, which Total Assets converts with) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk
   universe) -> `market.py` (per-market universe builds, single-stock lookup, index/MA
   series; it re-exports nothing since 2026-11-30). Keep new code in the lowest

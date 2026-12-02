@@ -278,17 +278,22 @@ _CASH_FLOW_FIELDS = ("date", "kind", "amount", "name", "memo", "source", "ext_ke
 def _check_cash_flow(row: dict) -> tuple:
     """The row as an INSERT tuple; ValueError for a row the ledger cannot hold."""
     try:
-        _dt.date.fromisoformat(str(row.get("date", "")))
+        # Stored as YYYY-MM-DD whatever ISO form came in ("20260105" parses too):
+        # the ledger orders and compares dates as text (review 2026-12-02).
+        date = _dt.date.fromisoformat(str(row.get("date", ""))).isoformat()
     except ValueError:
         raise ValueError(f"cash flow date must be YYYY-MM-DD: {row.get('date')!r}") from None
     if row.get("kind") not in CASH_FLOW_KINDS:
         raise ValueError(f"unknown cash flow kind: {row.get('kind')!r}")
-    amount = float(row.get("amount", float("nan")))
+    try:
+        amount = float(row.get("amount", float("nan")))
+    except (TypeError, ValueError):
+        amount = float("nan")
     if not math.isfinite(amount) or amount == 0:
         raise ValueError(f"cash flow amount must be a non-zero number: {row.get('amount')!r}")
     if row["kind"] in CASH_FLOW_MOVES and amount < 0:
         raise ValueError(f"a {row['kind']} amount is positive (the kind is the direction): {amount}")
-    return (row["date"], row["kind"], amount, row.get("name") or "", row.get("memo") or "",
+    return (date, row["kind"], amount, row.get("name") or "", row.get("memo") or "",
             row.get("source") or "manual", row.get("ext_key") or None)
 
 

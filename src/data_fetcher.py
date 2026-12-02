@@ -55,6 +55,7 @@ from data.listing import _get_listing_with_norm
 from data.history import get_historical_data
 
 from data.fx import (
+    get_usd_krw_base_history,
     get_usd_krw_history,
     get_usd_krw_rate,
     get_usd_krw_rate_for_date,

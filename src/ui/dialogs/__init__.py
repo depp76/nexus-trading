@@ -5,7 +5,6 @@ from ui.dialogs.index_ma import IndexMaDialog
 from ui.dialogs.stock_ma import StockMaDialog
 from ui.dialogs.trade_edit import BuyEditDialog, SellEditDialog, TradeEntryDialog
 from ui.dialogs.trade_history import StockTradeHistoryDialog
-from ui.dialogs.assets_graph import TotalAssetsGraphDialog
 from ui.dialogs.variant_picker import VariantPickerDialog
 from ui.dialogs.trend_conditions import TrendConditions, TrendConditionsDialog
 from ui.dialogs.strategy_trades import StrategyTradesDialog
@@ -19,7 +18,7 @@ from ui.dialogs.cash_ledger import CashLedgerDialog
 __all__ = [
     "IndexMaDialog", "StockMaDialog",
     "BuyEditDialog", "SellEditDialog", "TradeEntryDialog",
-    "StockTradeHistoryDialog", "TotalAssetsGraphDialog",
+    "StockTradeHistoryDialog",
     "VariantPickerDialog", "TrendConditions", "TrendConditionsDialog", "StrategyTradesDialog",
     "AddTickerDialog",
     "KisSyncDialog", "SignalConditionsDialog", "CashFlowDialog", "CashCheckDialog", "CashLedgerDialog",

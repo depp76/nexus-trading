@@ -402,7 +402,7 @@ class StrategyCheckSection(QWidget):
             text = tr(f"{len(rows)}종목 계산 중...", f"Computing {len(rows)} names...")
         else:
             text = self._errors.get(vid) or (tr("유니버스 계산이 필요합니다", "Needs a universe run") if rows
-                                             else tr("Trading Universe를 먼저 새로고침하세요", "Refresh Trading Universe first"))
+                                             else tr("Trading Universe 시세를 받은 뒤에 쓸 수 있습니다", "Available once Trading Universe has loaded"))
         self.status_lbl = _caption(text)
         self.status_lbl.setWordWrap(True)
         row.addWidget(self.status_lbl, 1)
