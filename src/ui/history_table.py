@@ -290,7 +290,10 @@ def _fill_position_cells(tbl, r: int, kind: str, rec: dict, hide_past_info: bool
     if hide_past_info:
         tbl.setItem(r, 14, dash())
     else:
-        tbl.setItem(r, 14, ni(rec["curr_days"]) if rec["curr_days"] else dash())
+        # 0 days (bought or sold today) shows as 0 too (user direction 2026-12-02);
+        # a dash only when the dates did not parse and no count was set.
+        days = rec.get("curr_days")
+        tbl.setItem(r, 14, ni(days) if isinstance(days, (int, float)) else dash())
 
     if hide_past_info:
         tbl.setItem(r, 15, dash())

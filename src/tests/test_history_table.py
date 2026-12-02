@@ -114,6 +114,15 @@ class TestFillTableRows(unittest.TestCase):
         t = self._texts(0)
         self.assertEqual(t[16], "100")      # ...except when sold today: (110-100)*10
         self.assertEqual(t[17], "+10.0%")
+        self.assertEqual(t[14], "0")        # 0 days shows as 0, not a dash (2026-12-02)
+
+    def test_bought_today_shows_zero_days_and_missing_days_a_dash(self):
+        rec = _rec(curr_days=0, curr_price=100.0)
+        fill_table_rows(self.tbl, [("open", rec)])
+        self.assertEqual(self._texts(0)[14], "0")
+        del rec["curr_days"]                   # dates that did not parse
+        fill_table_rows(self.tbl, [("open", rec)])
+        self.assertEqual(self._texts(0)[14], DASH)
 
     def test_stale_closed_row_hides_position_and_past_columns(self):
         rec = _rec(sell_date="2026-01-20", sell_price=1.0, curr_days=45, curr_price=99.0, wk1=2.0)
