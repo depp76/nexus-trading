@@ -240,6 +240,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # No explanation lines under the figures (user direction 2026-11-16):
         # the formulas are on the tooltips; only figures stay under a value
         # (원금의 n배, 투자금의 n%).
+        # Four groups split by dividers, no captions (user direction
+        # 2026-12-02, docs/ui.md 8.38): 총자산 | stock account | CMA | 출금.
         cell("total_asset", tr("총자산", "Total Assets"))
         self._principal_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
         cell("principal", tr("원금", "Principal"), "", self._principal_edit)
@@ -274,6 +276,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # balance minus 투입금 (money moved in), which the user corrects on a
         # transfer; the first KIS 조회 fills an empty 투입금 with the balance.
         self._cma_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
+        card.add_divider()
         cell("cma", "CMA", "", self._cma_edit)
         self._cma_edit.setToolTip(tr("CMA 계좌 잔고 (KIS 조회가 채웁니다)",
                                      "CMA account balance (filled by KIS Sync)"))
