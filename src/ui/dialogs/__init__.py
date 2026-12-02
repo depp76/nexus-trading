@@ -15,6 +15,8 @@ from ui.dialogs.add_record import AddRecordDialog
 from ui.dialogs.kis_sync import KisSyncDialog
 from ui.dialogs.signal_conditions import SignalConditionsDialog
 from ui.dialogs.cash_flow import CashFlowDialog
+from ui.dialogs.cash_check import CashCheckDialog
+from ui.dialogs.cash_ledger import CashLedgerDialog
 
 __all__ = [
     "IndexMaDialog", "StockMaDialog",
@@ -22,5 +24,5 @@ __all__ = [
     "StockTradeHistoryDialog", "TotalAssetsGraphDialog", "AssetsReportDialog",
     "VariantPickerDialog", "TrendConditions", "TrendConditionsDialog", "StrategyTradesDialog",
     "AddTickerDialog",
-    "AddRecordDialog", "KisSyncDialog", "SignalConditionsDialog", "CashFlowDialog",
+    "AddRecordDialog", "KisSyncDialog", "SignalConditionsDialog", "CashFlowDialog", "CashCheckDialog", "CashLedgerDialog",
 ]

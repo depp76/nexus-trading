@@ -10,9 +10,11 @@ NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs
 ("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
 (manually-entered trade log backed by SQLite), "Total Assets" (weekly asset snapshots vs.
 KOSPI and USD) and "Strategy" (research backtests; one sub-tab per strategy package, currently
-only Trend Following). Nothing places orders. A fifth tab, "Cash Flow" (since 2026-12-02, docs/ui.md 8.39), is the
-cash-flow ledger being built step by step beside Trading History / Total Assets, which stay as they are until
-the user approves switching over; a sixth, "Asset Trend" (P2, docs/ui.md 8.40), rebuilds the weekly total assets
+only Trend Following). Nothing places orders. The cash-flow ledger (`cash_flows`, docs/ui.md 8.39) feeds Trading
+History's 원금 / 출금 / CMA 투입금 since 2026-12-02 (read-only cells that open the 입출금 장부 window; its KIS 조회
+then checks the balances against the ledger, records interest unattended and offers the rest, 8.43 -- it was a
+"Cash Flow" tab for a day); a fifth tab, "Asset Trend" (P2, docs/ui.md 8.40, beside Total Assets until the user
+approves the switch), rebuilds the weekly total assets
 from that ledger, the trades and daily closes, with a TWR on the securities accounts and the total P/L split into
 realized, unrealized and income by year and by stock (P3, 8.41).
 
@@ -119,9 +121,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Update" checkbox starts and stops it and everything downstream), the app stylesheet, and
   logging setup (root INFO; `app.log` gets INFO and above, the console WARNING and above).
 - **`src/ui/`**: `universe_tab.py` (`UniverseTab`), `history_tab.py` (`TradingHistoryTab`),
-  `assets_tab.py` (`TradingRecordTab`), `cash_flow_tab.py` (`CashFlowTab`: the `cash_flows` ledger, 원금/출금/CMA 투입금
-  from it via the Qt-free `cash_flow_calc.py` (the re-deposit rule, the KIS 대조 gap check), `dialogs/cash_flow.py`
-  `CashFlowDialog`; docs/ui.md 8.39), `asset_trend_tab.py` (`AssetTrendTab`, daily values and TWR from the Qt-free
+  `assets_tab.py` (`TradingRecordTab`), `cash_flow_calc.py` (Qt-free: the `cash_flows` ledger's re-deposit rule,
+  the KIS check's gaps, dividend estimates and `split_auto`; docs/ui.md 8.39, 8.42, 8.43; its windows are
+  `dialogs/cash_ledger.py` `CashLedgerDialog`, `dialogs/cash_check.py` `CashCheckDialog`, `dialogs/cash_flow.py`
+  `CashFlowDialog`), `asset_trend_tab.py` (`AssetTrendTab`, daily values and TWR from the Qt-free
   `asset_trend_calc.py`, inputs from `AssetTrendThread`; docs/ui.md 8.40), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
   `STRATEGY_TABS` pages (built from `strategy.registry.STRATEGIES`) switched by each page's strategy selector; merges their `collect_threads_to_stop()`), `trend_following_tab.py`
   (`TrendFollowingTab`: run toolbar (전략 selector | 시장 toggles KOSPI·KOSDAQ·NASDAQ·NYSE | 기간 | 매매전략... | 중지 백테스트, one line or two fixed lines by width; buttons at the shared toolbar width) + status line, rules and run conditions in `ui/dialogs/trend_conditions.py` `TrendConditionsDialog` (`TrendConditions`); docs/ui.md 8.19 -> result head (basis, "다음 실행에 적용", Reset (`clear_result`), Save) ->
@@ -154,7 +157,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `QCalendarWidget` rules have no current caller and are kept for the next `QDateEdit`),
   `dialogs/` (one module per
   dialog group: `index_ma`, `stock_ma`, `trade_edit`, `trade_history`, `assets_graph`,
-  `holdings_summary`, `assets_report`, `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `add_record`, `signal_conditions` (신호 추가); import from `ui.dialogs`;
+  `holdings_summary`, `assets_report`, `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `add_record`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger`; import from `ui.dialogs`;
   `StockMaDialog` is split into mixins over shared dialog state since 2026-11-15: `stock_ma_plot`
   (panels, slots, margins, end labels, toggles), `stock_ma_hover` (crosshair/hover), `stock_ma_view`
   (pan/zoom/period/autofit), plus `stock_ma_side` (right panel), `stock_ma_consts`, `stock_ma_helpers`;
@@ -177,8 +180,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `auto_lightweight_tick`, `total_asset_updated`).
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
-  `RealtimePriceThread`, `KisCashThread` (Cash Flow's KIS 대조: deposit + CMA balance, the account's rights and the held stocks' dividend
-  schedule, docs/ui.md 8.42), `AssetTrendThread` (Asset Trend's ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
+  `RealtimePriceThread`, `KisCashThread` (Trading History's cash check after a KIS 조회: deposit + CMA balance, the account's rights and
+  the held stocks' dividend schedule, docs/ui.md 8.42, 8.43), `AssetTrendThread` (Asset Trend's ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
   `TickerValidateThread`, `AssetMetricsPreloadThread`, `AssetReportThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
   `GeminiStockReportThread`, `AutoBackupThread`; `strategy_threads.py` holds
   `TrendFollowingResearchThread`, which loads the dataset and runs the research matrix, and

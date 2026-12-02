@@ -13,7 +13,7 @@ import trade_db
 from data.kiwoom_statement import check_balances, ledger_entries, parse_statement_text
 from tests.test_trade_db import TempDBMixin
 from ui.cash_flow_calc import (
-    compare_with_history, expected_dividends, merge_dividends, reconcile, replay, rights_dividends, suggest,
+    check_proposals, expected_dividends, merge_dividends, reconcile, replay, rights_dividends, split_auto, suggest,
     withholding_net,
 )
 
@@ -53,10 +53,14 @@ class TestReplay(unittest.TestCase):
                            _f("2026-12-01", "deposit", 200, 3)])
         self.assertEqual((t["principal"], t["withdrawal"]), (350, 300))
 
-    def test_compare_with_history(self):
-        _rows, t = replay([_f("2025-01-01", "deposit", 100, 1)])
-        out = compare_with_history(t, {"principal": 100.0, "withdrawal": 5.0})
-        self.assertEqual([(a, b) for _l, a, b in out], [(100, 100), (0, 5), (0, 0)])
+    def test_split_auto_keeps_only_interest(self):
+        rows = suggest({"deposit_gap": 1_234, "cma_gap": 6_618}, "2026-12-02")
+        auto, rest = split_auto(rows)
+        self.assertEqual([r["kind"] for r in auto], ["interest", "cma_interest"])
+        self.assertIn("자동 기록", auto[0]["memo"])
+        self.assertEqual(rest, [])
+        auto, rest = split_auto(suggest({"deposit_gap": 5_000_000, "cma_gap": 0}, "2026-12-02"))
+        self.assertEqual((auto, [r["kind"] for r in rest]), ([], ["deposit"]))
 
 
 class TestDividends(unittest.TestCase):
@@ -230,58 +234,104 @@ class TestKiwoomStatement(unittest.TestCase):
         self.assertEqual([r["date"] for r in check_balances(recs)], ["2025-04-18"])
 
 
-class TestCashFlowTab(TempDBMixin, unittest.TestCase):
+class _Ledger(TempDBMixin):
+    FLOWS = [{"date": "2026-09-13", "kind": "deposit", "amount": 13_712_346.0},
+             {"date": "2026-12-01", "kind": "deposit", "amount": 136_355_875.0},
+             {"date": "2026-12-01", "kind": "to_cma", "amount": 100_000_000.0},
+             {"date": "2026-12-01", "kind": "deposit", "amount": 49_931_779.0}]
+
+    def setUp(self):
+        super().setUp()
+        trade_db.add_cash_flows(self.FLOWS)
+
+
+class TestCashLedgerDialog(_Ledger, unittest.TestCase):
+
+    def test_figures_table_and_changed(self):
+        from ui.dialogs import CashLedgerDialog
+        dlg = CashLedgerDialog()
+        self.assertEqual(dlg._kpi.cells["principal"][0].text(), "200,000,000")
+        self.assertEqual(dlg._kpi.cells["cma_principal"][0].text(), "100,000,000")
+        self.assertEqual(dlg._table.rowCount(), 4)
+        self.assertEqual(dlg._table.item(0, 0).text(), "2026-12-01")        # newest first
+        changed = []
+        dlg.changed.connect(lambda: changed.append(1))
+        dlg._table.selectRow(0)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            dlg._delete_selected()
+        self.assertEqual((len(trade_db.load_cash_flows()), changed), (4, []))
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dlg._delete_selected()
+        self.assertEqual((len(trade_db.load_cash_flows()), changed), (3, [1]))
+
+
+class TestHistoryCashCheck(_Ledger, unittest.TestCase):
+    """Trading History's three ledger cells and the check after a KIS 조회 (docs/ui.md 8.43)."""
 
     def _tab(self):
-        from ui.cash_flow_tab import CashFlowTab
-        trade_db.add_cash_flows([
-            {"date": "2026-09-13", "kind": "deposit", "amount": 13_712_346.0},
-            {"date": "2026-12-01", "kind": "deposit", "amount": 136_355_875.0},
-            {"date": "2026-12-01", "kind": "to_cma", "amount": 100_000_000.0},
-            {"date": "2026-12-01", "kind": "deposit", "amount": 49_931_779.0}])
-        return CashFlowTab()
+        from ui.history_tab import TradingHistoryTab
+        patcher = patch.object(TradingHistoryTab, "_start_price_fetch", lambda self: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        tab = TradingHistoryTab()
+        self.addCleanup(tab._settings_save_timer.stop)
+        return tab
 
-    def test_figures_table_and_history_comparison(self):
+    @staticmethod
+    def _result(deposit, cma, auto):
+        return {"deposit": deposit, "cma": cma, "cma_error": "", "rights": [], "schedule": {},
+                "dividend_error": "", "auto": auto}
+
+    def test_cells_come_from_the_ledger_and_keep_the_typed_values(self):
+        QSettings("PortfolioManagement", "PortfolioManagement").setValue("trading_history/principal", "123")
+        tab = self._tab()
+        self.assertEqual([e.text() for e in tab._ledger_edits()], ["200,000,000", "0", "100,000,000"])
+        self.assertTrue(all(e.isReadOnly() for e in tab._ledger_edits()))
         s = QSettings("PortfolioManagement", "PortfolioManagement")
-        s.setValue("trading_history/principal", "200,000,000")
-        s.setValue("trading_history/cma_principal", "90,000,000")
-        tab = self._tab()
-        tab._update_footer()
-        self.assertEqual(tab._kpi.cells["principal"][0].text(), "200,000,000")
-        self.assertEqual(tab._kpi.cells["cma_principal"][0].text(), "100,000,000")
-        self.assertEqual(tab._table.rowCount(), 4)
-        self.assertEqual(tab._table.item(0, 0).text(), "2026-12-01")        # newest first
-        self.assertIn("원금 ✓", tab._footer.text())
-        self.assertIn("CMA 투입금 차이 +10,000,000", tab._footer.text())
+        self.assertEqual(s.value("trading_history/principal"), "200,000,000")     # the Total Assets report reads it
+        self.assertEqual(s.value("trading_history/manual_backup/principal"), "123")
 
-    def test_kis_check_offers_the_gap_and_saves_what_is_accepted(self):
+    def test_unattended_check_records_interest_and_leaves_the_rest(self):
         tab = self._tab()
-        offered = []
+        # expected deposit 99,999,9xx: 200M in - 100M to the CMA; +1,234 interest and a 5M deposit nobody recorded.
+        tab._on_cash_checked(self._result(100_000_000.0 + 5_000_000, 100_006_618.0, auto=True), "")
+        kinds = [f["kind"] for f in trade_db.load_cash_flows()]
+        self.assertEqual(kinds.count("cma_interest"), 1)
+        self.assertNotIn("deposit", kinds[4:])
+        self.assertEqual([r["kind"] for r in tab._cash_pending], ["deposit"])
+        self.assertFalse(tab._cash_pending_btn.isHidden())
+        self.assertIn("(1)", tab._cash_pending_btn.text())
+
+    def test_manual_check_opens_one_window_and_saves_the_ticked_rows(self):
+        tab = self._tab()
+        seen = []
 
         def fake_exec(dlg):
-            offered.append(dlg.values())
-            return True
-        with patch("ui.cash_flow_tab.CashFlowDialog.exec", fake_exec), \
-                patch.object(QMessageBox, "information") as info:
-            tab._on_kis_cash({"deposit": 100_000_000.0, "cma": 100_006_618.0, "cma_error": ""}, "")
-        info.assert_not_called()
-        self.assertEqual([(o["kind"], o["amount"]) for o in offered], [("cma_interest", 6_618)])
-        last = trade_db.load_cash_flows()[-1]
-        self.assertEqual((last["kind"], last["amount"], last["source"]), ("cma_interest", 6_618.0, "kis_check"))
-        self.assertEqual(tab._kpi.cells["cma_interest"][0].text(), "+6,618")
+            seen.append([r["kind"] for r in dlg._rows])
+            from PyQt6.QtCore import Qt
+            dlg.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)       # leave the deposit for later
+            return 1
+        with patch("ui.dialogs.cash_check.CashCheckDialog.exec", fake_exec):
+            tab._on_cash_checked(self._result(100_000_000.0 + 5_000_000, 100_006_618.0, auto=False), "")
+        self.assertEqual(seen, [["deposit", "cma_interest"]])
+        self.assertEqual(trade_db.load_cash_flows()[-1]["kind"], "cma_interest")
+        self.assertEqual(len(trade_db.load_cash_flows()), 5)
+        self.assertEqual([r["kind"] for r in tab._cash_pending], ["deposit"])
+        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")
 
-    def test_kis_check_in_balance_says_so(self):
+    def test_in_balance_clears_the_pending_rows(self):
         tab = self._tab()
-        with patch.object(QMessageBox, "information") as info:
-            tab._on_kis_cash({"deposit": 100_000_000.0, "cma": 100_000_000.0, "cma_error": ""}, "")
-        self.assertIn("일치", info.call_args[0][2])
+        tab._set_cash_pending([{"date": "2026-12-02", "kind": "deposit", "amount": 1.0}])
+        tab._on_cash_checked(self._result(100_000_000.0, 100_000_000.0, auto=False), "")
+        self.assertEqual(tab._cash_pending, [])
+        self.assertTrue(tab._cash_pending_btn.isHidden())
 
-    def test_delete_asks_first(self):
-        tab = self._tab()
-        tab._table.selectRow(0)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
-            tab._delete_selected()
-        self.assertEqual(len(trade_db.load_cash_flows()), 4)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-            tab._delete_selected()
-        self.assertEqual(len(trade_db.load_cash_flows()), 3)
+    def test_check_proposals_puts_the_dividend_first(self):
+        trades = [{"ticker": "005930", "company": "삼성전자", "buy_date": "2026-09-20", "qty": 850.0,
+                   "sell_date": "", "sell_qty": 0.0, "buy_amount": 0.0}]
+        result = self._result(100_000_000.0 + 268_950, 100_000_000.0, auto=False)
+        result["schedule"] = {"005930": [{"record_date": "2026-09-30", "pay_date": "2026-11-27",
+                                          "per_share": 374.0}]}
+        _check, rows = check_proposals(result, trade_db.load_cash_flows(), trades, "2026-12-02")
+        self.assertEqual([(r["kind"], r["amount"], r.get("name")) for r in rows],
+                         [("dividend", 268_950, "삼성전자")])

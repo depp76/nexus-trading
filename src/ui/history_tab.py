@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QTableWidget, QLineEdit, QHeaderView, QPushButton, QMessageBox, QDialog, QInputDialog, QMenu,
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSettings, QTimer
+from PyQt6.QtCore import Qt, QEvent, QThread, pyqtSignal, QSettings, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 
 import trade_db
@@ -24,6 +24,7 @@ from data_fetcher import is_kr_code
 from threads.fetch_threads import (
     PositionPriceFetchThread,
     KisAccountThread,
+    KisCashThread,
     SingleStockFetchThread,
 )
 from threads.realtime import RealtimePriceThread
@@ -34,7 +35,10 @@ from ui.dialogs import (
     TradeEntryDialog,
     StockTradeHistoryDialog,
     KisSyncDialog,
+    CashCheckDialog,
+    CashLedgerDialog,
 )
+from ui.cash_flow_calc import KIS_START, check_proposals, check_summary, replay, split_auto
 from ui.kis_sync import plan_kis_import
 
 logger = logging.getLogger(__name__)
@@ -89,6 +93,8 @@ def _toolbar_hbox() -> QHBoxLayout:
 
 # Message boxes are titled with the tab name (docs/ui.md 8.5).
 _TITLE = "Trading History"
+_LBL_CASH_PENDING = tr("입출금", "Cash")
+_LEDGER_TIP = tr("입출금 장부에서 계산 (누르면 장부가 열립니다)", "From the cash-flow ledger (click to open it)")
 # KIS 조회 with nothing imported yet: how far back to ask for executions (the recent TR covers ~3 months).
 _KIS_FIRST_LOOKBACK_DAYS = 89
 # Unattended KIS sync (user direction 2026-11-24, docs/ui.md 8.28): at most this
@@ -152,6 +158,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._kis_preview_open = False   # a manual preview is waiting: the auto sync stays out
         self._kis_auto_last = None       # time.monotonic() of the last unattended sync start
         self._kis_startup = False        # the running KIS 조회 is the one at app start (no modal on failure)
+        self._cash_thread = None         # the cash check after a KIS 조회 (docs/ui.md 8.43)
+        self._cash_pending: list = []    # rows a check offered and the user left for later
         self._row_data: list = []   # (kind, rec) per visible table row
         self._settings = QSettings("PortfolioManagement", "PortfolioManagement")
         self._settings_save_timer = QTimer(self)
@@ -160,6 +168,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._settings_save_timer.timeout.connect(self._flush_settings)
         self._build_ui()
         self._load_settings()
+        self.load_ledger_figures()
 
         # Real-time price refresh is driven solely by MainWindow's global 60s
         # auto-update timer (UniverseTab.auto_lightweight_tick ->
@@ -193,6 +202,45 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             if value:
                 edit.setText(str(value))
                 _fmt_num_edit(edit, str(value))
+
+    def _ledger_edits(self) -> tuple:
+        """The cells the cash-flow ledger fills (docs/ui.md 8.43)."""
+        return (self._principal_edit, self._withdrawal_edit, self._cma_principal_edit)
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.MouseButtonRelease and obj in self._ledger_edits()
+                and event.button() == Qt.MouseButton.LeftButton):
+            self.open_cash_ledger()
+            return True
+        return super().eventFilter(obj, event)
+
+    # ---the cash-flow ledger (docs/ui.md 8.39, 8.43) ---
+    _LEDGER_KEYS = ("principal", "withdrawal", "cma_principal")
+
+    def load_ledger_figures(self) -> None:
+        """원금 · 출금 · CMA 투입금 from the ledger. They are also written to
+        QSettings, which the Total Assets report reads; the values typed by
+        hand before the switch are kept once under manual_backup/."""
+        try:
+            _rows, totals = replay(trade_db.load_cash_flows())
+        except sqlite3.Error:
+            logger.error("cash_flows read failed; the three ledger cells keep their values", exc_info=True)
+            return
+        if not self._settings.value("trading_history/manual_backup/done", False, type=bool):
+            for key in self._LEDGER_KEYS:
+                self._settings.setValue(f"trading_history/manual_backup/{key}",
+                                        self._settings.value(f"trading_history/{key}", ""))
+            self._settings.setValue("trading_history/manual_backup/done", True)
+        for key, edit in zip(self._LEDGER_KEYS, self._ledger_edits()):
+            text = f"{totals[key]:,.0f}"
+            edit.setText(text)
+            self._settings.setValue(f"trading_history/{key}", text)
+        self._refresh_summary()
+
+    def open_cash_ledger(self) -> None:
+        dlg = CashLedgerDialog(self)
+        dlg.changed.connect(self.load_ledger_figures)
+        dlg.exec()
 
     def _money_edits(self) -> dict:
         """QSettings key -> its input field (the tab's editable KPI cells)."""
@@ -249,10 +297,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # into the account lowers 출금 (net withdrawal) and lands in 예수금, so
         # 총자산 does not jump on the day it comes back; only money beyond
         # everything withdrawn so far is new principal.
-        self._principal_edit.setToolTip(tr("처음 넣은 돈. 출금 후 다시 넣은 돈은 출금에서 빼고, "
-                                           "출금 누계를 넘는 초과분만 원금에 더합니다.",
-                                           "The money first put in. Money put back lowers the withdrawal; "
-                                           "only the excess over all withdrawals adds to the principal."))
+        # 원금 · 출금 · CMA 투입금 come from the cash-flow ledger since
+        # 2026-12-02 (user decision, docs/ui.md 8.43): read-only, a click opens it.
+        self._principal_edit.setToolTip(_LEDGER_TIP + tr(
+            "\n입금 − 그중 출금을 되돌려 넣은 몫 (출금 누계를 넘는 초과분만 원금)",
+            "\nDeposits − the part that paid back withdrawals (only money beyond them is principal)"))
         # Left-aligned like the figures around them (all three inputs).
         for edit in (self._principal_edit,):
             edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -272,9 +321,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # The CMA (user decision 2026-12-01, docs/ui.md 8.37): a separate KIS
         # account where idle cash is kept. Its balance is part of 총자산 like
         # the deposit, so moving money between the two changes nothing; KIS
-        # 조회 fills it. KIS has no transfer history, so the interest is the
-        # balance minus 투입금 (money moved in), which the user corrects on a
-        # transfer; the first KIS 조회 fills an empty 투입금 with the balance.
+        # 조회 fills it. The interest is the balance minus 투입금 (money moved
+        # in), which the cash-flow ledger keeps since 2026-12-02 (8.43).
         self._cma_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
         card.add_divider()
         cell("cma", "CMA", "", self._cma_edit)
@@ -282,22 +330,18 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                                      "CMA account balance (filled by KIS Sync)"))
         self._cma_principal_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
         cell("cma_principal", tr("CMA 투입금", "CMA In"), "", self._cma_principal_edit)
-        self._cma_principal_edit.setToolTip(tr(
-            "CMA로 옮긴 돈 − CMA에서 뺀 돈. 주식 계좌↔CMA 이체 때 고쳐 주세요 (비어 있으면 첫 KIS 조회의 잔고로 채움)",
-            "Money moved into the CMA − money taken out. Update it on a transfer "
-            "(an empty field takes the balance of the first KIS Sync)"))
+        self._cma_principal_edit.setToolTip(_LEDGER_TIP + tr(
+            "\nCMA로 옮긴 돈 − CMA에서 뺀 돈", "\nMoney moved into the CMA − money taken out"))
         cell("cma_interest", tr("CMA 이자", "CMA Interest"))
         # 출금 last, after a divider (user direction 2026-12-02): it changes
         # rarely and is not part of the investing itself.
         card.add_divider()
         self._withdrawal_edit = self._make_money_input(tr("예: 5,000,000", "e.g. 5,000,000"))
         cell("withdrawal", tr("출금", "Withdrawal"), "", self._withdrawal_edit)
-        self._withdrawal_edit.setToolTip(tr("순출금: 뺀 돈 − 다시 넣은 돈(예수금이나 CMA로 다시 넣은 돈 모두; "
-                                            "CMA로 넣었으면 CMA 투입금에도 더함). "
-                                            "주식 계좌와 CMA 사이의 이체는 출금이 아닙니다.",
-                                            "Net withdrawal: money taken out − money put back (into the deposit or the CMA; "
-                                            "money put into the CMA is also added to CMA In). "
-                                            "Transfers between the stock account and the CMA are not withdrawals."))
+        self._withdrawal_edit.setToolTip(_LEDGER_TIP + tr(
+            "\n순출금: 뺀 돈 − 다시 넣은 돈. 주식 계좌와 CMA 사이의 이체는 출금이 아닙니다.",
+            "\nNet withdrawal: money taken out − money put back. Moves between the stock account "
+            "and the CMA are not withdrawals."))
 
         # Figures only, all at the KPI size (user direction 2026-11-16): no
         # line under any value, so the empty sub-labels take no height.
@@ -320,6 +364,17 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 f"QLineEdit {{ border:none; border-bottom:1px dashed {LINE_STRONG}; padding:0px; background:transparent; }}"
                 f"QLineEdit:hover {{ border-bottom:1px solid {LINE_STRONG}; }}"
                 f"QLineEdit:focus {{ border-bottom:1px solid {ACCENT}; }}")
+        # The ledger's three: no typing, no dashed underline (that marks an
+        # input); an accent underline on hover says a click opens something.
+        for edit in self._ledger_edits():
+            edit.setReadOnly(True)
+            edit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            edit.setCursor(Qt.CursorShape.PointingHandCursor)
+            edit.setPlaceholderText("")
+            edit.setStyleSheet(
+                "QLineEdit { border:none; border-bottom:1px solid transparent; padding:0px; background:transparent; }"
+                f"QLineEdit:hover {{ border-bottom:1px solid {ACCENT}; }}")
+            edit.installEventFilter(self)
 
         # Every cell has the same stretch factor, so the columns come out
         # equal whenever the window is wide enough; when it is not, each cell
@@ -386,7 +441,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # from outside the app.
         # Add Trade is the tab's one primary (docs/ui.md 8.1), last.
         self._add_trade_btn = make_button(tr("거래 추가", "Add Trade"), "primary", self._show_add_trade_dialog)
-        for btn in (self._summary_btn, self._fetch_dep_btn):
+        # Rows a KIS check offered and nobody recorded yet (docs/ui.md 8.43);
+        # shown only while there are any.
+        self._cash_pending_btn = make_button(_LBL_CASH_PENDING, on_click=self.review_cash_pending, tooltip=tr(
+            "KIS 대조에서 찾은 입출금·배당 중 아직 기록하지 않은 것", "Cash flows and dividends the KIS check found, not recorded yet"))
+        self._cash_pending_btn.hide()
+        for btn in (self._cash_pending_btn, self._summary_btn, self._fetch_dep_btn):
             row.addWidget(btn)
         row.addSpacing(_GROUP_GAP)
         row.addWidget(self._add_trade_btn)
@@ -411,7 +471,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         (ui.common.toolbar_button_width; this tab's labels, every cycle label
         included, are registered at the bottom of this module)."""
         fix_toolbar_widths([self._period_btn, self._group_btn, self._stale_btn, self._summary_btn,
-                            self._fetch_dep_btn, self._add_trade_btn])
+                            self._fetch_dep_btn, self._add_trade_btn, self._cash_pending_btn])
 
     def _sync_cycle_buttons(self) -> None:
         """Label and checked state of the three cycle buttons from the current
@@ -1012,6 +1072,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             if held:
                 self.status_message.emit(tr(f"KIS 자동 반영: 보류 {held}건 (다음 주기에 다시 확인)",
                                             f"KIS auto sync: {held} held (checked again next cycle)"))
+            else:
+                self._start_cash_check(None, unattended=True)
             return
         try:
             trade_db.apply_kis_import(plan.records, plan.imports, plan.skipped)
@@ -1028,6 +1090,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         if plan.warnings:
             msg += tr(f" · 경고 {len(plan.warnings)}건 (app.log)", f" · {len(plan.warnings)} warning(s) (app.log)")
         self.status_message.emit(msg)
+        if not held:
+            self._start_cash_check(None, unattended=True)
 
     def _on_kis_account_fetched(self, result: dict, err: str):
         # A reply queued by a thread retired since (review_agy H6) is dropped.
@@ -1081,6 +1145,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             return
         if not plan.rows and not plan.warnings:
             self.status_message.emit(deposit_msg + tr(" · 새 체결 없음", " · no new executions"))
+            self._start_cash_check(result, unattended=startup)
             return
         dlg = KisSyncDialog(plan, val, self)
         self._kis_dialog = dlg               # tests drive it
@@ -1102,6 +1167,94 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         n = sum(1 for r in plan.rows if r.applied)
         self.load_from_db()          # one source of truth after a multi-row change
         self.status_message.emit(deposit_msg + tr(f" · 체결 {n}건 반영", f" · {n} execution(s) applied"))
+        if all(r.applied for r in plan.rows):
+            self._start_cash_check(result, unattended=startup)
+
+    # ---the cash check after a KIS 조회 (docs/ui.md 8.43) ---
+    def _start_cash_check(self, balances: dict | None, unattended: bool) -> None:
+        """Compare the KIS balances with the ledger and the (now complete)
+        trades, and look for dividends. `balances` is the KisAccountThread
+        result when it read both accounts; None lets the thread read them.
+        Unattended (the auto sync, the start-up sync): interest is recorded
+        straight away, the rest waits on the toolbar; otherwise one window."""
+        if self._cash_thread is not None and self._cash_thread.isRunning():
+            return
+        if balances is not None and (balances.get("cma_error") or "cma" not in balances):
+            balances = None
+        tickers = sorted({r.get("ticker") for r in self._open_data + self._closed_data
+                          if r.get("ticker") and is_kr_code(r["ticker"])
+                          and (not r.get("sell_date") or r["sell_date"] >= KIS_START)})
+        thread = KisCashThread(tickers, KIS_START, balances=balances, auto=unattended)
+        thread.finished.connect(self._on_cash_checked)
+        self._track_thread(thread, "_cash_thread")
+        thread.start()
+
+    def _on_cash_checked(self, result: dict, err: str):
+        sender = self.sender()
+        if sender is not None and sender is not self._cash_thread:
+            return
+        if err:
+            logger.warning("Cash check failed: %s", err)
+            self.status_message.emit(tr(f"입출금 대조 실패: {err}", f"Cash check failed: {err}"))
+            return
+        try:
+            flows, trades = trade_db.load_cash_flows(), trade_db.load_all_trades()
+        except sqlite3.Error:
+            logger.error("Cash check: DB read failed", exc_info=True)
+            return
+        check, proposals = check_proposals(result, flows, trades, _dt.date.today().isoformat())
+        self._cash_summary = check_summary(result, check)
+        if result.get("dividend_error"):
+            logger.warning("Cash check: dividend lookup failed: %s", result["dividend_error"])
+        if result.get("auto"):
+            auto, rest = split_auto(proposals)
+            saved = self._save_cash_rows(auto)
+            self._set_cash_pending(rest)
+            if saved:
+                self.status_message.emit(tr(f"입출금: 이자 {saved}건 자동 기록", f"Cash: {saved} interest entr(y/ies) recorded"))
+            if rest:
+                self.status_message.emit(tr(f"입출금: 확인할 기록 {len(rest)}건 (툴바의 입출금 버튼)",
+                                            f"Cash: {len(rest)} entr(y/ies) to confirm (the Cash button on the toolbar)"))
+            return
+        self._set_cash_pending(proposals)
+        if not proposals:
+            self.status_message.emit(tr("입출금: 장부와 KIS 잔고가 일치합니다", "Cash: the ledger matches the KIS balances"))
+            return
+        self.review_cash_pending()
+
+    def review_cash_pending(self) -> None:
+        """The window with the rows waiting (CashCheckDialog): 기록 saves the
+        ticked ones; what is left stays pending."""
+        if not self._cash_pending:
+            return
+        dlg = CashCheckDialog(self._cash_pending, getattr(self, "_cash_summary", ""), self)
+        self._cash_dialog = dlg            # tests drive it
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = dlg.chosen()
+        saved = self._save_cash_rows(chosen)
+        self._set_cash_pending(dlg.left() if saved == len(chosen) else self._cash_pending)
+        if saved:
+            self.status_message.emit(tr(f"입출금: {saved}건 기록", f"Cash: {saved} entr(y/ies) recorded"))
+
+    def _save_cash_rows(self, rows: list[dict]) -> int:
+        """Add rows to the ledger and re-read the three cells; returns how many."""
+        if not rows:
+            return 0
+        try:
+            n = trade_db.add_cash_flows([dict(r, source=r.get("source") or "kis_check") for r in rows])
+        except (sqlite3.Error, ValueError) as e:
+            logger.error("Cash flow save failed", exc_info=True)
+            self.status_message.emit(tr(f"입출금 저장 실패: {e}", f"Cash flow save failed: {e}"))
+            return 0
+        self.load_ledger_figures()
+        return n
+
+    def _set_cash_pending(self, rows: list[dict]) -> None:
+        self._cash_pending = list(rows)
+        n = len(self._cash_pending)
+        self._cash_pending_btn.setText(f"{_LBL_CASH_PENDING} ({n})" if n else _LBL_CASH_PENDING)
+        self._cash_pending_btn.setVisible(bool(n))
 
     def _apply_kis_cma(self, result: dict) -> str:
         """Put a manual KIS 조회's CMA balance into the CMA field (and into an
@@ -1113,8 +1266,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         if not (isinstance(val, (int, float)) and math.isfinite(val)):
             return tr(" · CMA 잔고를 읽지 못해 그대로 두었습니다", " · CMA balance unreadable, left as it was")
         self._cma_edit.setText(f"{int(val):,}")
-        if not self._cma_principal_edit.text().strip():
-            self._cma_principal_edit.setText(f"{int(val):,}")
         self._on_deposit_changed()
         return f" · CMA {int(val):,} KRW"
 
@@ -1579,5 +1730,5 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 register_toolbar_labels(
     *(label for states in (_PERIOD_STATES, _GROUP_STATES, _STALE_STATES) for _, label in states),
     tr("종목별 요약", "Summary"), tr("KIS 조회", "KIS Sync"),
-    tr("거래 추가", "Add Trade"),
+    tr("거래 추가", "Add Trade"), f"{_LBL_CASH_PENDING} (99)",
 )

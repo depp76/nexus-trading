@@ -282,10 +282,43 @@ def suggest(result: dict, date: str, dividends: list[dict] = ()) -> list[dict]:
     return out
 
 
-def compare_with_history(totals: dict, history: dict) -> list[tuple[str, float, float]]:
-    """(label, ledger value, Trading History value) for the three figures
-    Trading History keeps by hand, to show they agree before the tabs are
-    switched over."""
-    return [(tr("원금", "Principal"), totals["principal"], history.get("principal", 0.0)),
-            (tr("출금", "Withdrawal"), totals["withdrawal"], history.get("withdrawal", 0.0)),
-            (tr("CMA 투입금", "CMA In"), totals["cma_principal"], history.get("cma_principal", 0.0))]
+# ---the KIS check as Trading History runs it (docs/ui.md 8.43) ---
+AUTO_KINDS = ("interest", "cma_interest")
+
+
+def check_proposals(result: dict, flows: list[dict], trades: list[dict], today: str) -> tuple[dict, list[dict]]:
+    """(reconcile's figures, the rows to offer) from a KisCashThread result:
+    dividends from the account's rights, else from the schedule, then what is
+    left of the gaps (`suggest`)."""
+    check = reconcile(flows, trades, deposit=result["deposit"], cma=result.get("cma", float("nan")))
+    dividends = merge_dividends(
+        rights_dividends(result.get("rights") or [], trades, flows, start=KIS_START, today=today),
+        expected_dividends(result.get("schedule") or {}, trades, flows, start=KIS_START, today=today))
+    return check, suggest(check, today, dividends)
+
+
+def split_auto(proposals: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(rows the unattended sync records itself, rows left for the user). Only
+    interest is recorded unasked (user decision 2026-12-02): `suggest` calls a
+    stock-account gap interest only up to SMALL_GAP and a CMA gap only under
+    CMA_SMALL_GAP; deposits, withdrawals and dividends change what the user
+    owns or are estimates, so they wait."""
+    auto = [dict(p, memo=tr("자동 기록 (KIS 대조)", "Recorded automatically (KIS check)"))
+            for p in proposals if p["kind"] in AUTO_KINDS]
+    return auto, [p for p in proposals if p["kind"] not in AUTO_KINDS]
+
+
+def check_summary(result: dict, check: dict) -> str:
+    """Two lines: each account's KIS balance, the ledger's figure and the gap."""
+    lines = [tr(f"주식 계좌 예수금 {result['deposit']:,.0f} (장부 기준 {check['expected_deposit']:,.0f}, "
+                f"차이 {check['deposit_gap']:+,.0f})",
+                f"Stock deposit {result['deposit']:,.0f} (ledger {check['expected_deposit']:,.0f}, "
+                f"gap {check['deposit_gap']:+,.0f})")]
+    if check["cma_gap"] is None:
+        lines.append(tr(f"CMA 잔고를 읽지 못했습니다 {result.get('cma_error', '')}",
+                        f"CMA balance unreadable {result.get('cma_error', '')}"))
+    else:
+        lines.append(tr(f"CMA 잔고 {result['cma']:,.0f} (장부 기준 {check['expected_cma']:,.0f}, "
+                        f"차이 {check['cma_gap']:+,.0f})",
+                        f"CMA {result['cma']:,.0f} (ledger {check['expected_cma']:,.0f}, gap {check['cma_gap']:+,.0f})"))
+    return "\n".join(lines)

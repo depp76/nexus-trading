@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication
 
+import trade_db
 from data.collectors import kis
 from tests.test_trade_db import TempDBMixin
 from ui.history_calc import summarize_positions
@@ -125,25 +126,30 @@ class TestHistoryTabCma(TempDBMixin, unittest.TestCase):
         return {"deposit": 1_000_000.0, "cma": cma, "cma_error": cma_error, "holdings": [],
                 "executions": [], "markets": {}, "exec_error": ""}
 
-    def test_kis_fills_the_cma_and_an_empty_money_in_once(self):
+    def _ledger(self, *rows):
+        trade_db.add_cash_flows([{"date": d, "kind": k, "amount": a} for d, k, a in rows])
+
+    def test_kis_fills_the_cma_and_the_ledger_gives_the_money_in(self):
+        # 투입금 comes from the cash-flow ledger since 2026-12-02 (docs/ui.md 8.43).
+        self._ledger(("2026-12-01", "deposit", 101_000_000.0), ("2026-12-01", "to_cma", 100_000_000.0))
         tab = self._tab()
         msgs = []
         tab.status_message.connect(msgs.append)
+        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")
         tab._on_kis_account_fetched(self._result(100_000_000.0), "")
         self.assertEqual(tab._cma_edit.text(), "100,000,000")
-        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")
-        self.assertIn("CMA 100,000,000", msgs[-1])
+        self.assertTrue(any("CMA 100,000,000" in m for m in msgs))
         self.assertEqual(tab._kpi_labels["total_asset"][0].text(), "101,000,000")
         self.assertEqual(tab._kpi_labels["cma_interest"][0].text(), "+0")
 
         tab._on_kis_account_fetched(self._result(100_250_000.0), "")
-        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")      # kept: only the balance moves
+        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")      # only the balance moves
         self.assertEqual(tab._kpi_labels["cma_interest"][0].text(), "+250,000")
         self.assertEqual(tab._kpi_labels["total_asset"][0].text(), "101,250,000")
 
     def test_total_pl_includes_the_cma_interest(self):
+        self._ledger(("2026-12-01", "deposit", 100_000_000.0), ("2026-12-01", "to_cma", 99_000_000.0))
         tab = self._tab()
-        tab._principal_edit.setText("100,000,000")
         tab._on_kis_account_fetched(self._result(99_000_000.0), "")      # money in 99M, deposit 1M
         tab._on_kis_account_fetched(self._result(99_300_000.0), "")      # +300k interest
         total_pl = tab._kpi_labels["total_pl"][0]
@@ -158,20 +164,18 @@ class TestHistoryTabCma(TempDBMixin, unittest.TestCase):
         for result in (self._result(float("nan")), self._result(float("nan"), "boom")):
             tab._on_kis_account_fetched(result, "")
             self.assertEqual(tab._cma_edit.text(), "5,000")
-            self.assertEqual(tab._cma_principal_edit.text(), "")
+            self.assertEqual(tab._cma_principal_edit.text(), "0")             # the (empty) ledger's figure
         self.assertEqual(tab._kpi_labels["cma_interest"][0].text(), "—")
 
-    def test_cma_fields_are_saved_and_reloaded(self):
+    def test_cma_balance_is_saved_and_reloaded(self):
         tab = self._tab()
         tab._cma_edit.setText("7,000")
-        tab._cma_principal_edit.setText("6,500")
         tab._on_deposit_changed()
         tab.flush_pending_settings()
         settings = QSettings("PortfolioManagement", "PortfolioManagement")
         self.assertEqual(settings.value("trading_history/cma"), "7,000")
-        self.assertEqual(settings.value("trading_history/cma_principal"), "6,500")
         again = self._tab()
-        self.assertEqual((again._cma_edit.text(), again._cma_principal_edit.text()), ("7,000", "6,500"))
+        self.assertEqual(again._cma_edit.text(), "7,000")
 
 
 class TestAssetsReportCashAnchor(TempDBMixin, unittest.TestCase):
