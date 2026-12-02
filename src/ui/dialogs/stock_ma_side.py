@@ -182,14 +182,14 @@ class StockMaSidePanel:
         self._name = name or ticker
         self._signal_ctx = signal_ctx
         self.strategy_section = None
-        self.title = None       # first line of the panel, level with the button row
+        self.title = None       # first line of the panel, level with the dialog's anchor row
         self.table = None       # starts level with the chart's top edge
         self.gap = None         # spacer between the two, sized by align()
         self.widget, self.layout = self._build(investor_data or [])
 
     def _build(self, inv: list):
         """Top to bottom (user direction 2026-11-15): the table's title level
-        with the button row, the investor-flow table (KR stocks) or futures
+        with the header row (name, price; was the button row until 2026-12-02), the investor-flow table (KR stocks) or futures
         curve (WTI) starting level with the chart's top edge, the "전략 점검"
         block (markets some registered strategy applies to). `align` keeps the two
         alignments as the button row wraps or the dialog resizes. The 'Company Info'
@@ -231,7 +231,8 @@ class StockMaSidePanel:
         return panel, v
 
     def align(self, buttons: list, canvas: QWidget) -> None:
-        """Panel's first line level with the first button line (`buttons[0]`),
+        """Panel's first line level with `buttons[0]` (the dialog's header row for
+        a table title, the button line otherwise),
         its table's top level with `canvas`'s top edge (2026-11-15). Both
         depend on the live geometry (the button row wraps on a narrow chart),
         so the dialog runs this on show, resize and splitter moves."""
