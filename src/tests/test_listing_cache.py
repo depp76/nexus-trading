@@ -322,21 +322,21 @@ class TestEarlierListingFallback(unittest.TestCase):
         with patch("data.listing.requests.get", side_effect=requests.ConnectionError("down")):
             self.assertIsNone(listing._earlier_krx_listing("KRX", today=date(2026, 12, 2)))
 
-    def test_get_stock_listing_falls_back_with_a_warning_and_retries_later(self):
+    def test_get_stock_listing_falls_back_with_a_log_line_and_retries_later(self):
         listing.get_stock_listing.cache_clear()
         self.addCleanup(listing.get_stock_listing.cache_clear)
         stand_in = pd.DataFrame({"Code": ["005930"], "Name": ["삼성전자"]})
         stand_in.attrs = {listing._FALLBACK_ATTR: "2026-12-01"}
         fresh = pd.DataFrame({"Code": ["005930"], "Name": ["삼성전자"], "Marcap": [1.0]})
         clock = [0.0]
-        with patch.object(listing.fdr, "StockListing", side_effect=[OSError("HTTP Error 404"), fresh]) as fdr_call,                 patch("data.listing._earlier_krx_listing", return_value=stand_in),                 patch("data.listing.time.monotonic", side_effect=lambda: clock[0]),                 self.assertLogs("data.listing", "WARNING") as logs:
+        with patch.object(listing.fdr, "StockListing", side_effect=[OSError("HTTP Error 404"), fresh]) as fdr_call,                 patch("data.listing._earlier_krx_listing", return_value=stand_in),                 patch("data.listing.time.monotonic", side_effect=lambda: clock[0]),                 self.assertLogs("data.listing", "INFO") as logs:
             self.assertIs(listing.get_stock_listing("KRX"), stand_in)
             clock[0] = 10.0
             self.assertIs(listing.get_stock_listing("KRX"), stand_in)      # cached for now
             clock[0] = listing._PROVISIONAL_TTL + 1
             self.assertIs(listing.get_stock_listing("KRX"), fresh)         # retried after the TTL
         self.assertEqual(fdr_call.call_count, 2)
-        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+        self.assertEqual([r.levelname for r in logs.records], ["INFO"])
         self.assertIn("2026-12-01", logs.output[0])
 
     def test_get_stock_listing_without_a_stand_in_stays_an_error(self):

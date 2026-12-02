@@ -125,8 +125,8 @@ def get_stock_listing(market: str) -> pd.DataFrame:
         if fallback is not None:
             # FDR asks for the file of KRX's latest work day, which the cache repo
             # publishes some time into that day (404 until then, 2026-12-02).
-            logger.warning("fdr.StockListing('%s') failed (%s: %s); using the %s listing file until today's is out",
-                           market, type(e).__name__, e, fallback.attrs[_FALLBACK_ATTR])
+            logger.info("fdr.StockListing('%s') failed (%s: %s); using the %s listing file until today's is out",
+                        market, type(e).__name__, e, fallback.attrs[_FALLBACK_ATTR])
             return fallback
         logger.error("fdr.StockListing('%s') failed", market, exc_info=True)
         return pd.DataFrame(columns=['Symbol', 'Code', 'Name', 'Market'])
