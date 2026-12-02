@@ -255,7 +255,7 @@ class TestYahooCrumb(unittest.TestCase):
     def test_error_reply_is_not_cached(self):
         replies = [self._reply(), self._reply("Too Many Requests", 429)]
         with patch.object(dcache._YF_SESSION, "get", side_effect=replies), \
-                self.assertLogs("data.cache", level="WARNING"):
+                self.assertLogs("data.cache", level="INFO"):
             self.assertEqual(dcache._get_yf_crumb(), "")
         self.assertIsNone(dcache._YF_CRUMB)            # the next call tries again
         with patch.object(dcache._YF_SESSION, "get", side_effect=[self._reply(), self._reply("abcDEF12.x")]):

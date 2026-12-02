@@ -321,8 +321,10 @@ def _get_yf_crumb(force_refresh: bool = False, stale_crumb=None):
                 _YF_CRUMB = crumb
             else:
                 logger.warning("Yahoo Finance crumb reply was not a crumb (%d chars)", len(crumb))
-        except requests.RequestException:
-            logger.warning("Failed to fetch Yahoo Finance crumb, quote batches may fail", exc_info=True)
+        except requests.RequestException as e:
+            # Transient network failure; the next call retries, so no traceback on the console.
+            logger.info("Failed to fetch Yahoo Finance crumb (%s: %s), quote batches may fail",
+                        type(e).__name__, e)
         return _YF_CRUMB or ""
 
 
