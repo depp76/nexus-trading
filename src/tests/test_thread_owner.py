@@ -159,10 +159,9 @@ class TestSignalSlotArity(unittest.TestCase):
         self.assertEqual(tab._kpi_labels["cost_basis"][0].text(), "1,000")        # cost_total, not NAV
         self.assertEqual(tab._kpi_labels["eval_total"][0].text(), "1,200")
         self.assertEqual(tab._kpi_labels["pos_pl"][0].text(), "+200")
-        self.assertIn("+13.3%", tab._kpi_labels["pos_pl"][0].toolTip())               # 200 / (500 + 1,000)
         pct = tab._kpi_labels["pos_pl_pct"][0]                                       # its own cell (2026-12-02)
-        self.assertEqual(pct.text(), "+13.3%")
-        self.assertIn("+20.0%", pct.toolTip())                                          # 200 / 1,000 (cost)
+        self.assertEqual(pct.text(), "+20.0%")                                          # 200 / cost 1,000, not / (500 + 1,000)
+        self.assertIn("1,000", pct.toolTip())
         self.assertEqual(keys.index("pos_pl_pct"), keys.index("pos_pl") + 1)
         from ui.common import FONT_KPI
         sizes = {k: (v.font() if v is not None else getattr(tab, f"_{k}_edit").font()).pointSize()

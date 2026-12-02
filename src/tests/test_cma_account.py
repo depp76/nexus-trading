@@ -87,14 +87,14 @@ class TestKisAccountThreadCma(unittest.TestCase):
 
 class TestSummaryWithCma(unittest.TestCase):
 
-    def test_cma_is_in_the_total_but_not_the_trading_capital(self):
+    def test_cma_is_in_the_total_but_not_the_position_pl(self):
         lot = {"market": "KOSPI", "buy_date": "2026-11-01", "buy_amount": 1000.0, "qty": 10.0, "curr_price": 110.0}
         agg = summarize_positions([lot], [], deposit=500.0, withdrawal=200.0, principal=10_000.0,
                                   cma=8000.0, cma_principal=7900.0, today=dt.date(2026, 12, 1))
         self.assertAlmostEqual(agg["nav"], 1100.0 + 500.0 + 8000.0)
         self.assertAlmostEqual(agg["cumulative_asset"], 9800.0)
         self.assertAlmostEqual(agg["total_pl"], -200.0)
-        self.assertAlmostEqual(agg["capital"], 1500.0)
+        self.assertAlmostEqual(agg["pos_pl_pct"], 10.0)                 # 100 / cost 1,000
         self.assertAlmostEqual(agg["cma_interest"], 100.0)
 
     def test_transfer_to_the_cma_leaves_the_total_unchanged(self):

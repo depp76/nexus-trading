@@ -1154,7 +1154,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                     val_lbl.setToolTip(tooltip)
 
         # No lines under the figures (user direction 2026-11-16): the ratios
-        # (원금의 n배, 운용 자금 대비 %) are on the tooltips.
+        # (원금의 n배) are on the tooltips.
         times = tr(f" · 원금의 {cumulative_asset / principal:.2f}배", f" · {cumulative_asset / principal:.2f}x principal")             if principal > 0 else ""
         set_kpi("total_asset", f"{cumulative_asset:,.0f}",
                 tooltip=tr(f"평가액 {agg['eval_total']:,.0f} + 예수금 {deposit:,.0f} + CMA {cma:,.0f} + 출금 {withdrawal:,.0f}",
@@ -1174,16 +1174,14 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 tooltip=tr("총 손익(주식 + CMA) ÷ 원금", "Total P/L (stocks + CMA) ÷ principal"))
         set_kpi("cost_basis", f"{agg['cost_total']:,.0f}", tooltip=tr("보유 종목 매입액", "Cost of the open positions"))
         set_kpi("eval_total", f"{agg['eval_total']:,.0f}", tooltip=tr("보유 종목 현재가 평가액", "Open positions at the current price"))
-        pos_pl, capital = agg["pos_pl"], agg["capital"]
+        # 매입 원가 ~ 평가 손익(%) share one basis, the open positions' cost
+        # (user direction 2026-12-02; the % was against deposit + cost before).
+        pos_pl, cost = agg["pos_pl"], agg["cost_total"]
         set_kpi("pos_pl", f"{pos_pl:+,.0f}", _pos_color(pos_pl) if pos_pl else None,
-                tooltip=tr(f"평가액 − 매입 원가 = 운용 자금 {capital:,.0f}(예수금 + 매입 원가)의 {agg['pos_pl_pct_capital']:+.1f}%",
-                           f"Valuation − cost = {agg['pos_pl_pct_capital']:+.1f}% of the trading capital {capital:,.0f} (deposit + cost)"))
-        pct = agg["pos_pl_pct_capital"]
+                tooltip=tr("평가액 − 매입 원가", "Valuation − cost"))
+        pct = agg["pos_pl_pct"]
         set_kpi("pos_pl_pct", f"{pct:+.1f}%", _pos_color(pct) if pct else None,
-                tooltip=tr(f"평가 손익 ÷ 운용 자금 {capital:,.0f}(예수금 + 매입 원가)\n"
-                           f"매입 원가 대비: {agg['pos_pl_pct']:+.1f}%",
-                           f"Position P/L ÷ trading capital {capital:,.0f} (deposit + cost)\n"
-                           f"Against the cost: {agg['pos_pl_pct']:+.1f}%"))
+                tooltip=tr(f"평가 손익 ÷ 매입 원가 {cost:,.0f}", f"Position P/L ÷ cost {cost:,.0f}"))
         if cma_principal > 0:
             interest = agg["cma_interest"]
             set_kpi("cma_interest", f"{interest:+,.0f}", _pos_color(interest) if interest else None,
