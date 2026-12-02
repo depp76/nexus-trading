@@ -87,11 +87,30 @@ class TestHistoryToolbar(unittest.TestCase):
         self.assertTrue(any(kind == "monthly" for kind, _ in tab._row_data))
         tab._group_btn.click()
         self.assertEqual((tab._group_btn.text(), tab._group_btn.isChecked(), tab._sort_by_date),
-                         ("보기(상태별)", False, False))
+                         ("보기(매수순)", False, False))
         self.assertEqual((tab._stale_btn.text(), tab._stale_btn.isChecked()), ("시세(30일)", False))
         tab._stale_btn.click()
         self.assertEqual((tab._stale_btn.text(), tab._stale_btn.isChecked(), tab._hide_stale_closed),
                          ("시세(전체)", True, False))
+
+    def test_rows_follow_buy_order_held_or_closed(self):
+        """User direction 2026-12-02: newest buy on top whether held or closed
+        (the old default put every closed row above the open ones); the same
+        buy day lists the later-entered trade (higher DB id) first."""
+        tab = self.tab
+        order = lambda: [(k, r["company"]) for k, r in tab._row_data if k != "monthly"]   # noqa: E731
+        self.assertEqual(order(), [("open", "Samsung"), ("closed", "Naver"), ("open", "Kakao"), ("closed", "Samsung")])
+        tab._group_btn.click()                                   # by month: the same order
+        self.assertEqual(order(), [("open", "Samsung"), ("closed", "Naver"), ("open", "Kakao"), ("closed", "Samsung")])
+        tab._group_btn.click()
+        day = tab._open_data[0]["buy_date"]
+        tab._closed_data[1].update(buy_date=day, id=7)
+        tab._open_data[0]["id"] = 9
+        tab._apply_filter()
+        self.assertEqual(order()[:2], [("open", "Samsung"), ("closed", "Naver")])
+        tab._open_data[0]["id"] = 3
+        tab._apply_filter()
+        self.assertEqual(order()[:2], [("closed", "Naver"), ("open", "Samsung")])
 
     def test_every_toolbar_button_has_one_width_that_fits_every_label(self):
         tab = self.tab

@@ -99,12 +99,21 @@ _KIS_AUTO_INTERVAL_S = 30 * 60
 # and shows unchecked. The values stay what the filter code compares.
 _PERIOD_STATES = (("All", tr("기간(전체)", "Period (All)")), ("1M", tr("기간(1개월)", "Period (1M)")),
                   ("3M", tr("기간(3개월)", "Period (3M)")), ("YTD", tr("기간(올해)", "Period (YTD)")))
-_GROUP_STATES = (("status", tr("보기(상태별)", "View (Status)")), ("month", tr("보기(월별)", "View (Month)")))
+# "buy" (was "status": closed then open, until 2026-12-02): every row by buy
+# order, newest first, whether held or closed (user direction 2026-12-02).
+_GROUP_STATES = (("buy", tr("보기(매수순)", "View (By buy)")), ("month", tr("보기(월별)", "View (Month)")))
 # Short labels (2026-11-16): "시세(30일 숨김)" (110px) set the toolbar width
 # shared by all three tabs and pushed the Universe toolbar past 1440px; the
 # tooltip spells the 30-day rule out.
 _STALE_STATES = ((True, tr("시세(30일)", "Prices (30d)")), (False, tr("시세(전체)", "Prices (All)")))
 _GROUP_GAP = 12      # between toolbar groups (docs/ui.md 8.17: 12~16px)
+
+
+def _buy_order_key(row) -> tuple:
+    """Sort key of a (kind, rec) table row: buy date, then the DB id (entry order)."""
+    rec = row[1]
+    rid = rec.get("id")
+    return (rec.get("buy_date", ""), rid if isinstance(rid, int) else 0)
 
 
 class TradingHistoryTab(ThreadOwnerMixin, QWidget):
@@ -343,9 +352,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                                "Buy-date period: All -> 1M -> 3M -> YTD"),
             lambda: self._on_period_filter_changed(self._next_value(_PERIOD_STATES, self._period_filter)))
         self._group_btn = self._cycle_button(
-            _GROUP_STATES, tr("상태별: 매도 완료 → 보유 순 / 월별: 매수일 최신순 + 월 요약 행",
-                              "By status: closed then open / By month: newest buys first with a month summary row"),
-            lambda: self._on_grouping_changed("status" if self._sort_by_date else "month"))
+            _GROUP_STATES, tr("매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 월별: 매수순 + 월 요약 행",
+                              "By buy: newest buys first, held or closed / By month: the same with a month summary row"),
+            lambda: self._on_grouping_changed("buy" if self._sort_by_date else "month"))
         # docs/ui.md 3.5: the 30-day rule used to be hardcoded with no UI
         # trace of it, so a blank current-price cell had no explanation.
         self._stale_btn = self._cycle_button(
@@ -399,7 +408,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         """Label and checked state of the three cycle buttons from the current
         filter state; checked = not the default, so a narrowed table shows."""
         for btn, states, value in ((self._period_btn, _PERIOD_STATES, self._period_filter),
-                                   (self._group_btn, _GROUP_STATES, "month" if self._sort_by_date else "status"),
+                                   (self._group_btn, _GROUP_STATES, "month" if self._sort_by_date else "buy"),
                                    (self._stale_btn, _STALE_STATES, self._hide_stale_closed)):
             label = next((lbl for v, lbl in states if v == value), states[0][1])
             btn.setText(label)
@@ -420,7 +429,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._search_edit.setText(state.get("search", ""))
         self._search_edit.blockSignals(False)
         self._hide_stale_closed = state["hide_stale"]
-        self._on_grouping_changed("month" if state["by_month"] else "status")
+        self._on_grouping_changed("month" if state["by_month"] else "buy")
         self._on_period_filter_changed(state["period"])
 
     def _on_grouping_changed(self, key: str):
@@ -1240,23 +1249,15 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         closed_rows = [("closed", r) for r in closed_src]
         open_rows   = [("open", r) for r in open_src]
 
-        sort_by_date = getattr(self, "_sort_by_date", False)
-
-        if sort_by_date:
-            # All rows sorted by buy_date descending (closed + open together,
-            # most recently bought first), with a summary row appended after
-            # each calendar month's group (build_monthly_rows groups rows by
-            # first-seen month, so the most recent month lands first here too).
-            all_rows = closed_rows + open_rows
-            all_rows.sort(key=lambda x: x[1]["buy_date"], reverse=True)
-            rows = self._build_monthly_rows(all_rows)
-        else:
-            # Default: closed (most recently bought first) then open (most
-            # recently bought first) -- user request: recently bought stocks
-            # at the top instead of the bottom.
-            closed_rows.sort(key=lambda x: x[1]["buy_date"], reverse=True)
-            open_rows.sort(key=lambda x: x[1]["buy_date"], reverse=True)
-            rows = closed_rows + open_rows
+        # Every row in buy order, newest first, held and closed together (user
+        # direction 2026-12-02: a new buy used to land under every closed row).
+        # Same buy day: the later-entered trade (higher DB id) first.
+        rows = closed_rows + open_rows
+        rows.sort(key=_buy_order_key, reverse=True)
+        if getattr(self, "_sort_by_date", False):
+            # A summary row after each calendar month's group (build_monthly_rows
+            # groups rows by first-seen month, so the most recent month lands first).
+            rows = self._build_monthly_rows(rows)
         self._fill_table(rows)
 
     @staticmethod
