@@ -193,7 +193,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertNotIn("week", col)                                           # no week column (2026-12-02)
         self.assertEqual(tab._table.item(1, col["week_flow"]).text(), "+1,000")
         self.assertEqual(tab._kpi.cells["principal"][0].text(), "2,000")
-        self.assertIn("ZZZ", tab._footer.text())
+        self.assertFalse(hasattr(tab, "_footer"))                              # no footer line (2026-12-02)
         self.assertEqual(len(tab.fig.axes), 2)
         self.assertEqual(tab._pl_table.item(0, 0).text(), "전체")                  # total first, newest month next
         self.assertEqual(tab._stock_table.rowCount(), 3)
@@ -230,6 +230,16 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual([b.text() for b in tab.findChildren(QPushButton)], ["통화(KRW)"])
         self.assertEqual(tab.export_state(), {"currency": "KRW"})
 
+    def test_missing_tickers_are_reported_in_the_status_bar(self):
+        from ui.assets_tab import TradingRecordTab
+        tab = TradingRecordTab()
+        messages = []
+        tab.status_message.connect(messages.append)
+        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                              "2026-01-16"))
+        self.assertEqual(len(messages), 1)
+        self.assertIn("ZZZ", messages[0])
+
     def test_auto_update_keeps_the_view_and_skips_an_unchanged_result(self):
         from unittest.mock import patch
         tab, col = self._tab()
@@ -237,7 +247,6 @@ class TestTotalAssetsTab(unittest.TestCase):
         with patch.object(tab, "_render") as render:
             tab.show_result(build(inputs, "2026-01-16"), auto=True)          # same numbers
         render.assert_not_called()
-        self.assertIn("자동 갱신", tab._footer.text())
         prices = {**PRICES, "AAA": {**PRICES["AAA"], "2026-01-16": PRICES["AAA"]["2026-01-16"] * 2}}
         with patch.object(tab, "_scroll_to_latest") as scroll:
             tab.show_result(build({**inputs, "prices": prices}, "2026-01-16"), auto=True)
