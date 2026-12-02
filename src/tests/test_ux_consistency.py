@@ -97,22 +97,16 @@ class TestTabButtons(unittest.TestCase):
         self.assertEqual(tab.stop_btn.objectName(), "")
 
     def test_assets_tab_has_no_delete_button(self):
-        with patch("ui.assets_tab.trade_db.load_asset_records", return_value=[]), \
-             patch("ui.assets_tab.trade_db.save_asset_records"), \
-             patch("ui.assets_tab.TradingRecordTab._start_metrics_preload"):
-            from ui.assets_tab import TradingRecordTab
-            tab = TradingRecordTab()
-            self._check(tab, "기록 추가")
-            self.assertFalse(any("Delete" in b.text() for b in tab.findChildren(QPushButton)))
+        from ui.assets_tab import TradingRecordTab
+        tab = TradingRecordTab()
+        self._check(tab, "새로고침")
+        self.assertFalse(any("Delete" in b.text() for b in tab.findChildren(QPushButton)))
 
-            # 8.5: informational results go to the status bar, not a modal box.
-            messages = []
-            tab.status_message.connect(messages.append)
-            with patch("ui.assets_tab.QMessageBox.information") as info:
-                tab._show_graph()
-            info.assert_not_called()
-            self.assertEqual(len(messages), 1, messages)
-
+        # 8.5: informational results go to the status bar, not a modal box.
+        messages = []
+        tab.status_message.connect(messages.append)
+        tab._show_graph()                # nothing computed yet
+        self.assertEqual(len(messages), 1, messages)
 
 
 class TestTableKeys(unittest.TestCase):

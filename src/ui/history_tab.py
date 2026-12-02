@@ -219,7 +219,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def load_ledger_figures(self) -> None:
         """원금 · 출금 · CMA 투입금 from the ledger. They are also written to
-        QSettings, which the Total Assets report reads; the values typed by
+        QSettings (where they were typed before; nothing reads them there since
+        the Total Assets report went, 2026-12-02); the values typed by
         hand before the switch are kept once under manual_backup/."""
         try:
             _rows, totals = replay(trade_db.load_cash_flows())

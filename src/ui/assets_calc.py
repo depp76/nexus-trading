@@ -1,6 +1,7 @@
-"""ui/asset_trend_calc.py — pure maths behind the Asset Trend tab (docs/ui.md 8.40,
-P2 of the cash-flow work). No Qt and no network: prices come in as plain
-series, so every rule is unit-tested on made-up numbers.
+"""ui/assets_calc.py — pure maths behind the Total Assets tab (docs/ui.md 8.40,
+8.41, 8.44; was the Asset Trend tab's, merged into Total Assets on 2026-12-02).
+No Qt and no network: prices come in as plain series, so every rule is
+unit-tested on made-up numbers.
 
 For every valuation day the securities accounts are rebuilt from the records
 instead of being typed in:
@@ -21,6 +22,16 @@ earns nothing in the total and would drag the rate down more every year.
 Days are chained with the day's external flow (deposit - withdrawal) taken
 at the close: r = (S_d - F_d) / S_{d-1} - 1. CMA moves and income are
 inside the securities and never a flow.
+
+**In USD** (user direction 2026-12-02): every amount divided by that day's
+USD/KRW; the USD TWR chains the same way on USD values, so it carries the
+currency's move. The USD principal adds each day's new principal at that
+day's rate, so the USD P/L is total_usd - principal_usd.
+
+**Weekly P/L** is the change of the total P/L (total - principal): a
+withdrawal or a re-deposit leaves the total as it is and new principal
+raises both, so no flow shows up as profit (the old typed weekly table took
+total - last week's total).
 """
 from __future__ import annotations
 
@@ -105,6 +116,7 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
     sells = sorted((t for t in trades if t.get("sell_date")), key=lambda t: t["sell_date"])
     cash = cma = 0.0
     principal = withdrawal = 0.0
+    prev_principal = principal_usd = 0.0
     for day in days:
         flow = 0.0
         while fi < len(flows_sorted) and flows_sorted[fi]["date"] <= day:
@@ -133,51 +145,91 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             stale += not ok
             stocks += qty * close
         securities = cash + stocks + cma
+        rate = fx.at(day) if fx else None
+        if rate and principal != prev_principal:
+            principal_usd += (principal - prev_principal) / rate
+        prev_principal = principal
         out.append({"date": day, "cash": cash, "stocks": stocks, "cma": cma, "securities": securities,
                     "principal": principal, "withdrawal": withdrawal, "total": securities + withdrawal,
-                    "flow": flow, "stale": stale})
+                    "flow": flow, "stale": stale, "fx": rate, "principal_usd": principal_usd})
     return out
 
 
 def chain_twr(daily: list[dict]) -> list[dict]:
-    """Add `twr` (cumulative growth - 1 since the first day with money) to
-    each day. A day after an empty account starts the chain again from 1."""
-    growth, prev = 1.0, None
+    """Add `twr` (cumulative growth - 1 since the first day with money) and
+    `twr_usd` (the same on USD values; a day without a rate carries the
+    growth over) to each day."""
+    growth = growth_usd = 1.0
+    prev = None
     for row in daily:
         if prev is not None and prev["securities"] > 0:
             growth *= (row["securities"] - row["flow"]) / prev["securities"]
+            if row.get("fx") and prev.get("fx"):
+                growth_usd *= ((row["securities"] - row["flow"]) / row["fx"]) / (prev["securities"] / prev["fx"])
         row["twr"] = growth - 1.0
+        row["twr_usd"] = growth_usd - 1.0
         prev = row
     return daily
 
 
-def weekly_rows(daily: list[dict], kospi: Series, old_records: dict[str, float]) -> list[dict]:
-    """The last day of every ISO week, with the week's external flows, its
-    TWR, the cumulative TWR, KOSPI's cumulative change since the first row,
-    and the Total Assets tab's typed total for that week (`old_total`, None
-    when there is none) to compare with."""
+def _usd(amount: float, rate: float | None) -> float | None:
+    return amount / rate if rate else None
+
+
+def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
+    """The last day of every ISO week with: `week` (W49), the week's external
+    flows, P/L (change of total - principal) and TWR, the cumulative P/L and
+    TWR, KOSPI's close and its weekly / cumulative change from the first
+    day, `excess` (TWR - KOSPI), and each of those in USD (`*_usd`; KOSPI in
+    USD is its close over that day's USD/KRW)."""
+    if not daily:
+        return []
     weeks: dict[tuple, dict] = {}
     flows: dict[tuple, float] = {}
     for row in daily:
         key = _dt.date.fromisoformat(row["date"]).isocalendar()[:2]
         weeks[key] = row
         flows[key] = flows.get(key, 0.0) + row["flow"]
-    old_by_week = {_dt.date.fromisoformat(d).isocalendar()[:2]: v for d, v in old_records.items()}
+    first = daily[0]
+    k0 = kospi.at(first["date"]) if kospi else None
+    if not k0 and kospi:
+        k0 = kospi.at(next(iter(weeks.values()))["date"])
+    k0_usd = k0 / first["fx"] if k0 and first.get("fx") else None
     out = []
-    k0 = None
-    prev_growth = 1.0
+    prev = None
     for key in sorted(weeks):
         row = dict(weeks[key])
-        growth = 1.0 + row["twr"]
-        row["week_flow"] = flows[key]
-        row["week_twr"] = growth / prev_growth - 1.0 if prev_growth else 0.0
-        prev_growth = growth
+        rate = row.get("fx")
         k = kospi.at(row["date"]) if kospi else None
-        if k0 is None and k:
-            k0 = k
-        row["kospi_cum"] = (k / k0 - 1.0) if (k and k0) else None
-        row["old_total"] = old_by_week.get(key)
+        k_usd = k / rate if k and rate else None
+        row["week"] = f"W{key[1]:02d}"
+        row["week_flow"] = flows[key]
+        row["cum_pl"] = row["total"] - row["principal"]
+        total_usd = _usd(row["total"], rate)
+        row["total_usd"] = total_usd
+        row["cum_pl_usd"] = total_usd - row["principal_usd"] if total_usd is not None else None
+        row["kospi"] = k
+        row["kospi_cum"] = k / k0 - 1.0 if k and k0 else None
+        row["kospi_cum_usd"] = k_usd / k0_usd - 1.0 if k_usd and k0_usd else None
+        for suffix in ("", "_usd"):
+            cum = row["kospi_cum" + suffix]
+            row["excess" + suffix] = row["twr" + suffix] - cum if cum is not None else None
+        if prev is None:
+            row["week_pl"], row["week_pl_usd"] = row["cum_pl"], row["cum_pl_usd"]
+            row["week_twr"], row["week_twr_usd"] = row["twr"], row["twr_usd"]
+            row["kospi_week"] = row["kospi_week_usd"] = None
+        else:
+            row["week_pl"] = row["cum_pl"] - prev["cum_pl"]
+            row["week_pl_usd"] = (row["cum_pl_usd"] - prev["cum_pl_usd"]
+                                  if row["cum_pl_usd"] is not None and prev["cum_pl_usd"] is not None else None)
+            row["week_twr"] = (1 + row["twr"]) / (1 + prev["twr"]) - 1.0
+            row["week_twr_usd"] = (1 + row["twr_usd"]) / (1 + prev["twr_usd"]) - 1.0
+            pk = prev["kospi"]
+            pk_usd = pk / prev["fx"] if pk and prev.get("fx") else None
+            row["kospi_week"] = k / pk - 1.0 if k and pk else None
+            row["kospi_week_usd"] = k_usd / pk_usd - 1.0 if k_usd and pk_usd else None
         out.append(row)
+        prev = row
     return out
 
 
@@ -194,16 +246,31 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
     g_last, g_base = 1 + last["twr"], 1 + base["twr"]
     days = (_dt.date.fromisoformat(last["date"]) - _dt.date.fromisoformat(first_money["date"])).days
 
-    def kospi_change(a, b):
-        ka, kb = (kospi.at(a), kospi.at(b)) if kospi else (None, None)
+    def kospi_change(a, b, usd=False):
+        ka, kb = (kospi.at(a["date"]), kospi.at(b["date"])) if kospi else (None, None)
+        if usd:
+            ka = ka / a["fx"] if ka and a.get("fx") else None
+            kb = kb / b["fx"] if kb and b.get("fx") else None
         return kb / ka - 1.0 if ka and kb else None
+
+    def annual(g):
+        return (g ** (365 / days) - 1.0) if days > 0 and g > 0 else None
+    u_last, u_base = 1 + last["twr_usd"], 1 + base["twr_usd"]
+    rate = last.get("fx")
     return {"date": last["date"], "total": last["total"], "securities": last["securities"],
             "withdrawal": last["withdrawal"], "principal": last["principal"],
             "total_pl": last["total"] - last["principal"],
-            "twr": last["twr"], "twr_annual": (g_last ** (365 / days) - 1.0) if days > 0 and g_last > 0 else None,
+            "twr": last["twr"], "twr_annual": annual(g_last),
             "twr_ytd": g_last / g_base - 1.0 if g_base else None,
-            "kospi": kospi_change(first_money["date"], last["date"]),
-            "kospi_ytd": kospi_change(base["date"], last["date"]),
+            "kospi": kospi_change(first_money, last),
+            "kospi_ytd": kospi_change(base, last),
+            "fx": rate, "total_usd": _usd(last["total"], rate), "securities_usd": _usd(last["securities"], rate),
+            "withdrawal_usd": _usd(last["withdrawal"], rate), "principal_usd": last["principal_usd"],
+            "total_pl_usd": (last["total"] / rate - last["principal_usd"]) if rate else None,
+            "twr_usd": last["twr_usd"], "twr_usd_annual": annual(u_last),
+            "twr_usd_ytd": u_last / u_base - 1.0 if u_base else None,
+            "kospi_usd": kospi_change(first_money, last, usd=True),
+            "kospi_usd_ytd": kospi_change(base, last, usd=True),
             "since": first_money["date"]}
 
 
@@ -217,7 +284,7 @@ def build(inputs: dict, today: str) -> dict:
     us = {t["ticker"] for t in trades if is_us_market(t.get("market"))}
     days = valuation_days(flows, trades, kospi.dates, today)
     daily = chain_twr(daily_values(flows, trades, prices, fx, days, us))
-    return {"daily": daily, "weekly": weekly_rows(daily, kospi, inputs.get("old", {})),
+    return {"daily": daily, "weekly": weekly_rows(daily, kospi),
             "summary": summary(daily, kospi, today[:4]),
             "breakdown": pl_breakdown(flows, trades, prices, fx, us, today),
             "missing": sorted(t for t, s in prices.items() if not s)}

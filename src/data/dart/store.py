@@ -45,7 +45,12 @@ import sqlite3
 #   segment_rev.axis -- what the items are (segment / product / region / sales_type /
 #   unknown), apart from the source -- and segment_rev.op_source, where an operating
 #   income came from; the stored rows get their axis from their names at once.
-SCHEMA_VERSION = 13
+# 14 (2026-12-02, review gemini P0): fin_std.q_derived -- a half / Q3 three-month value
+#   taken as cumulative minus the quarter before, apart from `derived` (which also marks
+#   the owners' profit read from the net income line). Only q_derived rows are computed
+#   again when an earlier quarter is stored; the stored rows are classified at once and
+#   an owners' value emptied by the old rule is put back (_add_q_derived).
+SCHEMA_VERSION = 14
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -89,13 +94,16 @@ CREATE TABLE IF NOT EXISTS fin_std (
   metric TEXT NOT NULL,
   value_q REAL,
   value_ytd REAL,
-  derived INTEGER DEFAULT 0,         -- 1: computed (Q4 = annual - Q3, a quarter from cumulatives);
+  derived INTEGER DEFAULT 0,         -- 1: computed (Q4 = annual - Q3, a quarter from cumulatives, the owners'
+                                     -- profit taken from the net income line) -- what the screens mark;
                                      -- 2: Q4 restated under a Q3 correction received after the annual
   rcept_no TEXT NOT NULL,
   rcept_dt TEXT NOT NULL,
   currency TEXT DEFAULT 'KRW',       -- reporting currency (plan 4-6); amounts are never converted
   avail_dt TEXT,                     -- unused since schema 7 (a late Q3 gives its own Q4 row, derived = 2)
   ytd_derived INTEGER DEFAULT 0,     -- 1: value_ytd = the quarter before + value_q (the reply had no cumulative)
+  q_derived INTEGER DEFAULT 0,       -- 1: value_q = value_ytd - the quarter before's cumulative (half / Q3);
+                                     -- the only rows a re-stored earlier quarter computes again
   PRIMARY KEY (corp_code, fiscal_year, fiscal_q, metric, rcept_no)
 );
 
@@ -314,6 +322,51 @@ def _add_segment_axis(conn: sqlite3.Connection) -> None:
                       for (rcept, level, source), items in groups.items()])
 
 
+_OWNERS_ISSUE = (
+    "EXISTS (SELECT 1 FROM fin_issue i WHERE i.rcept_no = fin_std.rcept_no AND i.corp_code = fin_std.corp_code "
+    "AND i.fiscal_year = fin_std.fiscal_year AND i.fiscal_q = fin_std.fiscal_q AND i.kind = 'owners_from_net_income')")
+# The net income row of the same receipt and period: the line an owners_from_net_income row was read from.
+_NET_SIBLING = (
+    "FROM fin_std n WHERE n.corp_code = fin_std.corp_code AND n.fiscal_year = fin_std.fiscal_year "
+    "AND n.fiscal_q = fin_std.fiscal_q AND n.rcept_no = fin_std.rcept_no AND n.fs_div = fin_std.fs_div "
+    "AND n.metric = 'net_income'")
+
+
+def _add_q_derived(conn: sqlite3.Connection) -> None:
+    """Schema 14: add fin_std.q_derived and classify the rows already stored.
+
+    Before it, ``derived = 1`` on a half / Q3 row meant either "value_q =
+    cumulative - the quarter before" or "the owners' profit is the net income
+    line" (no non-controlling line), and storing an earlier quarter computed
+    every such row again -- emptying a reported owners' value when the quarter
+    before had no row of the same statement kind.
+
+    - Every half / Q3 row with derived = 1 that is not an owners-from-net-income
+      row was a subtraction: q_derived = 1.
+    - An owners-from-net-income row was read from the receipt's net income
+      line, so it is a subtraction exactly when that line's row is one
+      (derived = 1) or has no three-month value at all; with no such row to
+      tell, it stays 0 -- the side that is never computed again.
+    - An owners' value the old rule emptied is the three-month value of that
+      same net income line when it was reported: put back.
+
+    No row is deleted and nothing is asked from the API again."""
+    if "q_derived" in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
+        return
+    conn.execute("ALTER TABLE fin_std ADD COLUMN q_derived INTEGER DEFAULT 0")
+    conn.execute(
+        "UPDATE fin_std SET q_derived = 1 WHERE fiscal_q IN (2, 3) AND derived = 1 "
+        f"AND NOT (metric = 'net_income_owners' AND {_OWNERS_ISSUE})")
+    conn.execute(
+        "UPDATE fin_std SET q_derived = 1 WHERE fiscal_q IN (2, 3) AND derived = 1 AND metric = 'net_income_owners' "
+        f"AND {_OWNERS_ISSUE} AND EXISTS (SELECT 1 {_NET_SIBLING} AND (n.derived = 1 OR n.value_q IS NULL))")
+    conn.execute(
+        f"UPDATE fin_std SET value_q = (SELECT n.value_q {_NET_SIBLING}) "
+        "WHERE fiscal_q IN (2, 3) AND derived = 1 AND metric = 'net_income_owners' AND value_q IS NULL "
+        f"AND q_derived = 0 AND {_OWNERS_ISSUE} "
+        f"AND EXISTS (SELECT 1 {_NET_SIBLING} AND COALESCE(n.derived, 0) = 0 AND n.value_q IS NOT NULL)")
+
+
 def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
     """Bring the DB to SCHEMA_VERSION: tables, column additions, data fixes, views."""
     _add_segment_level(conn)
@@ -328,6 +381,7 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
         conn.execute("ALTER TABLE fin_std ADD COLUMN avail_dt TEXT")
     if "ytd_derived" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
         conn.execute("ALTER TABLE fin_std ADD COLUMN ytd_derived INTEGER DEFAULT 0")
+    _add_q_derived(conn)
     if "retry_after" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_fetch)")}:
         conn.execute("ALTER TABLE fin_fetch ADD COLUMN retry_after TEXT")
     if old is not None and old < 12:

@@ -691,7 +691,7 @@ class TestReviewStore(_TmpMixin, unittest.TestCase):
         conn = sqlite3.connect(self.db)                         # a version-3 file: no currency, old views
         old_schema = "\n".join(line for line in store._SCHEMA.splitlines()
                                if not line.startswith(("  currency TEXT DEFAULT", "  avail_dt TEXT",
-                                                       "  ytd_derived INTEGER")))
+                                                       "  ytd_derived INTEGER", "  q_derived INTEGER")))
         conn.executescript(old_schema)
         conn.execute("INSERT INTO sync_state(key, value) VALUES ('schema_version', '3')")
         conn.execute("INSERT INTO fin_std VALUES ('C1', 2025, 1, 'CFS', 'revenue', 5, 5, 0, 'r1', '2025-05-15')")
@@ -1708,3 +1708,162 @@ class TestReviewCodex4(_TmpMixin, unittest.TestCase):
         self.assertTrue(s._reset_timer.isActive())
         self.assertEqual(s.label.text(), "DART 한도 소진")
         self.assertIn("020", s.limit_label.text())
+
+
+class TestQDerived(_TmpMixin, unittest.TestCase):
+    """Schema 14 (review 2026-12-02, gemini P0): fin_std.q_derived marks a three-month value
+    taken as cumulative minus the quarter before, apart from `derived` -- which also marks the
+    owners' profit read from the net income line and must not make a row recomputable."""
+
+    def _conn(self):
+        conn = connect(self.db)
+        self.addCleanup(conn.close)
+        return conn
+
+    @staticmethod
+    def _no_owners(rows):
+        return [r for r in rows if "Owners" not in r["account_id"]]
+
+    @staticmethod
+    def _row(conn, q, metric, corp=SAMSUNG):
+        return tuple(conn.execute(
+            "SELECT value_q, value_ytd, derived, q_derived FROM fin_std WHERE corp_code = ? AND fiscal_q = ? "
+            "AND metric = ?", (corp, q, metric)).fetchone())
+
+    def test_reported_owners_value_survives_an_earlier_quarter_of_another_kind(self):
+        conn = self._conn()
+        h1 = self._no_owners(_is_rows("1000", "100", "100", "", "20250814000002",
+                                      add={"rev": "2000", "op": "200", "ni": "250"}))
+        fin.store_period(conn, SAMSUNG, 2025, "11012", "CFS", h1)
+        self.assertEqual(self._row(conn, 2, "net_income_owners"), (100.0, 250.0, 1, 0))
+        q1 = self._no_owners(_is_rows("900", "90", "150", "", "20250515000001"))
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "OFS", q1)          # no CFS row for the quarter before
+        self.assertEqual(self._row(conn, 2, "net_income_owners"), (100.0, 250.0, 1, 0))
+        shown = [r for r in query.get_financials(SAMSUNG, conn=conn)
+                 if r["fiscal_q"] == 2 and r["metric"] == "net_income_owners"]
+        self.assertEqual((shown[0]["value_q"], shown[0]["derived"]), (100.0, 1))     # still marked as computed
+
+    def test_reported_owners_value_is_not_replaced_when_q1_changes(self):
+        conn = self._conn()
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", self._no_owners(_is_rows("900", "90", "150", "", "20250515000001")))
+        h1 = self._no_owners(_is_rows("1000", "100", "100", "", "20250814000002",
+                                      add={"rev": "1900", "op": "190", "ni": "250"}))
+        fin.store_period(conn, SAMSUNG, 2025, "11012", "CFS", h1)
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", self._no_owners(_is_rows("900", "90", "170", "", "20250515000001")))
+        self.assertEqual(self._row(conn, 2, "net_income_owners"), (100.0, 250.0, 1, 0))
+
+    def test_subtracted_half_and_q3_follow_the_quarter_before(self):
+        conn = self._conn()
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", _is_rows("100", "10", "8", "7", "20250515000001"))
+        h1 = _is_rows("", "", "", "", "20250814000002", add={"rev": "220", "op": "22", "ni": "17", "own": "15"})
+        fin.store_period(conn, SAMSUNG, 2025, "11012", "CFS", h1)
+        q3 = _is_rows("", "", "", "", "20251114000003", add={"rev": "360", "op": "36", "ni": "27", "own": "24"})
+        fin.store_period(conn, SAMSUNG, 2025, "11014", "CFS", q3)
+        self.assertEqual(self._row(conn, 2, "revenue"), (120.0, 220.0, 1, 1))
+        self.assertEqual(self._row(conn, 3, "revenue"), (140.0, 360.0, 1, 1))
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", _is_rows("110", "10", "8", "7", "20250515000001"))
+        self.assertEqual(self._row(conn, 2, "revenue"), (110.0, 220.0, 1, 1))        # 220 - the new 110
+        self.assertEqual(self._row(conn, 3, "revenue"), (140.0, 360.0, 1, 1))        # its own half did not change
+        # An owners' value that is itself a subtraction is redone like any other.
+        h1b = self._no_owners(_is_rows("", "", "", "", "20250814000002", add={"rev": "220", "op": "22", "ni": "17"}))
+        fin.store_period(conn, SAMSUNG, 2025, "11012", "CFS", h1b)
+        self.assertEqual(self._row(conn, 2, "net_income_owners"), (10.0, 17.0, 1, 1))  # 17 - Q1's 7
+        fin.store_period(conn, SAMSUNG, 2025, "11013", "CFS", _is_rows("110", "10", "8", "5", "20250515000001"))
+        self.assertEqual(self._row(conn, 2, "net_income_owners"), (12.0, 17.0, 1, 1))
+
+    def test_q4_follows_a_changed_q3(self):
+        conn = self._conn()
+        fin.store_period(conn, SAMSUNG, 2024, "11014", "CFS",
+                         _is_rows("30", "3", "2", "2", "20241114000001",
+                                  add={"rev": "90", "op": "9", "ni": "6", "own": "5"}))
+        fin.store_period(conn, SAMSUNG, 2024, "11011", "CFS", _is_rows("130", "10", "-1", "1", "20250310000002"))
+        self.assertEqual(self._row(conn, 4, "revenue")[:3], (40.0, 130.0, 1))
+        fin.store_period(conn, SAMSUNG, 2024, "11014", "CFS",
+                         _is_rows("30", "3", "2", "2", "20241114000001",
+                                  add={"rev": "95", "op": "9", "ni": "6", "own": "5"}))
+        self.assertEqual(self._row(conn, 4, "revenue")[:3], (35.0, 130.0, 1))
+
+    # ---- migration of a DB at schema 13 ----
+    def _schema_13(self):
+        conn = sqlite3.connect(self.db)
+        conn.executescript("\n".join(line for line in store._SCHEMA.splitlines()
+                                     if not line.startswith("  q_derived INTEGER")) + store._VIEWS)
+        conn.execute("INSERT INTO sync_state(key, value) VALUES ('schema_version', '13')")
+
+        def std(corp, q, metric, value_q, ytd, derived, rcept="r", fs="CFS"):
+            conn.execute(
+                "INSERT INTO fin_std(corp_code, fiscal_year, fiscal_q, fs_div, metric, value_q, value_ytd, derived, "
+                "rcept_no, rcept_dt) VALUES (?, 2025, ?, ?, ?, ?, ?, ?, ?, '2025-08-14')",
+                (corp, q, fs, metric, value_q, ytd, derived, rcept + corp))
+
+        def owners_issue(corp, q):
+            conn.execute("INSERT INTO fin_issue(rcept_no, corp_code, fiscal_year, fiscal_q, kind, detail) "
+                         "VALUES (?, ?, 2025, ?, 'owners_from_net_income', 'no non-controlling line')",
+                         ("r" + corp, corp, q))
+        std("SUB", 2, "revenue", 120.0, 220.0, 1)               # a plain subtraction
+        std("SUB", 2, "op_income", 12.0, 22.0, 0)               # reported
+        std("SUB", 4, "revenue", 40.0, 130.0, 1)                # Q4: rebuilt by derive_q4, never by the flag
+        std("DIR", 2, "net_income", 100.0, 250.0, 0)            # owners = the reported net income line
+        std("DIR", 2, "net_income_owners", 100.0, 250.0, 1)
+        owners_issue("DIR", 2)
+        std("OSUB", 3, "net_income", 90.0, 300.0, 1)            # owners = a subtracted net income
+        std("OSUB", 3, "net_income_owners", 90.0, 300.0, 1)
+        owners_issue("OSUB", 3)
+        std("HURT", 2, "net_income", 100.0, 250.0, 0)           # the reported value the old rule emptied
+        std("HURT", 2, "net_income_owners", None, 250.0, 1)
+        owners_issue("HURT", 2)
+        std("LONE", 2, "net_income_owners", 70.0, 150.0, 1)     # no net income row to tell: left alone
+        owners_issue("LONE", 2)
+        std("WAIT", 2, "net_income", None, 250.0, 0)            # cumulative only, the quarter before unknown
+        std("WAIT", 2, "net_income_owners", None, 250.0, 1)
+        owners_issue("WAIT", 2)
+        conn.commit()
+        conn.close()
+
+    def test_migration_classifies_the_stored_rows(self):
+        self._schema_13()
+        ro = store.open_readonly(self.db)                       # a reader migrates an old file first
+        self.addCleanup(ro.close)
+        self.assertTrue(store.schema_is_current(ro))
+        got = {(r["corp_code"], r["fiscal_q"], r["metric"]): (r["value_q"], r["value_ytd"], r["derived"], r["q_derived"])
+               for r in ro.execute("SELECT * FROM fin_std")}
+        self.assertEqual(got, {
+            ("SUB", 2, "revenue"): (120.0, 220.0, 1, 1),
+            ("SUB", 2, "op_income"): (12.0, 22.0, 0, 0),
+            ("SUB", 4, "revenue"): (40.0, 130.0, 1, 0),
+            ("DIR", 2, "net_income"): (100.0, 250.0, 0, 0),
+            ("DIR", 2, "net_income_owners"): (100.0, 250.0, 1, 0),
+            ("OSUB", 3, "net_income"): (90.0, 300.0, 1, 1),
+            ("OSUB", 3, "net_income_owners"): (90.0, 300.0, 1, 1),
+            ("HURT", 2, "net_income"): (100.0, 250.0, 0, 0),
+            ("HURT", 2, "net_income_owners"): (100.0, 250.0, 1, 0),          # put back from its net income line
+            ("LONE", 2, "net_income_owners"): (70.0, 150.0, 1, 0),
+            ("WAIT", 2, "net_income"): (None, 250.0, 0, 0),
+            ("WAIT", 2, "net_income_owners"): (None, 250.0, 1, 1),
+        })
+
+    def test_migrated_rows_behave_like_new_ones(self):
+        self._schema_13()
+        conn = self._conn()
+        # Storing a first quarter of another statement kind leaves the reported owners' values...
+        fin.store_period(conn, "DIR", 2025, "11013", "OFS", self._no_owners(_is_rows("9", "9", "9", "", "20250515000008")))
+        self.assertEqual(self._row(conn, 2, "net_income_owners", "DIR")[0], 100.0)
+        # ...while a subtraction follows the quarter before: 220 - a Q1 of 130.
+        fin.store_period(conn, "SUB", 2025, "11013", "CFS", _is_rows("130", "13", "8", "7", "20250515000009"))
+        self.assertEqual(self._row(conn, 2, "revenue", "SUB"), (90.0, 220.0, 1, 1))
+        # A second connect() does not classify again (the column is there).
+        conn.execute("UPDATE fin_std SET q_derived = 0 WHERE corp_code = 'OSUB'")
+        conn.execute("UPDATE sync_state SET value = '13' WHERE key = 'schema_version'")
+        conn.commit()
+        again = self._conn()
+        self.assertEqual(self._row(again, 3, "net_income", "OSUB")[3], 0)
+
+    def test_a_reader_that_does_not_migrate_still_reads_a_schema_13_file(self):
+        self._schema_13()
+        ro = store.open_readonly(self.db, migrate=False)
+        self.addCleanup(ro.close)
+        self.assertFalse(store.schema_is_current(ro))
+        rows = ro.execute("SELECT metric, value_q, derived FROM v_fin_latest WHERE corp_code = 'DIR' "
+                          "ORDER BY metric").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("net_income", 100.0, 0), ("net_income_owners", 100.0, 1)])
+        self.assertNotIn("q_derived", {r[1] for r in ro.execute("PRAGMA table_info(fin_std)")})

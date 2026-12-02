@@ -5,6 +5,8 @@ amount, its kind being the direction; income may be negative (a tax
 withheld)."""
 from __future__ import annotations
 
+import math
+
 from PyQt6.QtCore import QDate, Qt
 from PyQt6.QtWidgets import QComboBox, QDateEdit, QDialog, QFormLayout, QLabel, QLineEdit, QVBoxLayout
 
@@ -12,7 +14,16 @@ import trade_db
 from i18n import tr
 from ui.cash_flow_calc import KIND_LABELS
 from ui.common import button_row, make_button
-from ui.dialogs.add_record import parse_amount
+
+
+
+def parse_amount(text: str) -> float | None:
+    """The typed total ("1,234,567") as a finite float, else None."""
+    try:
+        value = float(text.replace(",", "").strip())
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None   # float() takes "nan"/"inf" (review_codex.md #6)
 
 
 class CashFlowDialog(QDialog):

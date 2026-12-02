@@ -100,10 +100,9 @@ def month_ticks(x0: float, x1: float) -> list[float]:
 # ---------------------------------------------------------------------------
 class TotalAssetsGraphDialog(QDialog):
     def __init__(self, dates, kospi_returns, asset_returns, usd_asset_returns, totals, usd_totals, parent=None,
-                 on_report=None, kospi_levels=None):
-        """on_report: called with no arguments by the "Report" button (the
-        owning tab fetches in a thread and opens AssetsReportDialog); the
-        button is hidden when it is None. kospi_levels: the KOSPI close of
+                 kospi_levels=None):
+        """asset_returns / usd_asset_returns: the cumulative TWR in KRW / USD
+        (Total Assets since 2026-12-02, docs/ui.md 8.44). kospi_levels: the KOSPI close of
         each week, shown next to its return in the hover box (2026-11-17);
         a week without one (None / 0) shows the return only."""
         super().__init__(parent)
@@ -141,7 +140,7 @@ class TotalAssetsGraphDialog(QDialog):
             self.canvas.mpl_connect("axes_leave_event", self._on_leave)
             self.canvas.mpl_connect("figure_leave_event", self._on_leave)
 
-        self._build_buttons(layout, on_report)
+        layout.addLayout(button_row(make_button(tr("닫기", "Close"), on_click=self.accept)))
 
     # ------------------------------------------------------------------ chart
     def _plot_series(self) -> None:
@@ -304,14 +303,3 @@ class TotalAssetsGraphDialog(QDialog):
             self.hovered = None
             self._hide_hover()
             self.canvas.draw_idle()
-
-    # ---------------------------------------------------------------- buttons
-    def _build_buttons(self, layout: QVBoxLayout, on_report) -> None:
-        self.report_btn = make_button(tr("리포트", "Report"))
-        self.report_btn.setToolTip(tr("매월 초와 중순의 보유 평가액, 현금, KOSPI", "Positions, cash and KOSPI at the start and middle of every month"))
-        if on_report is not None:
-            self.report_btn.clicked.connect(on_report)
-        else:
-            self.report_btn.hide()
-        # View dialog: 리포트 → 닫기, bottom right (docs/ui.md 8.17).
-        layout.addLayout(button_row(self.report_btn, make_button(tr("닫기", "Close"), on_click=self.accept)))

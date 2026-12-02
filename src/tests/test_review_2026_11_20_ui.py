@@ -294,78 +294,8 @@ class TestStrategyCheckSectionLifecycle(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# M6 / M12-3 / M12-5: Total Assets
+# M12-3: Total Assets graph
 # ---------------------------------------------------------------------------
-class TestAssetsTab(unittest.TestCase):
-    def setUp(self):
-        for target, kw in (("ui.assets_tab.trade_db.load_asset_records", {"return_value": []}),
-                           ("ui.assets_tab.TradingRecordTab._start_metrics_preload", {})):
-            p = patch(target, **kw)
-            p.start()
-            self.addCleanup(p.stop)
-        p = patch("ui.assets_tab.trade_db.save_asset_records")
-        self.mock_save = p.start()
-        self.addCleanup(p.stop)
-
-    def _tab(self):
-        from ui.assets_tab import TradingRecordTab
-        tab = TradingRecordTab()
-        tab._metrics_ready = False
-        return tab
-
-    def test_metrics_reply_forgets_its_thread_first(self):
-        tab = self._tab()
-        tab._metrics_thread = _FakeWorker()
-        seen = []
-        with patch.object(tab, "_refresh_table", side_effect=lambda: seen.append(tab._metrics_thread)):
-            tab._on_metrics_preloaded({}, 1300.0)
-        self.assertEqual(seen, [None])
-
-    def test_closing_the_graph_stops_the_report(self):
-        tab = self._tab()
-        tab._records = [{"date": "2026-01-02", "total": 100.0, "manual": True}]
-        tab._metrics_ready = True
-        tab._date_metrics_cache = {"2026-01-02": (1300.0, 2500.0)}
-        report = _FakeWorker()
-        tab._report_thread = report
-        with patch("ui.assets_tab.TotalAssetsGraphDialog"):
-            tab._show_graph()
-        self.assertIsNone(tab._report_thread)
-        self.assertTrue(report.cancelled)
-        with patch("ui.assets_tab.QMessageBox") as box, patch("ui.assets_tab.AssetsReportDialog") as dlg:
-            report.blockSignals(False)
-            report.report.connect(tab._on_report_fetched)
-            report.report.emit([], {}, [], {}, "late")
-        box.warning.assert_not_called()
-        dlg.assert_not_called()
-
-    def test_a_week_without_a_rate_is_a_gap_in_the_usd_line(self):
-        tab = self._tab()
-        tab._records = [{"date": d, "total": t, "manual": True}
-                        for d, t in (("2026-01-02", 100.0), ("2026-01-09", 110.0), ("2026-01-16", 120.0))]
-        tab._metrics_ready = True
-        tab._date_metrics_cache = {"2026-01-02": (0.0, 2500.0), "2026-01-09": (1000.0, 2500.0),
-                                   "2026-01-16": (1000.0, 2500.0)}
-        with patch("ui.assets_tab.TotalAssetsGraphDialog") as dlg:
-            tab._show_graph()
-        _dates, _k, _a, usd_returns, _totals, usd_totals = dlg.call_args.args[:6]
-        self.assertTrue(math.isnan(usd_returns[0]) and math.isnan(usd_totals[0]))
-        self.assertAlmostEqual(usd_returns[1], 0.0)              # the first week with a rate is the base
-        self.assertAlmostEqual(usd_returns[2], 120 / 110 * 100 - 100)
-
-    def test_a_failed_save_changes_nothing(self):
-        tab = self._tab()
-        tab._records = [{"date": "2026-01-02", "total": 100.0, "manual": True}]
-        self.mock_save.side_effect = OSError("disk full")
-        with patch("ui.assets_tab.QMessageBox"):
-            tab._save_record("2026-01-02", 999.0, False)
-            tab._save_record("2026-01-09", 5.0, False)
-        self.assertEqual(tab._records, [{"date": "2026-01-02", "total": 100.0, "manual": True}])
-        self.mock_save.side_effect = None
-        tab._save_record("2026-01-09", 5.0, False)
-        self.assertEqual([r["date"] for r in tab._records], ["2026-01-02", "2026-01-09"])
-
-
 class TestGraphDialogGap(unittest.TestCase):
     def test_nan_usd_week_shows_a_dash(self):
         from ui.dialogs.assets_graph import TotalAssetsGraphDialog
@@ -377,37 +307,6 @@ class TestGraphDialogGap(unittest.TestCase):
         self.assertTrue(dlg.end_label_texts()[1][0].endswith(" -"))
         self.assertTrue(dlg.tooltip_lines(2)[2][0].endswith(" -"))
         self.assertEqual(len(dlg._end_label_artists), 2)         # no label for the missing value
-
-
-# ---------------------------------------------------------------------------
-# M12-2: report FX carry-forward and a non-positive base
-# ---------------------------------------------------------------------------
-class TestAssetsReport(unittest.TestCase):
-    def test_usd_rate_is_carried_forward(self):
-        from ui.assets_report import build_report
-        trades = [{"ticker": "AAPL", "company": "Apple", "market": "NASDAQ", "qty": 1,
-                   "buy_amount": 100_000.0, "buy_date": "2026-01-02"}]
-        closes = {"AAPL": [("2026-01-02", 100.0), ("2026-01-05", 110.0)]}
-        kospi = [("2026-01-02", 2500.0), ("2026-01-05", 2600.0)]
-        rows = build_report(trades, 0.0, [("2026-01-02", "early"), ("2026-01-05", "mid")], closes, kospi,
-                            {"2026-01-02": 1400.0})
-        self.assertTrue(rows[1]["priced"])
-        self.assertAlmostEqual(rows[1]["value"], 110.0 * 1400.0)
-
-    def test_returns_start_at_the_first_positive_total(self):
-        from ui.assets_report import build_report
-        trades = [{"ticker": "005930", "company": "S", "market": "KOSPI", "qty": 1,
-                   "buy_amount": 100.0, "buy_date": "2026-01-05"}]
-        kospi = [("2026-01-02", 2500.0), ("2026-01-05", 2600.0), ("2026-01-06", 2700.0)]
-        closes = {"005930": [("2026-01-05", 100.0), ("2026-01-06", 110.0)]}
-        # end cash 0: before the buy the rolled-back cash is +100; make it negative instead
-        rows = build_report(trades, -150.0, [("2026-01-02", "early"), ("2026-01-05", "mid"),
-                                             ("2026-01-06", "mid")], closes, kospi, {})
-        self.assertLessEqual(rows[0]["total"], 0)
-        self.assertIsNone(rows[0]["total_cum_pct"])
-        self.assertIsNone(rows[0]["kospi_cum_pct"])
-        self.assertIsNone(rows[1]["total_cum_pct"])              # total -50: still no base
-        self.assertIsNone(rows[2]["total_cum_pct"])              # total -40
 
 
 # ---------------------------------------------------------------------------

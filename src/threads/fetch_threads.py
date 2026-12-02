@@ -24,11 +24,7 @@ from data_fetcher import (
     fetch_all_indices_mas,
     fetch_stock_ma_multi,
     _fetch_naver_info,
-    get_usd_krw_rate,
-    get_usd_krw_rate_for_date,
-    get_index_close_for_date,
     get_historical_data,
-    is_us_market,
     start_date,
     INDEX_TICKERS,
     MARKET_INDEX_MARKETS,
@@ -299,112 +295,6 @@ class TickerValidateThread(QThread):
             err = str(e)
 
         self.finished.emit(is_valid, company, err or "")
-
-
-# ---------------------------------------------------------------------------
-# Asset-tab metrics preload thread (USD/KRW + KOSPI history warm-up)
-# ---------------------------------------------------------------------------
-class AssetMetricsPreloadThread(QThread):
-    """Builds TradingRecordTab's USD/KRW-rate and KOSPI-close snapshot off the UI thread.
-
-    get_usd_krw_rate_for_date()/get_index_close_for_date() trigger a full
-    network fetch (fdr.DataReader('USD/KRW') / get_historical_data("KS11", ...))
-    on their first call per session and again whenever their cache goes stale,
-    so the tab never calls them itself: this thread looks up every requested
-    date plus the current rate and emits the result, and the tab renders from
-    that snapshot only (review_codex.md #9). A failed lookup yields 0.0, which
-    the tab shows as "-".
-    """
-    finished = pyqtSignal(dict, float)  # {date: (usd_krw, kospi_close)}, current usd_krw
-
-    def __init__(self, dates=()):
-        super().__init__()
-        self._dates = list(dict.fromkeys(dates))
-
-    def run(self):
-        try:
-            rate = float(get_usd_krw_rate())
-        except Exception:
-            # boundary: get_usd_krw_rate already falls back on fetch errors; a bug must not kill the preload.
-            rate = 0.0
-            logger.warning("AssetMetricsPreloadThread: USD/KRW fetch failed", exc_info=True)
-        try:
-            get_historical_data("KS11", start_date())
-        except Exception:
-            # boundary: get_historical_data returns an empty frame on fetch errors; a bug must not kill the preload.
-            logger.warning("AssetMetricsPreloadThread: KOSPI warm-up failed", exc_info=True)
-        snapshot = {}
-        for d in self._dates:
-            try:
-                usd = float(get_usd_krw_rate_for_date(d))
-            except Exception:
-                # boundary: a failed lookup is shown as "-" (0.0); see the class docstring.
-                logger.warning("AssetMetricsPreloadThread: USD/KRW lookup failed for %s", d, exc_info=True)
-                usd = 0.0
-            try:
-                kospi = float(get_index_close_for_date("KS11", d))
-            except Exception:
-                # boundary: as above.
-                logger.warning("AssetMetricsPreloadThread: KOSPI lookup failed for %s", d, exc_info=True)
-                kospi = 0.0
-            snapshot[d] = (usd, kospi)
-        self.finished.emit(snapshot, rate)
-
-
-class AssetReportThread(QThread):
-    """Fetches what the Total Assets "Report" needs (ui/assets_report.py):
-    the trade log, KOSPI closes from `start`, each traded ticker's daily
-    closes and the USD/KRW rate per KOSPI trading day. The tab does the
-    (pure, cheap) report maths on the UI thread from what this emits.
-    A ticker whose history fails is left out of `closes` (valued at cost).
-    """
-    # trades, {ticker: [(date, close)]}, [(date, kospi_close)], {date: usd_krw}, error
-    finished = pyqtSignal(list, dict, list, dict, str)
-
-    def __init__(self, start: str):
-        super().__init__()
-        self._start = start
-
-    @staticmethod
-    def _series(df) -> list:
-        if df is None or df.is_empty():
-            return []
-        return [(str(d)[:10], float(c)) for d, c in zip(df.get_column("Date"), df.get_column("Close"))
-                if c is not None]
-
-    def run(self):
-        import trade_db
-        try:
-            trades = trade_db.load_all_trades()
-            kospi = self._series(get_historical_data("KS11", self._start))
-        except Exception as e:
-            # boundary: the thread must always emit finished; covers trade_db (sqlite3) and the KOSPI fetch.
-            logger.warning("AssetReportThread: trades/KOSPI load failed", exc_info=True)
-            self.finished.emit([], {}, [], {}, str(e))
-            return
-        # Only tickers held at some point on or after start.
-        tickers = {t["ticker"] for t in trades
-                   if t.get("ticker") and not (t.get("sell_date") and str(t["sell_date"])[:10] < self._start)}
-        closes = {}
-        for tk in sorted(tickers):
-            try:
-                series = self._series(get_historical_data(tk, self._start))
-            except Exception:
-                # boundary: a ticker whose history fails is left out (valued at cost), see the class docstring.
-                logger.warning("AssetReportThread: history failed for %s", tk, exc_info=True)
-                continue
-            if series:
-                closes[tk] = series
-        usd_krw = {}
-        if any(is_us_market(t.get("market")) for t in trades if t.get("ticker") in closes):
-            for d, _ in kospi:
-                try:
-                    usd_krw[d] = float(get_usd_krw_rate_for_date(d))
-                except Exception:
-                    # boundary: a failed rate is 0.0, as for the other lookups of this thread.
-                    logger.warning("AssetReportThread: USD/KRW lookup failed for %s", d, exc_info=True)
-                    usd_krw[d] = 0.0
-        self.finished.emit(trades, closes, kospi, usd_krw, "")
 
 
 # ---------------------------------------------------------------------------
@@ -1054,14 +944,12 @@ class KisCashThread(QThread):
 
 
 class AssetTrendThread(QThread):
-    """The Asset Trend tab's inputs (docs/ui.md 8.40): the cash-flow ledger,
-    the trades, the Total Assets tab's typed weekly totals and a daily close
-    for every traded ticker, plus USD/KRW and KOSPI. The tab does the maths
-    (ui.asset_trend_calc).
+    """The Total Assets tab's inputs (docs/ui.md 8.40, 8.44): the cash-flow
+    ledger, the trades and a daily close for every traded ticker, plus USD/KRW
+    and KOSPI. The tab does the maths (ui.assets_calc).
 
     progress(text); finished(result, error): result is {"flows", "trades",
-    "old", "prices" (ticker -> {date: close}), "kospi", "fx"}, error "" on
-    success."""
+    "prices" (ticker -> {date: close}), "kospi", "fx"}, error "" on success."""
     progress = pyqtSignal(str)
     finished = pyqtSignal(object, str)
 
@@ -1071,7 +959,6 @@ class AssetTrendThread(QThread):
         try:
             flows = trade_db.load_cash_flows()
             trades = trade_db.load_all_trades()
-            old = {r["date"]: r["total"] for r in trade_db.load_asset_records()}
             starts = [f["date"] for f in flows] + [t["buy_date"] for t in trades if t.get("buy_date")]
             start = min(starts) if starts else start_date()
             tickers = sorted({t["ticker"] for t in trades if t.get("ticker")})
@@ -1081,7 +968,7 @@ class AssetTrendThread(QThread):
                     return
                 self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})", f"Loading prices... ({i}/{len(tickers)})"))
                 prices[ticker] = self._closes(get_historical_data(ticker, start))
-            result = {"flows": flows, "trades": trades, "old": old, "prices": prices,
+            result = {"flows": flows, "trades": trades, "prices": prices,
                       "kospi": self._closes(get_historical_data("KS11", start)),
                       "fx": self._closes(get_usd_krw_history())}
         except Exception as e:

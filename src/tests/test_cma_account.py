@@ -178,20 +178,5 @@ class TestHistoryTabCma(TempDBMixin, unittest.TestCase):
         self.assertEqual(again._cma_edit.text(), "7,000")
 
 
-class TestAssetsReportCashAnchor(TempDBMixin, unittest.TestCase):
-
-    def test_anchor_is_deposit_plus_cma_plus_withdrawal(self):
-        from ui.assets_tab import TradingRecordTab
-        settings = QSettings(*TradingRecordTab._SETTINGS_SCOPE)
-        for key, val in (("deposit", "1,000"), ("cma", "20,000"), ("withdrawal", "300")):
-            settings.setValue(f"trading_history/{key}", val)
-        tab = TradingRecordTab()
-        tab._report_start = "2026-11-01"
-        with patch("ui.assets_tab.build_report", return_value=[]) as build, \
-                patch("ui.assets_tab.QMessageBox.information"):
-            tab._on_report_fetched([], {}, [("2026-11-02", 1.0)], {}, "")
-        self.assertEqual(build.call_args.args[1], 21_300.0)
-
-
 if __name__ == "__main__":
     unittest.main()

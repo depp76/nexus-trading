@@ -1,11 +1,12 @@
-"""tests/test_asset_trend.py — the Asset Trend tab (docs/ui.md 8.40): daily
-values rebuilt from the ledger and the trades, the TWR chain, the weekly rows
-and the summary (ui.asset_trend_calc), and the tab on made-up inputs. No network."""
+"""tests/test_assets_trend_calc.py — the Total Assets tab (docs/ui.md 8.40, 8.44;
+the Asset Trend tab until 2026-12-02): daily values rebuilt from the ledger
+and the trades, the TWR chain in KRW and USD, the weekly rows and the summary
+(ui.assets_calc), and the tab on made-up inputs. No network."""
 import unittest
 
 from PyQt6.QtWidgets import QApplication
 
-from ui.asset_trend_calc import (
+from ui.assets_calc import (
     PL_PARTS, Series, build, chain_twr, daily_values, pl_breakdown, summary, valuation_days, weekly_rows,
 )
 
@@ -67,13 +68,14 @@ class TestDailyValues(unittest.TestCase):
 
     def test_weeks_and_summary(self):
         daily = _daily()
-        weeks = weekly_rows(daily, Series(KOSPI), {"2026-01-09": 1234.0})
+        weeks = weekly_rows(daily, Series(KOSPI))
         self.assertEqual([w["date"] for w in weeks], ["2026-01-09", "2026-01-16"])
+        self.assertEqual([w["week"] for w in weeks], ["W02", "W03"])
         self.assertEqual([w["week_flow"] for w in weeks], [1000.0, 700.0])
-        self.assertEqual(weeks[0]["old_total"], 1234.0)
-        self.assertIsNone(weeks[1]["old_total"])
         self.assertAlmostEqual((1 + weeks[0]["week_twr"]) * (1 + weeks[1]["week_twr"]) - 1, weeks[1]["twr"])
-        self.assertAlmostEqual(weeks[1]["kospi_cum"], 109 / 104 - 1)            # from the first week's close
+        self.assertAlmostEqual(weeks[1]["kospi_cum"], 109 / 100 - 1)            # from the first day's close
+        self.assertAlmostEqual(weeks[1]["kospi_week"], 109 / 104 - 1)
+        self.assertAlmostEqual(weeks[1]["excess"], weeks[1]["twr"] - weeks[1]["kospi_cum"])
         s = summary(daily, Series(KOSPI), "2026")
         self.assertEqual((s["since"], s["date"]), ("2026-01-05", "2026-01-16"))
         self.assertAlmostEqual(s["total_pl"], s["total"] - 2000)
@@ -81,11 +83,42 @@ class TestDailyValues(unittest.TestCase):
         self.assertAlmostEqual(s["kospi"], 109 / 100 - 1)
 
     def test_build_from_thread_inputs(self):
-        out = build({"flows": FLOWS, "trades": TRADES, "old": {}, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+        out = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
                     "2026-01-16")
         self.assertEqual(out["missing"], ["ZZZ"])
         self.assertEqual(len(out["weekly"]), 2)
         self.assertEqual(build({}, "2026-01-16")["daily"], [])
+
+
+class TestWeeklyPlAndUsd(unittest.TestCase):
+
+    def test_weekly_pl_leaves_flows_out(self):
+        weeks = weekly_rows(_daily(), Series(KOSPI))
+        # The first week's P/L is its total minus the principal put in.
+        self.assertAlmostEqual(weeks[0]["week_pl"], weeks[0]["total"] - 1000)
+        # Week 2 had 1000 of new principal and a withdrawal: neither is profit.
+        self.assertAlmostEqual(weeks[1]["week_pl"], (weeks[1]["total"] - 2000) - (weeks[0]["total"] - 1000))
+        self.assertAlmostEqual(sum(w["week_pl"] for w in weeks), weeks[-1]["cum_pl"])
+
+    def test_usd_figures(self):
+        daily = _daily()
+        d = {r["date"]: r for r in daily}
+        # Both deposits went in at 1400 (the rate on or before their day).
+        self.assertAlmostEqual(d["2026-01-16"]["principal_usd"], 2000 / 1400)
+        # The rate held at 1400 for week 1, so the USD TWR is the KRW one.
+        self.assertAlmostEqual(d["2026-01-09"]["twr_usd"], d["2026-01-09"]["twr"])
+        # 01-16 is valued at 1500: the USD growth of that day carries the rate's move.
+        prev, row = d["2026-01-15"], d["2026-01-16"]
+        self.assertAlmostEqual((1 + row["twr_usd"]) / (1 + prev["twr_usd"]),
+                               ((row["securities"] - row["flow"]) / 1500) / (prev["securities"] / 1400))
+        weeks = weekly_rows(daily, Series(KOSPI))
+        self.assertAlmostEqual(weeks[1]["total_usd"], weeks[1]["total"] / 1500)
+        self.assertAlmostEqual(weeks[1]["cum_pl_usd"], weeks[1]["total"] / 1500 - 2000 / 1400)
+        self.assertAlmostEqual(weeks[1]["kospi_cum_usd"], (109 / 1500) / (100 / 1400) - 1)
+        s = summary(daily, Series(KOSPI), "2026")
+        self.assertAlmostEqual(s["total_pl_usd"], s["total"] / 1500 - 2000 / 1400)
+        self.assertAlmostEqual(s["twr_usd"], row["twr_usd"])
+        self.assertAlmostEqual(s["kospi_usd"], (109 / 1500) / (100 / 1400) - 1)
 
 
 class TestPlBreakdown(unittest.TestCase):
@@ -129,19 +162,95 @@ class TestPlBreakdown(unittest.TestCase):
         self.assertEqual([r["ticker"] for r in b["stocks"]][:2], ["AAA", "QQQM"])  # 255 > 250, largest first
 
 
-class TestAssetTrendTab(unittest.TestCase):
+class TestTotalAssetsTab(unittest.TestCase):
+
+    def _tab(self):
+        from ui.assets_tab import COL, TradingRecordTab
+        tab = TradingRecordTab()
+        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                              "2026-01-16"))
+        return tab, COL
 
     def test_show_result(self):
-        from ui.asset_trend_tab import AssetTrendTab
-        tab = AssetTrendTab()
-        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "old": {"2026-01-09": 1000.0}, "prices": PRICES,
-                               "kospi": KOSPI, "fx": FX}, "2026-01-16"))
+        tab, col = self._tab()
         self.assertEqual(tab._table.rowCount(), 2)
-        self.assertEqual(tab._table.item(0, 0).text(), "2026-01-16")             # newest first
-        self.assertEqual(tab._table.item(1, 12).text(), "1,000")                 # old record
+        self.assertEqual(tab._table.item(0, col["date"]).text(), "2026-01-16")    # newest first
+        self.assertNotIn("week", col)                                           # no week column (2026-12-02)
+        self.assertEqual(tab._table.item(1, col["week_flow"]).text(), "+1,000")
         self.assertEqual(tab._kpi.cells["principal"][0].text(), "2,000")
         self.assertIn("ZZZ", tab._footer.text())
         self.assertEqual(len(tab.fig.axes), 2)
         self.assertEqual(tab._pl_table.item(tab._pl_table.rowCount() - 1, 0).text(), "전체")
         self.assertEqual(tab._stock_table.rowCount(), 3)
         self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first
+
+    def test_chart_hover_marks_the_nearest_week(self):
+        import matplotlib.dates as mdates
+        from types import SimpleNamespace
+        tab, _col = self._tab()
+        ax1, ax2 = tab.fig.axes
+        near_first = mdates.date2num(__import__("datetime").date(2026, 1, 10))
+        tab._on_motion(SimpleNamespace(inaxes=ax2, xdata=near_first))
+        self.assertEqual(tab.hovered, 0)
+        self.assertTrue(all(m.get_visible() for m, _v in tab._hover["markers"]))
+        self.assertIn("2026-01-09", tab._hover["box"].get_text())
+        tab._on_motion(SimpleNamespace(inaxes=ax1, xdata=near_first + 6))
+        self.assertEqual(tab.hovered, 1)
+        tab._on_leave(None)
+        self.assertIsNone(tab.hovered)
+        self.assertFalse(tab._hover["box"].get_visible())
+
+    def test_newest_week_is_scrolled_into_view(self):
+        tab, col = self._tab()
+        tab._table.sortItems(col["date"])                                      # oldest first
+        with __import__("unittest.mock").mock.patch.object(tab._table, "scrollToItem") as scroll:
+            tab._scroll_to_latest()
+        self.assertEqual(scroll.call_args.args[0].text(), "2026-01-16")
+
+    def test_parts_columns_toggle(self):
+        tab, col = self._tab()
+        self.assertTrue(tab._table.isColumnHidden(col["stocks"]))
+        tab._on_parts_clicked()
+        self.assertFalse(tab._table.isColumnHidden(col["stocks"]))
+        self.assertEqual(tab.export_state(), {"currency": "KRW", "show_parts": True})
+
+    def test_usd_switch(self):
+        tab, col = self._tab()
+        tab._on_currency_clicked()
+        self.assertEqual(tab._kpi.cells["principal"][0].text(), f"${2000 / 1400:,.0f}")
+        self.assertTrue(tab._table.item(0, col["total"]).text().startswith("$"))
+        s = tab._result["summary"]
+        self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr_usd'] * 100:+.1f}%")
+        self.assertIn("USD", tab._grouped_hdr._sub_labels[col["total"]])
+        tab.import_state({"currency": "KRW"})
+        self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr'] * 100:+.1f}%")
+
+    def test_live_total_and_this_week(self):
+        tab, _col = self._tab()
+        tab.update_live_asset(5000.0)
+        self.assertEqual(tab._kpi.cells["live"][0].text(), "5,000")
+
+
+class TestSharedToolbarWidth(unittest.TestCase):
+    """User direction 2026-11-16: Universe, History and Total Assets toolbar
+    buttons share one width, wide enough for every label any of them shows."""
+
+    def test_three_tabs_one_width(self):
+        from unittest.mock import patch
+        from ui.assets_tab import TradingRecordTab
+        from ui.common import toolbar_button_width
+        from ui.history_tab import TradingHistoryTab
+        from ui.universe_tab import UniverseTab
+        with patch("ui.universe_tab.safe_load_json", side_effect=lambda _p, default=None: default):
+            u = UniverseTab()
+        h = TradingHistoryTab()
+        h._settings_save_timer.stop()
+        a = TradingRecordTab()
+        buttons = [*u._market_buttons.values(), u.tg_filter_btn, u.filters_btn, u.add_ticker_btn,
+                   u.signal_btn, u.refresh_btn,
+                   h._period_btn, h._group_btn, h._stale_btn, h._summary_btn, h._fetch_dep_btn,
+                   h._add_trade_btn,
+                   a._currency_btn, a._parts_btn, a._graph_btn, a.refresh_btn]
+        self.assertEqual({b.width() for b in buttons}, {toolbar_button_width()})
+        for b in buttons:
+            self.assertGreaterEqual(b.width(), b.sizeHint().width(), b.text())
