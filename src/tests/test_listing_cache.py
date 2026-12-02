@@ -270,3 +270,80 @@ class TestGetStockListingFallback(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEarlierListingFallback(unittest.TestCase):
+    """2026-12-02: FDR reads the cache repo's file for KRX's latest work day,
+    which is a 404 until it is published some time into that day; the newest
+    earlier file stands in, kept only _PROVISIONAL_TTL."""
+
+    _KRX_CSV = ("idx,Code,Name,Market,MarketId,Marcap\n"
+                "0,005930,삼성전자,KOSPI,STK,1000\n1,035720,카카오,KOSPI,STK,200\n2,091990,셀트리온헬스케어,KOSDAQ,KSQ,50\n")
+    _DESC_CSV = ("idx,Code,Name,Market,ListingDate\n"
+                 "0,005930,삼성전자,KOSPI,1975-06-11\n1,091990,셀트리온헬스케어,KOSDAQ,bad\n")
+
+    def _get(self, body, missing=("2026-12-01",)):
+        urls = []
+
+        def get(url, timeout=None):
+            urls.append(url)
+            resp = MagicMock()
+            resp.status_code = 404 if any(d in url for d in missing) else 200
+            resp.text = body
+            return resp
+        return get, urls
+
+    def test_marcap_markets_read_the_newest_earlier_file(self):
+        get, urls = self._get(self._KRX_CSV)
+        with patch("data.listing.requests.get", side_effect=get):
+            df = listing._earlier_krx_listing("KOSPI", today=date(2026, 12, 2))
+        self.assertEqual([u.rsplit("/", 2)[-2:] for u in urls], [["krx", "2026-12-01.csv"], ["krx", "2026-11-30.csv"]])
+        self.assertEqual(list(df["Code"]), ["005930", "035720"])          # MarketId STK only, codes kept as text
+        self.assertEqual(df.attrs[listing._FALLBACK_ATTR], "2026-11-30")
+        self.assertTrue(listing._listing_is_provisional(df))
+        self.assertTrue(listing._listing_is_provisional(df.copy()))       # _get_listing_with_norm copies it
+
+    def test_desc_markets_parse_the_listing_date_and_filter_the_market(self):
+        get, _urls = self._get(self._DESC_CSV, missing=())
+        with patch("data.listing.requests.get", side_effect=get):
+            whole = listing._earlier_krx_listing("KRX-DESC", today=date(2026, 12, 2))
+            kosdaq = listing._earlier_krx_listing("KOSDAQ-DESC", today=date(2026, 12, 2))
+        self.assertEqual(len(whole), 2)
+        self.assertTrue(pd.isna(whole["ListingDate"].iloc[1]))
+        self.assertEqual(list(kosdaq["Code"]), ["091990"])
+
+    def test_other_markets_and_missing_files_give_none(self):
+        get, urls = self._get(self._KRX_CSV, missing=("2026",))
+        with patch("data.listing.requests.get", side_effect=get):
+            self.assertIsNone(listing._earlier_krx_listing("NASDAQ"))
+            self.assertEqual(urls, [])
+            self.assertIsNone(listing._earlier_krx_listing("KRX", today=date(2026, 12, 2)))
+        self.assertEqual(len(urls), listing._MARCAP_LOOKBACK_DAYS)
+        with patch("data.listing.requests.get", side_effect=requests.ConnectionError("down")):
+            self.assertIsNone(listing._earlier_krx_listing("KRX", today=date(2026, 12, 2)))
+
+    def test_get_stock_listing_falls_back_with_a_warning_and_retries_later(self):
+        listing.get_stock_listing.cache_clear()
+        self.addCleanup(listing.get_stock_listing.cache_clear)
+        stand_in = pd.DataFrame({"Code": ["005930"], "Name": ["삼성전자"]})
+        stand_in.attrs = {listing._FALLBACK_ATTR: "2026-12-01"}
+        fresh = pd.DataFrame({"Code": ["005930"], "Name": ["삼성전자"], "Marcap": [1.0]})
+        clock = [0.0]
+        with patch.object(listing.fdr, "StockListing", side_effect=[OSError("HTTP Error 404"), fresh]) as fdr_call,                 patch("data.listing._earlier_krx_listing", return_value=stand_in),                 patch("data.listing.time.monotonic", side_effect=lambda: clock[0]),                 self.assertLogs("data.listing", "WARNING") as logs:
+            self.assertIs(listing.get_stock_listing("KRX"), stand_in)
+            clock[0] = 10.0
+            self.assertIs(listing.get_stock_listing("KRX"), stand_in)      # cached for now
+            clock[0] = listing._PROVISIONAL_TTL + 1
+            self.assertIs(listing.get_stock_listing("KRX"), fresh)         # retried after the TTL
+        self.assertEqual(fdr_call.call_count, 2)
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+        self.assertIn("2026-12-01", logs.output[0])
+
+    def test_get_stock_listing_without_a_stand_in_stays_an_error(self):
+        listing.get_stock_listing.cache_clear()
+        self.addCleanup(listing.get_stock_listing.cache_clear)
+        with patch.object(listing.fdr, "StockListing", side_effect=OSError("boom")), \
+                patch("data.listing._earlier_krx_listing", return_value=None), \
+                self.assertLogs("data.listing", "ERROR"):
+            df = listing.get_stock_listing("KRX")
+        self.assertTrue(df.empty)

@@ -27,12 +27,23 @@ _MARCAP_FILE_URL = (
 )
 _MARCAP_LOOKBACK_DAYS = 10  # spans the longest market closures (Chuseok, Lunar New Year)
 _MARCAP_TIMEOUT = 10  # seconds
+# The descriptive listing (sector, listing date) FDR's KrxStockListingCache reads.
+_DESC_FILE_URL = (
+    "https://raw.githubusercontent.com/FinanceData/fdr_krx_data_cache/"
+    "refs/heads/master/data/listing/desc/{date}.csv"
+)
+# FDR market -> MarketId of the krx files (KrxMarcapListingCache's mkt_map).
+_MARCAP_MARKET_IDS = {'KRX': None, 'KRX-MARCAP': None, 'KOSPI': 'STK', 'KOSDAQ': 'KSQ', 'KONEX': 'KNX'}
+_DESC_MARKETS = ('KRX-DESC', 'KOSPI-DESC', 'KOSDAQ-DESC', 'KONEX-DESC')
+# df.attrs key of a listing read from an earlier day's file (_earlier_krx_listing).
+_FALLBACK_ATTR = 'listing_file_date'
 
 
 def _listing_is_provisional(df) -> bool:
     """True for a listing a later fetch may improve on the same day: a failed
-    fetch (empty frame), or a Marcap column with no values yet."""
-    if df.empty:
+    fetch (empty frame), an earlier day's file standing in for today's
+    (_earlier_krx_listing), or a Marcap column with no values yet."""
+    if df.empty or df.attrs.get(_FALLBACK_ATTR):
         return True
     return 'Marcap' in df.columns and df['Marcap'].notna().sum() == 0
 
@@ -108,10 +119,60 @@ def get_stock_listing(market: str) -> pd.DataFrame:
     it always fails with JSONDecodeError (FDR 0.9.202)."""
     try:
         return fdr.StockListing(market)
-    except Exception:
+    except Exception as e:
         # kept broad: FinanceDataReader raises arbitrary third-party exception types.
+        fallback = _earlier_krx_listing(market)
+        if fallback is not None:
+            # FDR asks for the file of KRX's latest work day, which the cache repo
+            # publishes some time into that day (404 until then, 2026-12-02).
+            logger.warning("fdr.StockListing('%s') failed (%s: %s); using the %s listing file until today's is out",
+                           market, type(e).__name__, e, fallback.attrs[_FALLBACK_ATTR])
+            return fallback
         logger.error("fdr.StockListing('%s') failed", market, exc_info=True)
         return pd.DataFrame(columns=['Symbol', 'Code', 'Name', 'Market'])
+
+
+def _earlier_krx_listing(market: str, today=None):
+    """A KRX listing (`KRX`/`KOSPI`/... or `*-DESC`) read from the newest file of
+    an earlier day in FDR's cache repo, processed as FinanceDataReader does
+    (FDR 0.9.202 KrxMarcapListingCache / KrxStockListingCache); None for other
+    markets or when no file is found. The frame is marked with _FALLBACK_ATTR, so
+    the cache keeps it only _PROVISIONAL_TTL and today's file is tried again."""
+    market = market.upper()
+    if market in _MARCAP_MARKET_IDS:
+        url = _MARCAP_FILE_URL
+        dtype = {'Code': str, 'Dept': str, 'ChangeCode': str, 'MarketId': str}
+    elif market in _DESC_MARKETS:
+        url = _DESC_FILE_URL
+        dtype = {'Code': str}
+    else:
+        return None
+    today = today or datetime.now().date()
+    for days_back in range(1, _MARCAP_LOOKBACK_DAYS + 1):
+        day = (today - timedelta(days=days_back)).isoformat()
+        try:
+            r = requests.get(url.format(date=day), timeout=_MARCAP_TIMEOUT)
+            if r.status_code == 404:
+                continue
+            r.raise_for_status()
+            df = pd.read_csv(io.StringIO(r.text), index_col=0, dtype=dtype).reset_index(drop=True)
+            if market in _MARCAP_MARKET_IDS:
+                mkt = _MARCAP_MARKET_IDS[market]
+                if mkt is not None:
+                    df = df[df['MarketId'] == mkt].reset_index(drop=True)
+            else:
+                df['ListingDate'] = pd.to_datetime(df['ListingDate'], errors='coerce')
+                if market != 'KRX-DESC':
+                    df = df[df['Market'] == market.replace('-DESC', '')].reset_index(drop=True)
+        except (requests.RequestException, ValueError, KeyError):
+            # pandas CSV errors are ValueErrors; KeyError: a file without the expected column.
+            logger.warning("Could not read the %s listing file of %s", market, day, exc_info=True)
+            return None
+        if df.empty:
+            return None
+        df.attrs = {'exchange': 'KRX', 'source': 'KRX', 'data': 'LISTINGS', _FALLBACK_ATTR: day}
+        return df
+    return None
 
 
 @_singleflight_cache(maxsize=4, provisional=_listing_is_provisional)
