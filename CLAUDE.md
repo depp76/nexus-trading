@@ -10,7 +10,9 @@ NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs
 ("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
 (manually-entered trade log backed by SQLite), "Total Assets" (weekly asset snapshots vs.
 KOSPI and USD) and "Strategy" (research backtests; one sub-tab per strategy package, currently
-only Trend Following). Nothing places orders.
+only Trend Following). Nothing places orders. A fifth tab, "Cash Flow" (since 2026-12-02, docs/ui.md 8.39), is the
+cash-flow ledger being built step by step beside Trading History / Total Assets, which stay as they are until
+the user approves switching over.
 
 **Strategy layer: reset on 2026-09-28 and rebuilt from
 `src/strategy/trend_following/trend_following.md`; the spec is now at v07 (2026-11-18: the C-series trend line
@@ -115,7 +117,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Update" checkbox starts and stops it and everything downstream), the app stylesheet, and
   logging setup (root INFO; `app.log` gets INFO and above, the console WARNING and above).
 - **`src/ui/`**: `universe_tab.py` (`UniverseTab`), `history_tab.py` (`TradingHistoryTab`),
-  `assets_tab.py` (`TradingRecordTab`), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
+  `assets_tab.py` (`TradingRecordTab`), `cash_flow_tab.py` (`CashFlowTab`: the `cash_flows` ledger, 원금/출금/CMA 투입금
+  from it via the Qt-free `cash_flow_calc.py` (the re-deposit rule, the KIS 대조 gap check), `dialogs/cash_flow.py`
+  `CashFlowDialog`; docs/ui.md 8.39), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
   `STRATEGY_TABS` pages (built from `strategy.registry.STRATEGIES`) switched by each page's strategy selector; merges their `collect_threads_to_stop()`), `trend_following_tab.py`
   (`TrendFollowingTab`: run toolbar (전략 selector | 시장 toggles KOSPI·KOSDAQ·NASDAQ·NYSE | 기간 | 매매전략... | 중지 백테스트, one line or two fixed lines by width; buttons at the shared toolbar width) + status line, rules and run conditions in `ui/dialogs/trend_conditions.py` `TrendConditionsDialog` (`TrendConditions`); docs/ui.md 8.19 -> result head (basis, "다음 실행에 적용", Reset (`clear_result`), Save) ->
   `TrendFollowingResearchThread` -> variant/cost segments, KPI cards, NAV + drawdown chart,
@@ -170,7 +174,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `auto_lightweight_tick`, `total_asset_updated`).
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
-  `RealtimePriceThread`, `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
+  `RealtimePriceThread`, `KisCashThread` (Cash Flow's KIS 대조: deposit + CMA balance), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
   `TickerValidateThread`, `AssetMetricsPreloadThread`, `AssetReportThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
   `GeminiStockReportThread`, `AutoBackupThread`; `strategy_threads.py` holds
   `TrendFollowingResearchThread`, which loads the dataset and runs the research matrix, and
@@ -258,7 +262,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   lists only the names callers outside `data/` use (about 30; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
-- **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table and,
+- **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
+  Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
   since 2026-11-18, `kis_imports` (KIS orders already imported by Trading History's KIS 조회 —
   `apply_kis_import()` saves trades and these marks in one transaction; `ui/kis_sync.py` plans the import),
   since 2026-09-19, `asset_records` (the Total Assets tab's weekly snapshots —
@@ -268,6 +273,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   back into the record. `init_db()` runs before any tab is built (`MainWindow`) because
   `TradingRecordTab` reads the DB in its constructor. `backup_to()` is the online-backup
   entry point `AutoBackupThread` uses.
+- **`src/data/kiwoom_statement.py`** + **`tools/import_kiwoom_statements.py`**: the one-time import of the old Kiwoom
+  account's statement PDFs (password asked for; pdfplumber is a dev dependency) into `cash_flows`; every entry is
+  checked against the statement's balance chain before anything is written.
 - **`tools/register_secret.py`**: standalone CLI for pushing secrets to Google Cloud Secret
   Manager; unrelated to the app runtime. Finished documents are deleted rather than archived (user direction, 2026-11-26):
   `docs/history/` (old roadmap sections and rows, superseded ui.md sections, the 2026-08 changelog and

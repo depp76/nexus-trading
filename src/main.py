@@ -78,6 +78,7 @@ from threads.fetch_threads import AutoBackupThread
 # --- Phase 4: split out to ui/history_tab.py, ui/assets_tab.py ---
 from ui.history_tab import TradingHistoryTab
 from ui.assets_tab import TradingRecordTab
+from ui.cash_flow_tab import CashFlowTab
 
 # --- Phase 5: split out to ui/universe_tab.py ---
 from ui.universe_tab import UniverseTab
@@ -100,6 +101,7 @@ _UI_NAMES = {
     "threads.fetch_threads": ("AutoBackupThread",),
     "ui.history_tab": ("TradingHistoryTab",),
     "ui.assets_tab": ("TradingRecordTab",),
+    "ui.cash_flow_tab": ("CashFlowTab",),
     "ui.universe_tab": ("UniverseTab",),
     "ui.strategy_tab": ("StrategyTab",),
 }
@@ -301,6 +303,11 @@ class MainWindow(QMainWindow):
         self.trading_record_tab = TradingRecordTab()
         self.tabs.addTab(self.trading_record_tab, "Total Assets")
 
+        # 3b. Cash Flow Tab (docs/ui.md 8.39): the cash-flow ledger, built beside
+        # Trading History / Total Assets until the user approves the switch.
+        self.cash_flow_tab = CashFlowTab()
+        self.tabs.addTab(self.cash_flow_tab, "Cash Flow")
+
         # 4. Strategy Tab (research backtests; strategy.trend_following, spec v03).
         # Rebuilt from scratch on 2026-09-28 after the old strategy layer was reset.
         self.strategy_tab = StrategyTab()
@@ -312,6 +319,7 @@ class MainWindow(QMainWindow):
         self.trading_history_tab.total_asset_updated.connect(self.trading_record_tab.update_live_asset)
         self.trading_history_tab.status_message.connect(self._on_thread_status_message)
         self.trading_record_tab.status_message.connect(self._on_thread_status_message)
+        self.cash_flow_tab.status_message.connect(self._on_thread_status_message)
 
         # Native status bar: the one place for short-lived progress and result
         # text from every tab (e.g. "Fetching KOSPI quotes... (3/5)"). Each tab's
@@ -392,6 +400,7 @@ class MainWindow(QMainWindow):
             "universe": self.universe_tab.export_state(),
             "history": self.trading_history_tab.export_state(),
             "assets": self.trading_record_tab.export_state(),
+            "cash_flow": self.cash_flow_tab.export_state(),
             "strategy": self.strategy_tab.export_state(),
         }
 
@@ -409,6 +418,7 @@ class MainWindow(QMainWindow):
         self.dart_sync.import_state(state.get("dart"))
         self.trading_history_tab.import_state(state["history"])
         self.trading_record_tab.import_state(state["assets"])
+        self.cash_flow_tab.import_state(state.get("cash_flow", {}))
         self.strategy_tab.import_state(state["strategy"])
         self.universe_tab.import_state(state["universe"])
         if state["universe"].get("refreshing"):
@@ -420,7 +430,7 @@ class MainWindow(QMainWindow):
             threads.append(self._auto_backup_thread)
         if hasattr(self, "dart_sync"):
             threads.extend(self.dart_sync.threads())
-        for tab in ("universe_tab", "trading_history_tab", "trading_record_tab", "strategy_tab"):
+        for tab in ("universe_tab", "trading_history_tab", "trading_record_tab", "cash_flow_tab", "strategy_tab"):
             if hasattr(self, tab):
                 threads.extend(getattr(self, tab).collect_threads_to_stop())
         return threads + list(getattr(self, "_pending_threads", []))

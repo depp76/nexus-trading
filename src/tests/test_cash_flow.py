@@ -1,0 +1,233 @@
+"""tests/test_cash_flow.py — the Cash Flow ledger (docs/ui.md 8.39): the
+re-deposit rule and the KIS check (ui.cash_flow_calc), the cash_flows table
+(trade_db), the Kiwoom statement parser (data.kiwoom_statement) and the tab.
+Synthetic data only; no network, no PDF."""
+import math
+import unittest
+from unittest.mock import patch
+
+from PyQt6.QtCore import QSettings
+from PyQt6.QtWidgets import QApplication, QMessageBox
+
+import trade_db
+from data.kiwoom_statement import check_balances, ledger_entries, parse_statement_text
+from tests.test_trade_db import TempDBMixin
+from ui.cash_flow_calc import compare_with_history, reconcile, replay, suggest
+
+app = QApplication.instance() or QApplication([])
+
+
+def _f(date, kind, amount, i=0, **kw):
+    return dict({"id": i, "date": date, "kind": kind, "amount": amount, "source": "manual"}, **kw)
+
+
+class TestReplay(unittest.TestCase):
+
+    def test_a_deposit_pays_back_withdrawals_before_it_adds_principal(self):
+        rows, t = replay([_f("2025-01-01", "deposit", 100, 1), _f("2025-02-01", "withdrawal", 30, 2),
+                          _f("2025-03-01", "deposit", 50, 3)])
+        self.assertEqual((t["principal"], t["withdrawal"]), (120, 0))     # 30 paid back, 20 new
+        self.assertEqual(rows[-1]["redeposit"], 30)
+        self.assertEqual((t["deposits"], t["withdrawals"]), (150, 30))
+
+    def test_a_same_day_round_trip_changes_nothing(self):
+        # Stored in deposit-first order; the withdrawal still goes first.
+        _rows, t = replay([_f("2025-01-01", "deposit", 100, 1), _f("2025-04-14", "deposit", 10, 3),
+                           _f("2025-04-14", "withdrawal", 10, 2)])
+        self.assertEqual((t["principal"], t["withdrawal"]), (100, 0))
+
+    def test_cma_moves_and_income(self):
+        _rows, t = replay([_f("2026-12-01", "deposit", 200, 1), _f("2026-12-01", "to_cma", 100, 2),
+                           _f("2026-12-02", "from_cma", 30, 3), _f("2026-12-02", "dividend", 5, 4),
+                           _f("2026-12-02", "interest", -1, 5), _f("2026-12-03", "cma_interest", 2, 6)])
+        self.assertEqual(t["cma_principal"], 70)
+        self.assertEqual((t["dividend"], t["interest"], t["cma_interest"]), (5, -1, 2))
+        self.assertEqual(t["principal"], 200)                             # income is not principal
+
+    def test_broker_change_through_the_bank_nets_out(self):
+        """Kiwoom -> bank -> KIS: a withdrawal and a deposit, principal unchanged."""
+        _rows, t = replay([_f("2025-01-01", "deposit", 350, 1), _f("2026-09-07", "withdrawal", 500, 2),
+                           _f("2026-12-01", "deposit", 200, 3)])
+        self.assertEqual((t["principal"], t["withdrawal"]), (350, 300))
+
+    def test_compare_with_history(self):
+        _rows, t = replay([_f("2025-01-01", "deposit", 100, 1)])
+        out = compare_with_history(t, {"principal": 100.0, "withdrawal": 5.0})
+        self.assertEqual([(a, b) for _l, a, b in out], [(100, 100), (0, 5), (0, 0)])
+
+
+class TestReconcile(unittest.TestCase):
+    FLOWS = [_f("2026-09-07", "withdrawal", 999, 1, source="kiwoom"),    # Kiwoom rows never count
+             _f("2026-09-13", "deposit", 13_712_346, 2), _f("2026-12-01", "deposit", 136_355_875, 3),
+             _f("2026-12-01", "to_cma", 100_000_000, 4), _f("2026-12-01", "deposit", 49_931_779, 5)]
+    TRADES = [{"buy_date": "2026-12-02", "buy_amount": 7_671_000.0, "sell_date": "", "sell_amount": 0.0},
+              {"buy_date": "2026-12-02", "buy_amount": 7_891_020.0, "sell_date": "", "sell_amount": 0.0},
+              {"buy_date": "2026-12-02", "buy_amount": 6_920_470.0, "sell_date": "", "sell_amount": 0.0},
+              {"buy_date": "2025-05-01", "buy_amount": 5.0, "sell_date": "2025-06-01", "sell_amount": 9.0}]
+
+    def test_the_real_2026_12_02_state_matches(self):
+        """User's figures of 2026-12-02: KIS deposit 77,517,510, CMA 100,006,618."""
+        r = reconcile(self.FLOWS, self.TRADES, deposit=77_517_510.0, cma=100_006_618.0)
+        self.assertEqual(r["deposit_gap"], 0)
+        self.assertEqual(r["cma_gap"], 6_618)
+        self.assertEqual(suggest(r, "2026-12-02"),
+                         [{"date": "2026-12-02", "kind": "cma_interest", "amount": 6_618, "source": "kis_check",
+                           "memo": "KIS 대조로 찾은 차이"}])
+
+    def test_a_sell_and_an_unrecorded_deposit(self):
+        trades = self.TRADES + [{"buy_date": "2026-12-02", "buy_amount": 0.0,
+                                 "sell_date": "2026-12-03", "sell_amount": 1_000_000.0}]
+        r = reconcile(self.FLOWS, trades, deposit=77_517_510.0 + 1_000_000 + 30_000_000, cma=math.nan)
+        self.assertEqual(r["deposit_gap"], 30_000_000)
+        self.assertIsNone(r["cma_gap"])
+        self.assertEqual([(s["kind"], s["amount"]) for s in suggest(r, "2026-12-05")], [("deposit", 30_000_000)])
+
+    def test_gap_kinds(self):
+        self.assertEqual([(s["kind"], s["amount"]) for s in suggest({"deposit_gap": 2_000}, "d")], [("interest", 2_000)])
+        self.assertEqual([(s["kind"], s["amount"]) for s in suggest({"deposit_gap": -50_000}, "d")],
+                         [("withdrawal", 50_000)])
+        self.assertEqual([s["kind"] for s in suggest({"cma_gap": 5_000_000}, "d")], ["deposit", "to_cma"])
+        self.assertEqual([s["kind"] for s in suggest({"cma_gap": -5_000_000}, "d")], ["from_cma", "withdrawal"])
+        self.assertEqual(suggest({"deposit_gap": 0, "cma_gap": None}, "d"), [])
+
+
+class TestCashFlowTable(TempDBMixin, unittest.TestCase):
+
+    def test_add_skips_a_known_key_and_checks_every_row_first(self):
+        rows = [{"date": "2025-01-01", "kind": "deposit", "amount": 10.0, "ext_key": "k1"},
+                {"date": "2025-01-02", "kind": "dividend", "amount": -1.0, "name": "A"}]
+        self.assertEqual(trade_db.add_cash_flows(rows), 2)
+        self.assertEqual(trade_db.add_cash_flows(rows[:1]), 0)               # same ext_key
+        with self.assertRaises(ValueError):                                  # a withdrawal is positive
+            trade_db.add_cash_flows([{"date": "2025-01-03", "kind": "deposit", "amount": 1.0},
+                                     {"date": "2025-01-03", "kind": "withdrawal", "amount": -1.0}])
+        for bad in ({"date": "2025-13-01", "kind": "deposit", "amount": 1.0},
+                    {"date": "2025-01-01", "kind": "gift", "amount": 1.0},
+                    {"date": "2025-01-01", "kind": "deposit", "amount": 0.0}):
+            with self.assertRaises(ValueError):
+                trade_db.add_cash_flows([bad])
+        flows = trade_db.load_cash_flows()
+        self.assertEqual([(f["kind"], f["amount"], f["source"]) for f in flows],
+                         [("deposit", 10.0, "manual"), ("dividend", -1.0, "manual")])
+
+    def test_update_and_delete(self):
+        trade_db.add_cash_flows([{"date": "2025-01-01", "kind": "deposit", "amount": 10.0, "source": "kiwoom",
+                                  "ext_key": "k"}])
+        fid = trade_db.load_cash_flows()[0]["id"]
+        trade_db.update_cash_flow(fid, {"date": "2025-01-05", "kind": "withdrawal", "amount": 3.0, "memo": "m"})
+        f = trade_db.load_cash_flows()[0]
+        self.assertEqual((f["date"], f["kind"], f["amount"], f["memo"], f["source"], f["ext_key"]),
+                         ("2025-01-05", "withdrawal", 3.0, "m", "kiwoom", "k"))
+        self.assertTrue(trade_db.delete_cash_flow(fid))
+        self.assertEqual(trade_db.load_cash_flows(), [])
+
+
+# Lines shaped like the two statement layouts (pdfplumber text), numbers made up.
+_TEXT_2025 = """\
+거래일자 거래번호 적요명 신용거래구분 정산금액 대출금상환 거래금액(외) 정산금액(외) 예수금잔고
+2025/02/24 1 이체입금(지급결제) 20,000,000 0 0.00 0.00 20,000,054
+KRW 입출금 20,000,000 0 0 0.00 0 0.00
+2025/02/26 1 장내매수 보통매매 2,005,800 0 0.00 0.00 17,994,254
+KRW 매매 삼성전자 2,005,500 0 0 0.00 0 0.00
+2025/03/10 1 이체출금 5,000,000 0 0.00 0.00 12,994,254
+KRW 입출금 5,000,000 0 0 0.00 0 0.00
+2025/04/18 1 배당금입금 62,440 0 0.00 0.00 13,056,694
+KRW 입출금 DB하이텍 73,800 0 0 0.00 0 0.00
+2025/10/22 2 소액이체인증입금 1 0 0.00 0.00 13,056,695
+KRW 입출금 1 0 0 0.00 0 0.00
+"""
+_TEXT_2026 = """\
+2026/01/02 삼성전자 250 29,725,000 4,310 0 82,782,389
+KRW 장내매수 118,900 0.00 0 0 0.00
+2026/01/10 0 10,000,000 0 0 92,782,389
+KRW 이체입금(지급결제) 0 0.00 0 0 0.00
+2026/04/15 KB금융 0 304,950 0 0 93,040,389
+KRW 배당금입금 0 0.00 0 46,950 0.00
+2026/04/24 나스닥 100 인베스코 ETF 50 0 33.72 0.00 0
+USD 매수 269.8300 13,491.50 0.00 0 0.01
+2026/07/12 0 345 0.00 0.00 93,040,734
+USD 세금외화매도 1,504 0.23 0.00 0 31.21
+2026/07/12 0 340 0 0 93,040,394
+KRW 예탁금이용료이자세금출금 0 0.00 0 340 0.00
+2026/09/07 0 50,000,000 0 0 43,040,394
+KRW 이체출금 0 0.00 0 0 0.00
+"""
+
+
+class TestKiwoomStatement(unittest.TestCase):
+
+    def test_2025_layout(self):
+        recs = parse_statement_text(_TEXT_2025, "a")
+        self.assertEqual(check_balances(recs), [])
+        self.assertEqual([(e["date"], e["kind"], e["amount"], e["name"]) for e in ledger_entries(recs)],
+                         [("2025-02-24", "deposit", 20_000_000, ""), ("2025-03-10", "withdrawal", 5_000_000, ""),
+                          ("2025-04-18", "dividend", 62_440, "DB하이텍"), ("2025-10-22", "other", 1, "")])
+        self.assertEqual(ledger_entries(recs)[0]["ext_key"], "kiwoom:a:2025-02-24:1")
+
+    def test_2026_layout_net_of_tax_and_usd_rows_followed(self):
+        recs = parse_statement_text(_TEXT_2026, "b")
+        self.assertEqual(check_balances(recs), [])                         # the USD tax row kept the chain
+        self.assertEqual([(e["kind"], e["amount"], e["name"]) for e in ledger_entries(recs)],
+                         [("deposit", 10_000_000, ""), ("dividend", 258_000, "KB금융"),
+                          ("interest", -340, ""), ("withdrawal", 50_000_000, "")])
+
+    def test_a_misread_amount_is_caught(self):
+        recs = parse_statement_text(_TEXT_2025.replace("62,440 0 0.00", "62,400 0 0.00"), "a")
+        self.assertEqual([r["date"] for r in check_balances(recs)], ["2025-04-18"])
+
+
+class TestCashFlowTab(TempDBMixin, unittest.TestCase):
+
+    def _tab(self):
+        from ui.cash_flow_tab import CashFlowTab
+        trade_db.add_cash_flows([
+            {"date": "2026-09-13", "kind": "deposit", "amount": 13_712_346.0},
+            {"date": "2026-12-01", "kind": "deposit", "amount": 136_355_875.0},
+            {"date": "2026-12-01", "kind": "to_cma", "amount": 100_000_000.0},
+            {"date": "2026-12-01", "kind": "deposit", "amount": 49_931_779.0}])
+        return CashFlowTab()
+
+    def test_figures_table_and_history_comparison(self):
+        s = QSettings("PortfolioManagement", "PortfolioManagement")
+        s.setValue("trading_history/principal", "200,000,000")
+        s.setValue("trading_history/cma_principal", "90,000,000")
+        tab = self._tab()
+        tab._update_footer()
+        self.assertEqual(tab._kpi.cells["principal"][0].text(), "200,000,000")
+        self.assertEqual(tab._kpi.cells["cma_principal"][0].text(), "100,000,000")
+        self.assertEqual(tab._table.rowCount(), 4)
+        self.assertEqual(tab._table.item(0, 0).text(), "2026-12-01")        # newest first
+        self.assertIn("원금 ✓", tab._footer.text())
+        self.assertIn("CMA 투입금 차이 +10,000,000", tab._footer.text())
+
+    def test_kis_check_offers_the_gap_and_saves_what_is_accepted(self):
+        tab = self._tab()
+        offered = []
+
+        def fake_exec(dlg):
+            offered.append(dlg.values())
+            return True
+        with patch("ui.cash_flow_tab.CashFlowDialog.exec", fake_exec), \
+                patch.object(QMessageBox, "information") as info:
+            tab._on_kis_cash({"deposit": 100_000_000.0, "cma": 100_006_618.0, "cma_error": ""}, "")
+        info.assert_not_called()
+        self.assertEqual([(o["kind"], o["amount"]) for o in offered], [("cma_interest", 6_618)])
+        last = trade_db.load_cash_flows()[-1]
+        self.assertEqual((last["kind"], last["amount"], last["source"]), ("cma_interest", 6_618.0, "kis_check"))
+        self.assertEqual(tab._kpi.cells["cma_interest"][0].text(), "+6,618")
+
+    def test_kis_check_in_balance_says_so(self):
+        tab = self._tab()
+        with patch.object(QMessageBox, "information") as info:
+            tab._on_kis_cash({"deposit": 100_000_000.0, "cma": 100_000_000.0, "cma_error": ""}, "")
+        self.assertIn("일치", info.call_args[0][2])
+
+    def test_delete_asks_first(self):
+        tab = self._tab()
+        tab._table.selectRow(0)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            tab._delete_selected()
+        self.assertEqual(len(trade_db.load_cash_flows()), 4)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            tab._delete_selected()
+        self.assertEqual(len(trade_db.load_cash_flows()), 3)

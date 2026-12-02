@@ -41,6 +41,18 @@ kis_pending  (KIS sells a KIS 조회 skipped for lack of open quantity; 2026-11-
   order_date   TEXT               – YYYY-MM-DD, keeps the next query from starting later
   noted_at     TEXT
 
+cash_flows  (the Cash Flow tab's ledger, docs/ui.md 8.39; 2026-12-02)
+  id           INTEGER  PRIMARY KEY AUTOINCREMENT
+  date         TEXT     NOT NULL  – YYYY-MM-DD
+  kind         TEXT     NOT NULL  – one of CASH_FLOW_KINDS
+  amount       REAL     NOT NULL  – KRW; > 0 for the money movements (the kind is
+                                    the direction), signed for income (a tax < 0)
+  name         TEXT               – the stock a dividend came from
+  memo         TEXT
+  source       TEXT               – "kiwoom" (statement import), "kis_check", "manual"
+  ext_key      TEXT     UNIQUE    – an imported row's key, so a re-import adds nothing
+  created_at   TEXT
+
 migrations  (one row per completed one-time JSON import)
   name         TEXT     PRIMARY KEY – "asset_records_json"
   done_at      TEXT
@@ -143,6 +155,22 @@ def init_db() -> None:
                 noted_at    TEXT DEFAULT (datetime('now','localtime'))
             )
         """)
+        # The cash-flow ledger (docs/ui.md 8.39): money in and out of the
+        # securities accounts and the income they earned.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS cash_flows (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                date        TEXT    NOT NULL,
+                kind        TEXT    NOT NULL,
+                amount      REAL    NOT NULL,
+                name        TEXT    DEFAULT '',
+                memo        TEXT    DEFAULT '',
+                source      TEXT    DEFAULT 'manual',
+                ext_key     TEXT    UNIQUE,
+                created_at  TEXT    DEFAULT (datetime('now','localtime'))
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_cash_flows_date ON cash_flows(date)")
         conn.commit()
         # Total Assets snapshots (trading_record.json), once
         _migrate_asset_records_json(conn)
@@ -234,6 +262,80 @@ def save_asset_records(records: list[dict]) -> None:
                 "INSERT INTO asset_records (date, total, manual, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
                 rows,
             )
+    finally:
+        conn.close()
+
+
+# ── Cash-flow ledger (cash_flows; docs/ui.md 8.39) ───────────────────────────
+
+# Money movements (amount > 0, the kind is the direction) and income (signed).
+CASH_FLOW_MOVES = ("deposit", "withdrawal", "to_cma", "from_cma")
+CASH_FLOW_INCOME = ("dividend", "interest", "cma_interest", "other")
+CASH_FLOW_KINDS = CASH_FLOW_MOVES + CASH_FLOW_INCOME
+_CASH_FLOW_FIELDS = ("date", "kind", "amount", "name", "memo", "source", "ext_key")
+
+
+def _check_cash_flow(row: dict) -> tuple:
+    """The row as an INSERT tuple; ValueError for a row the ledger cannot hold."""
+    try:
+        _dt.date.fromisoformat(str(row.get("date", "")))
+    except ValueError:
+        raise ValueError(f"cash flow date must be YYYY-MM-DD: {row.get('date')!r}") from None
+    if row.get("kind") not in CASH_FLOW_KINDS:
+        raise ValueError(f"unknown cash flow kind: {row.get('kind')!r}")
+    amount = float(row.get("amount", float("nan")))
+    if not math.isfinite(amount) or amount == 0:
+        raise ValueError(f"cash flow amount must be a non-zero number: {row.get('amount')!r}")
+    if row["kind"] in CASH_FLOW_MOVES and amount < 0:
+        raise ValueError(f"a {row['kind']} amount is positive (the kind is the direction): {amount}")
+    return (row["date"], row["kind"], amount, row.get("name") or "", row.get("memo") or "",
+            row.get("source") or "manual", row.get("ext_key") or None)
+
+
+def load_cash_flows() -> list[dict]:
+    """Every ledger row in entry order (date, then id)."""
+    conn = _connect()
+    try:
+        rows = conn.execute(f"SELECT id, {', '.join(_CASH_FLOW_FIELDS)} FROM cash_flows ORDER BY date, id").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def add_cash_flows(rows: list[dict]) -> int:
+    """Insert `rows` in one transaction; a row whose ext_key is already there
+    is skipped. Every row is checked before anything is written. Returns how
+    many rows were added."""
+    values = [_check_cash_flow(r) for r in rows]
+    conn = _connect()
+    try:
+        with conn:
+            before = conn.total_changes
+            conn.executemany(
+                f"INSERT OR IGNORE INTO cash_flows ({', '.join(_CASH_FLOW_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                values)
+            return conn.total_changes - before
+    finally:
+        conn.close()
+
+
+def update_cash_flow(row_id: int, row: dict) -> None:
+    """Replace the editable fields of ledger row `row_id` (source and ext_key stay)."""
+    date, kind, amount, name, memo, _source, _key = _check_cash_flow(row)
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("UPDATE cash_flows SET date = ?, kind = ?, amount = ?, name = ?, memo = ? WHERE id = ?",
+                         (date, kind, amount, name, memo, row_id))
+    finally:
+        conn.close()
+
+
+def delete_cash_flow(row_id: int) -> bool:
+    conn = _connect()
+    try:
+        with conn:
+            return conn.execute("DELETE FROM cash_flows WHERE id = ?", (row_id,)).rowcount > 0
     finally:
         conn.close()
 

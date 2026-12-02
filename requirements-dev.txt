@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest==9.1.1
 ruff==0.16.8
+# One-time Kiwoom statement import (tools/import_kiwoom_statements.py); the app never reads PDFs.
+pdfplumber==0.11.11

@@ -991,6 +991,34 @@ class KisAccountThread(QThread):
         return out
 
 
+class KisCashThread(QThread):
+    """The Cash Flow tab's KIS 대조 (docs/ui.md 8.39): the stock account's
+    deposit and the CMA balance, nothing else.
+
+    finished(result, error): result is {"deposit", "cma", "cma_error"}; error
+    is "" when the deposit came back. A failed CMA call leaves cma NaN and
+    says why in cma_error, so the stock account can still be checked."""
+    finished = pyqtSignal(object, str)
+
+    def run(self):
+        from data_fetcher import fetch_account_balance, fetch_cma_balance
+        try:
+            deposit = float(fetch_account_balance()["deposit"])
+        except Exception as e:
+            # boundary: the thread must always emit finished; the error text is shown to the user.
+            logger.warning("KIS deposit fetch failed", exc_info=True)
+            self.finished.emit({}, str(e))
+            return
+        result = {"deposit": deposit, "cma": float("nan"), "cma_error": ""}
+        try:
+            result["cma"] = float(fetch_cma_balance())
+        except Exception as e:
+            # boundary: the stock account's check stays usable without the CMA.
+            logger.warning("KIS CMA balance fetch failed", exc_info=True)
+            result["cma_error"] = str(e)
+        self.finished.emit(result, "")
+
+
 # ---------------------------------------------------------------------------
 # Auto-backup thread (runs on app start)
 # ---------------------------------------------------------------------------
