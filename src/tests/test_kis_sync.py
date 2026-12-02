@@ -429,6 +429,35 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             tab.auto_kis_sync_tick()
             self.assertEqual(len(started), 2)
 
+    def test_startup_sync_runs_the_manual_query_and_reports_failures_without_a_modal(self):
+        # User direction 2026-12-02 (docs/ui.md 8.28): KIS 조회 once at app start.
+        tab = self._tab()
+        msgs = []
+        tab.status_message.connect(msgs.append)
+        started = []
+        with patch("ui.history_tab.KisAccountThread") as thread_cls:
+            thread_cls.return_value.isRunning.return_value = False
+            thread_cls.side_effect = lambda *a, **k: started.append(k) or thread_cls.return_value
+            tab.run_startup_kis_sync()
+            self.assertEqual(started, [{}])                  # the button's query, not the auto one
+            tab.auto_kis_sync_tick()                         # the first tick right after: no second query
+            self.assertEqual(len(started), 1)
+        with patch("ui.history_tab.QMessageBox.critical") as crit:
+            tab._on_kis_account_fetched({}, "no keys")
+        crit.assert_not_called()
+        self.assertIn("시작 시 KIS 조회 실패", msgs[-1])
+        self.assertTrue(tab._fetch_dep_btn.isEnabled())
+        tab._kis_startup = True
+        with patch("ui.history_tab.QMessageBox.warning") as warn:
+            tab._on_kis_account_fetched(dict(self._result([], deposit=5.0), exec_error="boom"), "")
+        warn.assert_not_called()
+        self.assertEqual(tab._deposit_edit.text(), "5")
+        self.assertIn("체결 내역 조회 실패", msgs[-1])
+        # a later manual 조회 shows its failure in a message box again
+        with patch("ui.history_tab.QMessageBox.critical") as crit:
+            tab._on_kis_account_fetched({}, "no keys")
+        crit.assert_called_once()
+
     def test_button_label(self):
         tab = self._tab()
         self.assertEqual(tab._fetch_dep_btn.text(), "KIS 조회")
