@@ -55,7 +55,7 @@ from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build
 from ui.colors import LOSS, PROFIT
 from ui.common import (
     BTN_H, EqualWidthTabBar, KpiStrip, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, install_table_keys,
-    make_button, make_footer_label, register_toolbar_labels, setup_table, stale_sender,
+    make_button, register_toolbar_labels, setup_table, stale_sender,
 )
 from ui.table_headers import GroupedHeaderView
 from ui.table_items import NumericItem
@@ -147,7 +147,6 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._currency = "KRW"
         self._live_total = 0.0
         self._auto = False            # the running computation is a 60 s tick
-        self._updated_at = None       # when the last result came in
 
         root = QVBoxLayout(self)
         root.setContentsMargins(*TAB_MARGINS)
@@ -192,8 +191,6 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         split.addWidget(self._tabs)
         split.setSizes([380, 420])
         root.addWidget(split, 1)
-        self._footer = make_footer_label(tr("탭을 열면 시세를 불러와 계산합니다.", "Prices are loaded and computed when the tab opens."))
-        root.addWidget(self._footer)
 
     # ---layout ---
     def _build_corner(self) -> QWidget:
@@ -312,21 +309,23 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         if error:
             if not self._auto:
                 self.status_message.emit(tr(f"총자산 계산 실패: {error}", f"Total assets failed: {error}"))
-            self._footer.setText(tr(f"불러오기 실패: {error}", f"Load failed: {error}"))
             return
         self.show_result(build(inputs, _dt.date.today().isoformat()), auto=self._auto)
 
     def show_result(self, result: dict, auto: bool = False):
-        """Show a computed result. An auto update that changed nothing only
-        moves the footer's time; one that did keeps the table where it was."""
-        self._updated_at = _dt.datetime.now()
+        """Show a computed result. An auto update that changed nothing
+        repaints nothing; one that did keeps the table where it was. No
+        footer line under the tables (user direction 2026-12-02): a manual
+        run reports in the status bar, with the tickers valued at cost."""
         if auto and self._result and _same_result(result, self._result):
-            self._update_footer(result)
             return
         self._result = result
         self._render(keep_view=auto)
         if not auto:
-            self.status_message.emit(tr("총자산 계산 완료", "Total assets ready"))
+            missing = result.get("missing") or []
+            self.status_message.emit(tr("총자산 계산 완료", "Total assets ready") + (tr(
+                f" · 시세 없는 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",
+                f" · {len(missing)} tickers without prices valued at cost ({', '.join(missing)})") if missing else ""))
 
     def _render(self, keep_view: bool = False):
         result = self._result
@@ -347,7 +346,6 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                 t.horizontalScrollBar().setValue(h)
             if hovered is not None and hovered < len(result.get("weekly") or []):
                 self.show_hover(hovered)
-        self._update_footer(result)
 
     # ---currency (the weekly table's 구성 group only) ---
     @property
@@ -657,25 +655,6 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
 
     def _on_leave(self, _event):
         self.show_hover(None)
-
-    def _update_footer(self, result: dict):
-        s = result.get("summary") or {}
-        missing = result.get("missing") or []
-        parts = [tr(f"기준일 {s.get('date', '-')}", f"As of {s.get('date', '-')}"),
-                 tr("증권 계좌 = 장부의 입출금 − 매수 + 매도 + 보유 종목 × 종가 + CMA · 주간 손익은 입출금 제외",
-                    "Securities = ledger flows − buys + sells + holdings × close + CMA · weekly P/L excludes flows"),
-                 {"base": tr("달러 환산 = 그날 매매기준율", "USD at the day's base rate"),
-                  "mixed": tr("달러 환산 = 그날 매매기준율 (그 이전은 Yahoo 종가)",
-                              "USD at the day's base rate (Yahoo's close before it starts)"),
-                  "yahoo": tr("매매기준율을 못 읽어 Yahoo 환율 종가로 환산", "Base rates unavailable: USD at Yahoo's close")
-                  }.get(result.get("fx_source") or "base")]
-        if self._updated_at is not None:
-            parts.append(tr(f"1분마다 자동 갱신 · 최근 {self._updated_at:%H:%M:%S}",
-                            f"Auto-updated every minute · last {self._updated_at:%H:%M:%S}"))
-        if missing:
-            parts.append(tr(f"시세 없는 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",
-                            f"{len(missing)} tickers without prices valued at cost ({', '.join(missing)})"))
-        self._footer.setText("   ·   ".join(parts))
 
     # ---language switch (main.switch_language) ---
     def export_state(self) -> dict:
