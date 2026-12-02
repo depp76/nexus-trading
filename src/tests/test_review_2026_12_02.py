@@ -176,25 +176,47 @@ _LOT = {"ticker": "A", "company": "A Co", "market": "KOSPI", "buy_date": "2024-0
 _PRICES = {"A": {"2024-06-03": 100.0, "2024-12-30": 110.0, "2025-12-30": 105.0, "2026-12-02": 120.0}}
 
 
+_MONTHS = [f"{y}-{m:02d}" for y in (2025, 2026) for m in range(1, 13)]      # 2025-01 .. 2026-12
+
+
 class TestBreakdownYears(unittest.TestCase):
+    """The review's cases, in the monthly shape the breakdown took on
+    2026-12-02 (user direction: one row per month from 2025-01, what came
+    before in one leading row). Each still checks what it checked per year."""
 
     def _check_total(self, r):
         last = r["daily"][-1]
-        self.assertAlmostEqual(r["breakdown"]["total"]["sum"], last["total"] - last["principal"])
+        b = r["breakdown"]
+        self.assertAlmostEqual(b["total"]["sum"], last["total"] - last["principal"])
+        for k in (*assets_calc.PL_PARTS, "sum"):                   # the rows are the total, part by part
+            self.assertAlmostEqual(sum(m[k] for m in b["months"]), b["total"][k], msg=k)
+
+    @staticmethod
+    def _by_year(b, key):
+        out = {}
+        for m in b["months"]:
+            year = "2024" if m["month"] == assets_calc.PL_BEFORE else m["month"][:4]
+            out[year] = out.get(year, 0.0) + m[key]
+        return out
 
     def test_a_lot_held_over_years_without_a_sale_or_income(self):
         r = _build([_f("2024-06-01", "deposit", 100.0, 1)], [_LOT], _PRICES, "2026-12-02")
         b = r["breakdown"]
-        self.assertEqual([(y["year"], y["unrealized"]) for y in b["years"]],
-                         [("2024", 10.0), ("2025", -5.0), ("2026", 15.0)])
+        self.assertEqual([m["month"] for m in b["months"]], [assets_calc.PL_BEFORE, *_MONTHS])
+        # 110 at the end of 2024, 105 from 2025-12-30, 120 on 2026-12-02: each change in its own month.
+        self.assertEqual({m["month"]: m["unrealized"] for m in b["months"] if m["unrealized"]},
+                         {assets_calc.PL_BEFORE: 10.0, "2025-12": -5.0, "2026-12": 15.0})
+        self.assertEqual(self._by_year(b, "unrealized"), {"2024": 10.0, "2025": -5.0, "2026": 15.0})
         self.assertEqual((b["total"]["unrealized"], b["total"]["sum"]), (20.0, 20.0))
         self._check_total(r)
 
-    def test_years_between_events_get_their_own_row(self):
+    def test_months_between_events_get_their_own_row(self):
         flows = [_f("2024-06-01", "deposit", 100.0, 1), _f("2024-07-01", "dividend", 3.0, 2)]
         r = _build(flows, [_LOT], _PRICES, "2026-12-02")
-        self.assertEqual([y["year"] for y in r["breakdown"]["years"]], ["2024", "2025", "2026"])
-        self.assertEqual(r["breakdown"]["years"][0]["sum"], 13.0)
+        months = r["breakdown"]["months"]
+        self.assertEqual([m["month"] for m in months], [assets_calc.PL_BEFORE, *_MONTHS])
+        self.assertEqual(months[0]["sum"], 13.0)                    # 2024: +10 unrealized, 3 of dividend
+        self.assertEqual(months[0]["dividend"], 3.0)
         self._check_total(r)
 
     def test_a_sale_dated_after_today_has_not_happened(self):
@@ -202,22 +224,54 @@ class TestBreakdownYears(unittest.TestCase):
         r = _build([_f("2024-06-01", "deposit", 100.0, 1)], [lot], _PRICES, "2026-12-02")
         b = r["breakdown"]
         self.assertEqual((b["total"]["realized"], b["total"]["unrealized"], b["total"]["sum"]), (0.0, 20.0, 20.0))
-        self.assertEqual([y["year"] for y in b["years"]], ["2024", "2025", "2026"])
+        self.assertEqual([m["month"] for m in b["months"]], [assets_calc.PL_BEFORE, *_MONTHS])   # no 2027-01 row
+        self.assertTrue(all(m["realized"] == 0.0 for m in b["months"]))
         self.assertEqual((b["stocks"][0]["realized"], b["stocks"][0]["unrealized"]), (0.0, 20.0))
         self._check_total(r)
 
-    def test_a_sale_by_today_is_realized_in_its_year(self):
+    def test_a_sale_by_today_is_realized_in_its_month(self):
         lot = dict(_LOT, sell_date="2025-03-03", sell_qty=1, sell_price=130.0, sell_amount=130.0)
         prices = {"A": dict(_PRICES["A"], **{"2025-03-03": 130.0})}
         r = _build([_f("2024-06-01", "deposit", 100.0, 1)], [lot], prices, "2026-12-02")
-        years = {y["year"]: y for y in r["breakdown"]["years"]}
-        self.assertEqual((years["2024"]["unrealized"], years["2025"]["realized"], years["2025"]["unrealized"]),
-                         (10.0, 30.0, -10.0))
-        self.assertEqual(years["2026"]["sum"], 0.0)
+        months = {m["month"]: m for m in r["breakdown"]["months"]}
+        self.assertEqual((months[assets_calc.PL_BEFORE]["unrealized"], months["2025-03"]["realized"],
+                          months["2025-03"]["unrealized"]), (10.0, 30.0, -10.0))
+        self.assertEqual(months["2025-03"]["sum"], 20.0)
+        for month in _MONTHS:
+            if month != "2025-03":
+                self.assertEqual(months[month]["sum"], 0.0, month)
+        self.assertEqual(self._by_year(r["breakdown"], "sum")["2026"], 0.0)
         self._check_total(r)
 
-    def test_nothing_recorded_gives_no_years(self):
-        self.assertEqual(_build([], [], {}, "2026-12-02")["breakdown"]["years"], [])
+    def test_a_sale_before_the_first_month_goes_to_the_leading_row(self):
+        lot = dict(_LOT, sell_date="2024-12-30", sell_qty=1, sell_price=110.0, sell_amount=110.0)
+        flows = [_f("2024-06-01", "deposit", 100.0, 1), _f("2025-02-14", "interest", 2.0, 2)]
+        r = _build(flows, [lot], _PRICES, "2026-12-02")
+        months = {m["month"]: m for m in r["breakdown"]["months"]}
+        self.assertEqual((months[assets_calc.PL_BEFORE]["realized"], months[assets_calc.PL_BEFORE]["unrealized"]),
+                         (10.0, 0.0))
+        self.assertEqual(months["2025-02"]["interest"], 2.0)
+        self.assertEqual(r["breakdown"]["total"]["sum"], 12.0)
+        self._check_total(r)
+
+    def test_records_from_the_first_month_on_have_no_leading_row(self):
+        lot = dict(_LOT, buy_date="2025-01-02")
+        prices = {"A": {"2025-01-02": 100.0, "2025-01-31": 104.0, "2025-02-28": 101.0, "2026-12-02": 120.0}}
+        r = _build([_f("2025-01-02", "deposit", 100.0, 1)], [lot], prices, "2026-12-02")
+        months = r["breakdown"]["months"]
+        self.assertEqual([m["month"] for m in months], _MONTHS)
+        self.assertEqual([m["unrealized"] for m in months[:3]], [4.0, -3.0, 0.0])     # month-end to month-end
+        self.assertEqual(months[-1]["unrealized"], 19.0)                              # 101 -> 120 by today
+        self._check_total(r)
+
+    def test_today_before_the_first_month_is_one_leading_row(self):
+        r = _build([_f("2024-06-01", "deposit", 100.0, 1)], [_LOT], _PRICES, "2024-12-30")
+        months = r["breakdown"]["months"]
+        self.assertEqual([(m["month"], m["unrealized"]) for m in months], [(assets_calc.PL_BEFORE, 10.0)])
+        self._check_total(r)
+
+    def test_nothing_recorded_gives_no_months(self):
+        self.assertEqual(_build([], [], {}, "2026-12-02")["breakdown"]["months"], [])
 
 
 class TestUsdPrincipalAndWeeklyRate(unittest.TestCase):

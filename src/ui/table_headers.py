@@ -132,6 +132,16 @@ class GroupedHeaderView(QHeaderView):
         self._sub_labels = sub_labels
         self.viewport().update()
 
+    def set_group_label(self, start_col: int, label: str):
+        """Relabel the group that starts at `start_col` (Total Assets' 구성
+        group names its currency) and repaint."""
+        self._sections = [(label if start == start_col else old, start, span, color)
+                          for old, start, span, color in self._sections]
+        self.viewport().update()
+
+    def group_label(self, start_col: int) -> str:
+        return next((label for label, start, _span, _color in self._sections if start == start_col), "")
+
     # ---total header height ---
     def sizeHint(self):
         sh = super().sizeHint()

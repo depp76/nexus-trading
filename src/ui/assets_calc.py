@@ -27,7 +27,10 @@ inside the securities and never a flow.
 USD/KRW -- the day's 매매기준율 (AssetTrendThread), which also turns US closes
 into won; the USD TWR chains the same way on USD values, so it carries the
 currency's move. The USD principal adds each day's new principal at that
-day's rate, so the USD P/L is total_usd - principal_usd.
+day's rate, so the USD P/L is total_usd - principal_usd. Since the layout
+change of 2026-12-02 the tab shows dollars only in the weekly table's parts
+columns (each amount over the row's rate, the principal as `principal_usd`);
+the other `*_usd` figures are still computed.
 
 **Weekly P/L** is the change of the total P/L (total - principal): a
 withdrawal or a re-deposit leaves the total as it is and new principal
@@ -37,6 +40,7 @@ total - last week's total).
 from __future__ import annotations
 
 import bisect
+import calendar
 import datetime as _dt
 
 from data_fetcher import is_us_market
@@ -301,6 +305,27 @@ def build(inputs: dict, today: str) -> dict:
 
 _INCOME_PARTS = ("dividend", "interest", "cma_interest", "other")
 PL_PARTS = ("realized", "unrealized", *_INCOME_PARTS)
+# The P/L breakdown has one row per month from this month on (user direction
+# 2026-12-02); whatever is dated before it is one row keyed PL_BEFORE, so the
+# rows still add up to total - principal.
+PL_MONTH_START = "2025-01"
+PL_BEFORE = "before"
+
+
+def _month_end(month: str) -> str:
+    """The last day of "YYYY-MM"."""
+    year, mon = int(month[:4]), int(month[5:7])
+    return f"{month}-{calendar.monthrange(year, mon)[1]:02d}"
+
+
+def _month_range(first: str, last: str) -> list[str]:
+    """Every "YYYY-MM" from `first` to `last`, both included."""
+    out = []
+    year, mon = int(first[:4]), int(first[5:7])
+    while f"{year:04d}-{mon:02d}" <= last:
+        out.append(f"{year:04d}-{mon:02d}")
+        year, mon = (year + 1, 1) if mon == 12 else (year, mon + 1)
+    return out
 
 
 def unrealized_at(trades: list[dict], prices: dict, fx: Series, us_tickers: set[str], day: str) -> float:
@@ -330,16 +355,30 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
     minus its share of the buy amount; fees and taxes inside both),
     unrealized P/L of what is held, and the income kinds of the ledger.
 
-    Returns {"total": {part: amount, "sum": ...}, "years": [{"year", parts...,
-    "sum"}] (unrealized = its change over the year; every year from the first
-    buy or income to today's, so a year without a sale or income still shows
-    what its holdings did and the parts add up to the total P/L -- review
-    2026-12-02), "stocks": [{"ticker", "name", "realized", "unrealized",
-    "dividend", "sum"}] (largest first)}. A sale dated after `today` has not
-    happened yet: the lot is still held."""
+    Returns {"total": {part: amount, "sum": ...}, "months": [{"month", parts...,
+    "sum"}], "stocks": [{"ticker", "name", "realized", "unrealized",
+    "dividend", "sum"}] (largest first)}.
+
+    "months" has one row per month from PL_MONTH_START to today's month,
+    every month in between included, so a month without a sale or income
+    still shows what its holdings did (review 2026-12-02; per year until the
+    user asked for months the same day). Realized P/L goes to the month of
+    the sale, income to the month of its ledger date, and unrealized is its
+    change over the month: the lots held at the month's last day (today for
+    the current month) at that day's close minus their cost, minus the same
+    at the end of the row before. Whatever is dated before PL_MONTH_START --
+    a sale, income, or a lot bought by then -- is one leading row with
+    "month" == PL_BEFORE (unrealized as of the day before PL_MONTH_START),
+    present only when there is such a record, so the rows add up to the
+    total exactly. Nothing recorded gives no rows. A sale dated after `today`
+    has not happened yet: the lot is still held."""
     def empty():
         return dict.fromkeys(PL_PARTS, 0.0)
-    years: dict[str, dict] = {}
+    months: dict[str, dict] = {}
+
+    def bucket(date: str) -> dict:
+        key = date[:7]
+        return months.setdefault(key if key >= PL_MONTH_START else PL_BEFORE, empty())
     stocks: dict[str, dict] = {}
     names = {}
     for t in trades:
@@ -349,7 +388,7 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
         r = _realized(t, today)
         if t.get("sell_date") and t["sell_date"] <= today:
             st["realized"] += r
-            years.setdefault(t["sell_date"][:4], empty())["realized"] += r
+            bucket(t["sell_date"])["realized"] += r
         held = _held_qty(t, today)
         if held:
             st["unrealized"] += held * _close(t, today, prices, fx, us_tickers)[0] - _cost(t, held)
@@ -357,32 +396,38 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
     for f in flows:
         if f["kind"] not in _INCOME_PARTS or f["date"] > today:
             continue
-        years.setdefault(f["date"][:4], empty())[f["kind"]] += float(f["amount"])
+        bucket(f["date"])[f["kind"]] += float(f["amount"])
         if f["kind"] == "dividend":
             ticker = by_name.get(f.get("name") or "") or (f.get("name") or tr("(종목 없음)", "(no stock)"))
             names.setdefault(ticker, f.get("name") or ticker)
             stocks.setdefault(ticker, {"realized": 0.0, "unrealized": 0.0, "dividend": 0.0})["dividend"] += \
                 float(f["amount"])
-    starts = [t["buy_date"][:4] for t in trades if t.get("buy_date") and t["buy_date"] <= today] + list(years)
-    if starts:
-        for y in range(int(min(starts)), int(today[:4]) + 1):
-            years.setdefault(str(y), empty())
+    bought = [t["buy_date"] for t in trades if t.get("buy_date") and t["buy_date"] <= today]
+    if any(d[:7] < PL_MONTH_START for d in bought):
+        months.setdefault(PL_BEFORE, empty())
+    if months or bought:
+        for month in _month_range(PL_MONTH_START, today[:7]):
+            months.setdefault(month, empty())
+    order = sorted(months, key=lambda m: (m != PL_BEFORE, m))
+    before_end = (_dt.date.fromisoformat(PL_MONTH_START + "-01") - _dt.timedelta(days=1)).isoformat()
     prev = 0.0
-    for year in sorted(years):
-        end = today if year == today[:4] else f"{year}-12-31"
-        now = unrealized_at(trades, prices, fx, us_tickers, end)
-        years[year]["unrealized"] = now - prev
-        prev = now
     total = empty()
-    year_rows = []
-    for year in sorted(years):
-        row = years[year]
+    month_rows = []
+    for month in order:
+        if month == PL_BEFORE:
+            end = min(today, before_end)
+        else:
+            end = today if month == today[:7] else _month_end(month)
+        row = months[month]
+        now = unrealized_at(trades, prices, fx, us_tickers, end)
+        row["unrealized"] = now - prev
+        prev = now
         row["sum"] = sum(row[k] for k in PL_PARTS)
         for k in PL_PARTS:
             total[k] += row[k]
-        year_rows.append({"year": year, **row})
+        month_rows.append({"month": month, **row})
     total["sum"] = sum(total[k] for k in PL_PARTS)
     stock_rows = [{"ticker": k, "name": names.get(k, k), **v, "sum": v["realized"] + v["unrealized"] + v["dividend"]}
                   for k, v in stocks.items()]
     stock_rows.sort(key=lambda r: r["sum"], reverse=True)
-    return {"total": total, "years": year_rows, "stocks": stock_rows}
+    return {"total": total, "months": month_rows, "stocks": stock_rows}

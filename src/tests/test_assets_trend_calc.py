@@ -7,7 +7,8 @@ import unittest
 from PyQt6.QtWidgets import QApplication
 
 from ui.assets_calc import (
-    PL_PARTS, Series, build, chain_twr, daily_values, pl_breakdown, summary, valuation_days, weekly_rows,
+    PL_BEFORE, PL_MONTH_START, PL_PARTS, Series, build, chain_twr, daily_values, pl_breakdown, summary,
+    valuation_days, weekly_rows,
 )
 
 app = QApplication.instance() or QApplication([])
@@ -148,13 +149,27 @@ class TestPlBreakdown(unittest.TestCase):
         self.assertAlmostEqual(b["total"]["unrealized"], (650 - 500.5) + 250)
         self.assertEqual((b["total"]["dividend"], b["total"]["interest"], b["total"]["cma_interest"]), (10.0, -1.0, 5.0))
 
-    def test_years_and_stocks(self):
+    def test_months_and_stocks(self):
+        """One row per month from PL_MONTH_START to today's (user direction
+        2026-12-02; one row per year before)."""
         _, b = self._run()
-        y = {r["year"]: r for r in b["years"]}
-        self.assertEqual(sorted(y), ["2025", "2026"])
-        self.assertAlmostEqual(y["2025"]["unrealized"], 8.0)                    # OLD 4 x 12 - 40 at 2025-12-31
-        self.assertAlmostEqual(y["2025"]["unrealized"] + y["2026"]["unrealized"], b["total"]["unrealized"])
-        self.assertEqual(y["2025"]["dividend"], 7.0)
+        self.assertEqual(PL_MONTH_START, "2025-01")
+        labels = [r["month"] for r in b["months"]]
+        self.assertEqual(labels, [f"2025-{m:02d}" for m in range(1, 13)] + ["2026-01"])   # nothing before 2025
+        y = {r["month"]: r for r in b["months"]}
+        self.assertAlmostEqual(y["2025-12"]["unrealized"], 8.0)                 # OLD 4 x 12 - 40 at 2025-12-31
+        self.assertAlmostEqual(y["2025-12"]["unrealized"] + y["2026-01"]["unrealized"], b["total"]["unrealized"])
+        self.assertEqual(y["2025-12"]["dividend"], 7.0)                         # income in the month of its date
+        self.assertAlmostEqual(y["2025-12"]["sum"], 15.0)
+        # January 2026: both sales, the other dividend, the interest and the CMA interest.
+        jan = y["2026-01"]
+        self.assertAlmostEqual(jan["realized"], (599 - 500.5) + (30 - 40))
+        self.assertEqual((jan["dividend"], jan["interest"], jan["cma_interest"]), (3.0, -1.0, 5.0))
+        self.assertAlmostEqual(jan["unrealized"], b["total"]["unrealized"] - 8.0)   # the change over the month
+        for month in labels[:11]:                                               # nothing happened before December
+            self.assertEqual(y[month]["sum"], 0.0, month)
+        for k in (*PL_PARTS, "sum"):                                            # the rows add up to the total row
+            self.assertAlmostEqual(sum(r[k] for r in b["months"]), b["total"][k], msg=k)
         s = {r["ticker"]: r for r in b["stocks"]}
         self.assertAlmostEqual(s["AAA"]["sum"], 98.5 + 149.5 + 7)
         self.assertEqual(s["OLD"]["name"], "Old Co")
@@ -180,7 +195,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._kpi.cells["principal"][0].text(), "2,000")
         self.assertIn("ZZZ", tab._footer.text())
         self.assertEqual(len(tab.fig.axes), 2)
-        self.assertEqual(tab._pl_table.item(tab._pl_table.rowCount() - 1, 0).text(), "전체")
+        self.assertEqual(tab._pl_table.item(0, 0).text(), "전체")                  # total first, newest month next
         self.assertEqual(tab._stock_table.rowCount(), 3)
         self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first
 
@@ -239,26 +254,188 @@ class TestTotalAssetsTab(unittest.TestCase):
             tab.auto_update_tick()
             refresh.assert_called_once_with(auto=True)
 
-    def test_table_shows_krw_and_usd_side_by_side(self):
-        """User direction 2026-12-02: one table, the USD group at the day's rate."""
+    def test_table_has_no_usd_columns(self):
+        """User direction 2026-12-02: the USD group is gone (the numbers were
+        cut off); every other column stays."""
         tab, col = self._tab()
-        w = tab._result["weekly"][-1]                                          # 2026-01-16, rate 1500
-        self.assertEqual(tab._table.item(0, col["fx"]).text(), "1,500.0")
-        self.assertEqual(tab._table.item(0, col["total"]).text(), f"{w['total']:,.0f}")
-        self.assertEqual(tab._table.item(0, col["total_usd"]).text(), f"${w['total'] / 1500:,.0f}")
-        self.assertEqual(tab._table.item(0, col["twr_usd"]).text(), f"{w['twr_usd'] * 100:+.1f}%")
-        self.assertFalse(tab._table.isColumnHidden(col["total_usd"]))
+        self.assertEqual(list(col), ["date", "kospi", "kospi_week", "kospi_cum", "total", "excess", "week_flow",
+                                     "week_pl", "week_twr", "cum_pl", "twr", "stocks", "cash", "cma", "withdrawal",
+                                     "principal"])
+        self.assertEqual(tab._table.columnCount(), 16)
+        self.assertEqual([g[0] for g in tab._grouped_hdr._sections], ["KOSPI", "주간", "누적", "구성(KRW)"])
+        self.assertFalse(any("$" in tab._table.item(r, c).text()
+                             for r in range(tab._table.rowCount()) for c in range(tab._table.columnCount())))
 
-    def test_usd_switch(self):
+    def test_currency_button_switches_only_the_parts_group(self):
+        """구성(KRW) <-> 구성(USD): the five parts columns in dollars at the
+        row's rate, the principal at each deposit's rate; nothing else moves."""
         tab, col = self._tab()
-        before = [tab._table.item(0, c).text() for c in range(tab._table.columnCount())]
-        tab._on_currency_clicked()
-        self.assertEqual(tab._kpi.cells["principal"][0].text(), f"${2000 / 1400:,.0f}")
-        self.assertEqual([tab._table.item(0, c).text() for c in range(tab._table.columnCount())], before)
+        parts = ("stocks", "cash", "cma", "withdrawal", "principal")
+        others = [c for k, c in col.items() if k not in parts]
+        weekly = tab._result["weekly"]
+        w = weekly[-1]                                                         # 2026-01-16, rate 1500
+        self.assertEqual(tab._grouped_hdr.group_label(col["stocks"]), "구성(KRW)")
+        self.assertEqual(tab._table.item(0, col["stocks"]).text(), f"{w['stocks']:,.0f}")
+        before = [[tab._table.item(r, c).text() for c in others] for r in range(2)]
+        tab._currency_btn.click()
+        self.assertEqual(tab._currency_btn.text(), "통화(USD)")
+        self.assertEqual(tab._grouped_hdr.group_label(col["stocks"]), "구성(USD)")
+        self.assertEqual(tab._grouped_hdr._sub_labels[col["total"]], "총자산(KRW)")
+        self.assertEqual(tab._table.item(0, col["date"]).text(), "2026-01-16")
+        self.assertEqual(tab._table.item(0, col["stocks"]).text(), f"${w['stocks'] / 1500:,.0f}")     # $2
+        self.assertEqual(tab._table.item(0, col["cash"]).text(), "$0")        # -652 won: no "-$0"
+        self.assertEqual(tab._table.item(0, col["cma"]).text(), f"${505 / 1500:,.0f}")
+        self.assertEqual(tab._table.item(0, col["withdrawal"]).text(), f"${300 / 1500:,.0f}")
+        self.assertEqual(tab._table.item(0, col["principal"]).text(), f"${w['principal_usd']:,.0f}")
+        # The older week is converted at its own day's rate (1400).
+        old = weekly[0]
+        self.assertEqual((old["date"], old["fx"]), ("2026-01-09", 1400.0))
+        self.assertEqual(tab._table.item(1, col["stocks"]).text(), f"${old['stocks'] / 1400:,.0f}")
+        self.assertEqual(tab._table.item(0, col["total"]).text(), f"{w['total']:,.0f}")               # still won
+        self.assertEqual([[tab._table.item(r, c).text() for c in others] for r in range(2)], before)
+        tab._currency_btn.click()
+        self.assertEqual(tab._grouped_hdr.group_label(col["stocks"]), "구성(KRW)")
+        self.assertEqual(tab._table.item(0, col["principal"]).text(), "2,000")
+
+    def test_parts_in_usd_formatting_and_a_day_without_a_rate(self):
+        from ui.assets_tab import COL, TradingRecordTab
+        flows = [{"id": 1, "date": "2026-01-05", "kind": "deposit", "amount": 30_000_000.0, "source": "manual"},
+                 {"id": 2, "date": "2026-01-12", "kind": "deposit", "amount": 15_000_000.0, "source": "manual"}]
+        tab = TradingRecordTab()
+        tab.show_result(build({"flows": flows, "trades": [], "prices": {}, "kospi": KOSPI,
+                               "fx": {"2026-01-12": 1500.0, "2026-01-16": 1000.0}}, "2026-01-16"))
+        tab._currency_btn.click()
+        self.assertEqual(tab._table.item(0, COL["cash"]).text(), "$45,000")   # 45,000,000 at the row's 1,000
+        # The principal went in at 1,500 (both deposits: the first waited for a rate), not at the row's rate.
+        self.assertEqual(tab._table.item(0, COL["principal"]).text(), "$30,000")
+        self.assertEqual(tab._table.item(0, COL["stocks"]).text(), "$0")
+        for key in ("stocks", "cash", "cma", "withdrawal", "principal"):       # 2026-01-09: no rate yet
+            self.assertEqual(tab._table.item(1, COL[key]).text(), "-", key)
+        self.assertEqual(tab._table.item(1, COL["total"]).text(), "30,000,000")
+
+    def test_kpis_and_chart_stay_in_krw(self):
+        """The currency button touches neither the KPI strip nor the chart
+        (its hover box included)."""
+        tab, _col = self._tab()
+        tab.update_live_asset(5000.0)
+
+        def snapshot():
+            kpis = {k: (val.text(), val.toolTip()) for k, (val, _sub) in tab._kpi.cells.items()}
+            ax1, ax2 = tab.fig.axes
+            lines = [(ln.get_label(), [float(v) for v in ln.get_ydata()]) for ln in ax2.get_lines()]
+            return kpis, lines, ax1.get_ylabel(), ax1.get_ylim(), ax2.get_legend_handles_labels()[1], tab.hover_text(1)
+        before = snapshot()
+        self.assertEqual(before[0]["principal"][0], "2,000")
+        self.assertEqual(before[2], "억 원")
+        self.assertNotIn("$", before[5])
+        fig_axes = list(tab.fig.axes)
+        with __import__("unittest.mock").mock.patch.object(tab, "_draw") as draw:
+            tab._currency_btn.click()
+        draw.assert_not_called()                                               # the chart is not even redrawn
+        self.assertEqual(tab._currency, "USD")
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(list(tab.fig.axes), fig_axes)
+        self.assertFalse(any("$" in text for text, _tip in snapshot()[0].values()))
         s = tab._result["summary"]
-        self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr_usd'] * 100:+.1f}%")
-        tab.import_state({"currency": "KRW"})
         self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr'] * 100:+.1f}%")
+        tab.import_state({"currency": "KRW"})
+        self.assertEqual(snapshot(), before)
+
+    def test_currency_survives_a_new_result_and_the_state_round_trip(self):
+        tab, col = self._tab()
+        tab.import_state({"currency": "USD"})
+        self.assertEqual(tab.export_state(), {"currency": "USD"})
+        self.assertTrue(tab._currency_btn.isChecked())
+        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                              "2026-01-16"))
+        self.assertTrue(tab._table.item(0, col["cma"]).text().startswith("$"))
+        self.assertEqual(tab._grouped_hdr.group_label(col["stocks"]), "구성(USD)")
+
+    def test_currency_button_sits_in_the_sub_tab_corner(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QLabel
+        tab, _col = self._tab()
+        corner = tab._tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        self.assertIsNotNone(corner)
+        self.assertTrue(corner.isAncestorOf(tab._currency_btn))
+        self.assertTrue(corner.isAncestorOf(tab._rate_lbl))
+        self.assertEqual(tab._rate_lbl.text(), "매매기준율: 1,500.0")
+        self.assertFalse(hasattr(tab, "_build_toolbar"))
+        # No toolbar row is left: the KPI strip is the first thing in the tab.
+        self.assertIs(tab.layout().itemAt(0).widget(), tab._kpi)
+        self.assertEqual([lb for lb in tab.findChildren(QLabel) if lb.text().startswith("매매기준율")], [tab._rate_lbl])
+        tab._loaded_once = True                                                # show() must not start the worker
+        tab.resize(1400, 900)
+        tab.show()
+        app.processEvents()
+        try:
+            bar = tab._tabs.tabBar()
+            self.assertGreater(corner.mapTo(tab._tabs, corner.rect().topLeft()).x(), bar.geometry().right())
+            self.assertGreater(tab._currency_btn.mapTo(tab._tabs, tab._currency_btn.rect().topLeft()).x(),
+                               tab._tabs.width() / 2)                          # at the right end
+            self.assertLessEqual(tab._currency_btn.mapTo(tab._tabs, tab._currency_btn.rect().bottomLeft()).y(),
+                                 tab._table.mapTo(tab._tabs, tab._table.rect().topLeft()).y())   # above the table
+        finally:
+            tab.hide()
+
+    def test_sub_tabs_share_one_width(self):
+        from ui.common import EqualWidthTabBar
+        tab, _col = self._tab()
+        bar = tab._tabs.tabBar()
+        self.assertIsInstance(bar, EqualWidthTabBar)
+        self.assertEqual([bar.tabText(i) for i in range(bar.count())], ["주간", "손익 분해", "종목별"])
+        tab._loaded_once = True                                                # show() must not start the worker
+        tab.resize(1400, 900)
+        tab.show()
+        app.processEvents()
+        try:
+            widths = [bar.tabRect(i).width() for i in range(bar.count())]
+            self.assertEqual(len(set(widths)), 1, widths)
+            self.assertGreaterEqual(widths[0], bar.fontMetrics().horizontalAdvance("손익 분해"))
+        finally:
+            tab.hide()
+
+    def test_breakdown_table_is_monthly(self):
+        tab, _col = self._tab()
+        t = tab._pl_table
+        self.assertEqual(t.horizontalHeaderItem(0).text(), "월")
+        labels = [t.item(r, 0).text() for r in range(t.rowCount())]
+        self.assertEqual(labels, ["전체", "2026-01"] + [f"2025-{m:02d}" for m in range(12, 0, -1)])
+        b = tab._result["breakdown"]
+        last = t.columnCount() - 1
+        self.assertEqual(t.item(1, last).text(), f"{b['months'][-1]['sum']:+,.0f}")
+        self.assertEqual(t.item(0, last).text(), f"{b['total']['sum']:+,.0f}")
+        self.assertTrue(t.item(0, 0).font().bold())
+        self.assertIn("2025-01", t.toolTip())
+        self.assertIn("2025년 이전", t.toolTip())
+
+    def test_breakdown_scrolls_to_the_newest_month_when_its_sub_tab_opens(self):
+        from unittest.mock import patch
+        tab, _col = self._tab()
+        self.assertTrue(tab._pl_scroll_pending)                                # hidden: no scroll range yet
+        with patch.object(tab._pl_table, "scrollToTop") as scroll:
+            tab._tabs.setCurrentIndex(1)
+            tab._tabs.setCurrentIndex(0)
+            tab._tabs.setCurrentIndex(1)
+        scroll.assert_called_once_with()
+        with patch.object(tab._pl_table, "scrollToTop") as scroll:             # an auto update keeps the view
+            prices = {**PRICES, "AAA": {**PRICES["AAA"], "2026-01-16": 999.0}}
+            tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": prices, "kospi": KOSPI, "fx": FX},
+                                  "2026-01-16"), auto=True)
+        scroll.assert_not_called()
+
+    def test_breakdown_table_labels_the_row_before_the_first_month(self):
+        from ui.assets_tab import TradingRecordTab
+        flows = [{"id": 1, "date": "2024-06-01", "kind": "deposit", "amount": 100.0, "source": "manual"},
+                 {"id": 2, "date": "2024-07-01", "kind": "dividend", "amount": 3.0, "source": "manual"}]
+        tab = TradingRecordTab()
+        result = build({"flows": flows, "trades": [], "prices": {}, "kospi": {}, "fx": {}}, "2025-02-10")
+        self.assertEqual([m["month"] for m in result["breakdown"]["months"]], [PL_BEFORE, "2025-01", "2025-02"])
+        tab.show_result(result)
+        t = tab._pl_table
+        self.assertEqual([t.item(r, 0).text() for r in range(t.rowCount())],
+                         ["전체", "2025-02", "2025-01", "2025년 이전"])
+        self.assertEqual(t.item(3, t.columnCount() - 1).text(), "+3")
 
     def test_live_total_and_this_week(self):
         tab, _col = self._tab()
@@ -369,3 +546,24 @@ class TestLivePriceOverlay(unittest.TestCase):
         with patch("data_fetcher.fetch_naver_realtime_prices", side_effect=RuntimeError("x")):
             t._overlay_live(trades, prices, kospi, "2026-01-13")
         self.assertNotIn("2026-01-13", prices["005930"])
+
+
+class TestBreakdownTablesLayout(unittest.TestCase):
+    """User direction 2026-12-02: month, stock and code centred; columns at a
+    fixed width instead of stretched to the window."""
+
+    def test_alignment_and_widths(self):
+        from PyQt6.QtCore import Qt
+        from ui.assets_tab import _AMOUNT_COL_W, _LABEL_COL_W, _NAME_COL_W, TradingRecordTab
+        tab = TradingRecordTab()
+        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                              "2026-01-16"))
+        center = Qt.AlignmentFlag.AlignCenter
+        self.assertEqual(Qt.AlignmentFlag(tab._pl_table.item(0, 0).textAlignment()), center)
+        self.assertEqual(Qt.AlignmentFlag(tab._stock_table.item(0, 0).textAlignment()), center)
+        self.assertEqual(Qt.AlignmentFlag(tab._stock_table.item(0, 1).textAlignment()), center)
+        tab.resize(1800, 900)
+        self.assertEqual(tab._pl_table.columnWidth(0), _LABEL_COL_W)
+        self.assertEqual(tab._pl_table.columnWidth(1), _AMOUNT_COL_W)
+        self.assertEqual(tab._stock_table.columnWidth(0), _NAME_COL_W)
+        self.assertFalse(tab._pl_table.horizontalHeader().stretchLastSection())

@@ -172,11 +172,18 @@ def fix_toolbar_widths(buttons) -> int:
 class EqualWidthTabBar(QTabBar):
     """A tab bar whose tabs all take the widest tab's width (the main
     window's Trading Universe ~ Strategy tabs; user direction 2026-11-16,
-    docs/ui.md 8.17). Height and styling come from the normal size hint."""
+    docs/ui.md 8.17). Height and styling come from the normal size hint;
+    `min_height` raises it for a bar that shares its row with a button
+    (Total Assets' sub-tabs and the currency button in their corner, 8.44)."""
+
+    def __init__(self, parent=None, min_height: int = 0):
+        super().__init__(parent)
+        self._min_height = min_height
 
     def tabSizeHint(self, index: int):
         size = super().tabSizeHint(index)
         size.setWidth(max(super(EqualWidthTabBar, self).tabSizeHint(i).width() for i in range(self.count())))
+        size.setHeight(max(size.height(), self._min_height))
         return size
 
     def minimumTabSizeHint(self, index: int):
