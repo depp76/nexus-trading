@@ -344,7 +344,8 @@ class TestStockChart(unittest.TestCase):
 
     def test_right_panel_lines_up_with_the_buttons_and_the_chart(self):
         """2026-11-15: the as-of date ends the button row; the right panel's
-        table title is level with the first button line, the investor table
+        table title is level with the header row (name, price; the button line
+        until 2026-12-02, user direction), the investor table
         starts level with the chart's top edge, Trend Score sits under the
         table; the investor groups share one column width; no Close button."""
         rows = [{"Date": f"2025-04-{i:02d}", "Close": 59000, "Foreigner": 1234567 * (i % 3 - 1),
@@ -366,7 +367,8 @@ class TestStockChart(unittest.TestCase):
             def mid(w):
                 return gy(w, w.height() // 2)
 
-            self.assertLessEqual(abs(mid(d._right_title) - mid(d._ma_btn)), 1, width)
+            self.assertLessEqual(abs(mid(d._right_title) - mid(d._name_lbl)), 1, width)
+            self.assertLess(gy(d._right_title), gy(d._ma_btn))
             self.assertLessEqual(abs(gy(d._right_table) - gy(d._canvas)), 1, width)
             self.assertGreater(gy(d.strategy_section), gy(d._right_table))
             # one line: the as-of date sits level with the period combo

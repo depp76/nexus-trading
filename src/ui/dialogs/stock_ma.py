@@ -276,6 +276,7 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         name_lbl = QLabel(self._name)
         name_lbl.setFont(create_font(FONT_HEADING, QFont.Weight.Bold))
         row.addWidget(name_lbl)
+        self._name_lbl = name_lbl       # the right panel's table title lines up with it
 
         meta_lbl = QLabel(f"{self._ticker} · {self._market}")
         meta_lbl.setFont(create_font(FONT_BODY, style_name="Semilight"))
@@ -575,11 +576,14 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         super().done(result)
 
     def _align_right_panel(self) -> None:
-        """Right panel's first line level with the first button line, its
-        table's top level with the chart's top edge (StockMaSidePanel.align)."""
+        """Right panel's first line level with the header row (name, price) when
+        it is a table title (user direction 2026-12-02), else -- the "전략 점검"
+        title of a stock without a table -- with the button line; the table's
+        top level with the chart's top edge (StockMaSidePanel.align)."""
         if self._side is None or not self._side.widget.isVisible():
             return
-        self._side.align([self._period_combo], self._canvas)
+        anchor = self._name_lbl if self._side.table is not None else self._period_combo
+        self._side.align([anchor], self._canvas)
 
     def showEvent(self, event):
         super().showEvent(event)
