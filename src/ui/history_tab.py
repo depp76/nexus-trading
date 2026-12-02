@@ -262,6 +262,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # they were bought from (user direction 2026-11-16, ui.history_calc).
         cell("eval_total", tr("평가액", "Valuation"))
         cell("pos_pl", tr("평가 손익", "Position P/L"))
+        # Its rate on the strip (user direction 2026-12-02; was on the tooltip
+        # only): against the trading capital, as decided on 2026-11-16.
+        cell("pos_pl_pct", tr("평가 손익 (%)", "Position P/L (%)"))
         self._deposit_edit = self._make_money_input(tr("예: 10,000,000", "e.g. 10,000,000"))
         cell("deposit", tr("예수금", "Deposit"), "", self._deposit_edit)
         # The CMA (user decision 2026-12-01, docs/ui.md 8.37): a separate KIS
@@ -1175,6 +1178,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         set_kpi("pos_pl", f"{pos_pl:+,.0f}", _pos_color(pos_pl) if pos_pl else None,
                 tooltip=tr(f"평가액 − 매입 원가 = 운용 자금 {capital:,.0f}(예수금 + 매입 원가)의 {agg['pos_pl_pct_capital']:+.1f}%",
                            f"Valuation − cost = {agg['pos_pl_pct_capital']:+.1f}% of the trading capital {capital:,.0f} (deposit + cost)"))
+        pct = agg["pos_pl_pct_capital"]
+        set_kpi("pos_pl_pct", f"{pct:+.1f}%", _pos_color(pct) if pct else None,
+                tooltip=tr(f"평가 손익 ÷ 운용 자금 {capital:,.0f}(예수금 + 매입 원가)\n"
+                           f"매입 원가 대비: {agg['pos_pl_pct']:+.1f}%",
+                           f"Position P/L ÷ trading capital {capital:,.0f} (deposit + cost)\n"
+                           f"Against the cost: {agg['pos_pl_pct']:+.1f}%"))
         if cma_principal > 0:
             interest = agg["cma_interest"]
             set_kpi("cma_interest", f"{interest:+,.0f}", _pos_color(interest) if interest else None,
