@@ -9,8 +9,7 @@ AssetTrendThread.
 
 KPI strip: the live total Trading History sends (update_live_asset) and this
 week's P/L | securities · withdrawn · principal · total P/L | TWR (since the
-start, annualised, this year) and KOSPI this year. Chart: the accounts as
-stacked areas and the TWR against KOSPI. Below, three sub-tabs of one width:
+start, annualised, this year) and KOSPI this year. Below, three sub-tabs of one width:
 주간 (the weekly table) | 손익 분해 (one row per month from
 assets_calc.PL_MONTH_START, a row for what came before it, and the total) |
 종목별.
@@ -27,46 +26,48 @@ longer fitted).
 No refresh button (user direction 2026-12-02): the first show computes, then
 MainWindow's 60-second auto-update tick (auto_update_tick) recomputes with
 today's live prices; an unchanged result repaints nothing and a changed one
-keeps the table's scroll position. The 구성 and 그래프 buttons went the same
-day (the parts are always shown; TotalAssetsGraphDialog was removed).
+keeps the table's scroll position. The 구성 button went the same day (the
+parts are always shown).
+
+The chart (the accounts as stacked areas, the TWR against KOSPI) opens in a
+window of its own from the 그래프 button beside the currency button
+(ui/dialogs/assets_chart.py, docs/ui.md 8.53, 2026-12-03); it was drawn in
+the tab above the table from 2026-12-02 until then.
 
 The weekly records typed before the merge stay in portfolio.db
 (asset_records) but are no longer shown (user decision 2026-12-02).
 """
 from __future__ import annotations
 
-import bisect
 import datetime as _dt
 import logging
 
-import matplotlib.dates as mdates
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.figure import Figure
-from matplotlib.ticker import FuncFormatter
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QMenu, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget,
+    QHBoxLayout, QHeaderView, QLabel, QMenu, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from i18n import tr
 from threads.fetch_threads import AssetTrendThread
 from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build
 from ui.colors import LOSS, PROFIT
+from ui.dialogs.assets_chart import AssetsChartDialog, fmt_amount as _fmt, fmt_pct as _pct
 from ui.common import (
     BTN_H, EqualWidthTabBar, KpiStrip, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, install_table_keys,
     FooterBar, make_button, register_toolbar_labels, setup_table, stale_sender,
 )
 from ui.table_headers import GroupedHeaderView
 from ui.table_items import NumericItem
-from ui.theme import ACCENT, HDR_BG, SURFACE, TEXT, TEXT_FAINT, TEXT_MUTED, TEXT_SUB
+from ui.theme import TEXT_SUB
 
 logger = logging.getLogger(__name__)
 
 _TITLE = "Total Assets"     # message boxes are titled with the tab name (docs/ui.md 8.5)
 
 # Cycle buttons (value, label); the first is the default and shows unchecked.
+# The 그래프 button (docs/ui.md 8.53): opens the chart window.
+_CHART_LABEL = tr("그래프", "Chart")
 # "구성 통화" (was "통화" until 2026-12-03, docs/ui.md 8.51): it converts only the
 # weekly table's 구성 columns; the button and the rate show on 주간 only.
 _CURRENCY_STATES = (("KRW", tr("구성 통화(KRW)", "Parts (KRW)")), ("USD", tr("구성 통화(USD)", "Parts (USD)")))
@@ -112,23 +113,8 @@ STOCK_COLUMNS = [tr("종목", "Stock"), tr("코드", "Code"), _PART_LABELS["real
                  _PART_LABELS["dividend"], tr("합계", "Total")]
 
 
-def _pct(v) -> str:
-    return "-" if v is None else f"{v * 100:+.1f}%"
-
-
 def _color(v):
     return (PROFIT if v > 0 else LOSS) if v else None
-
-
-def _fmt(v: float | None, signed: bool = False, usd: bool = False) -> str:
-    """An amount in won or, when `usd`, in dollars ($12,345)."""
-    if v is None:
-        return "-"
-    if usd:
-        whole = round(v)                       # a few hundred won short is $0, not -$0
-        sign = ("+" if whole > 0 else "-" if whole < 0 else "") if signed else ("-" if whole < 0 else "")
-        return f"{sign}${abs(whole):,.0f}"
-    return f"{v:+,.0f}" if signed else f"{v:,.0f}"
 
 
 def _month_label(month: str) -> str:
@@ -157,18 +143,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         root.setContentsMargins(*TAB_MARGINS)
         root.setSpacing(TAB_SPACING)
         root.addWidget(self._build_kpi_strip())
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.setChildrenCollapsible(False)
-        self._split = split
-        self._weekly_sizes: list[int] | None = None   # the 주간 split, kept while the chart is hidden (8.52)
-        self.fig = Figure(figsize=(9, 5), constrained_layout=True)
-        self.canvas = FigureCanvas(self.fig)
-        self.canvas.setMinimumHeight(240)
-        self._hover = None            # the chart's hover artists, rebuilt with every draw
-        self.hovered = None           # index of the week under the mouse, or None
-        self.canvas.mpl_connect("motion_notify_event", self._on_motion)
-        self.canvas.mpl_connect("axes_leave_event", self._on_leave)
-        split.addWidget(self.canvas)
+        self._chart_dlg: AssetsChartDialog | None = None   # the 그래프 window, made on first use (8.53)
         self._tabs = QTabWidget()
         # 주간 | 손익 분해 | 종목별 at one width; the row is tall enough for the corner's button.
         self._tabs.setTabBar(EqualWidthTabBar(min_height=BTN_H + 2))
@@ -202,9 +177,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._tabs.addTab(self._stock_table, tr("종목별", "By Stock"))
         self._pl_scroll_pending = False     # the breakdown still has to scroll to its newest month
         self._tabs.currentChanged.connect(self._on_sub_tab_changed)
-        split.addWidget(self._tabs)
-        split.setSizes([380, 420])
-        root.addWidget(split, 1)
+        root.addWidget(self._tabs, 1)
         # No lasting footer line (8.44 ⑦); this row shows only the short-lived
         # messages and takes no height otherwise (docs/ui.md 8.47).
         self._footer = FooterBar(hide_when_empty=True)
@@ -225,6 +198,10 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._rate_lbl = QLabel(tr("매매기준율: -", "USD/KRW base rate: -"))
         self._rate_lbl.setObjectName("muted")
         row.addWidget(self._rate_lbl)
+        self._chart_btn = make_button(_CHART_LABEL, on_click=self.open_chart,
+                                      tooltip=tr("총자산 · 증권 계좌 · TWR · KOSPI 차트를 새 창으로 엽니다",
+                                                 "Open the total, securities, TWR and KOSPI chart in a window"))
+        row.addWidget(self._chart_btn)
         self._currency_btn = make_button(_CURRENCY_STATES[0][1], checkable=True, on_click=self._on_currency_clicked,
                                          tooltip=tr("주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환. "
                                                     "달러는 그 행 날짜의 매매기준율, 원금은 입금한 날의 환율. "
@@ -234,7 +211,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                                                     "base rate, the principal at each deposit's rate. The other "
                                                     "columns, the KPIs and the chart stay in KRW."))
         row.addWidget(self._currency_btn)
-        fix_toolbar_widths([self._currency_btn])
+        fix_toolbar_widths([self._chart_btn, self._currency_btn])
         return corner
 
     def _build_kpi_strip(self) -> KpiStrip:
@@ -358,16 +335,13 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._fill_kpis(s)
         tables = (self._table, self._pl_table, self._stock_table)
         scroll = [(t.verticalScrollBar().value(), t.horizontalScrollBar().value()) for t in tables]
-        hovered = self.hovered
         self._fill_table(result.get("weekly") or [], scroll_to_latest=not keep_view)
         self._fill_breakdown(result.get("breakdown") or {}, scroll_to_latest=not keep_view)
-        self._draw(result.get("weekly") or [])
+        self._redraw_chart(keep_hover=keep_view)
         if keep_view:
             for t, (v, h) in zip(tables, scroll):
                 t.verticalScrollBar().setValue(v)
                 t.horizontalScrollBar().setValue(h)
-            if hovered is not None and hovered < len(result.get("weekly") or []):
-                self.show_hover(hovered)
 
     # ---currency (the weekly table's 구성 group only) ---
     @property
@@ -580,17 +554,29 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def _on_sub_tab_changed(self, index: int):
         # The rate and the 구성 통화 button act on the weekly table alone (8.51).
         self._corner.setVisible(index == 0)
-        # The chart is the weekly one: folded away on 손익 분해 / 종목별 so their
-        # tables get the height, and the 주간 split comes back as it was (8.52).
-        weekly = index == 0
-        if weekly and self.canvas.isHidden():
-            self.canvas.show()
-            if self._weekly_sizes:
-                self._split.setSizes(self._weekly_sizes)
-        elif not weekly and not self.canvas.isHidden():
-            self._weekly_sizes = self._split.sizes()
-            self.canvas.hide()
         self._scroll_breakdown()
+
+    # ---the 그래프 window (8.53) ---
+    def open_chart(self, _checked: bool = False):
+        """Open the chart window, or bring the open one to the front."""
+        if self._chart_dlg is None:
+            self._chart_dlg = AssetsChartDialog(self)
+            self._chart_dlg.chart.draw(self._result.get("weekly") or [])
+        self._chart_dlg.show()
+        self._chart_dlg.raise_()
+        self._chart_dlg.activateWindow()
+
+    def _redraw_chart(self, keep_hover: bool = False):
+        """A new result reaches the open chart window; a closed one is drawn
+        when it opens next."""
+        dlg = self._chart_dlg
+        if dlg is None:
+            return
+        if dlg.isVisible():
+            dlg.chart.draw(self._result.get("weekly") or [], keep_hover=keep_hover)
+        else:
+            dlg.deleteLater()            # stale; the next open builds it from the current result
+            self._chart_dlg = None
 
     # ---종목별 -> Trading History (8.52) ---
     def _stock_ticker_at(self, row: int) -> str:
@@ -615,109 +601,6 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def _krw(cls, v: float) -> NumericItem:
         return cls._num(f"{v:+,.0f}" if round(v) else "0", v, _color(round(v)))
 
-    # ---chart ---
-    def _draw(self, weekly: list[dict]):
-        self.fig.clear()
-        self._hover = None
-        self.hovered = None
-        if not weekly:
-            self.canvas.draw_idle()
-            return
-        ax1, ax2 = self.fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [3, 2]})
-        x = [_dt.date.fromisoformat(w["date"]) for w in weekly]
-        sec = [w["securities"] / 1e8 for w in weekly]
-        tot = [w["total"] / 1e8 for w in weekly]
-        ax1.fill_between(x, 0, sec, color=ACCENT, alpha=0.55, label=tr("증권 계좌 자산", "Securities"), linewidth=0)
-        ax1.fill_between(x, sec, tot, color=TEXT_FAINT, alpha=0.35, label=tr("출금 (다른 자산)", "Withdrawn (other assets)"),
-                         linewidth=0)
-        ax1.set_ylabel(tr("억 원", "100M KRW"))
-        ax1.legend(loc="upper left", fontsize=8, frameon=False)
-        ax1.grid(alpha=0.2)
-        ax2.plot(x, [w["twr"] * 100 for w in weekly], color=PROFIT, linewidth=1.6,
-                 label=tr("누적 TWR", "Cumulative TWR"))
-        kx = [(xi, w["kospi_cum"] * 100) for xi, w in zip(x, weekly) if w.get("kospi_cum") is not None]
-        if kx:
-            ax2.plot([k[0] for k in kx], [k[1] for k in kx], color=TEXT_MUTED, linewidth=1.2, label="KOSPI")
-        ax2.axhline(0, color=TEXT_FAINT, linewidth=0.8)
-        ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:+.0f}%"))
-        ax2.legend(loc="upper left", fontsize=8, frameon=False)
-        ax2.grid(alpha=0.2)
-        ax2.xaxis.set_major_formatter(mdates.DateFormatter("%y-%m"))
-        self._add_hover(ax1, ax2, x, sec, tot, weekly)
-        self.canvas.draw_idle()
-
-    # ---chart hover: a marker on every line at the week under the mouse ---
-    def _add_hover(self, ax1, ax2, x, sec, tot, weekly):
-        nan = float("nan")
-        series = [(ax1, sec, ACCENT), (ax1, tot, TEXT_FAINT),
-                  (ax2, [w["twr"] * 100 for w in weekly], PROFIT),
-                  (ax2, [w["kospi_cum"] * 100 if w.get("kospi_cum") is not None else nan for w in weekly],
-                   TEXT_MUTED)]
-        markers = []
-        for ax, values, color in series:
-            (m,) = ax.plot([x[-1]], [values[-1]], "o", markersize=7, color=color, markerfacecolor=SURFACE,
-                           markeredgewidth=2, zorder=8, visible=False)
-            markers.append((m, values))
-        lines = [ax.axvline(x[-1], color=TEXT_FAINT, linewidth=0.8, linestyle=":", zorder=7, visible=False)
-                 for ax in (ax1, ax2)]
-        box = ax1.annotate("", xy=(0, 1), xycoords="axes fraction", xytext=(8, -8), textcoords="offset points",
-                           ha="left", va="top", fontsize=8.5, color=TEXT, zorder=9, visible=False, linespacing=1.6,
-                           bbox={"boxstyle": "round,pad=0.5", "fc": HDR_BG, "ec": TEXT_FAINT, "alpha": 0.95})
-        self._hover = {"x": x, "num": mdates.date2num(x), "weekly": weekly, "markers": markers, "lines": lines,
-                       "box": box, "axes": (ax1, ax2)}
-
-    def hover_text(self, i: int) -> str:
-        """The value box of week i: date, total, securities, P/L of the week,
-        TWR and KOSPI, in won."""
-        w = self._result["weekly"][i]
-        return "\n".join([
-            w["date"],
-            tr("총자산", "Total") + "  " + _fmt(w["total"]),
-            tr("증권 계좌", "Securities") + "  " + _fmt(w["securities"]),
-            tr("주간 손익", "Week P/L") + "  " + _fmt(w["week_pl"], signed=True),
-            f"TWR  {_pct(w.get('twr'))}   KOSPI  {_pct(w.get('kospi_cum'))}",
-        ])
-
-    def show_hover(self, i: int | None):
-        h = self._hover
-        if h is None or i == self.hovered:
-            return
-        self.hovered = i
-        visible = i is not None
-        for m, values in h["markers"]:
-            if visible:
-                m.set_data([h["x"][i]], [values[i]])
-            m.set_visible(visible and values[i] == values[i])        # NaN (no KOSPI) shows no marker
-        for line in h["lines"]:
-            if visible:
-                line.set_xdata([h["x"][i], h["x"][i]])
-            line.set_visible(visible)
-        if visible:
-            # The box sits in the corner away from the mouse.
-            right = i > len(h["x"]) / 2
-            h["box"].set_text(self.hover_text(i))
-            h["box"].xy = (0, 1) if right else (1, 1)
-            h["box"].set_position((8, -46) if right else (-8, -8))     # left: below the legend
-            h["box"].set_ha("left" if right else "right")
-        h["box"].set_visible(visible)
-        self.canvas.draw_idle()
-
-    def _on_motion(self, event):
-        h = self._hover
-        if h is None or event.inaxes not in h["axes"] or event.xdata is None:
-            self.show_hover(None)
-            return
-        num = h["num"]
-        j = bisect.bisect_left(num, event.xdata)
-        if j >= len(num):
-            j = len(num) - 1
-        elif j > 0 and event.xdata - num[j - 1] < num[j] - event.xdata:
-            j -= 1
-        self.show_hover(j)
-
-    def _on_leave(self, _event):
-        self.show_hover(None)
-
     # ---language switch (main.switch_language) ---
     def export_state(self) -> dict:
         return {"currency": self._currency}
@@ -734,4 +617,4 @@ def _same_result(a: dict, b: dict) -> bool:
 
 
 # Every label the currency button can show (it keeps the shared toolbar width).
-register_toolbar_labels(*(label for _, label in _CURRENCY_STATES))
+register_toolbar_labels(*(label for _, label in _CURRENCY_STATES), _CHART_LABEL)
