@@ -13,10 +13,10 @@ import logging
 from typing import Literal
 from collections.abc import Callable
 
-from PyQt6.QtCore import QObject, QEvent, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QLineEdit, QPushButton, QTableWidget, QHeaderView, QLabel, QFrame, QHBoxLayout, QVBoxLayout,
-    QWidget, QApplication, QGridLayout, QTabBar,
+    QWidget, QApplication, QGridLayout, QTabBar, QSizePolicy,
 )
 from PyQt6.QtGui import QFont, QPainter, QColor, QKeySequence
 
@@ -303,6 +303,81 @@ def make_footer_label(text: str = "") -> QLabel:
     lbl.setFont(create_font(FONT_BODY, style_name="Semilight"))
     lbl.setWordWrap(True)
     return lbl
+
+
+# How long a transient message stays in a footer (was the status bar's 5 s).
+FOOTER_MESSAGE_MS = 5000
+
+
+class FooterBar(QWidget):
+    """A tab's one status row under its table (docs/ui.md 8.47): the tab's
+    lasting status text on the left, then the short-lived progress / result
+    message that used to go to the window's status bar, then any widgets the
+    tab adds (Universe: the DART limit line and the heat legend). With
+    hide_when_empty the row takes no height while it has nothing to say."""
+
+    def __init__(self, text: str = "", hide_when_empty: bool = False, parent=None):
+        super().__init__(parent)
+        self._hide_when_empty = hide_when_empty
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        # One line each: a long text is clipped rather than wrapping the row to
+        # two lines or widening the window; the tooltip has all of it.
+        self.label = make_footer_label(text)
+        self.message = make_footer_label()
+        for lbl, stretch in ((self.label, 3), (self.message, 2)):
+            lbl.setWordWrap(False)
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            row.addWidget(lbl, stretch)
+        self.label.setToolTip(text)
+        self.message.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._row = row
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.clear_message)
+        self._sync_visible()
+
+    def text(self) -> str:
+        return self.label.text()
+
+    def setText(self, text: str) -> None:  # noqa: N802 -- QLabel-like, so it can stand in for one
+        self.label.setText(text)
+        self.label.setToolTip(text)
+        self._sync_visible()
+
+    def add_widget(self, widget: QWidget) -> None:
+        self._row.addWidget(widget, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def show_message(self, text: str, ms: int = FOOTER_MESSAGE_MS) -> None:
+        self.message.setText(text)
+        self.message.setToolTip(text)
+        self._sync_visible()
+        if ms > 0:
+            self._timer.start(ms)
+        else:
+            self._timer.stop()
+
+    def clear_message(self) -> None:
+        self._timer.stop()
+        self.message.clear()
+        self.message.setToolTip("")
+        self._sync_visible()
+
+    def _sync_visible(self) -> None:
+        if not self._hide_when_empty:
+            return
+        want = bool(self.label.text() or self.message.text())
+        # Showing a widget with no parent yet would open it as a window; the
+        # ParentChange event below syncs it again once it is in a layout.
+        if want and self.parentWidget() is None:
+            return
+        self.setVisible(want)
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ParentChange:
+            self._sync_visible()
+        return super().event(e)
 
 
 # ---------------------------------------------------------------------------

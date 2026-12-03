@@ -55,7 +55,7 @@ from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build
 from ui.colors import LOSS, PROFIT
 from ui.common import (
     BTN_H, EqualWidthTabBar, KpiStrip, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, install_table_keys,
-    make_button, register_toolbar_labels, setup_table, stale_sender,
+    FooterBar, make_button, register_toolbar_labels, setup_table, stale_sender,
 )
 from ui.table_headers import GroupedHeaderView
 from ui.table_items import NumericItem
@@ -191,6 +191,13 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         split.addWidget(self._tabs)
         split.setSizes([380, 420])
         root.addWidget(split, 1)
+        # No lasting footer line (8.44 ⑦); this row shows only the short-lived
+        # messages and takes no height otherwise (docs/ui.md 8.47).
+        self._footer = FooterBar(hide_when_empty=True)
+        root.addWidget(self._footer)
+
+    def show_status_message(self, text: str) -> None:
+        self._footer.show_message(text)
 
     # ---layout ---
     def _build_corner(self) -> QWidget:
@@ -286,7 +293,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def refresh(self, auto: bool = False):
         """Recompute from the ledger, the trades, the closes and today's live
         prices. `auto` (the 60 s tick) reports no progress and no result in
-        the status bar."""
+        the footer row."""
         if self._thread is not None and self._thread.isRunning():
             return
         self._auto = auto
@@ -316,7 +323,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         """Show a computed result. An auto update that changed nothing
         repaints nothing; one that did keeps the table where it was. No
         footer line under the tables (user direction 2026-12-02): a manual
-        run reports in the status bar, with the tickers valued at cost."""
+        run reports in the footer row (8.47), with the tickers valued at cost."""
         if auto and self._result and _same_result(result, self._result):
             return
         self._result = result

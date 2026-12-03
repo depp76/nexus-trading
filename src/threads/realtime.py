@@ -17,7 +17,7 @@ class RealtimePriceThread(QThread):
     # call failed) is still applied, but must not clear the failure the
     # same request reported (review_codex.md C12).
     prices_fetched = pyqtSignal(dict, bool)
-    status_message = pyqtSignal(str)  # short progress text for MainWindow's status bar
+    status_message = pyqtSignal(str)  # short progress text for the shown tab's footer row
     # Emitted before prices_fetched when a market asked for gave nothing
     # usable: an exception, or no quote at all for that market's tickers
     # (docs/ui.md 8.8). Single tickers missing from an answer are not a

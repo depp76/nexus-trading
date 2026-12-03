@@ -168,7 +168,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   (`create_font` + the `FONT_*` point-size scale, `FONT_FAMILIES` / `FONT_FAMILY_CSS`,
   `apply_matplotlib_font`, status color constants,
   input validators, `make_button`/`BTN_H` (every push button), `register_toolbar_labels`/`toolbar_button_width`/`fix_toolbar_widths` (the one toolbar button width shared by Universe, History, Total Assets and Strategy; each tab module registers its labels), `setup_table`/`TABLE_ROW_H` (every data
-  table), `make_footer_label`/`TAB_MARGINS`/`TAB_SPACING` (the tab skeleton), `install_table_keys`
+  table), `make_footer_label`/`FooterBar`/`TAB_MARGINS`/`TAB_SPACING` (the tab skeleton; `FooterBar` is each tab's one status row, which also shows the short-lived `status_message` text -- there is no window status bar since 2026-12-03, docs/ui.md 8.47), `install_table_keys`
   (Ctrl+C/Enter on a table), `KpiStrip` (History's KPI row), `KpiCard` / `make_badge` (Strategy
   cards and status badges; all docs/ui.md 8), `atomic_save_json` /
   `safe_load_json`, `retire_thread`, `ThreadOwnerMixin` -- since 2026-11-30 the input validators live in `ui/field_inputs.py`, the thread helpers in `ui/thread_owner.py` and the JSON helpers in `ui/json_store.py`; `ui.common` re-exports them, so callers still import from `ui.common`). Tabs never

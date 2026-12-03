@@ -193,7 +193,9 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertNotIn("week", col)                                           # no week column (2026-12-02)
         self.assertEqual(tab._table.item(1, col["week_flow"]).text(), "+1,000")
         self.assertEqual(tab._kpi.cells["principal"][0].text(), "2,000")
-        self.assertFalse(hasattr(tab, "_footer"))                              # no footer line (2026-12-02)
+        # No lasting footer line (2026-12-02); the message row (8.47) stays hidden until a message.
+        self.assertEqual((tab._footer.text(), tab._footer.message.text()), ("", ""))
+        self.assertTrue(tab._footer.isHidden())
         self.assertEqual(len(tab.fig.axes), 2)
         self.assertEqual(tab._pl_table.item(0, 0).text(), "전체")                  # total first, newest month next
         self.assertEqual(tab._stock_table.rowCount(), 3)

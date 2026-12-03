@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 from ui.common import (
     _fmt_num_edit, ThreadOwnerMixin, SearchLineEdit,
-    BTN_H, make_button, setup_table, make_footer_label, TAB_MARGINS, TAB_SPACING,
+    BTN_H, FooterBar, make_button, setup_table, TAB_MARGINS, TAB_SPACING,
     KpiStrip, install_table_keys, clear_selection_on_outside_click,
     fix_toolbar_widths, register_toolbar_labels, retire_thread,
 )
@@ -127,7 +127,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # 60 s price refresh result -> MainWindow's header refresh status (docs/ui.md 8.8)
     price_refresh_failed = pyqtSignal(str)
     price_refresh_ok = pyqtSignal()
-    status_message = pyqtSignal(str)  # forwards background-thread progress text to MainWindow's status bar
+    status_message = pyqtSignal(str)  # forwards background-thread progress text to the shown tab's footer row
 
     # Column headers/widths/section grouping all come from history_table.COLUMNS
     # now (docs/ui.md issue #9: this list, SECTIONS and _fit_columns's own
@@ -259,10 +259,13 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         root.addLayout(self._build_controls_row())
         root.addWidget(self._build_kpi_strip(), 0)
         root.addWidget(self._build_history_table(), 1)   # stretch=1: fills the rest
-        # Footer: the source of the loaded data (was a caption at the end of
-        # the toolbar).
-        self._path_label = make_footer_label()
-        root.addWidget(self._path_label)
+        # Footer row: "loading current prices" and the short-lived messages
+        # (docs/ui.md 8.47); it takes no height while empty.
+        self._footer = FooterBar(hide_when_empty=True)
+        root.addWidget(self._footer)
+
+    def show_status_message(self, text: str) -> None:
+        self._footer.show_message(text)
 
     def _build_kpi_strip(self) -> KpiStrip:
         """Read-only KPI strip (docs/ui.md 3.6, issue #7): Total Asset/Total
@@ -855,7 +858,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._valuation_pending = bool(self._open_data)
         thread.prices_ready.connect(self._on_prices_ready)
         thread.status_message.connect(self.status_message.emit)
-        self._path_label.setText(tr("현재가 불러오는 중...", "Loading current prices..."))
+        self._footer.setText(tr("현재가 불러오는 중...", "Loading current prices..."))
         thread.start()
 
     def _on_prices_ready(self, results: list, request_id: int):
@@ -871,7 +874,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         ticker was edited since the request is dropped."""
         if request_id != self._price_req_id:
             return
-        self._path_label.setText("")
+        self._footer.setText("")
         closed_ids = {id(r) for r in self._closed_data}
         open_ids = {id(r) for r in self._open_data}
         updated = False
@@ -989,7 +992,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _fetch_kis_account(self, startup: bool = False):
         """KIS 조회: deposit, holdings and executions off the UI thread (roadmap 6-1c).
-        `startup` (run_startup_kis_sync): a failure goes to the status bar only."""
+        `startup` (run_startup_kis_sync): a failure goes to the footer row only."""
         if self._deposit_thread is not None and self._deposit_thread.isRunning():
             return
         self._kis_startup = startup
@@ -1002,7 +1005,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     def run_startup_kis_sync(self):
         """KIS 조회 once at app start (user direction 2026-12-02, docs/ui.md 8.28):
         the button's own flow (Deposit/CMA filled, preview when there are new
-        executions), but a failure is reported on the status bar, not in a
+        executions), but a failure is reported on the footer row, not in a
         modal. It counts as the unattended sync's latest run, so the first
         auto-update tick does not query KIS again right after it."""
         self._kis_auto_last = time.monotonic()
@@ -1039,7 +1042,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _on_kis_auto_fetched(self, result: dict, err: str):
         """The unattended sync's reply: save the plan straight away, report on the
-        status bar and in the log (no modal: nobody may be watching)."""
+        footer row and in the log (no modal: nobody may be watching)."""
         if err or result.get("exec_error"):
             logger.warning("KIS auto sync failed: %s", err or result.get("exec_error"))
             self.status_message.emit(tr("KIS 자동 반영 실패 (다음 주기에 다시 시도)",
@@ -1099,7 +1102,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                                                   f"Failed to query the KIS account:\n{err}"))
             return
         val = result["deposit"]
-        # Results on the status bar (docs/ui.md 8.4), not a modal.
+        # Results on the footer row (docs/ui.md 8.4, 8.47), not a modal.
         if isinstance(val, (int, float)) and math.isfinite(val):
             self._deposit_edit.setText(f"{int(val):,}")
             self._on_deposit_changed()
