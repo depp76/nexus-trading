@@ -21,7 +21,7 @@ next to the header's refresh status:
   above only decides the runs that would otherwise start;
 - the daily API limit: once today's calls are spent the next run waits for
   the KST date to change (a minute past midnight) and resumes by itself; until
-  then a line in the window's status bar (``limit_label``) says so;
+  then a line in the Universe footer row (``limit_label``, docs/ui.md 8.47) says so;
 - a run skipped because the CLI / a scheduler held the lock is retried after
   5 minutes; when nothing is due the label shows the newest finished run in
   dart.db, whoever ran it (plan 12), with the runner in the tooltip;

@@ -311,21 +311,20 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.strategy_tab, "Strategy")
 
     def _wire_tabs(self) -> None:
-        """Cross-tab and tab -> window signals, with the status bar's first
-        message and the first history load between them (original order)."""
+        """Cross-tab and tab -> window signals, with the history load
+        between them (original order)."""
         self.trading_history_tab.total_asset_updated.connect(self.trading_record_tab.update_live_asset)
         self.trading_history_tab.status_message.connect(self._on_thread_status_message)
         self.trading_record_tab.status_message.connect(self._on_thread_status_message)
 
-        # Native status bar: the one place for short-lived progress and result
-        # text from every tab (e.g. "Fetching KOSPI quotes... (3/5)"). Each tab's
-        # own lasting status line sits in that tab's footer (docs/ui.md 8.4).
-        self.statusBar().showMessage(tr("준비됨", "Ready"))
+        # No window status bar since 2026-12-03 (docs/ui.md 8.47): short-lived
+        # progress and result text goes to the shown tab's footer row, beside
+        # that tab's lasting status line, so the tables get the bar's height.
 
         # Load Trading History from the database (primary source).
         self.trading_history_tab.load_from_db()
 
-        # Wire Trading Universe tab -> header refresh status / native status bar /
+        # Wire Trading Universe tab -> header refresh status / footer messages /
         # cross-tab triggers (its status_text_changed goes to its own footer).
         self.universe_tab.sync_time_changed.connect(self._on_sync_time)
         self.universe_tab.refresh_failed.connect(self._on_universe_failed)
@@ -355,8 +354,9 @@ class MainWindow(QMainWindow):
         self.universe_tab.sync_time_changed.connect(self.dart_sync.on_universe_refreshed)
         self.universe_tab.refresh_failed.connect(self.dart_sync.on_universe_refreshed)
         self.dart_sync.status_message.connect(self._on_thread_status_message)
-        # The API-limit line sits at the bottom, beside the transient messages.
-        self.statusBar().addPermanentWidget(self.dart_sync.limit_label)
+        # The API-limit line sits in the Universe footer row (docs/ui.md 8.47):
+        # the collection goes through the Universe stocks.
+        self.universe_tab.add_footer_widget(self.dart_sync.limit_label)
         self.dart_sync.arm(universe_ready=not wait_for_universe)
 
     def _start_auto_backup(self, run_backup: bool) -> None:
@@ -539,8 +539,11 @@ class MainWindow(QMainWindow):
 
     def _on_thread_status_message(self, msg: str):
         """Show a short-lived progress message from a background fetch thread
-        in the native status bar (roadmap 2-3)."""
-        self.statusBar().showMessage(msg, 5000)
+        in the shown tab's footer row for 5 s (docs/ui.md 8.47; was the
+        native status bar, roadmap 2-3)."""
+        tab = self.tabs.currentWidget()
+        if hasattr(tab, "show_status_message"):
+            tab.show_status_message(msg)
 
     # ---Clean shutdown ---
     def closeEvent(self, event):

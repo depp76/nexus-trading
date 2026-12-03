@@ -45,6 +45,12 @@ class StrategyTab(ThreadOwnerMixin, QWidget):
         self.trend_following_tab = self.strategy_tabs[0]
         root.addWidget(self.stack)
 
+    def show_status_message(self, text: str) -> None:
+        """A short-lived message in the shown page's footer row (docs/ui.md 8.47)."""
+        page = self.stack.currentWidget()
+        if hasattr(page, "show_status_message"):
+            page.show_status_message(text)
+
     def show_strategy(self, index: int) -> None:
         """Show strategy `index`; every page's selector shows the same name."""
         self.stack.setCurrentIndex(index)

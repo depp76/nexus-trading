@@ -54,7 +54,7 @@ from strategy.trend_following.research import SUMMARY_COLUMNS
 from threads.strategy_threads import TrendFollowingResearchThread, CANCELLED_MESSAGE
 from ui.dialogs.trend_conditions import TrendConditions, TrendConditionsDialog
 from ui.common import (
-    create_font, make_button, setup_table, make_footer_label, install_table_keys, ThreadOwnerMixin,
+    create_font, make_button, setup_table, FooterBar, install_table_keys, ThreadOwnerMixin,
     TAB_MARGINS, TAB_SPACING, FONT_BODY, BTN_H, remember_splitter,
     fix_toolbar_widths, register_toolbar_labels, stale_sender,
 )
@@ -292,8 +292,10 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
 
         # Footer: status and errors in their own line, never over the results
         # (docs/ui.md 5.2), under the results like every tab's footer (8.4).
-        self.status_lbl = make_footer_label(tr("준비됨", "Ready"))
-        root.addWidget(self.status_lbl)
+        # The short-lived messages share the row (docs/ui.md 8.47).
+        self.footer_bar = FooterBar(tr("준비됨", "Ready"))
+        self.status_lbl = self.footer_bar.label
+        root.addWidget(self.footer_bar)
 
         banner = QFrame()
         banner.setObjectName("DashboardCard")
@@ -443,6 +445,9 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
         row.addWidget(self.holdout_lbl)
         row.addWidget(self.dev_only_btn)
         return box
+
+    def show_status_message(self, text: str) -> None:
+        self.footer_bar.show_message(text)
 
     def set_strategy_choices(self, names, current: int) -> None:
         """The strategy list (StrategyTab passes every registered strategy).

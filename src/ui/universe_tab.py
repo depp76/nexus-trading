@@ -10,9 +10,8 @@ Cross-tab communication (mirrors the TradingHistoryTab pattern from Phase 4):
   status_text_changed — this tab's own footer line (footer_lbl) under the
     table (docs/ui.md 8.4; it used to be MainWindow's shared footer row).
   sync_time_changed — MainWindow's header refresh status (dot + last time).
-  status_message — short-lived progress text, forwarded to MainWindow's
-    native status bar via _on_thread_status_message (same as
-    TradingHistoryTab.status_message).
+  status_message — short-lived progress text; MainWindow shows it in the
+    current tab's footer row (show_status_message, docs/ui.md 8.47).
   No refresh button (user direction 2026-12-02): the app start runs the full
   refresh, a market switched on is fetched on its own, and the 60 s tick
   (auto_update_tick) updates prices -- or runs the full refresh again when
@@ -72,7 +71,7 @@ from ui.common import (
     retire_thread,
     stale_sender,
     make_button,
-    make_footer_label,
+    FooterBar,
     TAB_MARGINS,
     TAB_SPACING,
     fix_toolbar_widths,
@@ -99,7 +98,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     status_text_changed = pyqtSignal(str)  # -> this tab's footer_lbl
     sync_time_changed = pyqtSignal(str)    # -> MainWindow's header refresh status
     refresh_failed = pyqtSignal(str)       # -> MainWindow's header refresh status (reason)
-    status_message = pyqtSignal(str)       # -> MainWindow's native status bar (roadmap 2-3)
+    status_message = pyqtSignal(str)       # -> the shown tab's footer row (docs/ui.md 8.47)
     refresh_started = pyqtSignal()         # -> MainWindow also reloads Trading History tab
     auto_lightweight_tick = pyqtSignal()   # -> MainWindow also triggers Trading History realtime update
 
@@ -265,14 +264,25 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # Footer: this tab's lasting status line (load/progress/Trend Score
         # results). It used to be MainWindow's shared footer row, visible on
         # every tab though only this tab wrote to it (docs/ui.md 8.4).
-        self.footer_lbl = make_footer_label()
-        self.status_text_changed.connect(self.footer_lbl.setText)
-        footer = QHBoxLayout()
-        footer.addWidget(self.footer_lbl, 1)
+        # One row since 2026-12-03 (docs/ui.md 8.47): the short-lived messages
+        # of the old window status bar and the DART limit line
+        # (add_footer_widget) sit beside it, so the table gets that height.
+        self.footer_bar = FooterBar()
+        self.footer_lbl = self.footer_bar.label
+        self.status_text_changed.connect(self.footer_bar.setText)
         # Heatmap legend, always visible under the table (docs/ui.md 1.2).
         self.heat_legend = HeatLegend()
-        footer.addWidget(self.heat_legend, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        universe_layout.addLayout(footer)
+        self.footer_bar.add_widget(self.heat_legend)
+        universe_layout.addWidget(self.footer_bar)
+
+    def add_footer_widget(self, widget) -> None:
+        """A widget in the footer row, before the heat legend (MainWindow: the DART limit line)."""
+        row = self.footer_bar.layout()
+        row.insertWidget(row.indexOf(self.heat_legend), widget, 0,
+                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def show_status_message(self, text: str) -> None:
+        self.footer_bar.show_message(text)
 
     _FILTER_BTN_W = 80
     _GROUP_GAP = 12   # between toolbar groups (docs/ui.md 8.17: 12~16px)
@@ -1160,9 +1170,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if stale_sender(self, "fetch_thread", "_market_fetch_thread"):
             return
         self.market_status[market] = tr(f"불러오는 중 ({current}/{total})", f"Loading ({current}/{total})")
+        # The same progress is no longer repeated as a short-lived message: both
+        # would sit on the one footer row (docs/ui.md 8.47).
         self.update_status_display()
-        self.status_message.emit(tr(f"{_part_label(market)} 시세 받는 중... ({current}/{total})",
-                                    f"Fetching {market} quotes... ({current}/{total})"))
 
     def update_status_display(self):
         parts = " | ".join(f"{_part_label(m)}: {s}" for m, s in self.market_status.items())

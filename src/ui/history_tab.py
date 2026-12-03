@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 from ui.common import (
     _fmt_num_edit, ThreadOwnerMixin, SearchLineEdit,
-    BTN_H, make_button, setup_table, make_footer_label, TAB_MARGINS, TAB_SPACING,
+    BTN_H, FooterBar, make_button, setup_table, TAB_MARGINS, TAB_SPACING,
     KpiStrip, install_table_keys, clear_selection_on_outside_click,
     fix_toolbar_widths, register_toolbar_labels, retire_thread,
 )
@@ -55,7 +55,6 @@ from ui.theme import ACCENT, LINE_STRONG
 from ui.history_calc import compute_pl_fields, build_monthly_rows, summarize_positions
 from ui.history_table import fill_table_rows, SectionTable, SECTIONS, COLUMNS
 from ui.delegates import TradeStateDelegate
-from ui.dialogs.holdings_summary import show_holdings_summary
 
 
 # ── Dashboard card styling / widget factories for TradingHistoryTab._build_ui ──
@@ -103,8 +102,8 @@ _KIS_AUTO_INTERVAL_S = 30 * 60
 # Toolbar cycle buttons (user direction 2026-11-16, like the Universe
 # 종목(전체) button): (value, label) in click order, the first is the default
 # and shows unchecked. The values stay what the filter code compares.
-_PERIOD_STATES = (("All", tr("기간(전체)", "Period (All)")), ("1M", tr("기간(1개월)", "Period (1M)")),
-                  ("3M", tr("기간(3개월)", "Period (3M)")), ("YTD", tr("기간(올해)", "Period (YTD)")))
+# The 기간 (buy-date period) button and 종목별 요약 went on 2026-12-03 (user
+# direction, docs/ui.md 8.46): Total Assets' 종목별 sub-tab covers P/L by stock.
 # "buy" (was "status": closed then open, until 2026-12-02): every row by buy
 # order, newest first, whether held or closed (user direction 2026-12-02).
 _GROUP_STATES = (("buy", tr("보기(매수순)", "View (By buy)")), ("month", tr("보기(월별)", "View (Month)")))
@@ -128,7 +127,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # 60 s price refresh result -> MainWindow's header refresh status (docs/ui.md 8.8)
     price_refresh_failed = pyqtSignal(str)
     price_refresh_ok = pyqtSignal()
-    status_message = pyqtSignal(str)  # forwards background-thread progress text to MainWindow's status bar
+    status_message = pyqtSignal(str)  # forwards background-thread progress text to the shown tab's footer row
 
     # Column headers/widths/section grouping all come from history_table.COLUMNS
     # now (docs/ui.md issue #9: this list, SECTIONS and _fit_columns's own
@@ -260,10 +259,13 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         root.addLayout(self._build_controls_row())
         root.addWidget(self._build_kpi_strip(), 0)
         root.addWidget(self._build_history_table(), 1)   # stretch=1: fills the rest
-        # Footer: the source of the loaded data (was a caption at the end of
-        # the toolbar).
-        self._path_label = make_footer_label()
-        root.addWidget(self._path_label)
+        # Footer row: "loading current prices" and the short-lived messages
+        # (docs/ui.md 8.47); it takes no height while empty.
+        self._footer = FooterBar(hide_when_empty=True)
+        root.addWidget(self._footer)
+
+    def show_status_message(self, text: str) -> None:
+        self._footer.show_message(text)
 
     def _build_kpi_strip(self) -> KpiStrip:
         """Read-only KPI strip (docs/ui.md 3.6, issue #7): Total Asset/Total
@@ -395,8 +397,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     def _build_controls_row(self) -> QHBoxLayout:
         """The tab's one toolbar row (docs/ui.md 8.17, 2026-11-16 revision,
         modelled on Trading Universe): live company search, then the three
-        cycle buttons for period / grouping / the 30-day rule | Summary,
-        Fetch Deposit, Reload, and Add Trade (the primary) last. Every button
+        cycle buttons for grouping / the 30-day rule | KIS Sync and Add Trade
+        (the primary) last. Every button
         has one width, so a cycle never resizes it."""
         row = _toolbar_hbox()
         self._search_edit = SearchLineEdit()     # counts the IME syllable being composed
@@ -409,13 +411,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         row.addWidget(self._search_edit)
         row.addSpacing(_GROUP_GAP)
 
-        self._period_filter = "All"
         self._sort_by_date = False
         self._hide_stale_closed = True
-        self._period_btn = self._cycle_button(
-            _PERIOD_STATES, tr("매수일 기준 기간: 전체 → 1개월 → 3개월 → 올해",
-                               "Buy-date period: All -> 1M -> 3M -> YTD"),
-            lambda: self._on_period_filter_changed(self._next_value(_PERIOD_STATES, self._period_filter)))
         self._group_btn = self._cycle_button(
             _GROUP_STATES, tr("매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 월별: 매수순 + 월 요약 행",
                               "By buy: newest buys first, held or closed / By month: the same with a month summary row"),
@@ -426,11 +423,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             _STALE_STATES, tr("시세(30일): 매도 후 30일이 지난 거래의 현재가 숨김 / 시세(전체): 모두 표시",
                               "Prices (30d): hide the current price of trades closed more than 30 days ago / Prices (All): show all"),
             lambda: self._on_stale_toggle_changed(not self._hide_stale_closed))
-        for btn in (self._period_btn, self._group_btn, self._stale_btn):
+        for btn in (self._group_btn, self._stale_btn):
             row.addWidget(btn)
         row.addStretch()
 
-        self._summary_btn = make_button(tr("종목별 요약", "Summary"), on_click=self._show_holdings_summary)
         # KIS 조회 (was 예수금 조회; 2026-11-18, docs/ui.md 8.28): deposit + executed orders in one go.
         self._fetch_dep_btn = make_button(
             tr("KIS 조회", "KIS Sync"), on_click=self._fetch_kis_account,
@@ -447,7 +443,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._cash_pending_btn = make_button(_LBL_CASH_PENDING, on_click=self.review_cash_pending, tooltip=tr(
             "KIS 대조에서 찾은 입출금·배당 중 아직 기록하지 않은 것", "Cash flows and dividends the KIS check found, not recorded yet"))
         self._cash_pending_btn.hide()
-        for btn in (self._cash_pending_btn, self._summary_btn, self._fetch_dep_btn):
+        for btn in (self._cash_pending_btn, self._fetch_dep_btn):
             row.addWidget(btn)
         row.addSpacing(_GROUP_GAP)
         row.addWidget(self._add_trade_btn)
@@ -462,23 +458,17 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         btn.clicked.connect(lambda _checked: on_click())
         return btn
 
-    @staticmethod
-    def _next_value(states, current):
-        values = [v for v, _ in states]
-        return values[(values.index(current) + 1) % len(values)] if current in values else values[0]
-
     def _unify_button_widths(self) -> None:
         """The one toolbar width shared with Universe and Total Assets
         (ui.common.toolbar_button_width; this tab's labels, every cycle label
         included, are registered at the bottom of this module)."""
-        fix_toolbar_widths([self._period_btn, self._group_btn, self._stale_btn, self._summary_btn,
+        fix_toolbar_widths([self._group_btn, self._stale_btn,
                             self._fetch_dep_btn, self._add_trade_btn, self._cash_pending_btn])
 
     def _sync_cycle_buttons(self) -> None:
-        """Label and checked state of the three cycle buttons from the current
+        """Label and checked state of the two cycle buttons from the current
         filter state; checked = not the default, so a narrowed table shows."""
-        for btn, states, value in ((self._period_btn, _PERIOD_STATES, self._period_filter),
-                                   (self._group_btn, _GROUP_STATES, "month" if self._sort_by_date else "buy"),
+        for btn, states, value in ((self._group_btn, _GROUP_STATES, "month" if self._sort_by_date else "buy"),
                                    (self._stale_btn, _STALE_STATES, self._hide_stale_closed)):
             label = next((lbl for v, lbl in states if v == value), states[0][1])
             btn.setText(label)
@@ -493,7 +483,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self.flush_pending_settings()
         # The rows a cash check left for the user wait on the toolbar button; they
         # are plain dicts and would otherwise be gone until the next check.
-        return {"period": self._period_filter, "by_month": self._sort_by_date,
+        return {"by_month": self._sort_by_date,
                 "hide_stale": self._hide_stale_closed, "search": self._search_edit.text(),
                 "cash_pending": [dict(r) for r in self._cash_pending],
                 "cash_summary": getattr(self, "_cash_summary", "")}
@@ -504,18 +494,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._search_edit.blockSignals(False)
         self._hide_stale_closed = state["hide_stale"]
         self._on_grouping_changed("month" if state["by_month"] else "buy")
-        self._on_period_filter_changed(state["period"])
         if state.get("cash_pending"):
             self._cash_summary = state.get("cash_summary", "")
             self._set_cash_pending(state["cash_pending"])
 
     def _on_grouping_changed(self, key: str):
         self._sort_by_date = key == "month"
-        self._sync_cycle_buttons()
-        self._apply_filter()
-
-    def _on_period_filter_changed(self, period: str):
-        self._period_filter = period
         self._sync_cycle_buttons()
         self._apply_filter()
 
@@ -701,10 +685,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         """See ui.history_calc.build_monthly_rows."""
         return build_monthly_rows(all_rows)
 
-    def _show_holdings_summary(self):
-        if not show_holdings_summary(self, self._closed_data, self._open_data):
-            self.status_message.emit(tr("종목별 요약: 기록된 거래가 없습니다", "Summary: no trades recorded yet"))
-
     def _save_overrides(self, records: list) -> bool:
         """Persist just the given edited records back to the DB in one
         transaction; True on success.
@@ -878,7 +858,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._valuation_pending = bool(self._open_data)
         thread.prices_ready.connect(self._on_prices_ready)
         thread.status_message.connect(self.status_message.emit)
-        self._path_label.setText(tr("현재가 불러오는 중...", "Loading current prices..."))
+        self._footer.setText(tr("현재가 불러오는 중...", "Loading current prices..."))
         thread.start()
 
     def _on_prices_ready(self, results: list, request_id: int):
@@ -894,7 +874,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         ticker was edited since the request is dropped."""
         if request_id != self._price_req_id:
             return
-        self._path_label.setText("")
+        self._footer.setText("")
         closed_ids = {id(r) for r in self._closed_data}
         open_ids = {id(r) for r in self._open_data}
         updated = False
@@ -1012,7 +992,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _fetch_kis_account(self, startup: bool = False):
         """KIS 조회: deposit, holdings and executions off the UI thread (roadmap 6-1c).
-        `startup` (run_startup_kis_sync): a failure goes to the status bar only."""
+        `startup` (run_startup_kis_sync): a failure goes to the footer row only."""
         if self._deposit_thread is not None and self._deposit_thread.isRunning():
             return
         self._kis_startup = startup
@@ -1025,7 +1005,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     def run_startup_kis_sync(self):
         """KIS 조회 once at app start (user direction 2026-12-02, docs/ui.md 8.28):
         the button's own flow (Deposit/CMA filled, preview when there are new
-        executions), but a failure is reported on the status bar, not in a
+        executions), but a failure is reported on the footer row, not in a
         modal. It counts as the unattended sync's latest run, so the first
         auto-update tick does not query KIS again right after it."""
         self._kis_auto_last = time.monotonic()
@@ -1062,7 +1042,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _on_kis_auto_fetched(self, result: dict, err: str):
         """The unattended sync's reply: save the plan straight away, report on the
-        status bar and in the log (no modal: nobody may be watching)."""
+        footer row and in the log (no modal: nobody may be watching)."""
         if err or result.get("exec_error"):
             logger.warning("KIS auto sync failed: %s", err or result.get("exec_error"))
             self.status_message.emit(tr("KIS 자동 반영 실패 (다음 주기에 다시 시도)",
@@ -1122,7 +1102,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                                                   f"Failed to query the KIS account:\n{err}"))
             return
         val = result["deposit"]
-        # Results on the status bar (docs/ui.md 8.4), not a modal.
+        # Results on the footer row (docs/ui.md 8.4, 8.47), not a modal.
         if isinstance(val, (int, float)) and math.isfinite(val):
             self._deposit_edit.setText(f"{int(val):,}")
             self._on_deposit_changed()
@@ -1397,17 +1377,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # ---Filter / refresh ---
     def _apply_filter(self, *_):
         state = getattr(self, "_state_filter", "All")
-        period = getattr(self, "_period_filter", "All")
 
         # docs/ui.md 3.3: the status filter narrows which rows show, never
         # which columns exist (Buy/Sell/Position/Past structure is fixed).
         closed_src = self._closed_data if state in ("All", "Closed") else []
         open_src = self._open_data if state in ("All", "Open") else []
-
-        cutoff = self._period_cutoff_date(period)
-        if cutoff is not None:
-            closed_src = [r for r in closed_src if r.get("buy_date", "") >= cutoff]
-            open_src = [r for r in open_src if r.get("buy_date", "") >= cutoff]
 
         # Live search (2026-11-16, like Trading Universe): company name or
         # ticker contains the text, case-insensitive; both open and closed rows.
@@ -1431,19 +1405,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             # groups rows by first-seen month, so the most recent month lands first).
             rows = self._build_monthly_rows(rows)
         self._fill_table(rows)
-
-    @staticmethod
-    def _period_cutoff_date(period: str):
-        """1M/3M/YTD/All toolbar filter -- returns the earliest buy_date
-        (YYYY-MM-DD string) to include, or None for no cutoff."""
-        today = _dt.date.today()
-        if period == "1M":
-            return (today - _dt.timedelta(days=30)).strftime("%Y-%m-%d")
-        if period == "3M":
-            return (today - _dt.timedelta(days=90)).strftime("%Y-%m-%d")
-        if period == "YTD":
-            return _dt.date(today.year, 1, 1).strftime("%Y-%m-%d")
-        return None
 
     # ---Table item helpers ---
     # ---Unified table fill ---
@@ -1736,7 +1697,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 # Every label this tab's toolbar buttons can show (the shared toolbar width,
 # ui.common.toolbar_button_width).
 register_toolbar_labels(
-    *(label for states in (_PERIOD_STATES, _GROUP_STATES, _STALE_STATES) for _, label in states),
-    tr("종목별 요약", "Summary"), tr("KIS 조회", "KIS Sync"),
+    *(label for states in (_GROUP_STATES, _STALE_STATES) for _, label in states),
+    tr("KIS 조회", "KIS Sync"),
     tr("거래 추가", "Add Trade"), f"{_LBL_CASH_PENDING} (99)",
 )

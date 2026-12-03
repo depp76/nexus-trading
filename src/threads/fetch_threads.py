@@ -451,7 +451,7 @@ def _apply_quote(item: dict, new_price: float) -> bool:
 
 class UniverseLightweightFetchThread(QThread):
     finished_all = pyqtSignal(list)
-    status_message = pyqtSignal(str)  # short progress text for MainWindow's status bar
+    status_message = pyqtSignal(str)  # short progress text for the shown tab's footer row
     # Emitted just before finished_all when the tick fetched nothing usable:
     # an exception, or no quote at all for the tickers it asked for (the
     # collectors return {} on a network failure instead of raising). A tick
@@ -537,7 +537,7 @@ class PositionPriceFetchThread(QThread):
     stale run's results (review_codex.md C10).
     """
     prices_ready = pyqtSignal(list, int)
-    status_message = pyqtSignal(str)  # short progress text, forwarded to MainWindow's status bar
+    status_message = pyqtSignal(str)  # short progress text, forwarded to the shown tab's footer row
 
     def __init__(self, names: list, tickers: list, markets: list, buy_prices: list, qtys: list, buy_amts: list, is_open: list = None, skip_fetch: list = None,
                  request_id: int = 0):
@@ -1062,7 +1062,7 @@ class AutoBackupThread(QThread):
     replace the manual archive/backup_<timestamp>/ convention used before editing
     main.py/data_fetcher.py/trade_db.py — it's a safety net for normal runtime use.
     """
-    backup_done = pyqtSignal(str)  # short status message for the status bar
+    backup_done = pyqtSignal(str)  # short status message for the shown tab's footer row
 
     def run(self):
         try:

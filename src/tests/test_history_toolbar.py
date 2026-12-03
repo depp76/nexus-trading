@@ -68,16 +68,13 @@ class TestHistoryToolbar(unittest.TestCase):
         tab._search_edit.clear()
         self.assertEqual(len(self._companies()), 4)
 
-    def test_period_button_cycles_and_filters(self):
-        tab, btn = self.tab, self.tab._period_btn
-        self.assertEqual((btn.text(), btn.isChecked()), ("기간(전체)", False))
-        for label, period in (("기간(1개월)", "1M"), ("기간(3개월)", "3M"), ("기간(올해)", "YTD"), ("기간(전체)", "All")):
-            btn.click()
-            self.assertEqual(btn.text(), label)
-            self.assertEqual(tab._period_filter, period)
-            self.assertEqual(btn.isChecked(), period != "All")
-        btn.click()                                     # 1M: buys of the last 30 days only
-        self.assertEqual(self._companies(), ["Naver", "Samsung"])
+    def test_period_and_summary_buttons_are_gone(self):
+        """User direction 2026-12-03 (docs/ui.md 8.46): every buy date shows, and
+        P/L by stock is Total Assets' 종목별 sub-tab."""
+        tab = self.tab
+        for attr in ("_period_btn", "_period_filter", "_summary_btn", "_show_holdings_summary"):
+            self.assertFalse(hasattr(tab, attr), attr)
+        self.assertEqual(len(self._companies()), 4)
 
     def test_group_and_stale_buttons_cycle(self):
         tab = self.tab
@@ -114,11 +111,11 @@ class TestHistoryToolbar(unittest.TestCase):
 
     def test_every_toolbar_button_has_one_width_that_fits_every_label(self):
         tab = self.tab
-        btns = [tab._period_btn, tab._group_btn, tab._stale_btn, tab._summary_btn,
+        btns = [tab._group_btn, tab._stale_btn,
                 tab._fetch_dep_btn, tab._add_trade_btn]
         self.assertEqual(len({b.width() for b in btns}), 1)
         width = btns[0].width()
-        for btn in (tab._period_btn, tab._group_btn, tab._stale_btn):
+        for btn in (tab._group_btn, tab._stale_btn):
             for _ in range(4):
                 btn.click()
                 self.assertEqual(btn.width(), width)
@@ -132,7 +129,7 @@ class TestHistoryToolbar(unittest.TestCase):
         app.processEvents()
         y = lambda w: w.mapTo(tab, w.rect().center()).y()   # noqa: E731
         x = lambda w: w.mapTo(tab, w.rect().topLeft()).x()  # noqa: E731
-        order = [tab._search_edit, tab._period_btn, tab._group_btn, tab._stale_btn, tab._summary_btn,
+        order = [tab._search_edit, tab._group_btn, tab._stale_btn,
                  tab._fetch_dep_btn, tab._add_trade_btn]
         self.assertEqual(len({y(w) for w in order}), 1)
         self.assertEqual([x(w) for w in order], sorted(x(w) for w in order))
@@ -159,10 +156,10 @@ class TestHistoryToolbar(unittest.TestCase):
     def test_language_state_carries_the_search(self):
         tab = self.tab
         tab._search_edit.setText("kakao")
-        tab._period_btn.click()
+        tab._group_btn.click()
         state = tab.export_state()
         tab._search_edit.clear()
-        tab._on_period_filter_changed("All")
+        tab._on_grouping_changed("buy")
         tab.import_state(state)
         self.assertEqual(tab._search_edit.text(), "kakao")
-        self.assertEqual((tab._period_btn.text(), tab._period_filter), ("기간(1개월)", "1M"))
+        self.assertEqual((tab._group_btn.text(), tab._sort_by_date), ("보기(월별)", True))
