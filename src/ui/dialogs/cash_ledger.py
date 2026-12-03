@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 
 import trade_db
 from i18n import tr
-from threads.fetch_threads import DividendScheduleThread
+from threads.account_threads import DividendScheduleThread
 from ui.cash_flow_calc import INCOME_KINDS, KIND_LABELS, dividend_detail, ledger_memo, name_tickers, replay
 from ui.colors import LOSS, PROFIT
 from ui.common import (

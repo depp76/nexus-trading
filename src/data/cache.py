@@ -2,7 +2,9 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from collections import OrderedDict
+import json
 import math
+import os
 import ssl
 import threading
 import logging
@@ -12,6 +14,49 @@ import requests
 from requests.adapters import HTTPAdapter
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# JSON file caches under cache/ (and the root token/VKOSPI files): one reader
+# and one writer instead of a copy per module (code review gemini.md #6,
+# 2026-12-03). `log` is the caller's logger, so its messages keep their
+# module's name; `what` names the cache in them.
+# ---------------------------------------------------------------------------
+def load_json_cache(path: str, parse=None, default=dict, *, log: logging.Logger, what: str,
+                    level: int = logging.DEBUG):
+    """`parse(raw)` of the JSON in `path` (the raw value without `parse`), or
+    `default()` -- a factory, so each caller gets a fresh value -- when the
+    file is missing (silently) or unreadable or of the wrong shape (logged at
+    `level` with the traceback). `parse` turns a well-formed file into the
+    caller's shape; the KeyError / TypeError / AttributeError / ValueError it
+    raises on a file of another shape counts as unreadable."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+        return parse(raw) if parse is not None else raw
+    except FileNotFoundError:
+        return default()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        log.log(level, "%s cache unreadable, ignoring", what, exc_info=True)
+        return default()
+
+
+def save_json_cache(path: str, payload, *, log: logging.Logger, what: str, ensure_ascii: bool = True) -> bool:
+    """Write `payload` to `path` atomically (a .tmp file then os.replace), the
+    folder made first. A failure is logged as a warning, never raised: a cache
+    that cannot be written only costs a refetch. True when written."""
+    try:
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=ensure_ascii)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        log.warning("%s cache save failed", what, exc_info=True)
+        return False
 
 
 class LazyModule:

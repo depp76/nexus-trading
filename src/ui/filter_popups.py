@@ -1,14 +1,14 @@
-"""ui/filter_popups.py — the column-filter popups: FilterPopup (Excel-style
-checkbox list) and SignalScanPopup (the Trading Universe's 신호 포착 panel:
-the added signals as check boxes, docs/ui.md 8.9; the signals themselves are
-added in ui/dialogs/signal_conditions.py).
+"""ui/filter_popups.py — SignalScanPopup, the Trading Universe's 신호 포착 panel:
+the added signals as check boxes (docs/ui.md 8.9; the signals themselves are
+added in ui/dialogs/signal_conditions.py). The Excel-style column-filter
+popup (FilterPopup) that lived here was removed on 2026-12-03: no column had
+used it since the market filter moved to the toolbar (code review gemini.md #11).
 
 Moved out of ui/widgets.py (2026-11-15, code review #5); the ui.widgets re-export
 module was removed on 2026-11-26.
 """
 from PyQt6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLineEdit, QCheckBox, QScrollArea,
-    QWidget, QPushButton, QLabel, QToolButton,
+    QFrame, QVBoxLayout, QHBoxLayout, QCheckBox, QWidget, QLabel, QToolButton,
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont
@@ -16,120 +16,6 @@ from PyQt6.QtGui import QFont
 from i18n import tr
 from ui.common import create_font, BTN_H, FONT_BODY, FONT_CAPTION, FONT_FAMILY_CSS, make_button
 from ui.universe_views import RANGE_FIELDS, describe_ranges
-from ui.theme import LINE_GROUP, SURFACE
-
-
-# ---------------------------------------------------------------------------
-# FilterPopup  — Excel-style checkbox popup
-# ---------------------------------------------------------------------------
-class FilterPopup(QFrame):
-    """Checkbox popup for Excel-style column filtering."""
-    filter_changed = pyqtSignal(int, object)  # col, frozenset | None
-
-    def __init__(self, col, unique_vals, current_filter, parent=None):
-        super().__init__(parent, Qt.WindowType.Popup)
-        self.col = col
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setStyleSheet(f"QFrame {{ background: {SURFACE}; border: 1px solid {LINE_GROUP}; border-radius: 4px; }}")
-
-        layout = QVBoxLayout(self)
-        layout.setSpacing(3)
-        layout.setContentsMargins(8, 8, 8, 8)
-
-        # Search inside popup
-        self._search = QLineEdit()
-        self._search.setFont(create_font(FONT_BODY, style_name="Semilight"))
-        self._search.setPlaceholderText(tr("검색...", "Search..."))
-        self._search.textChanged.connect(self._on_search)
-        layout.addWidget(self._search)
-
-        # Select All
-        self._all_cb = QCheckBox(tr("(전체 선택)", "(Select All)"))
-        self._all_cb.setFont(create_font(FONT_BODY, style_name="Semilight"))
-        self._all_cb.setTristate(True)
-        layout.addWidget(self._all_cb)
-
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        layout.addWidget(sep)
-
-        # Scroll area for values
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFixedHeight(min(240, 28 * len(unique_vals) + 8))
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        inner = QWidget()
-        inner_layout = QVBoxLayout(inner)
-        inner_layout.setSpacing(2)
-        inner_layout.setContentsMargins(2, 2, 2, 2)
-
-        self._checkboxes = {}
-        for val in sorted(unique_vals, key=lambda v: (v != "Index", v)):
-            cb = QCheckBox(str(val))
-            cb.setFont(create_font(FONT_BODY, style_name="Semilight"))
-            cb.setChecked(current_filter is None or val in current_filter)
-            inner_layout.addWidget(cb)
-            self._checkboxes[val] = cb
-        scroll.setWidget(inner)
-        layout.addWidget(scroll)
-
-        # Buttons
-        btn_layout = QHBoxLayout()
-        ok_btn = QPushButton(tr("확인", "OK"))
-        ok_btn.setObjectName("primary")
-        ok_btn.clicked.connect(self._apply)
-        clear_btn = QPushButton(tr("지우기", "Clear"))
-        clear_btn.clicked.connect(self._clear)
-        btn_layout.addWidget(clear_btn)
-        btn_layout.addWidget(ok_btn)
-        layout.addLayout(btn_layout)
-
-        self._updating = False
-        self._sync_all()
-        self._all_cb.stateChanged.connect(self._on_all_changed)
-        for cb in self._checkboxes.values():
-            cb.stateChanged.connect(self._on_value_changed)
-
-    def _on_search(self, text):
-        text = text.lower()
-        for val, cb in self._checkboxes.items():
-            cb.setVisible(not text or text in str(val).lower())
-
-    def _sync_all(self):
-        self._updating = True
-        visible = [cb for cb in self._checkboxes.values() if cb.isVisible()]
-        checked_count = sum(1 for cb in visible if cb.isChecked())
-        if checked_count == len(visible):
-            self._all_cb.setCheckState(Qt.CheckState.Checked)
-        elif checked_count == 0:
-            self._all_cb.setCheckState(Qt.CheckState.Unchecked)
-        else:
-            self._all_cb.setCheckState(Qt.CheckState.PartiallyChecked)
-        self._updating = False
-
-    def _on_all_changed(self, state):
-        if self._updating:
-            return
-        checked = (state == Qt.CheckState.Checked.value)
-        self._updating = True
-        for cb in self._checkboxes.values():
-            if cb.isVisible():
-                cb.setChecked(checked)
-        self._updating = False
-
-    def _on_value_changed(self, _):
-        if not self._updating:
-            self._sync_all()
-
-    def _clear(self):
-        self.filter_changed.emit(self.col, None)
-        self.close()
-
-    def _apply(self):
-        checked = frozenset(val for val, cb in self._checkboxes.items() if cb.isChecked())
-        all_vals = frozenset(self._checkboxes.keys())
-        self.filter_changed.emit(self.col, None if checked == all_vals else checked)
-        self.close()
 
 
 # The 신호 포착 panel's "추가" button: 80% of a normal button's text and height.

@@ -10,7 +10,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMessageBox
 
 from i18n import tr
-from threads.fetch_threads import StockMaThread
+from threads.chart_threads import StockMaThread
 from ui.dialogs import StockMaDialog
 
 

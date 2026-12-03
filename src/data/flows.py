@@ -13,7 +13,6 @@ Sits at the collectors' level (imports only ``data.collectors.naver`` and
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
@@ -23,6 +22,7 @@ import polars as pl
 
 from paths import FLOWS_CACHE_DIR
 from data.collectors.naver import fetch_investor_trend_paged
+from data.cache import load_json_cache, save_json_cache
 
 logger = logging.getLogger(__name__)
 
@@ -52,35 +52,21 @@ def _parse_date(s) -> date | None:
 
 
 def _load_cache(ticker: str) -> dict:
-    path = _cache_path(ticker)
-    if not os.path.exists(path):
-        return {"covers_from": None, "rows": {}}
-    try:
-        with open(path, encoding="utf-8") as f:
-            raw = json.load(f)
+    def parse(raw: dict) -> dict:
         rows = {r["Date"]: r for r in raw.get("rows", []) if r.get("Date")}
         return {"covers_from": raw.get("covers_from"), "rows": rows}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        # TypeError/AttributeError: a cache file whose JSON is not the expected dict-of-rows shape.
-        logger.debug("investor flow cache unreadable for %s, refetching", ticker, exc_info=True)
-        return {"covers_from": None, "rows": {}}
+    # An unreadable file (or one of another shape) is refetched.
+    return load_json_cache(_cache_path(ticker), parse, default=lambda: {"covers_from": None, "rows": {}},
+                           log=logger, what=f"investor flow ({ticker})")
 
 
 def _save_cache(ticker: str, cache: dict) -> None:
-    try:
-        os.makedirs(FLOWS_CACHE_DIR, exist_ok=True)
-        path = _cache_path(ticker)
-        tmp = path + ".tmp"
-        payload = {
-            "covers_from": cache.get("covers_from"),
-            "saved_at": datetime.now().isoformat(timespec="seconds"),
-            "rows": [cache["rows"][k] for k in sorted(cache["rows"])],
-        }
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except OSError:
-        logger.warning("investor flow cache save failed for %s", ticker, exc_info=True)
+    payload = {
+        "covers_from": cache.get("covers_from"),
+        "saved_at": datetime.now().isoformat(timespec="seconds"),
+        "rows": [cache["rows"][k] for k in sorted(cache["rows"])],
+    }
+    save_json_cache(_cache_path(ticker), payload, log=logger, what=f"investor flow ({ticker})", ensure_ascii=False)
 
 
 def _business_days_between(a: date, b: date) -> int:

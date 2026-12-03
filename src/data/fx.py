@@ -1,9 +1,7 @@
 """data/fx.py — USD/KRW rate (Yahoo daily chart) with a session cache, and
 the daily 매매기준율 (base rate) series Total Assets converts with."""
 from datetime import date, datetime, timedelta
-import json
 import logging
-import os
 import threading
 import time
 import pandas as pd
@@ -11,7 +9,9 @@ import polars as pl
 import requests
 
 import paths
-from data.cache import PAYLOAD_ERRORS, _USD_KRW_CACHE, _USD_KRW_LOCK, _hist_df_is_stale
+from data.cache import (
+    PAYLOAD_ERRORS, _USD_KRW_CACHE, _USD_KRW_LOCK, _hist_df_is_stale, load_json_cache, save_json_cache,
+)
 from data.collectors.naver import fetch_naver_usd_krw_base_page
 from data.frames import _to_polars
 
@@ -135,26 +135,12 @@ _BASE_MAX_PAGES = 200           # ~48 years at 60 rows a page; a guard, not a li
 
 
 def _load_base_cache() -> dict[str, float]:
-    try:
-        with open(paths.USD_KRW_BASE_CACHE_FILE, encoding="utf-8") as f:
-            return {k: float(v) for k, v in json.load(f).items()}
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, TypeError, AttributeError):
-        logger.debug("USD/KRW base-rate cache unreadable, ignoring", exc_info=True)
-        return {}
+    return load_json_cache(paths.USD_KRW_BASE_CACHE_FILE, lambda raw: {k: float(v) for k, v in raw.items()},
+                           log=logger, what="USD/KRW base-rate")
 
 
 def _save_base_cache(rows: dict[str, float]) -> None:
-    path = paths.USD_KRW_BASE_CACHE_FILE
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(dict(sorted(rows.items())), f)
-        os.replace(tmp, path)
-    except OSError:
-        logger.warning("USD/KRW base-rate cache save failed", exc_info=True)
+    save_json_cache(paths.USD_KRW_BASE_CACHE_FILE, dict(sorted(rows.items())), log=logger, what="USD/KRW base-rate")
 
 
 def get_usd_krw_base_history(start: str) -> dict[str, float]:

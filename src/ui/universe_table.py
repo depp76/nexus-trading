@@ -21,7 +21,6 @@ from ui.universe_views import matches as view_matches, market_display
 from ui.colors import fg_for, heatmap_bg, PROFIT, LOSS, FLAT, OK, WARN
 from ui.theme import TEXT, TEXT_EMPTY, LINE_GROUP
 from ui.table_items import NumericItem
-from ui.filter_popups import FilterPopup
 from ui.table_headers import FilterableHeader
 from ui.universe_columns import (
     COLUMNS, COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_PRICE, COL_CHG, COL_RANGE52W,
@@ -144,7 +143,6 @@ class StockTable(QTableWidget):
       - AI Stock Report: context menu (ai_report_requested, unchanged)
       - Ctrl+C: copies the selected rows as TSV
     """
-    col_filter_changed = pyqtSignal()  # emitted when any column filter changes
     user_sorted = pyqtSignal()         # a header click chose a sort column (not load_data's own re-apply)
     ai_report_requested = pyqtSignal(str)  # emitted with the row's ticker (roadmap 2-1)
     ma_chart_requested = pyqtSignal(str)   # emitted with the row's ticker
@@ -189,7 +187,6 @@ class StockTable(QTableWidget):
         self._filter_header.right_edge = True
         self._filter_header.setFont(create_font(FONT_BODY, QFont.Weight.Bold))
         self._filter_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self._filter_header.filter_requested.connect(self._show_filter_popup)
         self.setHorizontalHeader(self._filter_header)
         # Sort state the user last chose, so load_data() can reapply it after
         # a full reload instead of always resetting to insertion order
@@ -198,7 +195,6 @@ class StockTable(QTableWidget):
         self._sort_order = Qt.SortOrder.AscendingOrder
         self._loading = False    # True inside load_data, whose indicator re-apply is not a user sort
         self._filter_header.sortIndicatorChanged.connect(self._on_sort_indicator_changed)
-        self._col_filters = {}  # col_index -> frozenset | None
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -946,35 +942,6 @@ class StockTable(QTableWidget):
             "color": PROFIT if trend_points and trend_points[-1] >= 0 else LOSS,
         })
         self.setItem(row, COL_TREND, trend_item)
-
-    # ---Excel-style column filters (docs/ui.md 2.6: reserved for a future
-    # "saved views" pass -- no column currently registers a FILTER_COLS
-    # entry, since Market moved to the toolbar's ALL/KOSPI/KOSDAQ buttons) ---
-    def _get_unique_col_vals(self, col):
-        vals = set()
-        for row in range(self.rowCount()):
-            item = self.item(row, col)
-            if item:
-                vals.add(item.text())
-        return vals
-
-    def _show_filter_popup(self, col, global_pos):
-        unique_vals = self._get_unique_col_vals(col)
-        current_filter = self._col_filters.get(col)
-        popup = FilterPopup(col, unique_vals, current_filter, None)  # None = independent popup window
-        popup.filter_changed.connect(self._on_col_filter_changed)
-        popup.move(global_pos)
-        popup.show()
-        popup.adjustSize()
-        self._active_popup = popup  # keep reference to prevent GC
-
-    def _on_col_filter_changed(self, col, values):
-        if values is None:
-            self._col_filters.pop(col, None)
-        else:
-            self._col_filters[col] = values
-        self._filter_header.set_active_filter_cols(set(self._col_filters.keys()))
-        self.col_filter_changed.emit()
 
     def row_values(self, row) -> dict:
         """One view row as the plain dict ui.universe_views.matches() takes:

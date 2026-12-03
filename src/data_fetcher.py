@@ -45,6 +45,8 @@ from data.collectors.kis import (
     fetch_cma_balance,
     fetch_kis_period_rights,
     fetch_ksd_dividends,
+    is_expected_kis_failure,
+    kis_error_text,
     fetch_kis_executions,
     fetch_kis_trade_costs,
     fetch_investor_trend,

@@ -27,7 +27,7 @@ from ui.common import (
     _set_field_error,
 )
 from ui.history_calc import trade_conflict
-from threads.fetch_threads import TickerValidateThread
+from threads.universe_threads import TickerValidateThread
 
 # Message boxes carry the owning tab's name (docs/ui.md 8.5).
 _TITLE = "Trading History"

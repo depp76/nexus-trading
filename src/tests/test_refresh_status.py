@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication
 
-from threads.fetch_threads import UniverseLightweightFetchThread
+from threads.universe_threads import UniverseLightweightFetchThread
 from ui.common import refresh_state
 
 app = QApplication.instance() or QApplication([])
@@ -188,12 +188,12 @@ class TestFullRefreshFailure(unittest.TestCase):
         save.assert_not_called()
 
     def test_thread_reports_failed_parts(self):
-        from threads.fetch_threads import AllDataFetchThread
+        from threads.universe_threads import AllDataFetchThread
         t = AllDataFetchThread()
         failures = []
         t.failed.connect(lambda reason, parts: failures.append((reason, parts)))
         with patch("data_fetcher.fetch_major_indices_as_stocks", return_value=[{"ticker": "^KS11"}]), \
-             patch("threads.fetch_threads.fetch_market_data",
+             patch("threads.universe_threads.fetch_market_data",
                    side_effect=lambda m, n, cb: [{"ticker": "A"}] if m == "KOSPI" else []):
             t.run()
         self.assertEqual(failures, [("데이터 없음: KOSDAQ", ["KOSDAQ"])])
@@ -201,7 +201,7 @@ class TestFullRefreshFailure(unittest.TestCase):
     def test_thread_fetches_only_the_given_markets_and_dedupes_us_names(self):
         """docs/ui.md 2.1: only switched-on markets are fetched; a name in
         both NASDAQ 150 and S&P500 is one row, under NASDAQ 150."""
-        from threads.fetch_threads import AllDataFetchThread
+        from threads.universe_threads import AllDataFetchThread
         t = AllDataFetchThread(markets=["S&P500", "NASDAQ 150"], include_indices=False)
         asked = []
         done = []
@@ -209,7 +209,7 @@ class TestFullRefreshFailure(unittest.TestCase):
         rows = {"NASDAQ 150": [{"ticker": "AAPL", "market": "NASDAQ 150"}],
                 "S&P500": [{"ticker": "AAPL", "market": "S&P500"}, {"ticker": "JPM", "market": "S&P500"}]}
         with patch("data_fetcher.fetch_major_indices_as_stocks") as indices, \
-             patch("threads.fetch_threads.fetch_market_data",
+             patch("threads.universe_threads.fetch_market_data",
                    side_effect=lambda m, n, cb: asked.append(m) or rows[m]):
             t.run()
         indices.assert_not_called()

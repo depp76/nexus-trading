@@ -36,13 +36,13 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 
 import paths
 from paths import CUSTOM_SETTINGS_FILE
-from threads.fetch_threads import (
+from threads.fetch_threads import GeminiStockReportThread
+from threads.universe_threads import (
     SingleStockFetchThread,
     AllDataFetchThread,
     DEFAULT_UNIVERSE_MARKETS,
     UNIVERSE_MARKET_SIZES,
     UniverseLightweightFetchThread,
-    GeminiStockReportThread,
 )
 from threads.strategy_threads import SignalPicksThread, CANCELLED_MESSAGE
 from strategy import signal_api
@@ -251,7 +251,6 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
     def _build_table(self, universe_layout: QVBoxLayout) -> None:
         self.table = StockTable()
-        self.table.col_filter_changed.connect(self.filter_table)
         self.table.ai_report_requested.connect(self._on_ai_report_requested)
         self.table.ma_chart_requested.connect(self._on_ma_chart_requested)
         self.table.delete_requested.connect(self.delete_stock)

@@ -11,7 +11,6 @@ rows are cached in cache/cd91.json.
 from __future__ import annotations
 
 import csv
-import json
 import logging
 import os
 import threading
@@ -21,7 +20,7 @@ import polars as pl
 import requests
 
 from paths import CD91_CACHE_FILE, CD91_CSV_FILE
-from data.cache import PAYLOAD_ERRORS
+from data.cache import PAYLOAD_ERRORS, load_json_cache, save_json_cache
 
 logger = logging.getLogger(__name__)
 
@@ -49,26 +48,12 @@ def _frame(rows: dict[str, float]) -> pl.DataFrame:
 
 
 def _load_cache() -> dict[str, float]:
-    if not os.path.exists(CD91_CACHE_FILE):
-        return {}
-    try:
-        with open(CD91_CACHE_FILE, encoding="utf-8") as f:
-            return {k: float(v) for k, v in json.load(f).items()}
-    except (OSError, ValueError, TypeError, AttributeError):
-        # TypeError/AttributeError: a cache file whose JSON is not a {date: rate} dict.
-        logger.debug("CD91 cache unreadable, ignoring", exc_info=True)
-        return {}
+    return load_json_cache(CD91_CACHE_FILE, lambda raw: {k: float(v) for k, v in raw.items()},
+                           log=logger, what="CD91")
 
 
 def _save_cache(rows: dict[str, float]) -> None:
-    try:
-        os.makedirs(os.path.dirname(CD91_CACHE_FILE), exist_ok=True)
-        tmp = CD91_CACHE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(rows, f)
-        os.replace(tmp, CD91_CACHE_FILE)
-    except OSError:
-        logger.warning("CD91 cache save failed", exc_info=True)
+    save_json_cache(CD91_CACHE_FILE, rows, log=logger, what="CD91")
 
 
 def fetch_ecos_cd91(start: str, end: str, api_key: str, timeout: int = 15) -> dict[str, float]:

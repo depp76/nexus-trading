@@ -1,7 +1,6 @@
 """data/collectors/krx.py — KRX Open API (VKOSPI, derivative indices) and JP10Y bond data."""
 import io
 import os
-import json
 import threading
 import time
 import requests
@@ -13,6 +12,7 @@ import logging
 
 from paths import JP10Y_CACHE_FILE, VKOSPI_CACHE_FILE
 from data.cache import (
+    load_json_cache, save_json_cache,
     PAYLOAD_ERRORS,
     start_date,
     _JP10Y_CACHE,
@@ -95,23 +95,11 @@ def fetch_vkospi(date_str: str = None) -> float:
 
 
 def _load_vkospi_cache() -> dict:
-    if os.path.exists(_KRX_VKOSPI_CACHE_PATH):
-        try:
-            with open(_KRX_VKOSPI_CACHE_PATH, encoding="utf-8") as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            logger.debug("Failed to load VKOSPI cache file, starting fresh", exc_info=True)
-    return {}
+    return load_json_cache(_KRX_VKOSPI_CACHE_PATH, log=logger, what="VKOSPI")
 
 
 def _save_vkospi_cache(cache: dict):
-    try:
-        temp_path = _KRX_VKOSPI_CACHE_PATH + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as f:
-            json.dump(cache, f, ensure_ascii=False)
-        os.replace(temp_path, _KRX_VKOSPI_CACHE_PATH)
-    except OSError:
-        logger.warning("VKOSPI cache save error", exc_info=True)
+    save_json_cache(_KRX_VKOSPI_CACHE_PATH, cache, log=logger, what="VKOSPI", ensure_ascii=False)
 
 
 def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, request_delay: float = 0.3) -> pl.DataFrame:
@@ -227,14 +215,8 @@ def _read_mof_csv(path: str) -> pd.DataFrame:
 
 def _load_jp10y_disk_cache():
     """Last downloaded series from JP10Y_CACHE_FILE ({YYYY-MM-DD: yield %}), or None."""
-    try:
-        with open(JP10Y_CACHE_FILE, encoding="utf-8") as f:
-            rows = json.load(f)
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        logger.warning("JP10Y disk cache unreadable, ignoring", exc_info=True)
-        return None
+    rows = load_json_cache(JP10Y_CACHE_FILE, default=lambda: None, log=logger, what="JP10Y disk",
+                           level=logging.WARNING)
     if not rows:
         return None
     df = pd.DataFrame({"Close": [float(v) for v in rows.values()]},
@@ -245,14 +227,7 @@ def _load_jp10y_disk_cache():
 
 def _save_jp10y_disk_cache(df: pd.DataFrame) -> None:
     rows = {d.strftime("%Y-%m-%d"): float(v) for d, v in df["Close"].items()}
-    try:
-        os.makedirs(os.path.dirname(JP10Y_CACHE_FILE), exist_ok=True)
-        tmp = JP10Y_CACHE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(rows, f)
-        os.replace(tmp, JP10Y_CACHE_FILE)
-    except OSError:
-        logger.warning("JP10Y disk cache save failed", exc_info=True)
+    save_json_cache(JP10Y_CACHE_FILE, rows, log=logger, what="JP10Y disk")
 
 
 def _parse_mof_frame(df: pd.DataFrame) -> pd.DataFrame:

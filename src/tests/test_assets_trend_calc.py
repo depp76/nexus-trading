@@ -556,7 +556,7 @@ class TestBaseRateSource(unittest.TestCase):
     """USD/KRW is the day's 매매기준율 (user direction 2026-12-02)."""
 
     def test_merge_fx(self):
-        from threads.fetch_threads import AssetTrendThread
+        from threads.account_threads import AssetTrendThread
         yahoo = {"2025-01-02": 1470.0, "2025-02-20": 1440.0, "2025-02-24": 1441.0}
         fx, src = AssetTrendThread.merge_fx({"2025-02-24": 1430.2}, yahoo, "2025-02-14")
         self.assertEqual(fx, {"2025-02-20": 1440.0, "2025-02-24": 1430.2})   # base wins, Yahoo only before it
@@ -606,7 +606,7 @@ class TestLivePriceOverlay(unittest.TestCase):
     """Today's close is the live price for the 60 s auto update (2026-12-02)."""
 
     def test_held_tickers(self):
-        from threads.fetch_threads import AssetTrendThread
+        from threads.account_threads import AssetTrendThread
         trades = [{"ticker": "A", "buy_date": "2026-01-02", "qty": 5, "sell_date": "2026-01-05", "sell_qty": 5},
                   {"ticker": "B", "buy_date": "2026-01-02", "qty": 5, "sell_date": "2026-01-05", "sell_qty": 2},
                   {"ticker": "C", "buy_date": "2026-02-01", "qty": 1}]
@@ -614,7 +614,7 @@ class TestLivePriceOverlay(unittest.TestCase):
 
     def test_overlay_writes_today_and_keeps_history_on_failure(self):
         from unittest.mock import patch
-        from threads.fetch_threads import AssetTrendThread
+        from threads.account_threads import AssetTrendThread
         trades = [{"ticker": "005930", "buy_date": "2026-01-02", "qty": 1},
                   {"ticker": "QQQM", "buy_date": "2026-01-02", "qty": 1}]
         prices = {"005930": {"2026-01-09": 100.0}, "QQQM": {"2026-01-09": 200.0}}

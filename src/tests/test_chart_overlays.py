@@ -22,8 +22,8 @@ from strategy.trend_following.config import StrategyParams  # noqa: E402
 from strategy.trend_following.signal_provider import breakout_channel, regime_spans_of  # noqa: E402
 from strategy.trend_following.signals import compute_features, regime_state, rolling, shift  # noqa: E402
 from tests.strategy.trend_following.helpers import business_days, synthetic_dataset  # noqa: E402
-from threads import fetch_threads  # noqa: E402
-from threads.fetch_threads import index_regimes, kr_bar_is_provisional, stock_chart_overlays  # noqa: E402
+from threads import chart_threads  # noqa: E402
+from threads.chart_threads import index_regimes, kr_bar_is_provisional, stock_chart_overlays  # noqa: E402
 from ui.dialogs.index_ma import IndexMaDialog  # noqa: E402
 from ui.dialogs.stock_ma import StockMaDialog  # noqa: E402
 
@@ -236,12 +236,12 @@ class TestThreads(unittest.TestCase):
             return pl.DataFrame({"Date": [days[i] for i in keep], "Close": hist[ticker][keep]})
         shown = pl.DataFrame({"Date": days[-250:], "Close": up[-250:]})
         results = {"KOSPI": (shown, None), "KOSDAQ": (shown, None), "S&P500": (shown, None)}
-        with patch.object(fetch_threads, "get_historical_data", side_effect=fake_hist):
+        with patch.object(chart_threads, "get_historical_data", side_effect=fake_hist):
             r = index_regimes(results, "C1", now=datetime(2030, 1, 1))
         self.assertEqual(set(r["spans"]), {"KOSPI", "KOSDAQ"})
         self.assertTrue(r["spans"]["KOSPI"][-1].on)
         self.assertFalse(any(sp.on for sp in r["spans"]["KOSDAQ"]))
-        with patch.object(fetch_threads, "get_historical_data", side_effect=fake_hist):
+        with patch.object(chart_threads, "get_historical_data", side_effect=fake_hist):
             a0 = index_regimes(results, "A0")
         self.assertFalse(a0["uses"])
         self.assertEqual(a0["spans"], {})

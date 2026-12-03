@@ -7,11 +7,11 @@ Moved out of ui/widgets.py (2026-11-15, code review #5); the ui.widgets re-expor
 module was removed on 2026-11-26.
 """
 from PyQt6.QtWidgets import QHeaderView, QStyleOptionHeader
-from PyQt6.QtCore import Qt, pyqtSignal, QPoint, QRect
+from PyQt6.QtCore import Qt, QPoint, QRect
 from PyQt6.QtGui import QColor, QPainter, QPen, QPolygon
 
 from ui.common import FONT_BODY, FONT_CAPTION
-from ui.theme import ACCENT, TEXT_FAINT, TEXT_SUB, TEXT_MUTED, LINE_GROUP, GRP_BG
+from ui.theme import ACCENT, TEXT_SUB, TEXT_MUTED, LINE_GROUP, GRP_BG
 from ui.universe_columns import GROUP_LINE_W
 
 
@@ -19,12 +19,10 @@ from ui.universe_columns import GROUP_LINE_W
 # FilterableHeader  — draws ▼ icon per filter column
 # ---------------------------------------------------------------------------
 class FilterableHeader(QHeaderView):
-    filter_requested = pyqtSignal(int, QPoint)
-    # Market's dropdown filter moved to toolbar ALL/KOSPI/KOSDAQ buttons
-    # (docs/ui.md 2.1); no column currently owns a filter icon. Left as an
-    # empty set (not deleted) since docs/ui.md 2.6's "saved views" pass will
-    # want per-column filters again for numeric-range/category columns.
-    FILTER_COLS = set()
+    # The per-column dropdown filter (FILTER_COLS, filter_requested) was removed
+    # on 2026-12-03 (code review gemini.md #11): no column had one since Market
+    # moved to the toolbar, and the saved views it was kept for went on 2026-11-19.
+    # The header still marks the columns with an active 신호 포착 range (8.9).
 
     def __init__(self, orientation, parent=None):
         super().__init__(orientation, parent)
@@ -58,13 +56,12 @@ class FilterableHeader(QHeaderView):
             painter.restore()
         # Columns with an active range filter (docs/ui.md 8.9) get the same
         # accent mark the old per-column dropdown filter used.
-        if logicalIndex in self.FILTER_COLS or logicalIndex in self._active_filter_cols:
-            is_active = logicalIndex in self._active_filter_cols
+        if logicalIndex in self._active_filter_cols:
             icon_w, icon_h = 10, 6
             ix = rect.right() - icon_w - 4
             iy = rect.center().y() - icon_h // 2 + 1
             painter.save()
-            color = QColor(ACCENT) if is_active else QColor(TEXT_FAINT)
+            color = QColor(ACCENT)
             painter.setPen(color)
             painter.setBrush(color)
             pts = QPolygon([
@@ -81,18 +78,6 @@ class FilterableHeader(QHeaderView):
             painter = QPainter(self.viewport())
             painter.fillRect(self.viewport().width() - 1, 0, 1, self.viewport().height(), QColor(LINE_GROUP))
             painter.end()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            pos = event.pos()
-            logical = self.logicalIndexAt(pos)
-            if logical in self.FILTER_COLS:
-                # Any click on a filter column - open popup (no sorting)
-                gp = self.viewport().mapToGlobal(pos)
-                self.filter_requested.emit(logical, gp)
-                return
-        super().mousePressEvent(event)
-
 
 # ---------------------------------------------------------------------------
 # GroupedHeaderView  — two-row grouped column header

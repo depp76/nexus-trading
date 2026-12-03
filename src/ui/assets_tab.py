@@ -49,7 +49,7 @@ from PyQt6.QtWidgets import (
 )
 
 from i18n import tr
-from threads.fetch_threads import AssetTrendThread
+from threads.account_threads import AssetTrendThread
 from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build
 from ui.colors import LOSS, PROFIT
 from ui.dialogs.assets_chart import AssetsChartDialog, fmt_amount as _fmt, fmt_pct as _pct

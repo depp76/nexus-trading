@@ -9,7 +9,7 @@ year shown); a line missing on part of the shown year is labelled
 
 [1b] (same doc, 1.2-4): the KOSPI and KOSDAQ panels shade the L1 risk-on
 sessions of the screens' default variant, each judged on its own market's
-index (threads.fetch_threads.index_regimes -> strategy.signal_api
+index (threads.chart_threads.index_regimes -> strategy.signal_api
 .regime_spans; this module imports no strategy package). Overseas panels are
 not shaded yet."""
 import logging
@@ -81,7 +81,7 @@ class IndexMaDialog(QDialog):
     def __init__(self, results, regimes=None, parent=None):
         """
         results: dict {label: (DataFrame | None, error_str)}
-        regimes: threads.fetch_threads.index_regimes() result, or None (no shading)
+        regimes: threads.chart_threads.index_regimes() result, or None (no shading)
         """
         super().__init__(parent)
         self.setWindowTitle(tr("주요 지수 — 이동평균", "Major Indices — Moving Averages"))
