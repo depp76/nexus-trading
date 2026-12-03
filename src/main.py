@@ -333,6 +333,16 @@ class MainWindow(QMainWindow):
         self.universe_tab.status_message.connect(self._on_thread_status_message)
         self.universe_tab.refresh_started.connect(self.trading_history_tab._reload_current)
         self.universe_tab.auto_lightweight_tick.connect(self.trading_history_tab._start_realtime_price_update)
+        # Total Assets' 종목별 row -> that stock's trades in Trading History (docs/ui.md 8.52).
+        self.trading_record_tab.show_trades_requested.connect(self._show_stock_trades)
+        # Open positions are 보유 in Trading Universe (docs/ui.md 8.48): the
+        # load above ran before this connection, so sync once by hand.
+        self.trading_history_tab.held_tickers_changed.connect(self.universe_tab.sync_held_tickers)
+        self.universe_tab.sync_held_tickers(self.trading_history_tab.held_tickers())
+
+    def _show_stock_trades(self, ticker: str) -> None:
+        self.tabs.setCurrentWidget(self.trading_history_tab)
+        self.trading_history_tab.show_stock_trades(ticker)
 
     def _install_tab_shortcuts(self) -> None:
         # ---Tab movement shortcuts (Ctrl+Tab / Ctrl+Shift+Tab) ---

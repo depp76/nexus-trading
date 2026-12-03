@@ -246,6 +246,37 @@ def _get_kis_approval_key():
 _KIS_TOKEN_REJECTED_CODES = frozenset({"EGW00121", "EGW00123"})
 
 
+def kis_error_text(e: BaseException) -> str:
+    """One short line for a failed KIS call, for the log and the screen
+    (user direction 2026-12-03: the full HTTPError text with its URL was too
+    long). An HTTP error names the status, the endpoint's last path part and
+    the reply's own code and message when it sent one, e.g.
+    "KIS 500 inquire-balance: EGW00201 초당 거래건수를 초과하였습니다." --
+    the reply code is what tells a rate limit from a server fault."""
+    r = getattr(e, "response", None)
+    if isinstance(e, requests.HTTPError) and r is not None:
+        path = str(getattr(r, "url", "") or "").split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+        text = f"KIS {r.status_code} {path}".rstrip()
+        try:
+            d = r.json()
+        except ValueError:
+            d = None
+        if isinstance(d, dict) and (d.get("msg_cd") or d.get("msg1")):
+            text += f": {str(d.get('msg_cd') or '').strip()} {str(d.get('msg1') or '').strip()}".rstrip()
+        return text
+    if isinstance(e, requests.Timeout):
+        return "KIS timeout"
+    if isinstance(e, requests.ConnectionError):
+        return "KIS connection failed"
+    return _without_query(str(e)) or type(e).__name__
+
+
+def is_expected_kis_failure(e: BaseException) -> bool:
+    """A failure that is KIS's or the network's, not a bug of ours: logged in
+    one line without a traceback."""
+    return isinstance(e, (requests.RequestException, RuntimeError))
+
+
 def _token_rejected(r) -> bool:
     """True when reply `r` says the access token itself was refused."""
     if getattr(r, "status_code", None) == 401:

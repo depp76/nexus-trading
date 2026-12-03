@@ -36,6 +36,15 @@ class TestHistoryToolbar(unittest.TestCase):
     def _companies(self):
         return sorted(rec.get("company") for kind, rec in self.tab._row_data if kind != "monthly")
 
+    def test_show_stock_trades_lists_every_buy_and_sell_of_that_code(self):
+        # docs/ui.md 8.52: Total Assets' 종목별 row -> Trading History.
+        msgs = []
+        self.tab.status_message.connect(msgs.append)
+        self.tab.show_stock_trades("005930")
+        self.assertEqual(self._companies(), ["Samsung", "Samsung"])          # the closed and the open lot
+        self.assertEqual(self.tab._search_edit.text(), "005930")
+        self.assertIn("005930", msgs[-1])
+
     def test_search_filters_open_and_closed_rows_by_name_or_ticker(self):
         tab = self.tab
         tab._search_edit.setText("sams")
@@ -80,7 +89,7 @@ class TestHistoryToolbar(unittest.TestCase):
         tab = self.tab
         tab._group_btn.click()
         self.assertEqual((tab._group_btn.text(), tab._group_btn.isChecked(), tab._sort_by_date),
-                         ("보기(월별)", True, True))
+                         ("보기(매수월별)", True, True))
         self.assertTrue(any(kind == "monthly" for kind, _ in tab._row_data))
         tab._group_btn.click()
         self.assertEqual((tab._group_btn.text(), tab._group_btn.isChecked(), tab._sort_by_date),
@@ -162,4 +171,4 @@ class TestHistoryToolbar(unittest.TestCase):
         tab._on_grouping_changed("buy")
         tab.import_state(state)
         self.assertEqual(tab._search_edit.text(), "kakao")
-        self.assertEqual((tab._group_btn.text(), tab._sort_by_date), ("보기(월별)", True))
+        self.assertEqual((tab._group_btn.text(), tab._sort_by_date), ("보기(매수월별)", True))

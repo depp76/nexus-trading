@@ -458,6 +458,37 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             tab._on_kis_account_fetched({}, "no keys")
         crit.assert_called_once()
 
+    def test_failed_startup_sync_is_retried_every_minute_up_to_the_limit(self):
+        # User direction 2026-12-03: a failed KIS 조회 at start is tried again a minute later.
+        from ui import history_tab as ht
+        tab = self._tab()
+        msgs = []
+        tab.status_message.connect(msgs.append)
+        self.assertEqual(tab._kis_retry_timer.interval(), 60_000)
+        with patch("ui.history_tab.KisAccountThread") as thread_cls:
+            thread_cls.return_value.isRunning.return_value = False
+            tab.run_startup_kis_sync()
+            for _ in range(ht._KIS_START_RETRIES):
+                tab._on_kis_account_fetched({}, "KIS 500 inquire-balance")
+                self.assertTrue(tab._kis_retry_timer.isActive())
+                self.assertIn("1분 후 다시 시도", msgs[-1])
+                tab._kis_retry_timer.stop()
+                tab._retry_startup_kis_sync()               # what the timer runs
+            self.assertEqual(thread_cls.call_count, ht._KIS_START_RETRIES + 1)
+            tab._on_kis_account_fetched({}, "KIS 500 inquire-balance")
+        self.assertFalse(tab._kis_retry_timer.isActive())    # the 30-minute cycle takes over
+        self.assertIn("KIS 조회 버튼으로 다시 시도", msgs[-1])
+
+    def test_manual_query_cancels_a_pending_startup_retry(self):
+        tab = self._tab()
+        with patch("ui.history_tab.KisAccountThread") as thread_cls:
+            thread_cls.return_value.isRunning.return_value = False
+            tab.run_startup_kis_sync()
+            tab._on_kis_account_fetched({}, "KIS 500 inquire-balance")
+            self.assertTrue(tab._kis_retry_timer.isActive())
+            tab._fetch_kis_account()
+        self.assertFalse(tab._kis_retry_timer.isActive())
+
     def test_button_label(self):
         tab = self._tab()
         self.assertEqual(tab._fetch_dep_btn.text(), "KIS 조회")

@@ -39,6 +39,7 @@ from data.collectors.yahoo import (
     fetch_wti_futures_curve,
 )
 
+from data.dividend_schedule import get_dividend_schedule
 from data.collectors.kis import (
     fetch_account_balance,
     fetch_cma_balance,
