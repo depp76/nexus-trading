@@ -210,7 +210,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   (`get_stock_listing`, day-scoped single-flight cache), `history.py` (`get_historical_data`
   routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR), `fx.py`
   (`get_usd_krw_rate`; `get_usd_krw_base_history`, the daily 매매기준율 from Naver cached in
-  `cache/usd_krw_base.json`, which Total Assets converts with) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
+  `cache/usd_krw_base.json`, which Total Assets converts with), `dividend_schedule.py` (`get_dividend_schedule`: KIS dividend schedules cached in `cache/ksd_dividends.json` for the 입출금 장부 memo, docs/ui.md 8.50) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk
   universe) -> `market.py` (per-market universe builds, single-stock lookup, index/MA
   series; it re-exports nothing since 2026-11-30). Keep new code in the lowest

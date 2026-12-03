@@ -46,7 +46,8 @@ from matplotlib.ticker import FuncFormatter
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QHBoxLayout, QHeaderView, QLabel, QMenu, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QWidget,
 )
 
 from i18n import tr
@@ -66,7 +67,9 @@ logger = logging.getLogger(__name__)
 _TITLE = "Total Assets"     # message boxes are titled with the tab name (docs/ui.md 8.5)
 
 # Cycle buttons (value, label); the first is the default and shows unchecked.
-_CURRENCY_STATES = (("KRW", tr("통화(KRW)", "Currency (KRW)")), ("USD", tr("통화(USD)", "Currency (USD)")))
+# "구성 통화" (was "통화" until 2026-12-03, docs/ui.md 8.51): it converts only the
+# weekly table's 구성 columns; the button and the rate show on 주간 only.
+_CURRENCY_STATES = (("KRW", tr("구성 통화(KRW)", "Parts (KRW)")), ("USD", tr("구성 통화(USD)", "Parts (USD)")))
 _GROUP_GAP = 12
 # Starting column widths of the 손익 분해 / 종목별 tables (px): month or code,
 # stock name, amount.
@@ -138,6 +141,8 @@ def _month_label(month: str) -> str:
 
 class TradingRecordTab(ThreadOwnerMixin, QWidget):
     status_message = pyqtSignal(str)
+    # A 종목별 row asked for its trades (docs/ui.md 8.52): MainWindow shows them in Trading History.
+    show_trades_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -145,7 +150,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._result: dict = {}
         self._loaded_once = False
         self._currency = "KRW"
-        self._live_total = 0.0
+        self._live_total: float | None = None   # Trading History's live total; None until it sends one
         self._auto = False            # the running computation is a 60 s tick
 
         root = QVBoxLayout(self)
@@ -154,6 +159,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         root.addWidget(self._build_kpi_strip())
         split = QSplitter(Qt.Orientation.Vertical)
         split.setChildrenCollapsible(False)
+        self._split = split
+        self._weekly_sizes: list[int] | None = None   # the 주간 split, kept while the chart is hidden (8.52)
         self.fig = Figure(figsize=(9, 5), constrained_layout=True)
         self.canvas = FigureCanvas(self.fig)
         self.canvas.setMinimumHeight(240)
@@ -185,6 +192,13 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                                                                "P/L by stock is computed when the tab opens."),
                                              [_NAME_COL_W, _LABEL_COL_W] + [_AMOUNT_COL_W] * (len(STOCK_COLUMNS) - 2))
         self._stock_table.setSortingEnabled(True)
+        # Double-click / Enter / context menu: that stock's trades in Trading History (8.52).
+        self._stock_table.cellDoubleClicked.connect(self._on_stock_activated)
+        install_table_keys(self._stock_table, on_activate=self._on_stock_activated)
+        self._stock_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._stock_table.customContextMenuRequested.connect(self._on_stock_menu)
+        self._stock_table.setToolTip(tr("더블클릭 · Enter: Trading History에서 이 종목의 거래 보기",
+                                        "Double-click / Enter: this stock's trades in Trading History"))
         self._tabs.addTab(self._stock_table, tr("종목별", "By Stock"))
         self._pl_scroll_pending = False     # the breakdown still has to scroll to its newest month
         self._tabs.currentChanged.connect(self._on_sub_tab_changed)
@@ -202,8 +216,9 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     # ---layout ---
     def _build_corner(self) -> QWidget:
         """The sub-tab row's right corner: the day's rate and the currency
-        button of the weekly table's 구성 group."""
+        button of the weekly table's 구성 group, shown on 주간 only (8.51)."""
         corner = QWidget()
+        self._corner = corner
         row = QHBoxLayout(corner)
         row.setContentsMargins(0, 1, 0, 0)
         row.setSpacing(_GROUP_GAP)
@@ -409,14 +424,23 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def _update_live_kpis(self):
         s = (self._result or {}).get("summary") or {}
         weekly = (self._result or {}).get("weekly") or []
-        live = self._live_total or s.get("total")
-        if not live:
+        # A real 0 from Trading History is a value, not "missing" (8.51); until
+        # History sends one, the rebuilt total of the last day stands in and
+        # the tooltip says so, with its day.
+        if self._live_total is not None:
+            live = self._live_total
+            tip = tr("Trading History의 실시간 총자산 (평가액 + 예수금 + CMA + 출금)",
+                     "Trading History's live total (valuation + cash + CMA + withdrawn)")
+        else:
+            live = s.get("total")
+            tip = tr(f"{s.get('date', '-')} 기준 재계산 값 (장부 · 거래 · 종가). Trading History의 실시간 값이 오면 바뀝니다",
+                     f"Rebuilt for {s.get('date', '-')} (ledger, trades, closes); replaced by Trading History's "
+                     "live total when it arrives")
+        if live is None:
             self._kpi.set_value("live", "-")
             self._kpi.set_value("week_pl", "-")
             return
-        self._kpi.set_value("live", _fmt(live), tooltip=tr(
-            "Trading History의 실시간 총자산 (평가액 + 예수금 + CMA + 출금)",
-            "Trading History's live total (valuation + cash + CMA + withdrawn)"))
+        self._kpi.set_value("live", _fmt(live), tooltip=tip)
         this_week = _dt.date.today().isocalendar()[:2]
         before = [w for w in weekly if _dt.date.fromisoformat(w["date"]).isocalendar()[:2] < this_week]
         if not before or not s:
@@ -553,8 +577,39 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             self._pl_scroll_pending = False
             self._pl_table.scrollToTop()
 
-    def _on_sub_tab_changed(self, _index: int):
+    def _on_sub_tab_changed(self, index: int):
+        # The rate and the 구성 통화 button act on the weekly table alone (8.51).
+        self._corner.setVisible(index == 0)
+        # The chart is the weekly one: folded away on 손익 분해 / 종목별 so their
+        # tables get the height, and the 주간 split comes back as it was (8.52).
+        weekly = index == 0
+        if weekly and self.canvas.isHidden():
+            self.canvas.show()
+            if self._weekly_sizes:
+                self._split.setSizes(self._weekly_sizes)
+        elif not weekly and not self.canvas.isHidden():
+            self._weekly_sizes = self._split.sizes()
+            self.canvas.hide()
         self._scroll_breakdown()
+
+    # ---종목별 -> Trading History (8.52) ---
+    def _stock_ticker_at(self, row: int) -> str:
+        item = self._stock_table.item(row, 1) if row >= 0 else None
+        return item.text().strip() if item is not None else ""
+
+    def _on_stock_activated(self, row: int, _col: int = 0):
+        ticker = self._stock_ticker_at(row)
+        if ticker:
+            self.show_trades_requested.emit(ticker)
+
+    def _on_stock_menu(self, pos):
+        row = self._stock_table.rowAt(pos.y())
+        if not self._stock_ticker_at(row):
+            return
+        menu = QMenu(self)
+        menu.addAction(tr("거래 내역 보기 (Trading History)", "Show trades (Trading History)"),
+                       lambda: self._on_stock_activated(row))
+        menu.exec(self._stock_table.viewport().mapToGlobal(pos))
 
     @classmethod
     def _krw(cls, v: float) -> NumericItem:

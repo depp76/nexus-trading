@@ -99,6 +99,11 @@ _KIS_FIRST_LOOKBACK_DAYS = 89
 # Unattended KIS sync (user direction 2026-11-24, docs/ui.md 8.28): at most this
 # often, on the global auto-update tick, executions are imported without the preview.
 _KIS_AUTO_INTERVAL_S = 30 * 60
+# A failed KIS 조회 at app start is tried again this much later, at most
+# _KIS_START_RETRIES times (user direction 2026-12-03: KIS answers 500 now and
+# then right after the start); after that the 30-minute cycle above takes over.
+_KIS_START_RETRY_MS = 60_000
+_KIS_START_RETRIES = 5
 # Toolbar cycle buttons (user direction 2026-11-16, like the Universe
 # 종목(전체) button): (value, label) in click order, the first is the default
 # and shows unchecked. The values stay what the filter code compares.
@@ -106,7 +111,10 @@ _KIS_AUTO_INTERVAL_S = 30 * 60
 # direction, docs/ui.md 8.46): Total Assets' 종목별 sub-tab covers P/L by stock.
 # "buy" (was "status": closed then open, until 2026-12-02): every row by buy
 # order, newest first, whether held or closed (user direction 2026-12-02).
-_GROUP_STATES = (("buy", tr("보기(매수순)", "View (By buy)")), ("month", tr("보기(월별)", "View (Month)")))
+# "매수월별" (was "월별" until 2026-12-03, docs/ui.md 8.51): the month rows group
+# trades by the month they were bought, not the month the P/L happened --
+# Total Assets' 손익 분해 is that one.
+_GROUP_STATES = (("buy", tr("보기(매수순)", "View (By buy)")), ("month", tr("보기(매수월별)", "View (Buy month)")))
 # Short labels (2026-11-16): "시세(30일 숨김)" (110px) set the toolbar width
 # shared by all three tabs and pushed the Universe toolbar past 1440px; the
 # tooltip spells the 30-day rule out.
@@ -128,6 +136,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     price_refresh_failed = pyqtSignal(str)
     price_refresh_ok = pyqtSignal()
     status_message = pyqtSignal(str)  # forwards background-thread progress text to the shown tab's footer row
+    # The tickers of the open positions, sorted, sent when that set changes:
+    # Trading Universe marks them 보유 (docs/ui.md 8.48).
+    held_tickers_changed = pyqtSignal(list)
 
     # Column headers/widths/section grouping all come from history_table.COLUMNS
     # now (docs/ui.md issue #9: this list, SECTIONS and _fit_columns's own
@@ -141,6 +152,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         super().__init__(parent)
         self._closed_data  = []
         self._open_data    = []
+        self._held_sent: list | None = None   # last held_tickers_changed payload
         self._current_path = ""
         self._price_thread: QThread | None = None
         # The running price fetch: its id and, per input index, the record it
@@ -157,6 +169,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._kis_preview_open = False   # a manual preview is waiting: the auto sync stays out
         self._kis_auto_last = None       # time.monotonic() of the last unattended sync start
         self._kis_startup = False        # the running KIS 조회 is the one at app start (no modal on failure)
+        self._kis_start_retries = 0      # retries of a failed start-up KIS 조회 so far
+        self._kis_retry_timer = QTimer(self)
+        self._kis_retry_timer.setSingleShot(True)
+        self._kis_retry_timer.setInterval(_KIS_START_RETRY_MS)
+        self._kis_retry_timer.timeout.connect(self._retry_startup_kis_sync)
         self._cash_thread = None         # the cash check after a KIS 조회 (docs/ui.md 8.43)
         self._cash_pending: list = []    # rows a check offered and the user left for later
         self._row_data: list = []   # (kind, rec) per visible table row
@@ -414,8 +431,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._sort_by_date = False
         self._hide_stale_closed = True
         self._group_btn = self._cycle_button(
-            _GROUP_STATES, tr("매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 월별: 매수순 + 월 요약 행",
-                              "By buy: newest buys first, held or closed / By month: the same with a month summary row"),
+            _GROUP_STATES, tr("매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행 "
+                              "(손익이 생긴 달은 Total Assets의 손익 분해)",
+                              "By buy: newest buys first, held or closed / By buy month: the same with a summary row "
+                              "per month bought (P/L by the month it happened is Total Assets' P/L Breakdown)"),
             lambda: self._on_grouping_changed("buy" if self._sort_by_date else "month"))
         # docs/ui.md 3.5: the 30-day rule used to be hardcoded with no UI
         # trace of it, so a blank current-price cell had no explanation.
@@ -487,6 +506,14 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 "hide_stale": self._hide_stale_closed, "search": self._search_edit.text(),
                 "cash_pending": [dict(r) for r in self._cash_pending],
                 "cash_summary": getattr(self, "_cash_summary", "")}
+
+    def show_stock_trades(self, ticker: str) -> None:
+        """Total Assets' 종목별 row asked for its trades (docs/ui.md 8.52): every
+        buy and sell of `ticker`, held or closed, through the search box (its
+        clear button brings the full list back)."""
+        self._search_edit.setText(ticker)          # searchTextChanged re-filters the table
+        self.status_message.emit(tr(f"{ticker}의 거래만 표시 중 (검색 칸을 비우면 전체)",
+                                    f"Showing {ticker}'s trades only (clear the search box for all)"))
 
     def import_state(self, state: dict) -> None:
         self._search_edit.blockSignals(True)
@@ -995,6 +1022,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         `startup` (run_startup_kis_sync): a failure goes to the footer row only."""
         if self._deposit_thread is not None and self._deposit_thread.isRunning():
             return
+        if not startup:
+            self._kis_retry_timer.stop()     # the user's own KIS 조회 replaces a pending retry
         self._kis_startup = startup
         self._fetch_dep_btn.setEnabled(False)
         self.status_message.emit(tr("KIS에서 예수금·체결 내역 조회 중...", "Fetching deposit and executions from KIS..."))
@@ -1010,6 +1039,19 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         auto-update tick does not query KIS again right after it."""
         self._kis_auto_last = time.monotonic()
         self._fetch_kis_account(startup=True)
+
+    def _retry_startup_kis_sync(self):
+        """The start-up KIS 조회 again, a minute after it failed."""
+        self._kis_start_retries += 1
+        self.run_startup_kis_sync()
+
+    def _schedule_startup_retry(self) -> str:
+        """Arm the next retry of a failed start-up KIS 조회; the footer text
+        that says what happens next."""
+        if self._kis_start_retries < _KIS_START_RETRIES:
+            self._kis_retry_timer.start()
+            return tr(" (1분 후 다시 시도)", " (retrying in 1 min)")
+        return tr(" (KIS 조회 버튼으로 다시 시도)", " (retry with KIS Sync)")
 
     def auto_kis_sync_tick(self):
         """Global auto-update tick (MainWindow): import new KIS executions without
@@ -1094,8 +1136,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         if err:
             if startup:
                 logger.warning("KIS sync at start failed: %s", err)
-                self.status_message.emit(tr("시작 시 KIS 조회 실패 (KIS 조회 버튼으로 다시 시도)",
-                                            "KIS sync at start failed (retry with KIS Sync)"))
+                self.status_message.emit(tr("시작 시 KIS 조회 실패", "KIS sync at start failed")
+                                         + self._schedule_startup_retry())
                 return
             self.status_message.emit(tr("KIS 조회 실패", "KIS fetch failed"))
             QMessageBox.critical(self, _TITLE, tr(f"KIS 계좌를 조회하지 못했습니다:\n{err}",
@@ -1118,7 +1160,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         if result.get("exec_error"):
             if startup:
                 logger.warning("KIS sync at start: executions failed: %s", result["exec_error"])
-                self.status_message.emit(deposit_msg + tr(" · 체결 내역 조회 실패", " · executions could not be fetched"))
+                self.status_message.emit(deposit_msg + tr(" · 체결 내역 조회 실패", " · executions could not be fetched")
+                                         + self._schedule_startup_retry())
                 return
             self.status_message.emit(deposit_msg)
             QMessageBox.warning(self, _TITLE, tr(
@@ -1258,6 +1301,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         return f" · CMA {int(val):,} KRW"
 
     # ---Summary ---
+    def held_tickers(self) -> list:
+        """Sorted tickers of the open positions (no sell yet), blanks dropped."""
+        return sorted({str(r.get("ticker") or "").strip().upper()
+                       for r in self._open_data} - {""})
+
     def _refresh_summary(self):
         """Recompute the position aggregates (ui.history_calc.summarize_positions)
         and render them into the KPI strip."""
@@ -1282,6 +1330,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # (review 2026-11-23 #2); Total Assets keeps the last real one.
         if not self._valuation_pending:
             self.total_asset_updated.emit(cumulative_asset)
+        held = self.held_tickers()
+        if held != self._held_sent:
+            self._held_sent = held
+            self.held_tickers_changed.emit(held)
 
         def _pos_color(v): return LOSS if v < 0 else PROFIT
 

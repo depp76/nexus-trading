@@ -219,6 +219,61 @@ class TestStatusFilterButton(unittest.TestCase):
                 self.assertEqual(shown, visible, status)
 
 
+class TestHeldTickersSync(unittest.TestCase):
+    """docs/ui.md 8.48: Trading History's open positions are 보유 ("On") in
+    Trading Universe; a sell restores the status they had before."""
+
+    def setUp(self):
+        p = patch("ui.universe_tab.atomic_save_json")
+        self.save = p.start()
+        self.addCleanup(p.stop)
+        from ui.universe_tab import UniverseTab
+        with patch("ui.universe_tab.safe_load_json", side_effect=_no_disk):
+            self.tab = UniverseTab()
+        self.tab.all_data = [_stock(t, 100) for t in ("AAA", "BBB", "CCC", "DDD")]
+        self.tab._reload_table()
+        self.tab.custom_settings["highlights"] = {"BBB": "Tg", "CCC": "On"}
+        self.save.reset_mock()
+
+    def _status(self, ticker):
+        row = self.tab.table._ticker_to_row()[ticker]
+        return self.tab.table.item(row, 0).data(0x0100)["status"]
+
+    def test_buy_marks_held_and_sell_restores_the_old_status(self):
+        tab = self.tab
+        tab.sync_held_tickers(["AAA", "BBB", "CCC"])
+        hl = tab.custom_settings["highlights"]
+        self.assertEqual((hl["AAA"], hl["BBB"], hl["CCC"]), ("On", "On", "On"))
+        self.assertEqual(tab.custom_settings["auto_held"], {"AAA": "-", "BBB": "Tg"})   # CCC was On by hand
+        self.assertEqual(self._status("BBB"), "On")
+        self.save.assert_called_once()
+
+        tab.sync_held_tickers([])                   # everything sold
+        self.assertEqual(hl, {"BBB": "Tg", "CCC": "On"})
+        self.assertEqual(tab.custom_settings["auto_held"], {})
+        self.assertEqual(self._status("AAA"), "-")
+        self.assertEqual(self._status("BBB"), "Tg")
+
+    def test_unchanged_set_does_not_save(self):
+        self.tab.sync_held_tickers(["CCC"])
+        self.save.assert_not_called()
+
+    def test_hand_change_while_held_survives_the_sell(self):
+        tab = self.tab
+        tab.sync_held_tickers(["AAA"])
+        tab.toggle_stock("AAA")                     # On -> Tg by hand
+        tab.sync_held_tickers([])
+        self.assertEqual(tab.custom_settings["highlights"]["AAA"], "Tg")
+
+
+class TestHistoryHeldTickers(unittest.TestCase):
+    def test_held_tickers_are_the_open_positions_deduplicated(self):
+        from ui.history_tab import TradingHistoryTab
+        tab = TradingHistoryTab.__new__(TradingHistoryTab)
+        tab._open_data = [{"ticker": "005930"}, {"ticker": " aapl "}, {"ticker": ""}, {"ticker": "005930"}]
+        self.assertEqual(TradingHistoryTab.held_tickers(tab), ["005930", "AAPL"])
+
+
 class TestRowStatusButton(unittest.TestCase):
     """The identity cell's fixed-size blank/Held/Target button cycles the
     row's status on click (user direction 2026-09-29); other clicks in the

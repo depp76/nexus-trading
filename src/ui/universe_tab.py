@@ -540,9 +540,41 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             highlights[ticker] = "Tg"
         else:
             highlights.pop(ticker, None)
+        # A hand-set status is the user's: selling no longer resets it.
+        self.custom_settings.get("auto_held", {}).pop(ticker, None)
 
         self.save_custom_settings()
         self.table.update_row_status(ticker, highlights.get(ticker, "-"))
+
+    def sync_held_tickers(self, tickers):
+        """Mark the open positions of Trading History 보유 ("On") and undo the
+        mark once a position is sold (docs/ui.md 8.48). `auto_held` in
+        custom_settings.json keeps, per ticker marked here, the status it had
+        before ("-" or "Tg"), which comes back after the sell unless the user
+        changed the status in between."""
+        highlights = self.custom_settings.setdefault("highlights", {})
+        auto = self.custom_settings.setdefault("auto_held", {})
+        held = set(tickers)
+        changed = []
+        released = sorted(set(auto) - held)
+        for t in sorted(held):
+            if highlights.get(t) != "On":
+                auto[t] = highlights.get(t, "-")
+                highlights[t] = "On"
+                changed.append(t)
+        for t in released:
+            prev = auto.pop(t)
+            if highlights.get(t) == "On":
+                if prev == "Tg":
+                    highlights[t] = "Tg"
+                else:
+                    highlights.pop(t, None)
+                changed.append(t)
+        if not changed and not released:
+            return
+        self.save_custom_settings()
+        for t in changed:
+            self.table.update_row_status(t, highlights.get(t, "-"))
 
     def _on_add_ticker_clicked(self):
         dlg = AddTickerDialog(self._add_market, self)

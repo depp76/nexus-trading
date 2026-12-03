@@ -13,8 +13,8 @@ import trade_db
 from data.kiwoom_statement import check_balances, ledger_entries, parse_statement_text
 from tests.test_trade_db import TempDBMixin
 from ui.cash_flow_calc import (
-    check_proposals, expected_dividends, merge_dividends, reconcile, replay, rights_dividends, split_auto, suggest,
-    withholding_net,
+    check_proposals, dividend_detail, expected_dividends, ledger_memo, merge_dividends, name_tickers, reconcile, replay,
+    rights_dividends, split_auto, suggest, withholding_net,
 )
 
 app = QApplication.instance() or QApplication([])
@@ -263,6 +263,60 @@ class TestCashLedgerDialog(_Ledger, unittest.TestCase):
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
             dlg._delete_selected()
         self.assertEqual((len(trade_db.load_cash_flows()), changed), (3, [1]))
+
+
+class TestDividendMemo(unittest.TestCase):
+    """docs/ui.md 8.50: the ledger's memo names the stock, and a dividend's
+    shares x dividend per share from the KIS schedule."""
+
+    ROWS = [{"record_date": "2026-06-30", "pay_date": "2026-08-28", "per_share": 374.0},
+            {"record_date": "2026-03-31", "pay_date": "2026-05-29", "per_share": 372.0}]
+
+    def test_quantity_reproduces_the_amount_after_withholding(self):
+        flow = {"date": "2026-08-27", "kind": "dividend", "amount": 268_950.0, "name": "삼성전자"}
+        self.assertEqual(dividend_detail(flow, self.ROWS, [], "005930"), {"qty": 850.0, "per_share": 374.0})
+
+    def test_tax_free_amount_and_no_schedule_match(self):
+        free = {"date": "2026-05-29", "kind": "dividend", "amount": 372.0 * 800, "name": "X"}
+        self.assertEqual(dividend_detail(free, self.ROWS, [], "X")["qty"], 800.0)
+        far = {"date": "2026-07-15", "kind": "dividend", "amount": 1000.0, "name": "X"}
+        self.assertIsNone(dividend_detail(far, self.ROWS, [], "X"))
+
+    def test_falls_back_to_shares_held_before_the_record_day(self):
+        trades = [{"ticker": "005930", "buy_date": "2026-01-02", "qty": 10}]
+        flow = {"date": "2026-08-28", "kind": "dividend", "amount": 1.0, "name": "삼성전자"}
+        self.assertEqual(dividend_detail(flow, self.ROWS, trades, "005930"), {"qty": 10.0, "per_share": 374.0})
+
+    def test_memo_text(self):
+        detail = {"qty": 850.0, "per_share": 374.0}
+        self.assertEqual(ledger_memo({"kind": "dividend", "name": "삼성전자", "memo": "분기"}, detail),
+                         "삼성전자 · 850주 × 374원 · 분기")
+        self.assertEqual(ledger_memo({"kind": "dividend", "name": "삼성전자"}), "삼성전자")
+        kis = {"kind": "dividend", "name": "삼성전자", "memo": "배당일정 추정: 850주 × 374원 − 원천징수 15.4%"}
+        self.assertEqual(ledger_memo(kis, detail), "삼성전자 · " + kis["memo"])     # not repeated
+        self.assertEqual(ledger_memo({"kind": "deposit", "redeposit": 5000.0, "memo": "m"}), "재입금 5,000 · m")
+        self.assertEqual(name_tickers([{"company": "삼성전자", "ticker": "005930"}, {"company": "", "ticker": "1"}]),
+                         {"삼성전자": "005930"})
+
+
+class TestLedgerDividendColumns(TempDBMixin, unittest.TestCase):
+
+    def test_no_stock_column_centered_date_and_memo_after_the_schedule(self):
+        from PyQt6.QtCore import Qt
+        from ui.dialogs import CashLedgerDialog, cash_ledger
+        trade_db.add_cash_flows([{"date": "2026-08-28", "kind": "dividend", "amount": 268_950.0, "name": "삼성전자"}])
+        trade_db.upsert_trade({"company": "삼성전자", "ticker": "005930", "market": "KOSPI", "buy_date": "2026-01-02",
+                               "buy_price": 50_000.0, "qty": 850})
+        with patch.object(cash_ledger.DividendScheduleThread, "start") as start:
+            dlg = CashLedgerDialog()
+        start.assert_called_once()
+        self.assertEqual(dlg._table.columnCount(), 7)
+        self.assertEqual(dlg._table.horizontalHeaderItem(6).text(), "메모")
+        self.assertEqual(dlg._table.item(0, 0).textAlignment(), Qt.AlignmentFlag.AlignCenter)
+        self.assertEqual(dlg._table.item(0, 1).textAlignment(), Qt.AlignmentFlag.AlignCenter)
+        self.assertEqual(dlg._table.item(0, 6).text(), "삼성전자")
+        dlg._on_dividend_schedule({"005930": TestDividendMemo.ROWS}, "")
+        self.assertEqual(dlg._table.item(0, 6).text(), "삼성전자 · 850주 × 374원")
 
 
 class TestHistoryCashCheck(_Ledger, unittest.TestCase):

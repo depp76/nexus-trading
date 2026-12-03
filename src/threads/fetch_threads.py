@@ -800,6 +800,19 @@ class PositionPriceFetchThread(QThread):
         return wk1, wk2, mth1
 
 
+def _kis_failed(what: str, e: BaseException) -> str:
+    """Log a failed KIS call and return the short text for the screen: one
+    line for KIS's or the network's failures, a traceback for anything else
+    (a bug of ours). User direction 2026-12-03: the messages were too long."""
+    from data.collectors.kis import is_expected_kis_failure, kis_error_text
+    text = kis_error_text(e)
+    if is_expected_kis_failure(e):
+        logger.warning("%s: %s", what, text)
+    else:
+        logger.warning("%s: %s", what, text, exc_info=True)
+    return text
+
+
 # ---------------------------------------------------------------------------
 # Account deposit fetch thread (Trading History tab "Fetch" button)
 # ---------------------------------------------------------------------------
@@ -832,8 +845,7 @@ class KisAccountThread(QThread):
             bal = fetch_account_balance()
         except Exception as e:
             # boundary: the thread must always emit finished; the error text is shown to the user.
-            logger.warning("KIS account balance fetch failed", exc_info=True)
-            self.finished.emit({"auto": self._auto}, str(e))
+            self.finished.emit({"auto": self._auto}, _kis_failed("KIS account balance fetch failed", e))
             return
         result = {"deposit": float(bal["deposit"]), "cma": float("nan"), "holdings": bal["holdings"],
                   "holdings_complete": bal.get("holdings_complete", True), "executions": [],
@@ -844,16 +856,14 @@ class KisAccountThread(QThread):
                 result["cma"] = float(fetch_cma_balance())
             except Exception as e:
                 # boundary: the stock account's figures stay usable without the CMA.
-                logger.warning("KIS CMA balance fetch failed", exc_info=True)
-                result["cma_error"] = str(e)
+                result["cma_error"] = _kis_failed("KIS CMA balance fetch failed", e)
         try:
             result["executions"] = fetch_kis_executions(self._start)
             if result["executions"]:
                 result["costs"] = fetch_kis_trade_costs(self._start)
         except Exception as e:
             # boundary: the deposit is still worth showing when the execution query fails.
-            logger.warning("KIS executions fetch failed", exc_info=True)
-            result["exec_error"] = str(e)
+            result["exec_error"] = _kis_failed("KIS executions fetch failed", e)
         tickers = {e["ticker"] for e in result["executions"]}
         if tickers:
             result["markets"] = self._markets_of(tickers)
@@ -913,23 +923,20 @@ class KisCashThread(QThread):
                 result["deposit"] = float(fetch_account_balance()["deposit"])
             except Exception as e:
                 # boundary: the thread must always emit finished; the error text is shown to the user.
-                logger.warning("KIS deposit fetch failed", exc_info=True)
-                self.finished.emit({"auto": self._auto}, str(e))
+                self.finished.emit({"auto": self._auto}, _kis_failed("KIS deposit fetch failed", e))
                 return
             try:
                 result["cma"] = float(fetch_cma_balance())
             except Exception as e:
                 # boundary: the stock account's check stays usable without the CMA.
-                logger.warning("KIS CMA balance fetch failed", exc_info=True)
-                result["cma_error"] = str(e)
+                result["cma_error"] = _kis_failed("KIS CMA balance fetch failed", e)
         today = _dt.date.today().isoformat()
         if self._start:
             try:
                 result["rights"] = fetch_kis_period_rights(self._start, today)
             except Exception as e:
                 # boundary: the dividends are a convenience; the balances are still checked.
-                logger.warning("KIS period-rights fetch failed", exc_info=True)
-                result["dividend_error"] = str(e)
+                result["dividend_error"] = _kis_failed("KIS period-rights fetch failed", e)
             since = (_dt.date.fromisoformat(self._start) - _dt.timedelta(days=183)).isoformat()
             for ticker in self._tickers:
                 if self.isInterruptionRequested():
@@ -938,9 +945,35 @@ class KisCashThread(QThread):
                     result["schedule"][ticker] = fetch_ksd_dividends(ticker, since, today)
                 except Exception as e:
                     # boundary: one stock's schedule must not stop the others.
-                    logger.warning("KIS dividend schedule fetch failed for %s", ticker, exc_info=True)
-                    result["dividend_error"] = str(e)
+                    result["dividend_error"] = _kis_failed(f"KIS dividend schedule fetch failed for {ticker}", e)
         self.finished.emit(result, "")
+
+
+class DividendScheduleThread(QThread):
+    """The 입출금 장부's dividend details (docs/ui.md 8.50): the KIS dividend
+    schedule of every stock in `pay_dates` (ticker -> the ledger's pay days),
+    served from cache/ksd_dividends.json when it already has them.
+
+    finished(schedule, error): schedule is ticker -> rows; error is the last
+    failure's text ("" when every stock came back)."""
+    finished = pyqtSignal(object, str)
+
+    def __init__(self, pay_dates: dict[str, list[str]]):
+        super().__init__()
+        self._pay_dates = pay_dates
+
+    def run(self):
+        from data_fetcher import get_dividend_schedule
+        schedule, error = {}, ""
+        for ticker, days in self._pay_dates.items():
+            if self.isInterruptionRequested():
+                return
+            try:
+                schedule[ticker] = get_dividend_schedule(ticker, days)
+            except Exception as e:
+                # boundary: one stock's schedule must not stop the others; the memo just lacks it.
+                error = _kis_failed(f"dividend schedule failed for {ticker}", e)
+        self.finished.emit(schedule, error)
 
 
 class AssetTrendThread(QThread):

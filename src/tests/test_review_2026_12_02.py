@@ -406,7 +406,10 @@ class TestKisBoundary(unittest.TestCase):
         self.assertNotIn(self.CANO, got[0])
         text = "\n".join(logs.output + [logging.Formatter().formatException(r.exc_info)
                                         for r in logs.records if r.exc_info])
-        self.assertIn("Traceback", text)
+        # An HTTP failure is one line since 2026-12-03 (user direction: the
+        # messages were too long): status and endpoint, no traceback.
+        self.assertIn("KIS deposit fetch failed: KIS 503 x", text)
+        self.assertNotIn("Traceback", text)
         self.assertNotIn(self.CANO, text)
 
     def test_investor_trend_with_a_null_output_falls_back_to_naver(self):

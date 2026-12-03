@@ -229,7 +229,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         from PyQt6.QtWidgets import QPushButton
         tab, col = self._tab()
         self.assertFalse(tab._table.isColumnHidden(col["stocks"]))
-        self.assertEqual([b.text() for b in tab.findChildren(QPushButton)], ["통화(KRW)"])
+        self.assertEqual([b.text() for b in tab.findChildren(QPushButton)], ["구성 통화(KRW)"])
         self.assertEqual(tab.export_state(), {"currency": "KRW"})
 
     def test_missing_tickers_are_reported_in_the_status_bar(self):
@@ -289,7 +289,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._table.item(0, col["stocks"]).text(), f"{w['stocks']:,.0f}")
         before = [[tab._table.item(r, c).text() for c in others] for r in range(2)]
         tab._currency_btn.click()
-        self.assertEqual(tab._currency_btn.text(), "통화(USD)")
+        self.assertEqual(tab._currency_btn.text(), "구성 통화(USD)")
         self.assertEqual(tab._grouped_hdr.group_label(col["stocks"]), "구성(USD)")
         self.assertEqual(tab._grouped_hdr._sub_labels[col["total"]], "총자산(KRW)")
         self.assertEqual(tab._table.item(0, col["date"]).text(), "2026-01-16")
@@ -450,8 +450,60 @@ class TestTotalAssetsTab(unittest.TestCase):
 
     def test_live_total_and_this_week(self):
         tab, _col = self._tab()
+        lbl = tab._kpi.cells["live"][0]
+        # Before Trading History sends its value: the rebuilt total, its day on the tooltip (8.51).
+        self.assertIn("2026-01-16 기준 재계산", lbl.toolTip())
         tab.update_live_asset(5000.0)
-        self.assertEqual(tab._kpi.cells["live"][0].text(), "5,000")
+        self.assertEqual(lbl.text(), "5,000")
+        self.assertIn("Trading History의 실시간", lbl.toolTip())
+        tab.update_live_asset(0.0)                        # a real 0 is shown, not replaced
+        self.assertEqual(lbl.text(), "0")
+
+    def _shown(self, tab):
+        """Show `tab` for the test and destroy it afterwards: two shown tabs
+        left alive made a later Qt test end the test process (2026-12-03)."""
+        from PyQt6.QtWidgets import QApplication
+        tab.show()
+
+        def dispose():
+            tab.close()
+            tab.deleteLater()
+            QApplication.processEvents()
+        self.addCleanup(dispose)
+
+    def test_chart_folds_on_the_breakdowns_and_the_weekly_split_comes_back(self):
+        # docs/ui.md 8.52
+        tab, _col = self._tab()
+        self._shown(tab)
+        tab.resize(1000, 900)
+        tab._split.setSizes([500, 300])
+        sizes = tab._split.sizes()
+        for idx in (1, 2):
+            tab._tabs.setCurrentIndex(idx)
+            self.assertTrue(tab.canvas.isHidden())
+        tab._tabs.setCurrentIndex(0)
+        self.assertFalse(tab.canvas.isHidden())
+        self.assertEqual(tab._split.sizes(), sizes)
+
+    def test_stock_row_asks_for_its_trades(self):
+        tab, _col = self._tab()
+        asked = []
+        tab.show_trades_requested.connect(asked.append)
+        ticker = tab._stock_table.item(0, 1).text()
+        tab._stock_table.cellDoubleClicked.emit(0, 3)
+        tab._on_stock_activated(-1)                       # no row: nothing
+        self.assertEqual(asked, [ticker])
+
+    def test_currency_corner_only_on_the_weekly_tab(self):
+        tab, _col = self._tab()
+        self._shown(tab)
+        self.assertTrue(tab._corner.isVisible())
+        tab._tabs.setCurrentIndex(1)                      # 손익 분해
+        self.assertFalse(tab._corner.isVisible())
+        tab._tabs.setCurrentIndex(2)                      # 종목별
+        self.assertFalse(tab._corner.isVisible())
+        tab._tabs.setCurrentIndex(0)
+        self.assertTrue(tab._corner.isVisible())
 
 
 class TestSharedToolbarWidth(unittest.TestCase):

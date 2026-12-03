@@ -24,7 +24,8 @@ from PyQt6.QtWidgets import (
 
 import trade_db
 from i18n import tr
-from ui.cash_flow_calc import INCOME_KINDS, KIND_LABELS, SOURCE_LABELS, replay
+from threads.fetch_threads import DividendScheduleThread
+from ui.cash_flow_calc import INCOME_KINDS, KIND_LABELS, dividend_detail, ledger_memo, name_tickers, replay
 from ui.colors import LOSS, PROFIT
 from ui.common import (
     KpiStrip, TAB_SPACING, button_row, fit_to_screen, install_table_keys, make_button, make_footer_label,
@@ -38,12 +39,14 @@ logger = logging.getLogger(__name__)
 _TITLE = "Trading History"     # message boxes are titled with the tab name (docs/ui.md 8.5)
 
 COLUMNS = [tr("날짜", "Date"), tr("종류", "Kind"), tr("금액", "Amount"), tr("원금", "Principal"),
-           tr("출금 누계", "Withdrawn"), tr("CMA 투입금", "CMA In"), tr("종목", "Stock"),
-           tr("메모", "Memo"), tr("출처", "Source")]
+           tr("출금 누계", "Withdrawn"), tr("CMA 투입금", "CMA In"), tr("메모", "Memo")]
 # setForeground takes a color, not a hex string.
 PROFIT_COLOR, LOSS_COLOR = QColor(PROFIT), QColor(LOSS)
 
-COL_DATE, COL_KIND, COL_AMOUNT, COL_PRINCIPAL, COL_WITHDRAWN, COL_CMA, COL_NAME, COL_MEMO, COL_SOURCE = range(9)
+COL_DATE, COL_KIND, COL_AMOUNT, COL_PRINCIPAL, COL_WITHDRAWN, COL_CMA, COL_MEMO = range(7)
+# 날짜 ~ CMA 투입금 get this much room beyond their contents (user direction 2026-12-03; the
+# 출처 column was dropped the same day, and 종목 went into the memo, docs/ui.md 8.50).
+_WIDE_COL_PAD = 28
 
 
 class CashLedgerDialog(QDialog):
@@ -55,6 +58,11 @@ class CashLedgerDialog(QDialog):
         self._flows: list[dict] = []
         self._rows: list[dict] = []          # replay rows, newest first (the table's order)
         self._totals: dict = {}
+        self._trades: list[dict] = []
+        self._tickers: dict[str, str] = {}   # company name -> ticker, from the trades
+        self._schedule: dict[str, list] = {}  # ticker -> KIS dividend schedule rows (8.50)
+        self._schedule_tried: set[str] = set()
+        self._div_thread = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
@@ -94,6 +102,8 @@ class CashLedgerDialog(QDialog):
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         header = table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        for c in range(COL_CMA + 1):
+            header.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(COL_MEMO, QHeaderView.ResizeMode.Stretch)
         table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         table.customContextMenuRequested.connect(self._on_context_menu)
@@ -111,9 +121,16 @@ class CashLedgerDialog(QDialog):
         except sqlite3.Error as e:
             self._db_failed(tr("장부를 읽지 못했습니다", "Could not read the ledger"), e)
             return
+        try:
+            self._trades = trade_db.load_all_trades()
+        except sqlite3.Error:
+            logger.warning("Cash ledger: trades unreadable, dividend details skipped", exc_info=True)
+            self._trades = []
+        self._tickers = name_tickers(self._trades)
         rows, self._totals = replay(self._flows)
         self._rows = list(reversed(rows))
         self._fill_table()
+        self._start_dividend_details()
         self._fill_kpis()
         self._footer.setText(tr(f"기록 {len(self._flows)}건 · 더블클릭·Enter 수정, Delete 삭제",
                                 f"{len(self._flows)} entries · double-click/Enter to edit, Delete to remove"))
@@ -132,22 +149,61 @@ class CashLedgerDialog(QDialog):
                     self._money(row["principal"]),
                     self._money(row["withdrawal_total"]),
                     self._money(row["cma_principal"]),
-                    QTableWidgetItem(row.get("name") or ""),
                     QTableWidgetItem(self._memo(row)),
-                    QTableWidgetItem(SOURCE_LABELS.get(row.get("source"), row.get("source") or "")),
                 ]
+                for c in (COL_DATE, COL_KIND):
+                    cells[c].setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 for c, item in enumerate(cells):
                     table.setItem(r, c, item)
+            for c in range(COL_CMA + 1):
+                table.resizeColumnToContents(c)
+                table.setColumnWidth(c, table.columnWidth(c) + _WIDE_COL_PAD)
         finally:
             table.setUpdatesEnabled(True)
 
-    @staticmethod
-    def _memo(row: dict) -> str:
-        memo = row.get("memo") or ""
-        if row["kind"] == "deposit" and row.get("redeposit"):
-            part = tr(f"재입금 {row['redeposit']:,.0f}", f"re-deposit {row['redeposit']:,.0f}")
-            memo = f"{part} · {memo}" if memo else part
-        return memo
+    def _memo(self, row: dict) -> str:
+        detail = None
+        if row["kind"] == "dividend":
+            ticker = self._tickers.get((row.get("name") or "").strip())
+            if ticker and ticker in self._schedule:
+                detail = dividend_detail(row, self._schedule[ticker], self._trades, ticker)
+        return ledger_memo(row, detail)
+
+    # ---dividend details (docs/ui.md 8.50) ---
+    def _start_dividend_details(self):
+        """Fetch (or read from cache) the dividend schedule of the stocks the
+        ledger's dividends name, once per stock while the window is open; the
+        memo cells are redrawn when it comes back."""
+        pay_dates: dict[str, list[str]] = {}
+        for row in self._rows:
+            ticker = self._tickers.get((row.get("name") or "").strip()) if row["kind"] == "dividend" else None
+            if ticker and ticker not in self._schedule_tried:
+                pay_dates.setdefault(ticker, []).append(row["date"])
+        if not pay_dates or (self._div_thread is not None and self._div_thread.isRunning()):
+            return
+        self._schedule_tried |= set(pay_dates)
+        thread = DividendScheduleThread(pay_dates)
+        thread.finished.connect(self._on_dividend_schedule)
+        self._div_thread = thread
+        owner = self.parent()
+        if hasattr(owner, "_track_thread"):
+            owner._track_thread(thread)      # stopped with the app (MainWindow.closeEvent)
+        thread.start()
+
+    def _on_dividend_schedule(self, schedule: dict, error: str):
+        self._schedule.update(schedule)
+        if error:
+            logger.info("Cash ledger: some dividend schedules unavailable: %s", error)
+        if schedule:
+            self._fill_table()
+        self._start_dividend_details()        # dividends added while it ran
+
+    def done(self, result: int) -> None:
+        thread = self._div_thread
+        if thread is not None and thread.isRunning():
+            thread.blockSignals(True)          # no late redraw of a closed window
+            thread.requestInterruption()
+        super().done(result)
 
     @staticmethod
     def _money(value: float, signed: bool = False) -> NumericItem:

@@ -46,11 +46,6 @@ KIND_LABELS = {
     "cma_interest": tr("CMA 이자", "CMA Interest"),
     "other": tr("기타", "Other"),
 }
-SOURCE_LABELS = {
-    "kiwoom": tr("키움 명세서", "Kiwoom statement"),
-    "kis_check": tr("KIS 대조", "KIS check"),
-    "manual": tr("직접 입력", "Manual"),
-}
 INCOME_KINDS = ("dividend", "interest", "cma_interest", "other")
 
 # What each kind does to the stock account's cash and to the CMA's.
@@ -159,6 +154,68 @@ def held_qty(trades: list[dict], ticker: str, day: str) -> float:
         if t.get("sell_date") and t["sell_date"] <= day:
             qty -= float(t.get("sell_qty") or 0.0)
     return max(qty, 0.0)
+
+
+_SCHEDULE_MEMO_PREFIXES = ("배당일정 추정", "Schedule estimate")   # _dividend_memo's own text
+
+
+def name_tickers(trades: list[dict]) -> dict[str, str]:
+    """Company name -> ticker from the trade records (the ledger names its
+    dividends by the statement's company name)."""
+    out: dict[str, str] = {}
+    for t in trades:
+        name, ticker = (t.get("company") or "").strip(), (t.get("ticker") or "").strip()
+        if name and ticker:
+            out.setdefault(name, ticker)
+    return out
+
+
+def dividend_detail(flow: dict, rows: list[dict], trades: list[dict], ticker: str) -> dict | None:
+    """{"qty", "per_share"} of a ledger dividend (docs/ui.md 8.50), or None.
+
+    The per-share amount is the schedule row whose pay day is nearest the
+    ledger's (within DIVIDEND_MATCH_DAYS). The quantity is the one that gives
+    the ledger amount to the won, after withholding or tax-free; failing that,
+    the shares the trades held two weekdays before the record day."""
+    try:
+        day = _dt.date.fromisoformat(flow["date"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    best, best_gap = None, DIVIDEND_MATCH_DAYS + 1
+    for r in rows:
+        try:
+            gap = abs((_dt.date.fromisoformat(r.get("pay_date") or "") - day).days)
+        except ValueError:
+            continue
+        if gap < best_gap and (r.get("per_share") or 0) > 0:
+            best, best_gap = r, gap
+    if best is None:
+        return None
+    ps, amount = float(best["per_share"]), float(flow.get("amount") or 0.0)
+    guesses = {round(amount / ps), round(amount / (ps * 0.846))}
+    for q in sorted(guesses):
+        for cand in (q - 1, q, q + 1):
+            if cand > 0 and (cand * ps == amount or withholding_net(cand * ps) == amount):
+                return {"qty": float(cand), "per_share": ps}
+    qty = held_qty(trades, ticker, _weekdays_before(best["record_date"], 2)) if best.get("record_date") else 0.0
+    return {"qty": qty, "per_share": ps} if qty else None
+
+
+def ledger_memo(row: dict, detail: dict | None = None) -> str:
+    """The 입출금 장부's memo cell (docs/ui.md 8.50): the stock's name first
+    (the 종목 column was folded in here), for a dividend its shares x dividend
+    per share, then the re-deposit note and the row's own memo. A KIS-check
+    dividend's memo already holds the shares and per-share figure, so the
+    derived one is not repeated."""
+    memo = row.get("memo") or ""
+    parts = [row.get("name") or ""]
+    if row.get("kind") == "dividend" and detail and not memo.startswith(_SCHEDULE_MEMO_PREFIXES):
+        parts.append(tr(f"{detail['qty']:,.0f}주 × {detail['per_share']:,.0f}원",
+                        f"{detail['qty']:,.0f} sh x {detail['per_share']:,.0f} KRW"))
+    if row.get("kind") == "deposit" and row.get("redeposit"):
+        parts.append(tr(f"재입금 {row['redeposit']:,.0f}", f"re-deposit {row['redeposit']:,.0f}"))
+    parts.append(memo)
+    return " · ".join(p for p in parts if p)
 
 
 def _already_recorded(flows: list[dict], name: str, pay_date: str) -> bool:
