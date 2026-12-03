@@ -469,7 +469,7 @@ class TestSharedToolbarWidth(unittest.TestCase):
         a = TradingRecordTab()
         buttons = [*u._market_buttons.values(), u.tg_filter_btn, u.filters_btn, u.add_ticker_btn,
                    u.signal_btn,
-                   h._period_btn, h._group_btn, h._stale_btn, h._summary_btn, h._fetch_dep_btn,
+                   h._group_btn, h._stale_btn, h._fetch_dep_btn,
                    h._add_trade_btn,
                    a._currency_btn]
         self.assertEqual({b.width() for b in buttons}, {toolbar_button_width()})

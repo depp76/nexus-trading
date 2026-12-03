@@ -43,13 +43,13 @@ class TestHistoryColumnsStayPut(unittest.TestCase):
         app.processEvents()
         self.tab._apply_filter()
 
-    def test_period_and_grouping_buttons_keep_the_widths(self):
+    def test_search_and_grouping_keep_the_widths(self):
         t = self.tab._table
         base = _widths(t)
         self.assertGreater(t.rowCount(), 30)
-        for period in ("1M", "3M", "YTD", "All"):
-            self.tab._on_period_filter_changed(period)
-            self.assertEqual(_widths(t), base, period)
+        for query in ("Co1", "", "zzz", ""):
+            self.tab._search_edit.setText(query)
+            self.assertEqual(_widths(t), base, query)
         self.tab._sort_by_date = True
         self.tab._apply_filter()
         self.assertEqual(_widths(t), base, "by month")
@@ -58,8 +58,8 @@ class TestHistoryColumnsStayPut(unittest.TestCase):
 
     def test_no_horizontal_scroll_when_the_columns_fit(self):
         t = self.tab._table
-        self.tab._on_period_filter_changed("1M")      # few rows
-        self.tab._on_period_filter_changed("All")     # many rows
+        self.tab._search_edit.setText("Co1")          # few rows
+        self.tab._search_edit.setText("")             # many rows
         app.processEvents()
         self.assertLessEqual(sum(_widths(t)), t.viewport().width())
         self.assertFalse(t.horizontalScrollBar().isVisible())
