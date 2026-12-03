@@ -196,26 +196,58 @@ class TestTotalAssetsTab(unittest.TestCase):
         # No lasting footer line (2026-12-02); the message row (8.47) stays hidden until a message.
         self.assertEqual((tab._footer.text(), tab._footer.message.text()), ("", ""))
         self.assertTrue(tab._footer.isHidden())
-        self.assertEqual(len(tab.fig.axes), 2)
+        self.assertIsNone(tab._chart_dlg)                                       # the chart opens on demand (8.53)
         self.assertEqual(tab._pl_table.item(0, 0).text(), "전체")                  # total first, newest month next
         self.assertEqual(tab._stock_table.rowCount(), 3)
         self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first
+
+    def _chart(self, tab):
+        """Open the 그래프 window (8.53) and destroy it after the test: a shown
+        window left alive made a later Qt test end the test process."""
+        from PyQt6.QtWidgets import QApplication
+        tab.open_chart()
+        dlg = tab._chart_dlg
+
+        def dispose():
+            dlg.close()
+            dlg.deleteLater()
+            QApplication.processEvents()
+        self.addCleanup(dispose)
+        return dlg.chart
 
     def test_chart_hover_marks_the_nearest_week(self):
         import matplotlib.dates as mdates
         from types import SimpleNamespace
         tab, _col = self._tab()
-        ax1, ax2 = tab.fig.axes
+        chart = self._chart(tab)
+        ax1, ax2 = chart.fig.axes
         near_first = mdates.date2num(__import__("datetime").date(2026, 1, 10))
-        tab._on_motion(SimpleNamespace(inaxes=ax2, xdata=near_first))
-        self.assertEqual(tab.hovered, 0)
-        self.assertTrue(all(m.get_visible() for m, _v in tab._hover["markers"]))
-        self.assertIn("2026-01-09", tab._hover["box"].get_text())
-        tab._on_motion(SimpleNamespace(inaxes=ax1, xdata=near_first + 6))
-        self.assertEqual(tab.hovered, 1)
-        tab._on_leave(None)
-        self.assertIsNone(tab.hovered)
-        self.assertFalse(tab._hover["box"].get_visible())
+        chart._on_motion(SimpleNamespace(inaxes=ax2, xdata=near_first))
+        self.assertEqual(chart.hovered, 0)
+        self.assertTrue(all(m.get_visible() for m, _v in chart._hover["markers"]))
+        self.assertIn("2026-01-09", chart._hover["box"].get_text())
+        chart._on_motion(SimpleNamespace(inaxes=ax1, xdata=near_first + 6))
+        self.assertEqual(chart.hovered, 1)
+        chart._on_leave(None)
+        self.assertIsNone(chart.hovered)
+        self.assertFalse(chart._hover["box"].get_visible())
+
+    def test_chart_button_opens_one_window_that_follows_new_results(self):
+        # docs/ui.md 8.53: the chart alone in a modeless window, one of it.
+        tab, _col = self._tab()
+        chart = self._chart(tab)
+        dlg = tab._chart_dlg
+        self.assertTrue(dlg.isVisible())
+        self.assertFalse(dlg.isModal())
+        self.assertEqual(len(chart.fig.axes), 2)
+        tab._chart_btn.click()
+        self.assertIs(tab._chart_dlg, dlg)                                    # the same window, in front
+        chart.show_hover(1)
+        weekly = [dict(w) for w in tab._result["weekly"]]
+        weekly[-1]["total"] += 1_000_000
+        tab.show_result(dict(tab._result, weekly=weekly), auto=True)          # a 60 s update
+        self.assertEqual(chart.hovered, 1)                                     # the marker stays on its week
+        self.assertIn(f"{weekly[-1]['total']:,.0f}", chart.hover_text(1))
 
     def test_newest_week_is_scrolled_into_view(self):
         tab, col = self._tab()
@@ -225,11 +257,12 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(scroll.call_args.args[0].text(), "2026-01-16")
 
     def test_parts_always_shown_and_no_extra_buttons(self):
-        """User direction 2026-12-02: no 구성 / 그래프 / 새로고침 buttons."""
+        """User direction 2026-12-02: no 구성 / 새로고침 buttons; the 그래프 button came
+        back on 2026-12-03 and opens the chart window (docs/ui.md 8.53)."""
         from PyQt6.QtWidgets import QPushButton
         tab, col = self._tab()
         self.assertFalse(tab._table.isColumnHidden(col["stocks"]))
-        self.assertEqual([b.text() for b in tab.findChildren(QPushButton)], ["구성 통화(KRW)"])
+        self.assertEqual([b.text() for b in tab.findChildren(QPushButton)], ["그래프", "구성 통화(KRW)"])
         self.assertEqual(tab.export_state(), {"currency": "KRW"})
 
     def test_missing_tickers_are_reported_in_the_status_bar(self):
@@ -330,22 +363,24 @@ class TestTotalAssetsTab(unittest.TestCase):
         tab, _col = self._tab()
         tab.update_live_asset(5000.0)
 
+        chart = self._chart(tab)
+
         def snapshot():
             kpis = {k: (val.text(), val.toolTip()) for k, (val, _sub) in tab._kpi.cells.items()}
-            ax1, ax2 = tab.fig.axes
+            ax1, ax2 = chart.fig.axes
             lines = [(ln.get_label(), [float(v) for v in ln.get_ydata()]) for ln in ax2.get_lines()]
-            return kpis, lines, ax1.get_ylabel(), ax1.get_ylim(), ax2.get_legend_handles_labels()[1], tab.hover_text(1)
+            return kpis, lines, ax1.get_ylabel(), ax1.get_ylim(), ax2.get_legend_handles_labels()[1], chart.hover_text(1)
         before = snapshot()
         self.assertEqual(before[0]["principal"][0], "2,000")
         self.assertEqual(before[2], "억 원")
         self.assertNotIn("$", before[5])
-        fig_axes = list(tab.fig.axes)
-        with __import__("unittest.mock").mock.patch.object(tab, "_draw") as draw:
+        fig_axes = list(chart.fig.axes)
+        with __import__("unittest.mock").mock.patch.object(chart, "draw") as draw:
             tab._currency_btn.click()
         draw.assert_not_called()                                               # the chart is not even redrawn
         self.assertEqual(tab._currency, "USD")
         self.assertEqual(snapshot(), before)
-        self.assertEqual(list(tab.fig.axes), fig_axes)
+        self.assertEqual(list(chart.fig.axes), fig_axes)
         self.assertFalse(any("$" in text for text, _tip in snapshot()[0].values()))
         s = tab._result["summary"]
         self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr'] * 100:+.1f}%")
@@ -470,20 +505,6 @@ class TestTotalAssetsTab(unittest.TestCase):
             tab.deleteLater()
             QApplication.processEvents()
         self.addCleanup(dispose)
-
-    def test_chart_folds_on_the_breakdowns_and_the_weekly_split_comes_back(self):
-        # docs/ui.md 8.52
-        tab, _col = self._tab()
-        self._shown(tab)
-        tab.resize(1000, 900)
-        tab._split.setSizes([500, 300])
-        sizes = tab._split.sizes()
-        for idx in (1, 2):
-            tab._tabs.setCurrentIndex(idx)
-            self.assertTrue(tab.canvas.isHidden())
-        tab._tabs.setCurrentIndex(0)
-        self.assertFalse(tab.canvas.isHidden())
-        self.assertEqual(tab._split.sizes(), sizes)
 
     def test_stock_row_asks_for_its_trades(self):
         tab, _col = self._tab()
