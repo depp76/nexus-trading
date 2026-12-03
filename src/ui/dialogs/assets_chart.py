@@ -91,7 +91,10 @@ class AssetsChart(QWidget):
         ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:+.0f}%"))
         ax2.legend(loc="upper left", fontsize=8, frameon=False)
         ax2.grid(alpha=0.2)
+        # Every month on the x axis (user direction 2026-12-03), small enough to fit side by side.
+        ax2.xaxis.set_major_locator(mdates.MonthLocator())
         ax2.xaxis.set_major_formatter(mdates.DateFormatter("%y-%m"))
+        ax2.tick_params(axis="x", labelsize=7.5)
         self._add_hover(ax1, ax2, x, sec, tot, weekly)
         self.canvas.draw_idle()
         if hovered is not None and hovered < len(weekly):
