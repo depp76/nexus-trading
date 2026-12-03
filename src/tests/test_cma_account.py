@@ -60,7 +60,7 @@ class TestKisAccountThreadCma(unittest.TestCase):
     BAL = {"deposit": 1000.0, "holdings": [], "holdings_complete": True}
 
     def _run(self, auto=False, cma=None):
-        from threads.fetch_threads import KisAccountThread
+        from threads.account_threads import KisAccountThread
         out = []
         thread = KisAccountThread(None, auto=auto)
         thread.finished.connect(lambda r, e: out.append(r))

@@ -495,7 +495,7 @@ class TestKisAccountThreadCarriesHoldingsComplete(unittest.TestCase):
     """review_codex #4: the balance collector's paging flag must reach the tab."""
 
     def test_flag_is_forwarded(self):
-        from threads.fetch_threads import KisAccountThread
+        from threads.account_threads import KisAccountThread
         for complete in (True, False):
             out = []
             thread = KisAccountThread(None)

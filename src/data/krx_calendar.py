@@ -7,15 +7,14 @@ keeps to the once-a-day use KIS asks for on this TR. If that refresh fails the c
 served with a warning. A day nobody has an answer for raises: guessing "weekday = open" here
 would quietly schedule a weekly check on a holiday.
 """
-import json
 import logging
-import os
 import threading
 import time
 from datetime import date, datetime, timedelta
 
 from data.collectors.kis import KIS_ERRORS, _KST, fetch_kis_holiday_page
 from paths import KRX_CALENDAR_CACHE_FILE
+from data.cache import load_json_cache, save_json_cache
 
 logger = logging.getLogger(__name__)
 
@@ -43,28 +42,17 @@ def parse_holiday_rows(items: list[dict]) -> dict[date, bool]:
 
 
 def _load_cache() -> tuple[dict[date, bool], date | None]:
-    try:
-        with open(KRX_CALENDAR_CACHE_FILE, encoding="utf-8") as f:
-            raw = json.load(f)
+    def parse(raw: dict) -> tuple[dict[date, bool], date]:
         days = {date.fromisoformat(k): bool(v) for k, v in raw["days"].items()}
         return days, date.fromisoformat(raw["fetched_on"])
-    except FileNotFoundError:
-        return {}, None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        logger.warning("KRX calendar cache unreadable, rebuilding it", exc_info=True)
-        return {}, None
+    # Unreadable: rebuilt from the API (a warning -- it costs every page again).
+    return load_json_cache(KRX_CALENDAR_CACHE_FILE, parse, default=lambda: ({}, None),
+                           log=logger, what="KRX calendar", level=logging.WARNING)
 
 
 def _save_cache(days: dict[date, bool], fetched_on: date) -> None:
     payload = {"fetched_on": fetched_on.isoformat(), "days": {d.isoformat(): days[d] for d in sorted(days)}}
-    tmp = KRX_CALENDAR_CACHE_FILE + ".tmp"
-    try:
-        os.makedirs(os.path.dirname(KRX_CALENDAR_CACHE_FILE), exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f)
-        os.replace(tmp, KRX_CALENDAR_CACHE_FILE)
-    except OSError:
-        logger.warning("KRX calendar cache save failed", exc_info=True)
+    save_json_cache(KRX_CALENDAR_CACHE_FILE, payload, log=logger, what="KRX calendar")
 
 
 def _fetch_range(start: date, end: date) -> dict[date, bool]:

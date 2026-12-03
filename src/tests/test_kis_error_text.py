@@ -33,9 +33,9 @@ class TestKisErrorText(unittest.TestCase):
         self.assertFalse(is_expected_kis_failure(KeyError("deposit")))      # a bug keeps its traceback
 
     def test_thread_logs_one_line_without_traceback(self):
-        from threads.fetch_threads import _kis_failed
+        from threads.account_threads import _kis_failed
         e = _http_error(500, "{}", "https://x/uapi/v1/trading/inquire-balance?CANO=1")
-        with self.assertLogs("threads.fetch_threads", logging.WARNING) as logs:
+        with self.assertLogs("threads.account_threads", logging.WARNING) as logs:
             self.assertEqual(_kis_failed("KIS account balance fetch failed", e), "KIS 500 inquire-balance")
         self.assertEqual(logs.records[0].exc_info, None)
         self.assertEqual(logs.records[0].getMessage(), "KIS account balance fetch failed: KIS 500 inquire-balance")

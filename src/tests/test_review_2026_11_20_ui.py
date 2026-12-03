@@ -101,31 +101,31 @@ class TestStaleSender(unittest.TestCase):
 # ---------------------------------------------------------------------------
 class TestThreadsAlwaysEmit(unittest.TestCase):
     def test_single_stock_fetch(self):
-        from threads.fetch_threads import SingleStockFetchThread
+        from threads.universe_threads import SingleStockFetchThread
         t, got = SingleStockFetchThread("KOSPI", "005930"), []
         t.finished.connect(lambda *a: got.append(a))
-        with patch("threads.fetch_threads.fetch_single_stock", side_effect=ValueError("boom")):
+        with patch("threads.universe_threads.fetch_single_stock", side_effect=ValueError("boom")):
             t.run()
         self.assertEqual(got, [(None, "boom", "005930")])
 
     def test_stock_ma(self):
-        from threads.fetch_threads import StockMaThread
+        from threads.chart_threads import StockMaThread
         t, got = StockMaThread("005930", "Samsung", "KOSPI", "pct"), []
         t.finished.connect(lambda *a: got.append(a))
-        with patch("threads.fetch_threads.fetch_stock_ma_multi", side_effect=ValueError("boom")):
+        with patch("threads.chart_threads.fetch_stock_ma_multi", side_effect=ValueError("boom")):
             t.run()
         self.assertEqual(got, [("005930", "Samsung", None, "boom", [], "KOSPI", "pct", [])])
 
     def test_index_ma(self):
-        from threads.fetch_threads import IndexMaThread
+        from threads.chart_threads import IndexMaThread
         t, got = IndexMaThread(), []
         t.finished.connect(lambda *a: got.append(a))
-        with patch("threads.fetch_threads.fetch_all_indices_mas", side_effect=ValueError("boom")):
+        with patch("threads.chart_threads.fetch_all_indices_mas", side_effect=ValueError("boom")):
             t.run()
         self.assertEqual(got, [({}, None)])
 
     def test_position_prices(self):
-        from threads.fetch_threads import PositionPriceFetchThread
+        from threads.account_threads import PositionPriceFetchThread
         t = PositionPriceFetchThread(["A"], ["1"], ["KOSPI"], [1.0], [1.0], [1.0], request_id=7)
         got = []
         t.prices_ready.connect(lambda *a: got.append(a))

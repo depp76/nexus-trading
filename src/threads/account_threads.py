@@ -1,0 +1,473 @@
+"""threads/account_threads.py — Trading History's and Total Assets' threads:
+the positions' prices and P/L (PositionPriceFetchThread; the pure parts are in
+threads/position_calc.py), the KIS 조회 (KisAccountThread), the cash check after
+it (KisCashThread), the 입출금 장부's dividend schedules (DividendScheduleThread)
+and Total Assets' inputs (AssetTrendThread).
+
+Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
+"""
+import datetime as _dt
+import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from PyQt6.QtCore import QThread, pyqtSignal
+
+from i18n import tr
+from data_fetcher import (
+    get_historical_data,
+    start_date,
+)
+
+from threads.position_calc import empty_row, match_listing, position_row, us_quote_targets
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Position price fetch thread (Trading History tab)
+# ---------------------------------------------------------------------------
+class PositionPriceFetchThread(QThread):
+    """
+    Background thread: resolves company names to KRX codes,
+    fetches real-time prices from Naver Finance, and emits P/L results.
+
+    Signal prices_ready(results, request_id): list of dicts, one per input
+    position (``index`` = its position in the input lists), and the
+    ``request_id`` the caller passed in, echoed back so the slot can drop a
+    stale run's results (review_codex.md C10).
+    """
+    prices_ready = pyqtSignal(list, int)
+    status_message = pyqtSignal(str)  # short progress text, forwarded to the shown tab's footer row
+
+    def __init__(self, names: list, tickers: list, markets: list, buy_prices: list, qtys: list, buy_amts: list, is_open: list = None, skip_fetch: list = None,
+                 request_id: int = 0):
+        super().__init__()
+        self.request_id = request_id
+        self._names      = names
+        self._tickers    = tickers
+        self._markets    = markets
+        self._buy_prices = buy_prices
+        self._qtys       = qtys
+        self._buy_amts   = buy_amts
+        self._is_open    = is_open if is_open is not None else [True] * len(names)
+        # skip_fetch[i]=True - skip price/history fetch (name-resolve only, e.g. stale closed positions)
+        self._skip_fetch = skip_fetch if skip_fetch is not None else [False] * len(names)
+
+    def run(self):
+        try:
+            results = self._run()
+        except Exception:
+            # boundary: QThread.run; an empty result still clears the caller's
+            # "loading prices" label (review_agy H7).
+            logger.error("PositionPriceFetchThread failed", exc_info=True)
+            results = []
+        self.prices_ready.emit(results, self.request_id)
+
+    def _run(self) -> list:
+        name_to_info = self._resolve_kr_codes()
+        price_map = self._fetch_kr_prices(name_to_info)
+        us_price_map, us_price_map_usd = self._fetch_us_prices(name_to_info)
+
+        def _compute_pl(i, name):
+            return self._compute_pl(i, name, name_to_info, price_map, us_price_map, us_price_map_usd)
+
+        max_workers = min(10, max(1, len(self._names)))
+        with ThreadPoolExecutor(max_workers=max_workers) as exe:
+            return list(exe.map(lambda arg: _compute_pl(*arg), enumerate(self._names)))
+
+    def _resolve_kr_codes(self) -> dict:
+        """Step 1: name -> {"code", "market"[, "name"]} for the KR positions (given ticker or listing match)."""
+        from data_fetcher import _get_listing_with_norm, is_us_market
+
+        # ---Build name - KRX code mapping ---
+        name_to_info: dict = {}
+        self.status_message.emit(tr("종목 코드 찾는 중...", "Looking up ticker codes..."))
+        try:
+            # Use cached listings with pre-computed NameNorm (no extra .copy() or regex per call)
+            df_krx = _get_listing_with_norm('KRX-DESC')
+            df_etf = _get_listing_with_norm('ETF/KR')
+
+            for i, name in enumerate(self._names):
+                if not name:
+                    continue
+                if name in name_to_info:
+                    continue
+
+                ticker = self._tickers[i]
+                market = self._markets[i]
+
+                if ticker and market and not is_us_market(market):
+                    name_to_info[name] = {"code": ticker, "market": market, "name": name}
+                    continue
+
+                if is_us_market(market):
+                    continue
+
+                info = match_listing(name, df_krx, df_etf)
+                if info is not None:
+                    name_to_info[name] = info
+        except Exception as e:
+            # boundary: each step of this thread runs even when an earlier one failed.
+            logger.warning("[PositionPriceFetch] KRX/ETF listing error: %s", e, exc_info=True)
+        return name_to_info
+
+    def _fetch_kr_prices(self, name_to_info: dict) -> dict:
+        """Step 2: real-time KRX prices via Naver, keyed by code ({} on failure)."""
+        from data_fetcher import fetch_naver_realtime_prices
+
+        # ---Fetch real-time prices via Naver (KRX) ---
+        unique_codes = list({v["code"] for v in name_to_info.values()})
+        price_map: dict = {}
+        if unique_codes:
+            self.status_message.emit(tr(f"국내 시세 받는 중... (Naver, {len(unique_codes)}종목)",
+                                         f"Fetching KR quotes... (Naver, {len(unique_codes)} tickers)"))
+            try:
+                price_map = fetch_naver_realtime_prices(unique_codes)
+            except Exception as e:
+                # boundary: each step of this thread runs even when an earlier one failed.
+                logger.warning("[PositionPriceFetch] Naver price error: %s", e, exc_info=True)
+        return price_map
+
+    def _fetch_us_prices(self, name_to_info: dict) -> tuple[dict, dict]:
+        """Step 3: Yahoo quotes for the rest; fills name_to_info and returns (KRW, USD) price maps by name."""
+        from data_fetcher import get_usd_krw_rate
+
+        # ---Fetch real-time prices via YahooQuery (US/Other) ---
+        us_names, yq_safe = us_quote_targets(self._names, self._tickers, name_to_info)
+
+        us_price_map: dict = {}
+        us_price_map_usd: dict = {}
+        if us_names:
+            self.status_message.emit(tr("Yahoo Finance 응답 기다리는 중...", "Waiting for Yahoo Finance response..."))
+            try:
+                from data_fetcher import yf_quote_batch
+                fx_rate = get_usd_krw_rate()
+                prices = yf_quote_batch(yq_safe, timeout=15, chunk_size=30)
+
+                # We always resolve the name to info, even if closed!
+                for name, safe_name in zip(us_names, yq_safe):
+                    data = prices.get(safe_name)
+                    if isinstance(data, dict):
+                        # fallback: just assign US market
+                        resolved_name = data.get("longName") or data.get("shortName")
+                        name_to_info[name] = {"code": safe_name, "market": "US", "name": resolved_name}
+                        if 'regularMarketPrice' in data:
+                            raw_usd_price = data['regularMarketPrice']
+                            us_price_map_usd[name] = raw_usd_price
+                            us_price_map[name] = raw_usd_price * fx_rate
+            except Exception as e:
+                # boundary: each step of this thread runs even when an earlier one failed.
+                logger.warning("[PositionPriceFetch] US price error: %s", e, exc_info=True)
+        return us_price_map, us_price_map_usd
+
+    def _compute_pl(self, i, name, name_to_info, price_map, us_price_map, us_price_map_usd) -> dict:
+        """Step 4: one position's result row (price, P/L, 1w/2w/1m changes)."""
+        if not name:
+            return empty_row(i)
+        row, curr_price_for_hist = position_row(
+            i, name, name_to_info.get(name), price_map, us_price_map, us_price_map_usd,
+            self._is_open[i], self._qtys[i], self._buy_amts[i])
+        row["wk1"], row["wk2"], row["mth1"] = self._trend_changes(i, name, row["ticker"], curr_price_for_hist)
+        return row
+
+    def _trend_changes(self, i: int, name: str, code: str, curr_price_for_hist: float) -> tuple:
+        """(wk1, wk2, mth1) % changes for position i; zeros when skipped, priceless or failed."""
+        from data_fetcher import fetch_historical_changes
+
+        wk1 = 0.0
+        wk2 = 0.0
+        mth1 = 0.0
+        # ---Past % changes (open AND closed, USD-safe) ---
+        if curr_price_for_hist > 0 and not self._skip_fetch[i]:
+            try:
+                fetch_code = code if code else name
+                changes = fetch_historical_changes(fetch_code, curr_price_for_hist)
+                wk1  = changes.get("5d",  0.0)
+                wk2  = changes.get("10d", 0.0)
+                mth1 = changes.get("20d", 0.0)
+            except Exception as exc:
+                # boundary: one position's trend failure must not drop the other rows.
+                logger.warning("Error fetching trend for %s: %s", name, exc, exc_info=True)
+        return wk1, wk2, mth1
+
+
+def _kis_failed(what: str, e: BaseException) -> str:
+    """Log a failed KIS call and return the short text for the screen: one
+    line for KIS's or the network's failures, a traceback for anything else
+    (a bug of ours). User direction 2026-12-03: the messages were too long."""
+    from data_fetcher import is_expected_kis_failure, kis_error_text
+    text = kis_error_text(e)
+    if is_expected_kis_failure(e):
+        logger.warning("%s: %s", what, text)
+    else:
+        logger.warning("%s: %s", what, text, exc_info=True)
+    return text
+
+
+# ---------------------------------------------------------------------------
+# Account deposit fetch thread (Trading History tab "Fetch" button)
+# ---------------------------------------------------------------------------
+class KisAccountThread(QThread):
+    """Background thread for Trading History's KIS 조회 (docs/ui.md 8.28): the
+    account balance (deposit + holdings) and the executed orders since `start`
+    (a date), plus the market of every traded ticker from the KRX listing.
+
+    finished(result, error): error is "" when the balance came back; result is
+    {"deposit", "cma", "holdings", "holdings_complete", "executions", "costs", "markets", "exec_error",
+    "cma_error", "auto"}
+    -- a failed execution or trade-cost query leaves the deposit usable and says
+    why in exec_error; `cma` is the CMA account's balance (data.collectors.kis.fetch_cma_balance,
+    docs/ui.md 8.37), read on a manual query only and NaN when it was not read or
+    failed (why in cma_error); `costs` are the fees and taxes KIS charged
+    (data.collectors.kis.fetch_kis_trade_costs); `auto` echoes the constructor
+    flag (the tab's unattended sync, docs/ui.md 8.28).
+    (Replaces AccountDepositThread, which fetched the deposit alone; that REST call
+    used to run on the UI thread, roadmap 6-1c.)"""
+    finished = pyqtSignal(object, str)
+
+    def __init__(self, start, parent=None, auto: bool = False):
+        super().__init__(parent)
+        self._start = start
+        self._auto = auto
+
+    def run(self):
+        from data_fetcher import fetch_account_balance, fetch_cma_balance, fetch_kis_executions, fetch_kis_trade_costs
+        try:
+            bal = fetch_account_balance()
+        except Exception as e:
+            # boundary: the thread must always emit finished; the error text is shown to the user.
+            self.finished.emit({"auto": self._auto}, _kis_failed("KIS account balance fetch failed", e))
+            return
+        result = {"deposit": float(bal["deposit"]), "cma": float("nan"), "holdings": bal["holdings"],
+                  "holdings_complete": bal.get("holdings_complete", True), "executions": [],
+                  "costs": [], "markets": {}, "exec_error": "", "cma_error": "", "auto": self._auto}
+        # The unattended sync never touches the cash fields, so it skips the CMA call.
+        if not self._auto:
+            try:
+                result["cma"] = float(fetch_cma_balance())
+            except Exception as e:
+                # boundary: the stock account's figures stay usable without the CMA.
+                result["cma_error"] = _kis_failed("KIS CMA balance fetch failed", e)
+        try:
+            result["executions"] = fetch_kis_executions(self._start)
+            if result["executions"]:
+                result["costs"] = fetch_kis_trade_costs(self._start)
+        except Exception as e:
+            # boundary: the deposit is still worth showing when the execution query fails.
+            result["exec_error"] = _kis_failed("KIS executions fetch failed", e)
+        tickers = {e["ticker"] for e in result["executions"]}
+        if tickers:
+            result["markets"] = self._markets_of(tickers)
+        self.finished.emit(result, "")
+
+    @staticmethod
+    def _markets_of(tickers: set) -> dict:
+        """ticker -> KOSPI / KOSDAQ / ETF from the cached listings ({} for unknown ones)."""
+        from data_fetcher import _get_listing_with_norm
+        out: dict = {}
+        try:
+            for listing, default in (("KRX-DESC", "KRX"), ("ETF/KR", "ETF")):
+                df = _get_listing_with_norm(listing)
+                code_col = "Symbol" if "Symbol" in df.columns else "Code"
+                codes = df[code_col].astype(str).str.zfill(6)
+                for t in tickers - set(out):
+                    row = df[codes == t]
+                    if row.empty:
+                        continue
+                    market = str(row.iloc[0].get("Market", default)) if "Market" in row.columns else default
+                    out[t] = "KOSDAQ" if "KOSDAQ" in market else market
+        except Exception:
+            # kept broad: a listing failure only leaves the market blank (the price fetch resolves it later).
+            logger.warning("KIS executions: market lookup failed", exc_info=True)
+        return out
+
+
+class KisCashThread(QThread):
+    """Trading History's cash check after a KIS 조회 (docs/ui.md 8.39, 8.42,
+    8.43): the stock account's deposit and the CMA balance (or `balances`,
+    the {"deposit", "cma", "cma_error"} KisAccountThread has just read), the
+    account's rights (period-rights) and the dividend schedule of `tickers`
+    (record dates from `start` minus half a year, so a dividend paid after
+    `start` is covered). `auto` is echoed back: the unattended sync's check.
+
+    finished(result, error): result is {"deposit", "cma", "cma_error",
+    "rights", "schedule" (ticker -> rows), "dividend_error", "auto"}; error is ""
+    when the deposit came back. A failed CMA or dividend call leaves its part
+    empty and says why, so the rest can still be checked."""
+    finished = pyqtSignal(object, str)
+
+    def __init__(self, tickers=(), start: str = "", balances: dict | None = None, auto: bool = False):
+        super().__init__()
+        self._tickers = list(tickers)
+        self._start = start
+        self._balances = balances
+        self._auto = auto
+
+    def run(self):
+        from data_fetcher import fetch_account_balance, fetch_cma_balance, fetch_kis_period_rights, fetch_ksd_dividends
+        result = {"cma": float("nan"), "cma_error": "", "rights": [], "schedule": {}, "dividend_error": "",
+                  "auto": self._auto}
+        if self._balances is not None:
+            result.update({k: self._balances[k] for k in ("deposit", "cma", "cma_error") if k in self._balances})
+        else:
+            try:
+                result["deposit"] = float(fetch_account_balance()["deposit"])
+            except Exception as e:
+                # boundary: the thread must always emit finished; the error text is shown to the user.
+                self.finished.emit({"auto": self._auto}, _kis_failed("KIS deposit fetch failed", e))
+                return
+            try:
+                result["cma"] = float(fetch_cma_balance())
+            except Exception as e:
+                # boundary: the stock account's check stays usable without the CMA.
+                result["cma_error"] = _kis_failed("KIS CMA balance fetch failed", e)
+        today = _dt.date.today().isoformat()
+        if self._start:
+            try:
+                result["rights"] = fetch_kis_period_rights(self._start, today)
+            except Exception as e:
+                # boundary: the dividends are a convenience; the balances are still checked.
+                result["dividend_error"] = _kis_failed("KIS period-rights fetch failed", e)
+            since = (_dt.date.fromisoformat(self._start) - _dt.timedelta(days=183)).isoformat()
+            for ticker in self._tickers:
+                if self.isInterruptionRequested():
+                    return
+                try:
+                    result["schedule"][ticker] = fetch_ksd_dividends(ticker, since, today)
+                except Exception as e:
+                    # boundary: one stock's schedule must not stop the others.
+                    result["dividend_error"] = _kis_failed(f"KIS dividend schedule fetch failed for {ticker}", e)
+        self.finished.emit(result, "")
+
+
+class DividendScheduleThread(QThread):
+    """The 입출금 장부's dividend details (docs/ui.md 8.50): the KIS dividend
+    schedule of every stock in `pay_dates` (ticker -> the ledger's pay days),
+    served from cache/ksd_dividends.json when it already has them.
+
+    finished(schedule, error): schedule is ticker -> rows; error is the last
+    failure's text ("" when every stock came back)."""
+    finished = pyqtSignal(object, str)
+
+    def __init__(self, pay_dates: dict[str, list[str]]):
+        super().__init__()
+        self._pay_dates = pay_dates
+
+    def run(self):
+        from data_fetcher import get_dividend_schedule
+        schedule, error = {}, ""
+        for ticker, days in self._pay_dates.items():
+            if self.isInterruptionRequested():
+                return
+            try:
+                schedule[ticker] = get_dividend_schedule(ticker, days)
+            except Exception as e:
+                # boundary: one stock's schedule must not stop the others; the memo just lacks it.
+                error = _kis_failed(f"dividend schedule failed for {ticker}", e)
+        self.finished.emit(schedule, error)
+
+
+class AssetTrendThread(QThread):
+    """The Total Assets tab's inputs (docs/ui.md 8.40, 8.44): the cash-flow
+    ledger, the trades and a daily close for every traded ticker, plus USD/KRW
+    and KOSPI. The tab does the maths (ui.assets_calc).
+
+    USD/KRW is the day's 매매기준율 (user direction 2026-12-02); days before
+    that series starts, or every day when it cannot be read, take Yahoo's
+    close (`fx_source` says which: "base", "mixed" or "yahoo").
+
+    Today's close of every stock held and of KOSPI is the live price (Naver
+    for KR codes, Yahoo for the rest) when one comes back: the daily-history
+    cache keeps today's first bar, so the 60-second auto update would
+    otherwise repeat the same numbers all day (user direction 2026-12-02).
+
+    progress(text); finished(result, error): result is {"flows", "trades",
+    "prices" (ticker -> {date: close}), "kospi", "fx", "fx_source"}, error ""
+    on success."""
+    progress = pyqtSignal(str)
+    finished = pyqtSignal(object, str)
+
+    def run(self):
+        import trade_db
+        from data_fetcher import get_usd_krw_base_history, get_usd_krw_history
+        try:
+            flows = trade_db.load_cash_flows()
+            trades = trade_db.load_all_trades()
+            starts = [f["date"] for f in flows] + [t["buy_date"] for t in trades if t.get("buy_date")]
+            start = min(starts) if starts else start_date()
+            tickers = sorted({t["ticker"] for t in trades if t.get("ticker")})
+            prices = {}
+            for i, ticker in enumerate(tickers, 1):
+                if self.isInterruptionRequested():
+                    return
+                self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})", f"Loading prices... ({i}/{len(tickers)})"))
+                prices[ticker] = self._closes(get_historical_data(ticker, start))
+            self.progress.emit(tr("매매기준율 불러오는 중...", "Loading USD/KRW base rates..."))
+            fx_start = (_dt.date.fromisoformat(start) - _dt.timedelta(days=10)).isoformat()   # a rate for a weekend start
+            fx, fx_source = self.merge_fx(get_usd_krw_base_history(fx_start), self._closes(get_usd_krw_history()),
+                                          fx_start)
+            kospi = self._closes(get_historical_data("KS11", start))
+            self._overlay_live(trades, prices, kospi, _dt.date.today().isoformat())
+            result = {"flows": flows, "trades": trades, "prices": prices,
+                      "kospi": kospi, "fx": fx, "fx_source": fx_source}
+        except Exception as e:
+            # boundary: the thread must always emit finished; the error text is shown to the user.
+            logger.warning("Asset trend inputs failed", exc_info=True)
+            self.finished.emit({}, str(e))
+            return
+        self.finished.emit(result, "")
+
+    @staticmethod
+    def held_tickers(trades: list[dict], today: str) -> set[str]:
+        """Tickers with shares left at `today`."""
+        held = {}
+        for t in trades:
+            if not t.get("ticker") or (t.get("buy_date") or "9999") > today:
+                continue
+            qty = float(t.get("qty") or 0.0)
+            if t.get("sell_date") and t["sell_date"] <= today:
+                qty -= float(t.get("sell_qty") or 0.0)
+            held[t["ticker"]] = held.get(t["ticker"], 0.0) + qty
+        return {k for k, q in held.items() if q > 0}
+
+    def _overlay_live(self, trades: list[dict], prices: dict, kospi: dict, today: str) -> None:
+        """Write today's live price over today's close (in place); a quote
+        that does not come back leaves the history's value."""
+        from data_fetcher import (
+            fetch_naver_realtime_index_prices, fetch_naver_realtime_prices, is_kr_code, yf_quote_batch,
+        )
+        held = sorted(self.held_tickers(trades, today))
+        kr = [t for t in held if is_kr_code(t)]
+        us = [t for t in held if not is_kr_code(t)]
+        live = {}
+        try:
+            live.update(fetch_naver_realtime_prices(kr) if kr else {})
+            for sym, q in (yf_quote_batch(us, timeout=10) if us else {}).items():
+                if isinstance(q, dict) and q.get("regularMarketPrice"):
+                    live[sym] = float(q["regularMarketPrice"])
+            k = fetch_naver_realtime_index_prices(("KOSPI",)).get("KOSPI")
+        except Exception:
+            # boundary: live prices are a refinement; yf_quote_batch raises arbitrary types.
+            logger.warning("Live prices for Total Assets failed", exc_info=True)
+            return
+        for ticker, price in live.items():
+            if ticker in prices and price and price > 0:
+                prices[ticker][today] = price
+        if k and k > 0:
+            kospi[today] = k
+
+    @staticmethod
+    def merge_fx(base: dict, yahoo: dict, start: str) -> tuple[dict, str]:
+        """The base rates from `start` on, with Yahoo's closes only for the
+        days before the first of them."""
+        if not base:
+            return yahoo, "yahoo"
+        first = min(base)
+        earlier = {d: v for d, v in yahoo.items() if start <= d < first}
+        return {**earlier, **base}, ("mixed" if earlier else "base")
+
+    @staticmethod
+    def _closes(df) -> dict:
+        """{YYYY-MM-DD: close}; empty when the frame has no Date/Close."""
+        if df is None or df.is_empty() or "Date" not in df.columns or "Close" not in df.columns:
+            return {}
+        return {str(d): float(c) for d, c in zip(df["Date"], df["Close"]) if c is not None}

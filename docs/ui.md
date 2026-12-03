@@ -1060,7 +1060,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   (KS11 / KQ11, 전략과 같은 `get_historical_data` 경로)로 판단하고, 표시 시작일보다 200일 앞부터 읽어 첫 표시일 상태도 전략과 같다.
   범례 "L1 Risk-on(종가 판단)", 그래프 아래 한 줄 안내(기준 변형)와 그 툴팁에 규칙·다음 거래일부터 적용·A0 미사용·다른 매수 조건 존재.
   변형이 시장 조건을 쓰지 않으면 음영 없이 범례 "A0: 시장 조건 없음". 해외 지수 패널은 음영 없음(후속).
-- **잠정값**: KR 일봉이 오늘·평일·15:40 전이면 장중 봉으로 본다(`threads.fetch_threads.kr_bar_is_provisional`).
+- **잠정값**: KR 일봉이 오늘·평일·15:40 전이면 장중 봉으로 본다(`threads.chart_threads.kr_bar_is_provisional`).
   채널은 그 봉부터 옅은 표식 + 마우스 값 "· 잠정(장중)". 국면은 그 봉이 점검일일 때(그날 판단이 장중 값) 그 칸을 더 옅게.
   `weekly_check_days` 확인 결과: 점검 요일이 월요일(기본)이면 미완성 주의 첫 거래일이 그대로 진짜 점검일이라 잠정이 아니다.
   점검 요일이 그 주에 아직 오지 않았는데 마지막 거래일이 대신 점검일로 뽑힌 경우만 그 날부터 잠정으로 표시한다(그 주 월요일 등은 지난주 점검으로 확정).
@@ -1099,7 +1099,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 
 ### 8.28 Trading History: KIS 조회 — 예수금과 체결 내역 (2026-11-18)
 
-- **버튼**: '예수금 조회' → **'KIS 조회'**(같은 자리·같은 폭). 한 번에 KIS 계좌의 예수금, 보유 종목, 새 체결 내역을 가져온다(`threads.fetch_threads.KisAccountThread`).
+- **버튼**: '예수금 조회' → **'KIS 조회'**(같은 자리·같은 폭). 한 번에 KIS 계좌의 예수금, 보유 종목, 새 체결 내역을 가져온다(`threads.account_threads.KisAccountThread`).
   예수금은 이전처럼 예수금 칸에 바로 넣고 결과는 상태 표시줄. 사용자 결정: 거래 추가로 매매를 하나씩 적는 번거로움을 없애되, 체결 가져오기를 따로 두지 않고 예수금 조회에 합친다.
 - **체결 조회**: KIS 주식일별주문체결조회(`inquire-daily-ccld`), 오늘부터 89일 안은 `TTTC0081R`, 그 앞은 `CTSC9215R`(`data.collectors.kis.fetch_kis_executions`).
   조회 시작일은 마지막으로 가져온 주문의 날짜, 처음이면 89일 전.
@@ -1378,7 +1378,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   평가일은 KOSPI 거래일 + 입출금·매매가 있던 날(주말 이체 포함) + 오늘.
 - **TWR**: 증권 계좌 자산 기준(총자산 기준이면 이자 없는 출금이 매년 수익률을 더 깎는다). 날마다 r = (S_d − 그날 입금 + 그날 출금) / S_{d−1} − 1을
   곱해 잇는다. CMA 이동·배당·이자는 계좌 안의 움직임이라 흐름이 아니다. KPI: 누적 · 연환산 · 올해, 같은 기간 KOSPI.
-- **데이터**: `AssetTrendThread`(threads/fetch_threads.py)가 장부·거래·기존 기록과 종목별 일봉·KOSPI·USD/KRW를 읽고, 계산은 탭이 `build()`로 한다.
+- **데이터**: `AssetTrendThread`(threads/account_threads.py)가 장부·거래·기존 기록과 종목별 일봉·KOSPI·USD/KRW를 읽고, 계산은 탭이 `build()`로 한다.
   탭을 처음 열 때 한 번, 그 뒤는 새로고침으로.
 - **탭**("Asset Trend", Cash Flow 뒤): 툴바 새로고침 → KPI 띠 총자산 · 증권 계좌 자산 · 출금 · 원금 · 총 손익 | TWR 누적 · 연환산 · 올해 · KOSPI 올해 →
   차트(위: 증권 계좌 자산 + 출금 누적 면, 기존 Total Assets 기록 점선 / 아래: 누적 TWR vs KOSPI) → 주간 표(주의 마지막 평가일, 최신 위: 주식 평가 · 예수금 · CMA ·

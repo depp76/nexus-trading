@@ -112,7 +112,7 @@ class TestPriceResultsFollowTheRecord(_TabCase):
         self.assertEqual(fresh["curr_price"], 0.0)
 
     def test_thread_echoes_request_id(self):
-        from threads.fetch_threads import PositionPriceFetchThread
+        from threads.account_threads import PositionPriceFetchThread
         t = PositionPriceFetchThread([""], [""], [""], [0], [0], [0], [True], [True], request_id=7)
         got = []
         t.prices_ready.connect(lambda res, rid: got.append((len(res), rid)))

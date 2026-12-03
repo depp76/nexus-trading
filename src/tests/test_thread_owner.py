@@ -80,20 +80,20 @@ class TestSignalSlotArity(unittest.TestCase):
     """The worker signals now echo request context so slots are bound methods."""
 
     def test_single_stock_signal_carries_ticker(self):
-        from threads.fetch_threads import SingleStockFetchThread
+        from threads.universe_threads import SingleStockFetchThread
         got = []
         t = SingleStockFetchThread("KOSPI", "005930")
         t.finished.connect(lambda r, e, tk: got.append((r, e, tk)))
-        with patch("threads.fetch_threads.fetch_single_stock", return_value=({"ticker": "005930"}, None)):
+        with patch("threads.universe_threads.fetch_single_stock", return_value=({"ticker": "005930"}, None)):
             t.run()
         self.assertEqual(got, [({"ticker": "005930"}, "", "005930")])
 
     def test_stock_ma_signal_carries_market_and_change_mode(self):
-        from threads.fetch_threads import StockMaThread
+        from threads.chart_threads import StockMaThread
         got = []
         t = StockMaThread("AAPL", "Apple", "NASDAQ 150", change_mode="pct")
         t.finished.connect(lambda *a: got.append(a))
-        with patch("threads.fetch_threads.fetch_stock_ma_multi", return_value=(None, "boom")):
+        with patch("threads.chart_threads.fetch_stock_ma_multi", return_value=(None, "boom")):
             t.run()
         self.assertEqual(len(got), 1)
         ticker, name, df, err, inv, market, cm, overlays = got[0]

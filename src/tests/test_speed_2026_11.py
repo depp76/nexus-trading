@@ -156,7 +156,7 @@ class TestJp10yIncremental(unittest.TestCase):
 
 class TestIndicesRunAlongsideMarkets(unittest.TestCase):
     def test_indices_do_not_hold_the_markets_back_and_come_first_in_the_rows(self):
-        from threads.fetch_threads import AllDataFetchThread
+        from threads.universe_threads import AllDataFetchThread
         started = {}
         market_started = threading.Event()
 
@@ -177,7 +177,7 @@ class TestIndicesRunAlongsideMarkets(unittest.TestCase):
         t.market_loaded.connect(lambda part, rows: loaded.append(part))
         t.failed.connect(lambda reason, parts: failed.append(parts))
         with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=slow_indices), \
-             patch("threads.fetch_threads.fetch_market_data", side_effect=market):
+             patch("threads.universe_threads.fetch_market_data", side_effect=market):
             t.run()
         self.assertEqual([x["ticker"] for x in done[0]], ["^KS11", "KOSPI", "KOSDAQ"])   # indices first
         self.assertEqual(done[0][0]["market"], "Index")
@@ -185,15 +185,15 @@ class TestIndicesRunAlongsideMarkets(unittest.TestCase):
         self.assertEqual(failed, [])
 
     def test_a_failed_index_step_keeps_the_markets(self):
-        from threads.fetch_threads import AllDataFetchThread
+        from threads.universe_threads import AllDataFetchThread
         t = AllDataFetchThread()
         done, failed = [], []
         t.finished_all.connect(done.append)
         t.failed.connect(lambda reason, parts: failed.append(parts))
         with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=RuntimeError("down")), \
-             patch("threads.fetch_threads.fetch_market_data",
+             patch("threads.universe_threads.fetch_market_data",
                    side_effect=lambda m, n, cb: [{"ticker": m, "market": m}]), \
-             self.assertLogs("threads.fetch_threads", level="WARNING"):
+             self.assertLogs("threads.universe_threads", level="WARNING"):
             t.run()
         self.assertEqual([x["ticker"] for x in done[0]], ["KOSPI", "KOSDAQ"])
         self.assertEqual(failed, [["Indices"]])

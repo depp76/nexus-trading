@@ -1,0 +1,338 @@
+"""threads/universe_threads.py — the Trading Universe's threads: the full load
+(AllDataFetchThread), the 60-second lightweight quote refresh
+(UniverseLightweightFetchThread), one added stock (SingleStockFetchThread) and
+the ticker check of the trade-edit dialog (TickerValidateThread).
+
+Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
+"""
+import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from PyQt6.QtCore import QThread, pyqtSignal
+
+from i18n import tr
+from data_fetcher import (
+    fetch_market_data,
+    fetch_single_stock,
+    _fetch_naver_info,
+    INDEX_TICKERS,
+)
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Single stock fetch thread
+# ---------------------------------------------------------------------------
+class SingleStockFetchThread(QThread):
+    """Background thread to fetch a single stock without blocking the UI.
+
+    finished(result | None, error, ticker): the requested ticker is echoed so
+    callers that fan out several lookups can tell the results apart in a bound
+    method slot."""
+    finished = pyqtSignal(object, str, str)
+
+    def __init__(self, market, ticker):
+        super().__init__()
+        self.market = market
+        self.ticker = ticker
+
+    def run(self):
+        try:
+            result, error = fetch_single_stock(self.market, self.ticker)
+        except Exception as e:
+            # boundary: QThread.run; always emit so the Add button is re-enabled (review_agy H7).
+            logger.error("SingleStockFetchThread failed for %s", self.ticker, exc_info=True)
+            result, error = None, str(e) or type(e).__name__
+        self.finished.emit(result, error or "", self.ticker)
+
+
+# ---------------------------------------------------------------------------
+# Ticker validation thread (TradeEntryDialog)
+# ---------------------------------------------------------------------------
+class TickerValidateThread(QThread):
+    """Resolve a ticker's display name for TradeEntryDialog without blocking the UI.
+
+    Tries fetch_single_stock first, then falls back to yahooquery, then (for
+    KOSPI/KOSDAQ) Naver — the same three-source chain TradeEntryDialog.on_save()
+    used to run synchronously on the UI thread.
+    """
+    finished = pyqtSignal(bool, str, str)  # is_valid, company, error
+
+    def __init__(self, market, ticker):
+        super().__init__()
+        self.market = market
+        self.ticker = ticker
+
+    def run(self):
+        market, ticker = self.market, self.ticker
+        is_valid = False
+        company = ticker
+        err = ""
+        try:
+            res, err = fetch_single_stock(market, ticker)
+            if res is not None:
+                is_valid = True
+                company = res.get("name", ticker)
+
+            if not is_valid or company == ticker or company.upper() == ticker.upper():
+                try:
+                    from yahooquery import Ticker as YQTicker
+                    yf_sym = ticker
+                    if market == "KOSPI":
+                        yf_sym = f"{ticker}.KS"
+                    elif market == "KOSDAQ":
+                        yf_sym = f"{ticker}.KQ"
+                    elif "." in ticker:
+                        yf_sym = ticker.replace(".", "-")
+
+                    qt = YQTicker(yf_sym).quote_type
+                    if qt and isinstance(qt, dict) and yf_sym in qt and isinstance(qt[yf_sym], dict):
+                        fetched = qt[yf_sym].get('longName') or qt[yf_sym].get('shortName')
+                        if fetched:
+                            company = fetched
+                            is_valid = True
+                except Exception:
+                    # kept broad: yahooquery raises arbitrary third-party exception types.
+                    logger.debug("yahooquery company-name lookup failed for ticker=%s", ticker, exc_info=True)
+
+            if (not is_valid or company == ticker or company.upper() == ticker.upper()) and market in ("KOSPI", "KOSDAQ"):
+                try:
+                    n_nv, _ = _fetch_naver_info(ticker)
+                    if n_nv:
+                        company = n_nv
+                        is_valid = True
+                except Exception:
+                    # boundary: last fallback of the name chain; _fetch_naver_info handles its own fetch errors, so only bugs land here.
+                    logger.warning("Naver company-name lookup failed for ticker=%s", ticker, exc_info=True)
+        except Exception as e:
+            # boundary: the thread must always emit finished so the dialog is released.
+            logger.warning("TickerValidateThread failed for ticker=%s", ticker, exc_info=True)
+            err = str(e)
+
+        self.finished.emit(is_valid, company, err or "")
+
+
+# ---------------------------------------------------------------------------
+# All-market data fetch thread (full load)
+# ---------------------------------------------------------------------------
+# The Trading Universe's markets and how many names each brings, in display
+# order (docs/ui.md 2.1). Only the markets switched on in the toolbar are
+# fetched; NASDAQ 150 and S&P500 are off by default.
+UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "NASDAQ 150": 150, "S&P500": 510}
+DEFAULT_UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ")
+
+
+def _merge_market_rows(all_data: list, market_results: dict, markets) -> list:
+    """Append each market's rows to `all_data` (the index rows are already in
+    it), in display order; returns the markets that came back empty.
+
+    A name in both NASDAQ 150 and S&P500 (AAPL, MSFT, ...) is one row, under
+    the first market in display order; `also_in` lists its other markets, so
+    switching the first one off keeps the row under the other
+    (UniverseTab._rows_for_markets)."""
+    empty = []
+    first = {x.get("ticker"): x for x in all_data}
+    for market in markets:
+        rows = market_results.get(market, [])
+        for x in rows:
+            kept = first.get(x.get("ticker"))
+            if kept is None:
+                first[x.get("ticker")] = x
+                all_data.append(x)
+            elif kept.get("market") != market and market not in kept.get("also_in", []):
+                kept.setdefault("also_in", []).append(market)
+        if not rows:
+            empty.append(market)
+    return empty
+
+
+class AllDataFetchThread(QThread):
+    market_loaded = pyqtSignal(str, list)
+    market_progress = pyqtSignal(str, int, int)
+    finished_all = pyqtSignal(list)
+    # (reason, failed parts) just before finished_all when any part --
+    # "Indices" or one of the markets -- raised or came back empty, so the
+    # tab can keep its previous rows for those parts (docs/ui.md 8.8).
+    failed = pyqtSignal(str, list)
+
+    def __init__(self, markets=DEFAULT_UNIVERSE_MARKETS, include_indices: bool = True):
+        """`markets`: which of UNIVERSE_MARKET_SIZES to fetch; `include_indices`
+        False for a market switched on after a refresh (only its rows)."""
+        super().__init__()
+        self.markets = tuple(m for m in UNIVERSE_MARKET_SIZES if m in set(markets))
+        self.include_indices = include_indices
+
+    def run(self):
+        from data_fetcher import fetch_major_indices_as_stocks
+
+        all_data = []
+        failed_parts = []
+        try:
+            # Indices and the selected markets all at once (2026-11-16: the
+            # index step used to finish first, 1.3-2.7 s, before any market
+            # started). The rows are still assembled indices first.
+            markets_config = [(m, UNIVERSE_MARKET_SIZES[m]) for m in self.markets]
+
+            if self.include_indices:
+                self.market_progress.emit("Indices", 0, len(INDEX_TICKERS))
+            for market, top_n in markets_config:
+                self.market_progress.emit(market, 0, top_n)
+
+            def fetch_market_task(market, top_n):
+                def progress_cb(current, total, m=market):
+                    self.market_progress.emit(m, current, total)
+                return fetch_market_data(market, top_n, progress_cb)
+
+            indices_data = []
+            market_results = {}
+            n_tasks = len(markets_config) + (1 if self.include_indices else 0)
+            with ThreadPoolExecutor(max_workers=max(1, n_tasks)) as executor:
+                futures = {executor.submit(fetch_market_task, m, n): m for m, n in markets_config}
+                if self.include_indices:
+                    futures[executor.submit(fetch_major_indices_as_stocks)] = "Indices"
+                for future in as_completed(futures):
+                    part = futures[future]
+                    try:
+                        data = future.result()
+                    except Exception as e:
+                        # boundary: one part's failure must not lose the others.
+                        logger.warning("Error fetching %s: %s", part, e, exc_info=True)
+                        if part == "Indices":
+                            failed_parts.append("Indices")
+                        else:
+                            market_results[part] = []
+                        continue
+                    self.market_loaded.emit(part, data)
+                    if part == "Indices":
+                        indices_data = data
+                        if not data:
+                            failed_parts.append("Indices")
+                    else:
+                        market_results[part] = data
+            all_data.extend(indices_data)
+            failed_parts += _merge_market_rows(all_data, market_results, self.markets)
+            del market_results  # release the intermediate dict to free memory
+        except Exception as e:
+            # boundary: the thread must reach finally and emit finished.
+            logger.warning("Error inside AllDataFetchThread.run: %s", e, exc_info=True)
+            failed_parts = (["Indices"] if self.include_indices else []) + list(self.markets)
+        finally:
+            if failed_parts:
+                parts = list(dict.fromkeys(failed_parts))
+                self.failed.emit(tr(f"데이터 없음: {', '.join(parts)}", f"no data for {', '.join(parts)}"), parts)
+            self.finished_all.emit(all_data)
+
+
+# ---------------------------------------------------------------------------
+# Lightweight universe refresh thread (periodic 60-s tick)
+# ---------------------------------------------------------------------------
+def _quote_sources(rows: list) -> tuple[list, list, list]:
+    """The tickers of `rows` by where their live quote comes from:
+    (KR stocks, KR indices, Yahoo -- US stocks, foreign indices, WTI)."""
+    kr_tickers, kr_index_tickers, us_yf_tickers = [], [], []
+    for item in rows:
+        ticker = item.get("ticker", "")
+        if not ticker:
+            continue
+        if item.get("is_index", False):
+            if ticker in ("^KS11", "KS11", "KOSPI", "^KQ11", "KQ11", "KOSDAQ"):
+                kr_index_tickers.append(ticker)
+            elif ticker.startswith("^") or ticker == "CL=F":
+                us_yf_tickers.append(ticker)
+        elif item.get("market") in ("KOSPI", "KOSDAQ"):
+            kr_tickers.append(ticker)
+        else:
+            us_yf_tickers.append(ticker)
+    return kr_tickers, kr_index_tickers, us_yf_tickers
+
+
+def _apply_quote(item: dict, new_price: float) -> bool:
+    """Write a new quote into a Universe row; False when the price is unchanged.
+
+    A US equity row keeps its quote in usd_price (what the Price cell shows)
+    and price in KRW; Yahoo's quote is in USD."""
+    usd_row = item.get("currency") == "$" and not item.get("is_index", False)
+    if (item.get("usd_price") if usd_row else item.get("price", 0.0)) == new_price:
+        return False
+    if usd_row:
+        old_price, old_usd = item.get("price") or 0.0, item.get("usd_price") or 0.0
+        # Same KRW rate as the full refresh used (the row's own ratio).
+        item["price"] = new_price * (old_price / old_usd) if old_price > 0 and old_usd > 0 else new_price
+        item["usd_price"] = new_price
+    else:
+        item["price"] = new_price
+    return True
+
+
+class UniverseLightweightFetchThread(QThread):
+    finished_all = pyqtSignal(list)
+    status_message = pyqtSignal(str)  # short progress text for the shown tab's footer row
+    # Emitted just before finished_all when the tick fetched nothing usable:
+    # an exception, or no quote at all for the tickers it asked for (the
+    # collectors return {} on a network failure instead of raising). A tick
+    # that gets some quotes is not a failure. (docs/ui.md 1.10 / 8.7)
+    failed = pyqtSignal(str)
+
+    def __init__(self, current_data: list):
+        super().__init__()
+        # Shallow per-item copy is enough: run() only reassigns top-level keys
+        # (price/changes/usd_price) on each item, never mutates nested values
+        # in place — a full deepcopy of ~hundreds of nested "changes" dicts
+        # every 60s tick is unnecessary work.
+        self.current_data = [dict(item) for item in current_data]
+
+    def run(self):
+        from data_fetcher import (
+            fetch_naver_realtime_prices,
+            fetch_naver_realtime_index_prices,
+            fetch_us_realtime_prices,
+            fetch_historical_changes,
+            refresh_row_per,
+        )
+
+        error = ""
+        try:
+            kr_tickers, kr_index_tickers, us_yf_tickers = _quote_sources(self.current_data)
+
+            prices_dict = {}
+            if kr_tickers:
+                self.status_message.emit(tr(f"국내 시세 받는 중... (Naver, {len(kr_tickers)}종목)",
+                                             f"Fetching KR quotes... (Naver, {len(kr_tickers)} tickers)"))
+                prices_dict.update(fetch_naver_realtime_prices(kr_tickers))
+            if kr_index_tickers:
+                prices_dict.update(fetch_naver_realtime_index_prices(kr_index_tickers))
+            if us_yf_tickers:
+                self.status_message.emit(tr("Yahoo Finance 응답 기다리는 중...", "Waiting for Yahoo Finance response..."))
+                prices_dict.update(fetch_us_realtime_prices(us_yf_tickers))
+            if (kr_tickers or kr_index_tickers or us_yf_tickers) and not prices_dict:
+                error = tr("시세를 받지 못함 (Naver/Yahoo)", "no quotes received (Naver/Yahoo)")
+
+            for item in self.current_data:
+                ticker = item.get("ticker", "")
+                if not ticker or ticker not in prices_dict:
+                    continue
+
+                new_price = prices_dict[ticker]
+                if _apply_quote(item, new_price):
+                    try:
+                        chg_mode = item.get("change_mode", "pct")
+                        chg = fetch_historical_changes(ticker, new_price, mode=chg_mode)
+                        item["changes"] = chg
+                        if item.get("is_index", False):
+                            item["usd_price"] = new_price
+                        # PER follows the price (2026-11-20): price / the stored EPS.
+                        refresh_row_per(item)
+                    except Exception:
+                        # boundary: one ticker's change-rate failure must not stop the price update of the rest.
+                        logger.warning(
+                            "UniverseLightweightFetchThread: change-rate fetch failed for ticker=%s",
+                            ticker, exc_info=True,
+                        )
+        except Exception as e:
+            # boundary: the thread must reach finally and report the error.
+            logger.warning("Error in UniverseLightweightFetchThread: %s", e, exc_info=True)
+            error = str(e) or type(e).__name__
+        finally:
+            if error:
+                self.failed.emit(error)
+            self.finished_all.emit(self.current_data)

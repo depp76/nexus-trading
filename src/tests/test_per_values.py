@@ -179,7 +179,7 @@ class TestPerFollowsPrice(unittest.TestCase):
         self.assertEqual(old["trailing_per"], 10.0)
 
     def _run(self, rows, kr=None, us=None):
-        from threads.fetch_threads import UniverseLightweightFetchThread
+        from threads.universe_threads import UniverseLightweightFetchThread
         done = []
         thread = UniverseLightweightFetchThread(rows)
         thread.finished_all.connect(done.append)

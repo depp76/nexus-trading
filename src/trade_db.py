@@ -64,6 +64,7 @@ import math
 import os
 import logging
 import datetime as _dt
+from contextlib import contextmanager
 
 from paths import DB_FILE, TRADING_RECORD_FILE
 
@@ -85,12 +86,23 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _open():
+    """A _connect() connection that is closed when the block ends, error or not
+    (code review gemini.md #9: replaces the try/finally close in every function).
+    Transactions stay explicit: `with conn:` inside, or conn.commit()."""
+    conn = _connect()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 # ── Schema initialisation ──────────────────────────────────────────────────────
 
 def init_db() -> None:
     """Create the trades table if it doesn't exist, then run all migrations."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS trades (
@@ -174,8 +186,6 @@ def init_db() -> None:
         conn.commit()
         # Total Assets snapshots (trading_record.json), once
         _migrate_asset_records_json(conn)
-    finally:
-        conn.close()
 
 
 # ── Total Assets snapshots (asset_records) ────────────────────────────────────
@@ -236,12 +246,9 @@ def _migrate_asset_records_json(conn: sqlite3.Connection) -> None:
 
 def load_asset_records() -> list[dict]:
     """All weekly snapshots, oldest first: [{"date", "total", "manual"}, ...]."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         rows = conn.execute("SELECT date, total, manual FROM asset_records ORDER BY date").fetchall()
         return [{"date": r["date"], "total": float(r["total"]), "manual": bool(r["manual"])} for r in rows]
-    finally:
-        conn.close()
 
 
 def save_asset_records(records: list[dict]) -> None:
@@ -254,16 +261,13 @@ def save_asset_records(records: list[dict]) -> None:
     bad = [row[0] for row in rows if not math.isfinite(row[1])]
     if bad:
         raise ValueError(f"asset total must be a finite number: {bad}")
-    conn = _connect()
-    try:
+    with _open() as conn:
         with conn:
             conn.execute("DELETE FROM asset_records")
             conn.executemany(
                 "INSERT INTO asset_records (date, total, manual, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
                 rows,
             )
-    finally:
-        conn.close()
 
 
 # ── Cash-flow ledger (cash_flows; docs/ui.md 8.39) ───────────────────────────
@@ -299,12 +303,9 @@ def _check_cash_flow(row: dict) -> tuple:
 
 def load_cash_flows() -> list[dict]:
     """Every ledger row in entry order (date, then id)."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         rows = conn.execute(f"SELECT id, {', '.join(_CASH_FLOW_FIELDS)} FROM cash_flows ORDER BY date, id").fetchall()
         return [dict(r) for r in rows]
-    finally:
-        conn.close()
 
 
 def add_cash_flows(rows: list[dict]) -> int:
@@ -312,37 +313,28 @@ def add_cash_flows(rows: list[dict]) -> int:
     is skipped. Every row is checked before anything is written. Returns how
     many rows were added."""
     values = [_check_cash_flow(r) for r in rows]
-    conn = _connect()
-    try:
+    with _open() as conn:
         with conn:
             before = conn.total_changes
             conn.executemany(
                 f"INSERT OR IGNORE INTO cash_flows ({', '.join(_CASH_FLOW_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 values)
             return conn.total_changes - before
-    finally:
-        conn.close()
 
 
 def update_cash_flow(row_id: int, row: dict) -> None:
     """Replace the editable fields of ledger row `row_id` (source and ext_key stay)."""
     date, kind, amount, name, memo, _source, _key = _check_cash_flow(row)
-    conn = _connect()
-    try:
+    with _open() as conn:
         with conn:
             conn.execute("UPDATE cash_flows SET date = ?, kind = ?, amount = ?, name = ?, memo = ? WHERE id = ?",
                          (date, kind, amount, name, memo, row_id))
-    finally:
-        conn.close()
 
 
 def delete_cash_flow(row_id: int) -> bool:
-    conn = _connect()
-    try:
+    with _open() as conn:
         with conn:
             return conn.execute("DELETE FROM cash_flows WHERE id = ?", (row_id,)).rowcount > 0
-    finally:
-        conn.close()
 
 
 # ── CRUD helpers ───────────────────────────────────────────────────────────────
@@ -368,14 +360,11 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
 
 def load_all_trades() -> list[dict]:
     """Return all trades sorted by buy_date ascending."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         rows = conn.execute(
             "SELECT * FROM trades ORDER BY buy_date ASC, id ASC"
         ).fetchall()
         return [_row_to_dict(r) for r in rows]
-    finally:
-        conn.close()
 
 
 _UPSERT_SQL = """
@@ -468,8 +457,7 @@ def upsert_trade(record: dict) -> str:
     values_tail = _values_tail(record, now)
     co, buy_date, qty = values_tail[0], values_tail[3], values_tail[5]
 
-    conn = _connect()
-    try:
+    with _open() as conn:
         key = record.get("orig_key")
         if key:
             # Caller already knows which record it's updating — upsert is correct here,
@@ -482,8 +470,6 @@ def upsert_trade(record: dict) -> str:
         # reserved, so retrying that record could overwrite another trade.
         record["orig_key"] = key
         return key
-    finally:
-        conn.close()
 
 
 def _kis_import_rows(kis_imports: list, now: str) -> list:
@@ -531,8 +517,7 @@ def upsert_trades(records: list[dict], kis_imports: list | None = None,
         else:
             unkeyed_indices.append((i, record, co, buy_date, qty, values_tail))
 
-    conn = _connect()
-    try:
+    with _open() as conn:
         # One transaction for the whole batch (the partial-sell split saves its
         # closed sub-lot and the remainder together, review_codex.md #1); the
         # generated keys reach the callers' records only after the commit.
@@ -555,8 +540,6 @@ def upsert_trades(records: list[dict], kis_imports: list | None = None,
         for i, record, *_ in unkeyed_indices:
             record["orig_key"] = keys[i]
         return keys
-    finally:
-        conn.close()
 
 
 def apply_kis_import(records: list[dict], kis_imports: list, skipped: list | None = None) -> list[str]:
@@ -568,33 +551,24 @@ def apply_kis_import(records: list[dict], kis_imports: list, skipped: list | Non
 
 def load_kis_imports() -> dict:
     """order_key -> (qty, amount) of every KIS order already imported."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         return {r["order_key"]: (r["qty"], r["amount"])
                 for r in conn.execute("SELECT order_key, qty, amount FROM kis_imports")}
-    finally:
-        conn.close()
 
 
 def last_kis_import_date() -> str | None:
     """The latest order date (YYYY-MM-DD) among the imported KIS orders, or None."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         row = conn.execute("SELECT MAX(substr(order_key, 1, 10)) AS d FROM kis_imports").fetchone()
         return row["d"] if row and row["d"] else None
-    finally:
-        conn.close()
 
 
 def earliest_kis_pending_date() -> str | None:
     """The earliest order date (YYYY-MM-DD) of a skipped KIS sell still waiting
     to be imported (kis_pending), or None."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         row = conn.execute("SELECT MIN(order_date) AS d FROM kis_pending").fetchone()
         return row["d"] if row and row["d"] else None
-    finally:
-        conn.close()
 
 
 def backup_to(dest_path: str) -> None:
@@ -620,14 +594,11 @@ def backup_to(dest_path: str) -> None:
 
 def delete_trade(orig_key: str) -> bool:
     """Delete a trade by its orig_key. Returns True if a row was deleted."""
-    conn = _connect()
-    try:
+    with _open() as conn:
         conn.execute("DELETE FROM trades WHERE orig_key = ?", (orig_key,))
         conn.commit()
         deleted = conn.execute("SELECT changes()").fetchone()[0]
         return deleted > 0
-    finally:
-        conn.close()
 
 
 def db_path() -> str:

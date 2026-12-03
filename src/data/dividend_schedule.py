@@ -8,13 +8,12 @@ only when a pay day is asked for that the cache does not have, at most once a da
 stock (the KIS endpoint answers 500 now and then; a failure serves what is cached).
 """
 import datetime as _dt
-import json
 import logging
-import os
 import threading
 
 import paths
 from data.collectors.kis import KIS_ERRORS, fetch_ksd_dividends, kis_error_text
+from data.cache import load_json_cache, save_json_cache
 
 logger = logging.getLogger(__name__)
 
@@ -24,27 +23,12 @@ _LOOKBACK_DAYS = 400    # record dates this far before the oldest pay day asked 
 
 
 def _load() -> dict:
-    try:
-        with open(paths.KSD_DIVIDEND_CACHE_FILE, encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
-        logger.debug("dividend schedule cache unreadable, ignoring", exc_info=True)
-        return {}
+    return load_json_cache(paths.KSD_DIVIDEND_CACHE_FILE, lambda raw: raw if isinstance(raw, dict) else {},
+                           log=logger, what="dividend schedule")
 
 
 def _save(data: dict) -> None:
-    path = paths.KSD_DIVIDEND_CACHE_FILE
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except OSError:
-        logger.warning("dividend schedule cache save failed", exc_info=True)
+    save_json_cache(paths.KSD_DIVIDEND_CACHE_FILE, data, log=logger, what="dividend schedule", ensure_ascii=False)
 
 
 def _covers(rows: list[dict], pay_date: str) -> bool:

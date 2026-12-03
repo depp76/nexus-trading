@@ -140,7 +140,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `table_items.py` `ColSpec`/`NumericItem`,
   `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `index_valuation.py` (pure: the index rows' tPBR/fPBR as
   their market's Universe rows' total cap / total book, docs/ui.md 8.36), `universe_table.py` `StockTable`,
-  `filter_popups.py` `FilterPopup`/`SignalScanPopup` (the 신호 포착 panel), `table_headers.py` `GroupedHeaderView`,
+  `filter_popups.py` `SignalScanPopup` (the 신호 포착 panel; the unused column `FilterPopup` was removed on 2026-12-03), `table_headers.py` `GroupedHeaderView`,
   `heat_legend.py` `HeatLegend` (the old `widgets.py` re-export of these was removed on 2026-11-26), `delegates.py`
   (every custom-painted table cell: `CellDelegate` base + the Universe/History delegates),
   `ma_chart.py` (`StockMaLauncherMixin`, the MA-chart dialog launcher; `UniverseTab` is its
@@ -180,7 +180,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `RealtimePriceThread`, `KisCashThread` (Trading History's cash check after a KIS 조회: deposit + CMA balance, the account's rights and
   the held stocks' dividend schedule, docs/ui.md 8.42, 8.43), `AssetTrendThread` (Total Assets' ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
   `TickerValidateThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
-  `GeminiStockReportThread`, `AutoBackupThread`; `strategy_threads.py` holds
+  `GeminiStockReportThread`, `AutoBackupThread`; since 2026-12-03 (code review gemini.md #1) by screen:
+  `chart_threads.py` (the MA chart threads and their regime/overlay helpers), `universe_threads.py` (Universe),
+  `account_threads.py` (Trading History and Total Assets; the pure position price / P/L parts in `position_calc.py`)
+  and `fetch_threads.py` (the start-up backup and the Gemini report); `strategy_threads.py` holds
   `TrendFollowingResearchThread`, which loads the dataset and runs the research matrix, and
   `SignalPicksThread` / `StrategyCheckThread`, the `signal_api` universe run and one-stock check;
   `dart_threads.py` `FinancialsLoadThread` reads one stock's DART data for the 기업 정보 tab).
@@ -198,7 +201,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `_HIST_CACHE_STATS` and the per-key `_HIST_CACHE_FETCHED_AT` stamps that
   `_hist_df_is_stale(df, fetched_at)` checks against `_HIST_CACHE_STALE_TTL` (30 min) so a
   frame without today's bar is not re-fetched on every weekday lookup, `_YF_BULK_CACHE`,
-  `start_date()`, `is_kr_code()`, `is_us_market()`, `safe_float`) ->
+  `start_date()`, `is_kr_code()`, `is_us_market()`, `safe_float`, and `load_json_cache` / `save_json_cache`, the one reader and writer of every JSON file cache -- a new one uses them, 2026-12-03) ->
   `frames.py` (`_to_polars`) -> `collectors/naver.py`, `kis.py`, `krx.py` -> `flows.py`
   (`get_investor_flows`: per-stock daily foreigner/institution/retail net shares from the
   Naver frgn page, cached per ticker under `cache/investor_flows/`), `rates.py`

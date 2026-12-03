@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone, time as dt_time
 import requests
 
 from paths import KIS_TOKEN_CACHE_FILE
-from data.cache import PAYLOAD_ERRORS, _KIS_SESSION
+from data.cache import PAYLOAD_ERRORS, _KIS_SESSION, load_json_cache, save_json_cache
 from data.collectors.naver import _fetch_investor_trend_naver, _fetch_index_investor_trend
 
 logger = logging.getLogger(__name__)
@@ -150,23 +150,11 @@ def _kis_oauth_post(path: str, json_payload: dict, max_attempts: int = 3):
 
 
 def _load_kis_token_cache() -> dict:
-    if os.path.exists(_KIS_TOKEN_CACHE_PATH):
-        try:
-            with open(_KIS_TOKEN_CACHE_PATH, encoding="utf-8") as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            logger.debug("Failed to load KIS token cache file, starting fresh", exc_info=True)
-    return {}
+    return load_json_cache(_KIS_TOKEN_CACHE_PATH, log=logger, what="KIS token")
 
 
 def _save_kis_token_cache(cache: dict):
-    try:
-        temp_path = _KIS_TOKEN_CACHE_PATH + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as f:
-            json.dump(cache, f, ensure_ascii=False)
-        os.replace(temp_path, _KIS_TOKEN_CACHE_PATH)
-    except OSError:
-        logger.warning("KIS token cache save error", exc_info=True)
+    save_json_cache(_KIS_TOKEN_CACHE_PATH, cache, log=logger, what="KIS token", ensure_ascii=False)
 
 
 def _get_kis_token():

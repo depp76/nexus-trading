@@ -345,7 +345,7 @@ class TestCancelThread(unittest.TestCase):
 
     def test_the_two_fetch_loops_check_the_request(self):
         import inspect
-        from threads.fetch_threads import AssetTrendThread, KisCashThread
+        from threads.account_threads import AssetTrendThread, KisCashThread
         for cls in (AssetTrendThread, KisCashThread):
             self.assertIn("isInterruptionRequested", inspect.getsource(cls.run), cls.__name__)
 
@@ -389,7 +389,7 @@ class TestKisBoundary(unittest.TestCase):
 
     def test_the_account_thread_logs_and_reports_no_account_number(self):
         from data.collectors import kis
-        from threads.fetch_threads import KisCashThread
+        from threads.account_threads import KisCashThread
         resp = requests.Response()
         resp.status_code = 503
         resp.url = f"https://host:9443/uapi/x?CANO={self.CANO}&ACNT_PRDT_CD=01"
@@ -400,7 +400,7 @@ class TestKisBoundary(unittest.TestCase):
         with patch.object(kis, "_get_kis_account", return_value=(self.CANO, "01")), \
                 patch.object(kis, "_kis_headers", return_value={"authorization": "Bearer t"}), \
                 patch.object(kis._KIS_SESSION, "get", return_value=resp), \
-                self.assertLogs("threads.fetch_threads", level=logging.WARNING) as logs:
+                self.assertLogs("threads.account_threads", level=logging.WARNING) as logs:
             thread.run()
         self.assertTrue(got and "503" in got[0])
         self.assertNotIn(self.CANO, got[0])

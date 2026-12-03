@@ -290,6 +290,7 @@ class TestWriteValidation(TempDBMixin, unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 trade_db.upsert_trade(failed)
         self.assertNotIn("orig_key", failed)
+        spy.close.assert_called_once()                      # trade_db._open closes it on the error too (gemini.md #9)
 
         trade_db.upsert_trade(_make_record(buy_price=200.0))
         trade_db.upsert_trade(failed)

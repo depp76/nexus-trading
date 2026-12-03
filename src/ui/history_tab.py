@@ -21,12 +21,8 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 import trade_db
 from data_fetcher import is_kr_code
 
-from threads.fetch_threads import (
-    PositionPriceFetchThread,
-    KisAccountThread,
-    KisCashThread,
-    SingleStockFetchThread,
-)
+from threads.account_threads import KisAccountThread, KisCashThread, PositionPriceFetchThread
+from threads.universe_threads import SingleStockFetchThread
 from threads.realtime import RealtimePriceThread
 from ui.table_headers import GroupedHeaderView
 from ui.dialogs import (
