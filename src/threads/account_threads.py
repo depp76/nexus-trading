@@ -181,13 +181,13 @@ class PositionPriceFetchThread(QThread):
 
     def _split_of(self, i: int, ticker: str, market: str) -> float | None:
         """The lot's split factor from its recorded buy price and its buy day's
-        close (ui.split_calc.split_factor; a US close in won at that day's
+        close (portfolio.split_calc.split_factor; a US close in won at that day's
         base rate, as the recorded price is); None when either is missing.
         The close is the valuation series' (get_valuation_history: splits
         only), as in Total Assets -- years of dividends in an adjusted close
         would look like a split (docs/ui.md 8.60)."""
         from data_fetcher import get_usd_krw_base_history, is_us_market
-        from ui.split_calc import split_factor
+        from portfolio.split_calc import split_factor
         day = self._buy_dates[i]
         if not ticker or not day:
             return None

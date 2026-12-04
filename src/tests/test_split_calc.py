@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QApplication, QDialog
 import trade_db
 from tests.test_kis_sync import ex, lot
 from tests.test_trade_db import TempDBMixin
-from ui.split_calc import (
+from portfolio.split_calc import (
     kis_factor, kis_split_corrections, recorded, set_split, split_explanations, split_factor,
 )
 

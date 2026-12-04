@@ -1,4 +1,4 @@
-"""ui/split_calc.py — stock splits between the trade records and the prices
+"""portfolio/split_calc.py — stock splits between the trade records and the prices
 (pure, no Qt; docs/ui.md 8.57, 8.58).
 
 The trades keep the shares and prices of their day (the records are read-only,

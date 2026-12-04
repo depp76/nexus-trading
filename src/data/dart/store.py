@@ -460,7 +460,7 @@ def connect(path: str) -> sqlite3.Connection:
         if old != SCHEMA_VERSION:
             conn.execute("PRAGMA journal_mode=WAL")
             _migrate(conn, old)
-    except BaseException:
+    except BaseException:       # kept broad: cleanup and re-raise (code review/gemini.md 2026-12-04 P2-5)
         conn.close()            # a failed migration must not leave the file open (reviews/gemini.md 2026-12-01)
         raise
     return conn

@@ -36,7 +36,7 @@ from ui.dialogs import (
 )
 from ui.cash_flow_calc import KIS_START
 from ui.kis_sync import plan_kis_import
-from ui.split_calc import kis_split_corrections, recorded, set_split
+from portfolio.split_calc import kis_split_corrections, recorded, set_split
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # (review_codex.md C10; see _on_prices_ready).
         self._price_req_id = 0
         self._price_req: list = []
-        # Split factors of the open lots (docs/ui.md 8.58, ui/split_calc.py):
+        # Split factors of the open lots (docs/ui.md 8.58, portfolio/split_calc.py):
         # orig_key -> factor the KIS balance settled (trade_db.trade_splits,
         # read at every load) and the price test's answers, kept across
         # reloads so a reload does not show recorded shares until prices return.
@@ -892,7 +892,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _apply_kis_splits(self, result: dict) -> None:
         """Save and apply the split factors the KIS balance shows
-        (ui.split_calc.kis_split_corrections, docs/ui.md 8.58, 8.60); a ticker
+        (portfolio.split_calc.kis_split_corrections, docs/ui.md 8.58, 8.60); a ticker
         with fills in this query waits for a query without. The lots' own
         factors (the price test's answers so far, what KIS settled before) go
         along as evidence: a count that more than one split would explain is

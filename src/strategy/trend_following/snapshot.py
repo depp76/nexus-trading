@@ -182,7 +182,7 @@ def save_snapshot(ds: Dataset, path, allow_holdout: bool = False) -> dict:
         # fails on any existing target, elsewhere on a non-empty folder.
         check_snapshot_target_free(target)
         os.rename(staging, target)
-    except BaseException:
+    except BaseException:       # kept broad: cleanup and re-raise (code review/gemini.md 2026-12-04 P2-5)
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return manifest
