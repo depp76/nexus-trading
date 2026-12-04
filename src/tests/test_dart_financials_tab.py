@@ -374,6 +374,9 @@ class TestTab(unittest.TestCase):
                          ["매출", "YoY", "영업이익", "YoY", "이익률", "지배순이익", "YoY", "비고", "접수일"])
         self.assertEqual(tb.horizontalHeaderItem(6).text(), "2025 3Q")
         self.assertEqual(tb.horizontalHeaderItem(3).text(), "2024 4Q†")
+        # docs/ui.md 8.82: Q1-Q4 under every bar, the year under its first quarter.
+        ticks = [lbl.get_text() for lbl in t._fig.axes[0].get_xticklabels()]
+        self.assertEqual(ticks, ["Q1\n2024", "Q2", "Q3", "Q4", "Q1\n2025", "Q2", "Q3"])
         self.assertIn("ⓡ", tb.item(7, 5).text())
         self.assertTrue(tb.item(3, 6).text().endswith("%") or tb.item(3, 6).text() == "—")   # op income YoY
         # Qt's sideways bar is off; ours mirrors it and starts after the frozen item names.
@@ -499,6 +502,13 @@ class TestTab(unittest.TestCase):
         self.assertEqual(t._results_ax.get_position().bounds, t._seg_marker_ax.get_position().bounds)
         labels = [w.text() for w in t._seg_canvas.parentWidget().findChildren(QLabel)]
         self.assertFalse([x for x in labels if "누적 차이" in x or "검산" in x])
+
+    def test_quarter_tick_labels(self):
+        # 8.82: a series that starts mid-year still names its first year.
+        from ui.dialogs.stock_financials import quarter_tick_labels
+        self.assertEqual(quarter_tick_labels([(2024, 3), (2024, 4), (2025, 1), (2025, 2)]),
+                         ["Q3\n2024", "Q4", "Q1\n2025", "Q2"])
+        self.assertEqual(quarter_tick_labels([]), [])
 
     def test_unknown_stock_shows_a_message(self):
         t = self._tab("999999")

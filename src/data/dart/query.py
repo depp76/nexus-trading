@@ -17,6 +17,7 @@ import datetime as _dt
 import sqlite3
 
 import paths
+from data.dart.filings import is_attachment_only
 from data.dart.store import open_readonly
 
 
@@ -373,7 +374,10 @@ def segment_periods(code: str, as_of=None, *, conn: sqlite3.Connection | None = 
                     db_path: str | None = None) -> dict:
     """{(fiscal_year, fiscal_q): {rcept_no, rcept_dt, status, source}}: per
     period the newest receipt whose segments were processed and received by
-    `as_of` (a receipt with rows but no seg_fetch mark counts too)."""
+    `as_of` (a receipt with rows but no seg_fetch mark counts too). A
+    correction of attachments only ("[첨부정정]") is passed over: it carries no
+    business section or notes, so its "review" must not hide the original's
+    segments (한화비전 2025, docs/ui.md 8.83)."""
     with _reader(conn, db_path) as db:
         if db is None:
             return {}
@@ -394,10 +398,11 @@ def segment_periods(code: str, as_of=None, *, conn: sqlite3.Connection | None = 
 
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         if "seg_fetch" in tables:
-            for r in db.execute("SELECT f.bsns_year, f.reprt_code, s.rcept_no, f.rcept_dt, s.status, s.source "
-                                "FROM seg_fetch s JOIN filing f ON f.rcept_no = s.rcept_no WHERE f.corp_code = ?",
-                                (corp,)):
-                take((r[0], q_of.get(r[1], 0)), r[2], r[3], r[4], r[5])
+            for r in db.execute("SELECT f.bsns_year, f.reprt_code, s.rcept_no, f.rcept_dt, s.status, s.source, "
+                                "f.report_nm FROM seg_fetch s JOIN filing f ON f.rcept_no = s.rcept_no "
+                                "WHERE f.corp_code = ?", (corp,)):
+                if not is_attachment_only(r[6]):
+                    take((r[0], q_of.get(r[1], 0)), r[2], r[3], r[4], r[5])
         for r in db.execute("SELECT DISTINCT fiscal_year, fiscal_q, rcept_no, rcept_dt, check_status, source "
                             "FROM segment_rev WHERE corp_code = ?", (corp,)):
             take((r[0], r[1]), r[2], r[3], r[4], r[5])
@@ -417,7 +422,7 @@ def segment_breaks(db: sqlite3.Connection, tickers=None) -> list[dict]:
     and table label), the failing periods after it (status, receipt, label), and
     whether a later period passed again. Newest first failure first."""
     sql = ("SELECT c.corp_code, c.stock_code, c.corp_name, f.bsns_year, f.reprt_code, s.rcept_no, s.status, "
-           "s.source, s.detail FROM seg_fetch s JOIN filing f ON f.rcept_no = s.rcept_no "
+           "s.source, s.detail, f.report_nm FROM seg_fetch s JOIN filing f ON f.rcept_no = s.rcept_no "
            "JOIN company c ON c.corp_code = f.corp_code")
     args: list = []
     if tickers:
@@ -426,6 +431,8 @@ def segment_breaks(db: sqlite3.Connection, tickers=None) -> list[dict]:
     q_of = {"11013": 1, "11012": 2, "11014": 3, "11011": 4}
     latest: dict = {}
     for r in db.execute(sql, args):
+        if is_attachment_only(r["report_nm"]):
+            continue                                  # no segment tables in it (8.83)
         key = (r["corp_code"], r["bsns_year"], q_of.get(r["reprt_code"], 0))
         if r["rcept_no"] > latest.get(key, {}).get("rcept_no", ""):
             latest[key] = dict(r)
