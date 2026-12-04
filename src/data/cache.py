@@ -228,7 +228,7 @@ def yf_bulk_release(held: set) -> None:
 # Shared history cache — only non-empty DataFrames are stored,
 # so transient fetch failures (e.g. during parallel startup) are retried.
 # Capped at _HIST_CACHE_MAX entries; least-recently-used entries are evicted first.
-_HIST_CACHE: OrderedDict = OrderedDict()  # (ticker, start) -> polars DataFrame
+_HIST_CACHE: OrderedDict = OrderedDict()  # (ticker, start) -> polars DataFrame; (ticker, start, "valuation") for get_valuation_history
 _HIST_CACHE_LOCK = threading.Lock()
 _HIST_CACHE_MAX = 1000  # Maximum number of tickers cached in memory
 # Wall-clock time of the last successful network fetch per _HIST_CACHE key (same

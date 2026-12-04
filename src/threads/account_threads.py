@@ -15,6 +15,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from i18n import tr
 from data_fetcher import (
     get_historical_data,
+    get_valuation_history,
     start_date,
 )
 
@@ -39,9 +40,14 @@ class PositionPriceFetchThread(QThread):
     status_message = pyqtSignal(str)  # short progress text, forwarded to the shown tab's footer row
 
     def __init__(self, names: list, tickers: list, markets: list, buy_prices: list, qtys: list, buy_amts: list, is_open: list = None, skip_fetch: list = None,
-                 request_id: int = 0):
+                 request_id: int = 0, buy_dates: list | None = None, split_check: list | None = None):
         super().__init__()
         self.request_id = request_id
+        # split_check[i]: an open lot without a KIS-settled split factor; its
+        # result gets "split" from its recorded buy price (buy_prices[i]) and
+        # the close of buy_dates[i] (docs/ui.md 8.58).
+        self._buy_dates = buy_dates or [""] * len(names)
+        self._split_check = split_check or [False] * len(names)
         self._names      = names
         self._tickers    = tickers
         self._markets    = markets
@@ -167,7 +173,43 @@ class PositionPriceFetchThread(QThread):
             i, name, name_to_info.get(name), price_map, us_price_map, us_price_map_usd,
             self._is_open[i], self._qtys[i], self._buy_amts[i])
         row["wk1"], row["wk2"], row["mth1"] = self._trend_changes(i, name, row["ticker"], curr_price_for_hist)
+        if self._split_check[i] and self._is_open[i]:
+            factor = self._split_of(i, row["ticker"] or self._tickers[i], row["market"] or self._markets[i])
+            if factor is not None:
+                row["split"] = factor
         return row
+
+    def _split_of(self, i: int, ticker: str, market: str) -> float | None:
+        """The lot's split factor from its recorded buy price and its buy day's
+        close (ui.split_calc.split_factor; a US close in won at that day's
+        base rate, as the recorded price is); None when either is missing.
+        The close is the valuation series' (get_valuation_history: splits
+        only), as in Total Assets -- years of dividends in an adjusted close
+        would look like a split (docs/ui.md 8.60)."""
+        from data_fetcher import get_usd_krw_base_history, is_us_market
+        from ui.split_calc import split_factor
+        day = self._buy_dates[i]
+        if not ticker or not day:
+            return None
+        try:
+            start = (_dt.date.fromisoformat(day) - _dt.timedelta(days=10)).isoformat()
+            close = _last_on_or_before(self._closes_of(get_valuation_history(ticker, start)), day)
+            if close is not None and is_us_market(market):
+                rate = _last_on_or_before(get_usd_krw_base_history(start), day)
+                close = close * rate if rate else None
+        except Exception:
+            # boundary: one lot's check must not drop the other rows; history sources raise arbitrary types.
+            logger.warning("Split check failed for %s", ticker, exc_info=True)
+            return None
+        if close is None:
+            return None
+        return split_factor(float(self._buy_prices[i] or 0.0), close)
+
+    @staticmethod
+    def _closes_of(df) -> dict:
+        if df is None or df.is_empty() or "Date" not in df.columns or "Close" not in df.columns:
+            return {}
+        return {str(d)[:10]: float(c) for d, c in zip(df["Date"], df["Close"]) if c is not None}
 
     def _trend_changes(self, i: int, name: str, code: str, curr_price_for_hist: float) -> tuple:
         """(wk1, wk2, mth1) % changes for position i; zeros when skipped, priceless or failed."""
@@ -190,6 +232,12 @@ class PositionPriceFetchThread(QThread):
         return wk1, wk2, mth1
 
 
+def _last_on_or_before(series: dict, day: str) -> float | None:
+    """The value of the latest key <= `day` in a {YYYY-MM-DD: value} dict."""
+    keys = [k for k in series if k <= day]
+    return series[max(keys)] if keys else None
+
+
 def _kis_failed(what: str, e: BaseException) -> str:
     """Log a failed KIS call and return the short text for the screen: one
     line for KIS's or the network's failures, a traceback for anything else
@@ -209,7 +257,8 @@ def _kis_failed(what: str, e: BaseException) -> str:
 class KisAccountThread(QThread):
     """Background thread for Trading History's KIS 조회 (docs/ui.md 8.28): the
     account balance (deposit + holdings) and the executed orders since `start`
-    (a date), plus the market of every traded ticker from the KRX listing.
+    (a date), plus the market of every traded ticker and of `blank_markets`
+    (data.listing.kr_markets_of).
 
     finished(result, error): error is "" when the balance came back; result is
     {"deposit", "cma", "holdings", "holdings_complete", "executions", "costs", "markets", "exec_error",
@@ -224,10 +273,13 @@ class KisAccountThread(QThread):
     used to run on the UI thread, roadmap 6-1c.)"""
     finished = pyqtSignal(object, str)
 
-    def __init__(self, start, parent=None, auto: bool = False):
+    def __init__(self, start, parent=None, auto: bool = False, blank_markets=()):
         super().__init__(parent)
         self._start = start
         self._auto = auto
+        # KR tickers of saved trades whose market is blank: looked up with the
+        # executions' tickers so the tab can fill them in (docs/ui.md 8.55).
+        self._blank_markets = set(blank_markets)
 
     def run(self):
         from data_fetcher import fetch_account_balance, fetch_cma_balance, fetch_kis_executions, fetch_kis_trade_costs
@@ -254,31 +306,22 @@ class KisAccountThread(QThread):
         except Exception as e:
             # boundary: the deposit is still worth showing when the execution query fails.
             result["exec_error"] = _kis_failed("KIS executions fetch failed", e)
-        tickers = {e["ticker"] for e in result["executions"]}
+        tickers = {e["ticker"] for e in result["executions"]} | self._blank_markets
         if tickers:
             result["markets"] = self._markets_of(tickers)
         self.finished.emit(result, "")
 
     @staticmethod
     def _markets_of(tickers: set) -> dict:
-        """ticker -> KOSPI / KOSDAQ / ETF from the cached listings ({} for unknown ones)."""
-        from data_fetcher import _get_listing_with_norm
-        out: dict = {}
+        """ticker -> KOSPI / KOSDAQ / ETF (data.listing.kr_markets_of: the KRX and
+        ETF listings, then the Universe's saved list); {} for unknown ones."""
+        from data_fetcher import kr_markets_of
         try:
-            for listing, default in (("KRX-DESC", "KRX"), ("ETF/KR", "ETF")):
-                df = _get_listing_with_norm(listing)
-                code_col = "Symbol" if "Symbol" in df.columns else "Code"
-                codes = df[code_col].astype(str).str.zfill(6)
-                for t in tickers - set(out):
-                    row = df[codes == t]
-                    if row.empty:
-                        continue
-                    market = str(row.iloc[0].get("Market", default)) if "Market" in row.columns else default
-                    out[t] = "KOSDAQ" if "KOSDAQ" in market else market
+            return kr_markets_of(tickers)
         except Exception:
-            # kept broad: a listing failure only leaves the market blank (the price fetch resolves it later).
+            # kept broad: a lookup failure only leaves the markets blank (filled on a later run).
             logger.warning("KIS executions: market lookup failed", exc_info=True)
-        return out
+            return {}
 
 
 class KisCashThread(QThread):
@@ -371,6 +414,10 @@ class AssetTrendThread(QThread):
     ledger, the trades and a daily close for every traded ticker, plus USD/KRW
     and KOSPI. The tab does the maths (ui.assets_calc).
 
+    The closes are the valuation series (data.history.get_valuation_history,
+    docs/ui.md 8.60): adjusted for splits, not for dividends, so a US
+    holding's past value does not move at every later ex-dividend day.
+
     USD/KRW is the day's 매매기준율 (user direction 2026-12-02); days before
     that series starts, or every day when it cannot be read, take Yahoo's
     close (`fx_source` says which: "base", "mixed" or "yahoo").
@@ -381,8 +428,10 @@ class AssetTrendThread(QThread):
     otherwise repeat the same numbers all day (user direction 2026-12-02).
 
     progress(text); finished(result, error): result is {"flows", "trades",
-    "prices" (ticker -> {date: close}), "kospi", "fx", "fx_source"}, error ""
-    on success."""
+    "prices" (ticker -> {date: close}), "kospi", "fx", "fx_source", "splits"
+    (orig_key -> the split factor the KIS balance settled, docs/ui.md 8.58),
+    "snapshots" (week -> the closed week's saved snapshot, 8.59)},
+    error "" on success."""
     progress = pyqtSignal(str)
     finished = pyqtSignal(object, str)
 
@@ -400,7 +449,7 @@ class AssetTrendThread(QThread):
                 if self.isInterruptionRequested():
                     return
                 self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})", f"Loading prices... ({i}/{len(tickers)})"))
-                prices[ticker] = self._closes(get_historical_data(ticker, start))
+                prices[ticker] = self._closes(get_valuation_history(ticker, start))
             self.progress.emit(tr("매매기준율 불러오는 중...", "Loading USD/KRW base rates..."))
             fx_start = (_dt.date.fromisoformat(start) - _dt.timedelta(days=10)).isoformat()   # a rate for a weekend start
             fx, fx_source = self.merge_fx(get_usd_krw_base_history(fx_start), self._closes(get_usd_krw_history()),
@@ -408,7 +457,9 @@ class AssetTrendThread(QThread):
             kospi = self._closes(get_historical_data("KS11", start))
             self._overlay_live(trades, prices, kospi, _dt.date.today().isoformat())
             result = {"flows": flows, "trades": trades, "prices": prices,
-                      "kospi": kospi, "fx": fx, "fx_source": fx_source}
+                      "kospi": kospi, "fx": fx, "fx_source": fx_source,
+                      "splits": trade_db.load_split_factors(),
+                      "snapshots": trade_db.load_weekly_snapshots()}
         except Exception as e:
             # boundary: the thread must always emit finished; the error text is shown to the user.
             logger.warning("Asset trend inputs failed", exc_info=True)

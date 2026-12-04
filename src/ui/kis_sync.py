@@ -15,8 +15,7 @@ Rules:
   2026-11-24: every trade is recorded on its own, never averaged; one order
   filled at several prices comes as one row at KIS's average for that order).
 - A buy is a new open lot. A sell closes open lots of that ticker first in, first
-  out (oldest buy date first); a lot sold only in part is split like a manual
-  partial sell (`TradingHistoryTab._split_partial_sell`): the sold part becomes
+  out (oldest buy date first); a lot sold only in part is split: the sold part becomes
   the closed row, the rest stays open as its own row.
 - A sell larger than the open quantity is skipped whole and reported, and its
   orders are not marked as imported, so it comes back on the next run (add the

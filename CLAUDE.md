@@ -124,7 +124,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   the KIS check's gaps, dividend estimates and `split_auto`; docs/ui.md 8.39, 8.42, 8.43; its windows are
   `dialogs/cash_ledger.py` `CashLedgerDialog`, `dialogs/cash_check.py` `CashCheckDialog`, `dialogs/cash_flow.py`
   `CashFlowDialog`), `assets_calc.py` (Qt-free maths of `TradingRecordTab`: daily values, the KRW/USD TWR, weekly rows,
-  summary, P/L breakdown; docs/ui.md 8.40, 8.41, 8.44), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
+  summary, P/L breakdown, the closed-week snapshots' rules; docs/ui.md 8.40, 8.41, 8.44, 8.59), `split_calc.py` (Qt-free: stock splits between the read-only trade records and the split-adjusted
+  prices, shared by Trading History and Total Assets; the KIS balance settles a factor into `trade_splits`, else the fill price
+  over that day's close; docs/ui.md 8.57, 8.58), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
   `STRATEGY_TABS` pages (built from `strategy.registry.STRATEGIES`) switched by each page's strategy selector; merges their `collect_threads_to_stop()`), `trend_following_tab.py`
   (`TrendFollowingTab`: run toolbar (전략 selector | 시장 toggles KOSPI·KOSDAQ·NASDAQ·NYSE | 기간 | 매매전략... | 중지 백테스트, one line or two fixed lines by width; buttons at the shared toolbar width) + status line, rules and run conditions in `ui/dialogs/trend_conditions.py` `TrendConditionsDialog` (`TrendConditions`); docs/ui.md 8.19 -> result head (basis, "다음 실행에 적용", Reset (`clear_result`), Save) ->
   `TrendFollowingResearchThread` -> variant/cost segments, KPI cards, NAV + drawdown chart,
@@ -210,8 +212,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window) and
   `price_crosscheck.py` (report-only KIS vs Naver comparison, `python -m data.price_crosscheck`)
   -> `listing.py`
-  (`get_stock_listing`, day-scoped single-flight cache), `history.py` (`get_historical_data`
-  routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR), `fx.py`
+  (`get_stock_listing`, day-scoped single-flight cache; `kr_markets_of`, a KR code's market from the listings then the Universe's saved list, docs/ui.md 8.55), `history.py` (`get_historical_data`
+  routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR; `get_valuation_history`, the closes
+  Total Assets and the split test value holdings with -- a Yahoo ticker's split-adjusted but not dividend-adjusted Close,
+  KR codes unchanged, docs/ui.md 8.60), `fx.py`
   (`get_usd_krw_rate`; `get_usd_krw_base_history`, the daily 매매기준율 from Naver cached in
   `cache/usd_krw_base.json`, which Total Assets converts with), `dividend_schedule.py` (`get_dividend_schedule`: KIS dividend schedules cached in `cache/ksd_dividends.json` for the 입출금 장부 memo, docs/ui.md 8.50) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk
@@ -272,11 +276,13 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
   Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
-  since 2026-11-18, `kis_imports` (KIS orders already imported by Trading History's KIS 조회 —
+  since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59) and
+  `trade_splits` (a lot's split factor as the KIS balance settled it, docs/ui.md 8.58;
+  `apply_kis_import()` drops it when it rewrites that lot in current shares), since 2026-11-18, `kis_imports` (KIS orders already imported by Trading History's KIS 조회 —
   `apply_kis_import()` saves trades and these marks in one transaction; `ui/kis_sync.py` plans the import),
   since 2026-09-19, `asset_records` (the weekly totals typed into Total Assets until 2026-12-02 —
   `load_asset_records()` / `save_asset_records()`, a full replace per save; kept, no screen reads it since). Prefer
-  `upsert_trades()` for trade batches. Do not generate `orig_key` values in callers:
+  `upsert_trades()` for trade batches; trades are never edited or deleted from the UI (docs/ui.md 8.54), so there is no delete function. Do not generate `orig_key` values in callers:
   `upsert_trade()` without a key claims a collision-free one inside the INSERT and writes it
   back into the record. `init_db()` runs before any tab is built (`MainWindow`) because
   `TradingHistoryTab` reads the DB in its constructor. `backup_to()` is the online-backup

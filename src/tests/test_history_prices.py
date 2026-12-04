@@ -8,9 +8,9 @@ succeeded. C12: a realtime answer that is only partly there keeps the
 failure indicator on.
 """
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from PyQt6.QtWidgets import QApplication, QDialog
+from PyQt6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
 
@@ -122,89 +122,43 @@ class TestPriceResultsFollowTheRecord(_TabCase):
         self.assertEqual(got, [(1, 7)])
 
 
-class TestEditsApplyOnlyWhenSaved(_TabCase):
-    """C11."""
+class TestTradesAreReadOnly(_TabCase):
+    """docs/ui.md 8.54 (user decision 2026-12-03): a double-click or Enter on a
+    trade edits nothing and says so; no menu entry or key deletes a trade."""
 
     def setUp(self):
         super().setUp()
         self.rec = _rec("K", "Before", "005930")
         self.tab._open_data = [self.rec]
-        self.tab._row_data = [("open", self.rec)]
+        self.tab._row_data = [("open", self.rec), ("monthly", {})]
 
-    def test_company_edit(self):
-        with patch("ui.history_tab.QInputDialog.getText", return_value=("After", True)), \
-             patch.object(self.tab, "_save_overrides", return_value=False):
-            self.tab._on_cell_double_clicked(0, 0)
-        self.assertEqual(self.rec["company"], "Before")
-        self.assertNotIn("is_overridden", self.rec)
-        with patch("ui.history_tab.QInputDialog.getText", return_value=("After", True)), \
-             patch.object(self.tab, "_save_overrides", return_value=True):
-            self.tab._on_cell_double_clicked(0, 0)
-        self.assertEqual((self.rec["company"], self.rec["is_overridden"]), ("After", True))
-
-    def test_ticker_edit_failure_starts_no_lookup(self):
-        with patch("ui.history_tab.QInputDialog.getText", return_value=("000660", True)), \
-             patch.object(self.tab, "_save_overrides", return_value=False), \
-             patch.object(self.tab, "_start_price_fetch") as fetch, \
-             patch("ui.history_tab.SingleStockFetchThread") as lookup:
-            self.tab._on_cell_double_clicked(0, 2)
-        self.assertEqual(self.rec["ticker"], "005930")
-        fetch.assert_not_called()
-        lookup.assert_not_called()
-        with patch("ui.history_tab.QInputDialog.getText", return_value=("000660", True)), \
-             patch.object(self.tab, "_save_overrides", return_value=True), \
-             patch.object(self.tab, "_start_price_fetch") as fetch, \
-             patch.object(self.tab, "_track_thread", side_effect=lambda t, attr=None: t), \
-             patch("ui.history_tab.SingleStockFetchThread") as lookup:
-            self.tab._on_cell_double_clicked(0, 2)
-        self.assertEqual(self.rec["ticker"], "000660")
-        fetch.assert_called_once()
-        lookup.assert_called_once_with("KOSPI", "000660")
-
-    def test_buy_edit(self):
-        col = min(self.tab._BUY_EDIT_COLS - {0, 2})
-        dlg = MagicMock()
-        dlg.exec.return_value = QDialog.DialogCode.Accepted
-        dlg.result_data = {"buy_date": "2026-03-03", "buy_price": 200.0, "qty": 5.0, "buy_amount": 1000.0}
+    def test_double_click_on_any_column_changes_nothing_and_says_why(self):
         before = dict(self.rec)
-        with patch("ui.history_tab.BuyEditDialog", return_value=dlg), \
-             patch.object(self.tab, "_save_overrides", return_value=False):
-            self.tab._on_cell_double_clicked(0, col)
+        msgs = []
+        self.tab.status_message.connect(msgs.append)
+        with patch("trade_db.upsert_trades") as many, patch("trade_db.upsert_trade") as one:
+            for col in range(self.tab._table.columnCount()):
+                self.tab._on_cell_double_clicked(0, col)
+            self.tab._on_cell_double_clicked(1, 0)                 # a month row: silent
+            self.tab._on_cell_double_clicked(5, 0)                 # past the last row: silent
+        many.assert_not_called()
+        one.assert_not_called()
         self.assertEqual(self.rec, before)
-        self.tab._refresh_summary.assert_not_called()
-        with patch("ui.history_tab.BuyEditDialog", return_value=dlg), \
-             patch.object(self.tab, "_save_overrides", return_value=True) as save:
-            self.tab._on_cell_double_clicked(0, col)
-        self.assertEqual((self.rec["buy_price"], self.rec["qty"], self.rec["buy_amount"]), (200.0, 5.0, 1000.0))
-        saved = save.call_args.args[0][0]
-        self.assertIsNot(saved, self.rec)                   # a copy is saved, then applied
-        self.assertEqual(saved["buy_amount"], 1000.0)
+        self.assertEqual(len(msgs), self.tab._table.columnCount())
+        self.assertIn("수정할 수 없습니다", msgs[0])
 
-    def test_save_writes_the_generated_key_back(self):
-        """A record without a key gets one from upsert_trades on the copy;
-        the update carries it over to the record."""
-        self.rec["orig_key"] = None
-
-        def upsert(records):
-            for r in records:
-                r["orig_key"] = r.get("orig_key") or "new_key"
-        with patch("ui.history_tab.QInputDialog.getText", return_value=("After", True)), \
-             patch("ui.history_tab.trade_db.upsert_trades", side_effect=upsert):
-            self.tab._on_cell_double_clicked(0, 0)
-        self.assertEqual(self.rec["orig_key"], "new_key")
-
-    def test_resolved_name(self):
-        self.rec["ticker"] = "000660"
-        with patch.object(self.tab, "_save_overrides", return_value=False), \
-             patch.object(self.tab, "_start_price_fetch") as fetch:
-            self.tab._on_ticker_name_resolved({"name": "SK hynix"}, "", "000660")
-        self.assertEqual(self.rec["company"], "Before")
-        fetch.assert_not_called()
-        with patch.object(self.tab, "_save_overrides", return_value=True), \
-             patch.object(self.tab, "_start_price_fetch") as fetch:
-            self.tab._on_ticker_name_resolved({"name": "SK hynix"}, "", "000660")
-        self.assertEqual(self.rec["company"], "SK hynix")
-        fetch.assert_called_once()                        # re-asked under the new name
+    def test_no_delete_in_the_menu_or_on_the_delete_key(self):
+        import trade_db
+        from PyQt6.QtGui import QKeySequence, QShortcut
+        self.assertFalse(hasattr(trade_db, "delete_trade"))
+        self.assertFalse(hasattr(self.tab, "_delete_selected_trades"))
+        delete = QKeySequence(QKeySequence.StandardKey.Delete)
+        self.assertFalse([sc for sc in self.tab._table.findChildren(QShortcut) if sc.key() == delete])
+        with patch("ui.history_tab.QMenu") as menu_cls,                 patch.object(self.tab, "_selected_trade_records", return_value=[("open", self.rec)]):
+            menu_cls.return_value.exec.return_value = None
+            self.tab._on_table_context_menu(self.tab._table.rect().center())
+        labels = [c.args[0] for c in menu_cls.return_value.addAction.call_args_list]
+        self.assertEqual(labels, ["종목 거래 이력"])
 
 
 class TestRealtimePartialFailure(unittest.TestCase):

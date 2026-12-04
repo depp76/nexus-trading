@@ -11,7 +11,8 @@ import pandas as pd
 import requests
 from data.cache import fdr   # lazy: imported on first use (data.cache.LazyModule)
 
-from data.cache import KeyedLocks, safe_float
+from data.cache import KeyedLocks, load_json_cache, safe_float
+import paths
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +182,57 @@ def _get_listing_with_norm(market: str) -> pd.DataFrame:
     df = get_stock_listing(market).copy()
     df['NameNorm'] = df['Name'].str.upper().str.replace(r'[\s_]+', '', regex=True)
     return df
+
+
+def _universe_markets() -> dict:
+    """ticker -> KOSPI / KOSDAQ from the Trading Universe's last saved list
+    (universe_cache.json), index rows left out. Read at call time from
+    paths.UNIVERSE_CACHE_FILE (tests point it elsewhere)."""
+    rows = load_json_cache(paths.UNIVERSE_CACHE_FILE, lambda raw: raw if isinstance(raw, list) else [],
+                           default=list, log=logger, what="Universe")
+    out = {}
+    for r in rows:
+        if isinstance(r, dict) and not r.get("is_index") and r.get("market") in ("KOSPI", "KOSDAQ"):
+            out[str(r.get("ticker", ""))] = r["market"]
+    return out
+
+
+def kr_markets_of(tickers) -> dict:
+    """ticker -> KOSPI / KOSDAQ / KONEX / ETF for KR codes (docs/ui.md 8.55).
+
+    Looked up in order: the KRX listing (stocks), the ETF listing ("ETF"),
+    then the Trading Universe's saved list -- the listings are downloads and
+    were unreachable when two KIS imports of 2026-12-02 were saved without a
+    market. The ETF listing comes before the Universe, which files ETFs under
+    KOSPI. A source that fails is skipped; a ticker no source knows is left
+    out and logged."""
+    wanted = {str(t) for t in tickers if t}
+    out: dict = {}
+    for listing, default in (("KRX-DESC", "KRX"), ("ETF/KR", "ETF")):
+        left = wanted - set(out)
+        if not left:
+            break
+        try:
+            df = get_stock_listing(listing)
+            code_col = "Symbol" if "Symbol" in df.columns else "Code"
+            codes = df[code_col].astype(str).str.zfill(6)
+            for t in left:
+                row = df[codes == t]
+                if row.empty:
+                    continue
+                market = str(row.iloc[0].get("Market", default)) if "Market" in row.columns else default
+                out[t] = "KOSDAQ" if "KOSDAQ" in market else market
+        except Exception:
+            # kept broad: fdr's listing download raises arbitrary types; the next source is tried.
+            logger.warning("market lookup: the %s listing is unavailable", listing, exc_info=True)
+    left = wanted - set(out)
+    if left:
+        universe = _universe_markets()
+        out.update({t: universe[t] for t in left if t in universe})
+    missing = sorted(wanted - set(out))
+    if missing:
+        logger.warning("market lookup: no source knows %s; left blank", ", ".join(missing))
+    return out
 
 
 def _fetch_recent_marcaps(today=None) -> tuple:

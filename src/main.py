@@ -31,6 +31,7 @@ from ui.common import (
     retire_when_idle,
     refresh_state,
     RefreshFailures,
+    ProgressLabel,
     EqualWidthTabBar,
 )
 from ui.language_switch import LanguageSwitch
@@ -92,7 +93,7 @@ from ui.strategy_tab import StrategyTab
 _UI_NAMES = {
     "ui.common": ("create_font", "apply_matplotlib_font", "FONT_FAMILY_CSS", "FONT_TITLE", "FONT_HEADING",
                   "FONT_BODY", "cancel_thread", "retire_when_idle", "refresh_state", "RefreshFailures",
-                  "EqualWidthTabBar"),
+                  "ProgressLabel", "EqualWidthTabBar"),
     "ui.language_switch": ("LanguageSwitch",),
     "ui.theme": ("app_qss", "app_palette", "apply_matplotlib_theme", "TEXT_EMPTY"),
     "ui.colors": ("OK", "WARN", "DANGER"),
@@ -270,6 +271,10 @@ class MainWindow(QMainWindow):
         self.update_time_label.setFont(create_font(FONT_BODY, style_name="Semilight"))
         header_layout.addSpacing(6)
         header_layout.addWidget(self.update_time_label)
+        # Background-fetch progress, fixed width so nothing moves (docs/ui.md 8.56).
+        self.progress_label = ProgressLabel()
+        header_layout.addSpacing(10)
+        header_layout.addWidget(self.progress_label)
         # DART auto collection state, right of the refresh time (docs/ui.md 8.33).
         self.dart_sync = DartAutoSync()
         header_layout.addSpacing(10)
@@ -316,6 +321,9 @@ class MainWindow(QMainWindow):
         self.trading_history_tab.total_asset_updated.connect(self.trading_record_tab.update_live_asset)
         self.trading_history_tab.status_message.connect(self._on_thread_status_message)
         self.trading_record_tab.status_message.connect(self._on_thread_status_message)
+        # Fetch progress goes to the header, not the footer row (docs/ui.md 8.56).
+        for tab in (self.universe_tab, self.trading_history_tab, self.trading_record_tab):
+            tab.progress_message.connect(self.progress_label.show_progress)
 
         # No window status bar since 2026-12-03 (docs/ui.md 8.47): short-lived
         # progress and result text goes to the shown tab's footer row, beside
@@ -548,9 +556,9 @@ class MainWindow(QMainWindow):
         self.trading_history_tab.auto_kis_sync_tick()
 
     def _on_thread_status_message(self, msg: str):
-        """Show a short-lived progress message from a background fetch thread
-        in the shown tab's footer row for 5 s (docs/ui.md 8.47; was the
-        native status bar, roadmap 2-3)."""
+        """Show a short-lived result message in the shown tab's footer row
+        for 5 s (docs/ui.md 8.47; was the native status bar, roadmap 2-3).
+        Fetch progress goes to the header's progress_label instead (8.56)."""
         tab = self.tabs.currentWidget()
         if hasattr(tab, "show_status_message"):
             tab.show_status_message(msg)

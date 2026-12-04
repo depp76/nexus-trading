@@ -3,7 +3,7 @@ single ui/dialogs.py on 2026-09-17). Import from this package, e.g.
 `from ui.dialogs import StockMaDialog`."""
 from ui.dialogs.index_ma import IndexMaDialog
 from ui.dialogs.stock_ma import StockMaDialog
-from ui.dialogs.trade_edit import BuyEditDialog, SellEditDialog, TradeEntryDialog
+from ui.dialogs.trade_edit import TradeEntryDialog
 from ui.dialogs.trade_history import StockTradeHistoryDialog
 from ui.dialogs.variant_picker import VariantPickerDialog
 from ui.dialogs.trend_conditions import TrendConditions, TrendConditionsDialog
@@ -18,7 +18,7 @@ from ui.dialogs.assets_chart import AssetsChartDialog
 
 __all__ = [
     "IndexMaDialog", "StockMaDialog",
-    "BuyEditDialog", "SellEditDialog", "TradeEntryDialog",
+    "TradeEntryDialog",
     "StockTradeHistoryDialog",
     "VariantPickerDialog", "TrendConditions", "TrendConditionsDialog", "StrategyTradesDialog",
     "AddTickerDialog",

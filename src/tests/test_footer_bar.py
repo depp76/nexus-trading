@@ -93,5 +93,50 @@ class TestTabsUseTheRow(unittest.TestCase):
         self.assertIn("3/5", u.footer_lbl.text())
 
 
+class TestProgressGoesToHeader(unittest.TestCase):
+    """docs/ui.md 8.56: fetch progress ("Yahoo Finance 응답 기다리는 중...")
+    goes to a fixed-width header line, so no footer row appears and no table
+    changes height every 60 s."""
+
+    def test_progress_label_is_fixed_width_and_clears(self):
+        from ui.common import ProgressLabel
+        lbl = ProgressLabel()
+        width = lbl.width()
+        long_text = "Yahoo Finance 응답 기다리는 중... " * 4
+        lbl.show_progress(long_text, ms=20)
+        self.assertEqual(lbl.width(), width)
+        self.assertEqual((lbl.full_text(), lbl.toolTip()), (long_text, long_text))
+        self.assertNotEqual(lbl.text(), long_text)          # elided to the fixed width
+        lbl._timer.timeout.emit()
+        self.assertEqual((lbl.text(), lbl.toolTip(), lbl.full_text()), ("", "", ""))
+        lbl.show_progress("국내 시세 받는 중...")
+        lbl.show_progress("")                               # an empty text clears at once
+        self.assertEqual(lbl.text(), "")
+        lbl.deleteLater()
+
+    def test_history_price_progress_leaves_the_footer_hidden(self):
+        from ui.history_tab import TradingHistoryTab
+        h = TradingHistoryTab()
+        h._settings_save_timer.stop()
+        host = _host(h)
+        status, progress = [], []
+        h.status_message.connect(status.append)
+        h.progress_message.connect(progress.append)
+        h._open_data = [{"company": "Apple", "ticker": "AAPL", "market": "NASDAQ",
+                         "buy_price": 1.0, "qty": 1, "buy_amount": 1.0}]
+        with patch("ui.history_tab.PositionPriceFetchThread") as thread_cls:
+            h._start_price_fetch()
+            forward = thread_cls.return_value.status_message.connect.call_args[0][0]
+        forward("Yahoo Finance 응답 기다리는 중...")         # what the thread emits
+        self.assertEqual(status, [])
+        self.assertEqual(len(progress), 2)                  # "현재가 불러오는 중...", then the thread's line
+        self.assertIn("Yahoo", progress[-1])
+        self.assertTrue(h._footer.isHidden())
+        h._on_prices_ready([], h._price_req_id)
+        self.assertEqual(progress[-1], "")                  # cleared with the result
+        self.assertTrue(h._footer.isHidden())
+        host.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

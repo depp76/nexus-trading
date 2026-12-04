@@ -70,7 +70,7 @@ def _capture_qt_messages():
 
 @contextlib.contextmanager
 def _all_tabs_patched():
-    # save_asset_records/upsert_trade(s)/delete_trade are stubbed even
+    # save_asset_records/upsert_trade(s) are stubbed even
     # though this smoke test doesn't currently call any of them -- a save
     # slipping into the real trade_db.portfolio.db from a test is exactly
     # how the live Total Assets snapshots got overwritten with test data
@@ -79,8 +79,7 @@ def _all_tabs_patched():
     with patch("ui.universe_tab.safe_load_json", side_effect=_no_disk), \
          patch("trade_db.load_all_trades", return_value=[]), \
          patch("trade_db.upsert_trade"), \
-         patch("trade_db.upsert_trades"), \
-         patch("trade_db.delete_trade"):
+         patch("trade_db.upsert_trades"):
         yield
 
 

@@ -250,7 +250,11 @@ class TestBreakdownYears(unittest.TestCase):
         months = {m["month"]: m for m in r["breakdown"]["months"]}
         self.assertEqual((months[assets_calc.PL_BEFORE]["realized"], months[assets_calc.PL_BEFORE]["unrealized"]),
                          (10.0, 0.0))
-        self.assertEqual(months["2025-02"]["interest"], 2.0)
+        # Deposit interest builds up from the ledger's first day (2024-06-01) to its
+        # paying day: 214 of its 259 days before 2025, 31 in January, 14 in February (docs/ui.md 8.61).
+        self.assertAlmostEqual(months[assets_calc.PL_BEFORE]["interest"], 2.0 * 214 / 259)
+        self.assertAlmostEqual(months["2025-01"]["interest"], 2.0 * 31 / 259)
+        self.assertAlmostEqual(months["2025-02"]["interest"], 2.0 * 14 / 259)
         self.assertEqual(r["breakdown"]["total"]["sum"], 12.0)
         self._check_total(r)
 

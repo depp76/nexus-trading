@@ -11,7 +11,9 @@ instead of being typed in:
   amounts, both of which already carry fees and taxes (docs/ui.md 8.28);
 * **stocks** = every lot held that day x the day's close (US closes x the
   day's USD/KRW; a missing price falls back to the lot's buy price and is
-  counted in `stale`);
+  counted in `stale`); the closes are split-adjusted, so a lot bought or
+  sold before a split is first put in the series' shares (`split_adjusted`,
+  docs/ui.md 8.57);
 * **CMA** = moves into the CMA - moves out + CMA interest;
 * **securities** = cash + stocks + CMA; **total** = securities + the
   withdrawal total (money that became other assets, user decision
@@ -46,6 +48,7 @@ import datetime as _dt
 from data_fetcher import is_us_market
 from i18n import tr
 from ui.cash_flow_calc import CMA_SIGN, STOCK_SIGN, replay
+from ui.split_calc import split_factor
 
 _EXTERNAL = {"deposit": 1, "withdrawal": -1}
 
@@ -88,6 +91,51 @@ def _close(t: dict, day: str, prices: dict, fx: Series, us_tickers: set[str]) ->
     return close, True
 
 
+def split_adjusted(trades: list[dict], prices: dict[str, Series], fx: Series, us_tickers: set[str],
+                   overrides: dict[str, float] | None = None) -> list[dict]:
+    """The trades in the units of the price series (docs/ui.md 8.57, 8.58).
+
+    The closes are adjusted for later splits (Naver 수정주가, yfinance), the
+    trades keep the shares and prices of their day: LS ELECTRIC bought at
+    320,000 in 2025-10 sits at 62,200 in the series after its 5-for-1 split,
+    so the lot was valued at a fifth. Each lot's buy (and sale) is compared
+    with that day's close (`_close`, in won); a ratio near a split step scales
+    the shares by it and the price by its inverse. Amounts (fees and taxes
+    inside) never change, so cash, cost and realized P/L stay as recorded.
+    `overrides` (orig_key -> buy factor, trade_db.load_split_factors: what
+    the KIS balance settled, ui.split_calc) win over the buy-side price test.
+    Returns copies; a lot that needs nothing is passed through as it is."""
+    overrides = overrides or {}
+    out = []
+    for t in trades:
+        fb = fs = 1.0
+        if t.get("orig_key") in overrides:
+            fb = overrides[t["orig_key"]]
+        elif t.get("buy_date"):
+            fb = split_factor(float(t.get("buy_price") or 0.0), _series_close(t, t["buy_date"], prices, fx, us_tickers))
+        if t.get("sell_date"):
+            fs = split_factor(float(t.get("sell_price") or 0.0),
+                              _series_close(t, t["sell_date"], prices, fx, us_tickers))
+        if fb == 1.0 and fs == 1.0:
+            out.append(t)
+            continue
+        a = dict(t)
+        a["qty"] = float(t.get("qty") or 0.0) * fb
+        a["buy_price"] = float(t.get("buy_price") or 0.0) / fb
+        if t.get("sell_date"):
+            a["sell_qty"] = float(t.get("sell_qty") or 0.0) * fs
+            a["sell_price"] = float(t.get("sell_price") or 0.0) / fs
+        a["split_factor"] = (fb, fs)
+        out.append(a)
+    return out
+
+
+def _series_close(t: dict, day: str, prices: dict, fx: Series, us_tickers: set[str]) -> float | None:
+    """`_close` without its buy-price fallback: None when the series has no value."""
+    close, ok = _close(t, day, prices, fx, us_tickers)
+    return close if ok else None
+
+
 def _cost(t: dict, qty: float) -> float:
     """The part of the lot's buy amount (fees included) that `qty` shares carry."""
     full = float(t.get("qty") or 0.0)
@@ -109,11 +157,59 @@ def valuation_days(flows: list[dict], trades: list[dict], calendar: list[str], t
     return sorted(days)
 
 
+# Income paid for a period rather than earned on its day (docs/ui.md 8.61): the
+# stock account's deposit interest (예탁금 이용료) comes once a quarter or at a
+# withdrawal, for the days since the last payment. Booked on its day, the
+# 2026-10-11 payment for July-September landed on a 13.7M balance and added
+# 3.4 points to the cumulative TWR. CMA interest is recorded every few days
+# and stays on its day.
+ACCRUED_KINDS = ("interest",)
+
+
+def _days_between(a: str, b: str) -> int:
+    return (_dt.date.fromisoformat(b) - _dt.date.fromisoformat(a)).days
+
+
+def accrual_periods(flows: list[dict], last_day: str) -> list[tuple[str, str, float]]:
+    """(after, until, amount) per day an ACCRUED_KINDS payment fell on, up to
+    `last_day`: the day's net amount (a tax line included) builds up evenly
+    over the days after `after` through `until`, the paying day. `after` is
+    the previous paying day, or the day before the ledger's first entry for
+    the first payment."""
+    pays: dict[str, float] = {}
+    for f in flows:
+        if f["kind"] in ACCRUED_KINDS and f["date"] <= last_day:
+            pays[f["date"]] = pays.get(f["date"], 0.0) + STOCK_SIGN[f["kind"]] * float(f["amount"])
+    if not pays:
+        return []
+    first = min(f["date"] for f in flows)
+    prev = (_dt.date.fromisoformat(first) - _dt.timedelta(days=1)).isoformat()
+    out = []
+    for day in sorted(pays):
+        out.append((prev, day, pays[day]))
+        prev = day
+    return out
+
+
+def accrued(periods: list[tuple[str, str, float]], day: str) -> float:
+    """How much of `periods` has built up by the end of `day`."""
+    total = 0.0
+    for after, until, amount in periods:
+        if day >= until:
+            total += amount
+        elif day > after:
+            total += amount * _days_between(after, day) / _days_between(after, until)
+    return total
+
+
 def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series], fx: Series,
                  days: list[str], us_tickers: set[str]) -> list[dict]:
     """One dict per day: cash, stocks, cma, securities, principal, withdrawal,
-    total, flow (external, that day), stale (lots valued at their buy price)."""
+    total, flow (external, that day), stale (lots valued at their buy price).
+    Deposit interest is in `cash` as it builds up over its period
+    (accrual_periods, docs/ui.md 8.61), not on the day it was paid."""
     replay_rows, _ = replay(flows)
+    periods = accrual_periods(flows, days[-1]) if days else []
     out = []
     fi = ti_b = ti_s = ri = 0
     flows_sorted = sorted(flows, key=lambda f: f["date"])
@@ -127,7 +223,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
         while fi < len(flows_sorted) and flows_sorted[fi]["date"] <= day:
             f = flows_sorted[fi]
             amount = float(f["amount"])
-            cash += STOCK_SIGN[f["kind"]] * amount
+            if f["kind"] not in ACCRUED_KINDS:          # added below as it builds up
+                cash += STOCK_SIGN[f["kind"]] * amount
             cma += CMA_SIGN.get(f["kind"], 0) * amount
             if f["date"] == day:
                 flow += _EXTERNAL.get(f["kind"], 0) * amount
@@ -149,7 +246,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             close, ok = _close(t, day, prices, fx, us_tickers)
             stale += not ok
             stocks += qty * close
-        securities = cash + stocks + cma
+        day_cash = cash + accrued(periods, day)
+        securities = day_cash + stocks + cma
         rate = fx.at(day) if fx else None
         # A day without a rate keeps its new principal waiting: it is added at
         # the first rate that follows instead of being left out of the USD
@@ -158,7 +256,7 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             if principal != prev_principal:
                 principal_usd += (principal - prev_principal) / rate
             prev_principal = principal
-        out.append({"date": day, "cash": cash, "stocks": stocks, "cma": cma, "securities": securities,
+        out.append({"date": day, "cash": day_cash, "stocks": stocks, "cma": cma, "securities": securities,
                     "principal": principal, "withdrawal": withdrawal, "total": securities + withdrawal,
                     "flow": flow, "stale": stale, "fx": rate, "principal_usd": principal_usd})
     return out
@@ -285,18 +383,81 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
             "since": first_money["date"]}
 
 
+# What a closed week's snapshot keeps (docs/ui.md 8.59): the weekly row's
+# figures, compared on "total" and "principal" (to the won).
+SNAPSHOT_KEYS = ("total", "principal", "withdrawal", "securities", "stocks", "cash", "cma", "cum_pl", "twr")
+_SNAPSHOT_COMPARED = ("total", "principal")
+
+
+def week_key(date: str) -> str:
+    """The ISO week of a YYYY-MM-DD date: "2026-W49"."""
+    year, week, _ = _dt.date.fromisoformat(date).isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+def week_closed(date: str, today: str) -> bool:
+    """True once the ISO week (Mon-Sun) holding `date` has ended: from the
+    Monday after it. By then the Friday closes are in (the US one early on
+    Saturday, KST) and a weekend-dated ledger entry can still land in it."""
+    d = _dt.date.fromisoformat(date)
+    sunday = d + _dt.timedelta(days=6 - d.weekday())
+    return _dt.date.fromisoformat(today) > sunday
+
+
+def snapshot_of(row: dict) -> dict:
+    """The snapshot of a weekly row: its week, date and SNAPSHOT_KEYS."""
+    return {"week": week_key(row["date"]), "date": row["date"], **{k: float(row[k]) for k in SNAPSHOT_KEYS}}
+
+
+def snapshot_differs(saved: dict, row: dict) -> bool:
+    return any(round(float(saved[k])) != round(float(row[k])) for k in _SNAPSHOT_COMPARED)
+
+
+def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
+                        fx_source: str = "base") -> tuple[list[dict], dict[str, dict]]:
+    """The closed weeks against their snapshots (docs/ui.md 8.59).
+
+    Returns (new, diffs): `new` are snapshots of closed weeks that have none
+    yet -- not taken while a lot of the week's last day was valued at its buy
+    price (`stale`, no price series) or USD/KRW fell back to Yahoo for every
+    day, so a bad day is not frozen; `diffs` maps the week of every closed
+    row whose total or principal now differs from its snapshot to that
+    snapshot. The open week is never in either."""
+    new, diffs = [], {}
+    for row in weekly:
+        if not week_closed(row["date"], today):
+            continue
+        key = week_key(row["date"])
+        snap = saved.get(key)
+        if snap is None:
+            if not row.get("stale") and fx_source != "yahoo":
+                new.append(snapshot_of(row))
+        elif snapshot_differs(snap, row):
+            diffs[key] = snap
+    return new, diffs
+
+
 def build(inputs: dict, today: str) -> dict:
-    """Everything the tab shows, from AssetTrendThread's result: {"daily",
-    "weekly", "summary", "missing", "fx_source"} (missing = held tickers
+    """Everything the tab shows, from AssetTrendThread's result (its
+    "splits": orig_key -> KIS-settled buy factor, docs/ui.md 8.58; "snapshots":
+    week -> its saved snapshot, 8.59): {"daily", "weekly", "snapshot_new",
+    "snapshot_diffs" (reconcile_snapshots), "summary", "missing", "fx_source"} (missing = held tickers
     without a price series, valued at their buy price; fx_source = where
     USD/KRW came from, passed through)."""
     flows, trades = inputs.get("flows", []), inputs.get("trades", [])
     prices = {t: Series(p) for t, p in inputs.get("prices", {}).items()}
     kospi, fx = Series(inputs.get("kospi", {})), Series(inputs.get("fx", {}))
     us = {t["ticker"] for t in trades if is_us_market(t.get("market"))}
+    # 8.57: lots in the series' (split-adjusted) shares; KIS-settled factors first (8.58).
+    trades = split_adjusted(trades, prices, fx, us, inputs.get("splits"))
     days = valuation_days(flows, trades, kospi.dates, today)
     daily = chain_twr(daily_values(flows, trades, prices, fx, days, us))
-    return {"daily": daily, "weekly": weekly_rows(daily, kospi),
+    weekly = weekly_rows(daily, kospi)
+    snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, inputs.get("snapshots") or {}, today,
+                                                       inputs.get("fx_source", "base"))
+    return {"daily": daily, "weekly": weekly,
+            "snapshot_new": snapshot_new, "snapshot_diffs": snapshot_diffs,
+            "snapshots": dict(inputs.get("snapshots") or {}), "today": today,
             "summary": summary(daily, kospi, today[:4]),
             "breakdown": pl_breakdown(flows, trades, prices, fx, us, today),
             "missing": sorted(t for t, s in prices.items() if not s),
@@ -325,6 +486,20 @@ def _month_range(first: str, last: str) -> list[str]:
     while f"{year:04d}-{mon:02d}" <= last:
         out.append(f"{year:04d}-{mon:02d}")
         year, mon = (year + 1, 1) if mon == 12 else (year, mon + 1)
+    return out
+
+
+def _month_parts(after: str, until: str, amount: float) -> list[tuple[str, float]]:
+    """`amount` built up evenly over the days after `after` through `until`,
+    split by calendar month: (a day of that month, its part)."""
+    total = _days_between(after, until)
+    out = []
+    start = _dt.date.fromisoformat(after) + _dt.timedelta(days=1)
+    end = _dt.date.fromisoformat(until)
+    while start <= end:
+        last = min(end, _dt.date.fromisoformat(_month_end(start.isoformat()[:7])))
+        out.append((start.isoformat(), amount * ((last - start).days + 1) / total))
+        start = last + _dt.timedelta(days=1)
     return out
 
 
@@ -363,7 +538,8 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
     every month in between included, so a month without a sale or income
     still shows what its holdings did (review 2026-12-02; per year until the
     user asked for months the same day). Realized P/L goes to the month of
-    the sale, income to the month of its ledger date, and unrealized is its
+    the sale, income to the month of its ledger date (deposit interest to the
+    months it built up in, accrual_periods, docs/ui.md 8.61), and unrealized is its
     change over the month: the lots held at the month's last day (today for
     the current month) at that day's close minus their cost, minus the same
     at the end of the row before. Whatever is dated before PL_MONTH_START --
@@ -396,12 +572,16 @@ def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series
     for f in flows:
         if f["kind"] not in _INCOME_PARTS or f["date"] > today:
             continue
-        bucket(f["date"])[f["kind"]] += float(f["amount"])
+        if f["kind"] not in ACCRUED_KINDS:      # deposit interest: by the months it built up in, below
+            bucket(f["date"])[f["kind"]] += float(f["amount"])
         if f["kind"] == "dividend":
             ticker = by_name.get(f.get("name") or "") or (f.get("name") or tr("(종목 없음)", "(no stock)"))
             names.setdefault(ticker, f.get("name") or ticker)
             stocks.setdefault(ticker, {"realized": 0.0, "unrealized": 0.0, "dividend": 0.0})["dividend"] += \
                 float(f["amount"])
+    for after, until, amount in accrual_periods(flows, today):
+        for day, part in _month_parts(after, until, amount):
+            bucket(day)["interest"] += part
     bought = [t["buy_date"] for t in trades if t.get("buy_date") and t["buy_date"] <= today]
     if any(d[:7] < PL_MONTH_START for d in bought):
         months.setdefault(PL_BEFORE, empty())

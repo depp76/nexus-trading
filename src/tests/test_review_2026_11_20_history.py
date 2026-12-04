@@ -377,38 +377,23 @@ class TestSettingsFlush(_TabMixin, unittest.TestCase):
 
 # ── review_agy H18 / M12-6: trade edit dialogs ──────────────────────────────
 class TestTradeDialogs(unittest.TestCase):
-
-    def test_sell_price_alone_is_rejected(self):
-        from ui.dialogs.trade_edit import SellEditDialog
-        dlg = SellEditDialog({"buy_date": "2026-01-05", "qty": 10.0})
-        dlg.sell_price_edit.setText("75,000")
-        with patch("ui.dialogs.trade_edit.QMessageBox.warning") as warn:
-            dlg.on_save()
-        warn.assert_called_once()
-        self.assertIsNone(dlg.result_data)
-        self.assertTrue(dlg.sell_date_edit.toolTip())             # the date field is flagged
-
-    def test_clearing_every_sell_field_reopens(self):
-        from ui.dialogs.trade_edit import SellEditDialog
-        dlg = SellEditDialog({"buy_date": "2026-01-05", "qty": 10.0, "sell_date": "2026-02-05",
-                              "sell_price": 1.0, "sell_qty": 10.0, "sell_amount": 10.0})
-        for e in (dlg.sell_date_edit, dlg.sell_price_edit, dlg.sell_qty_edit, dlg.sell_amount_edit):
-            e.setText("")
-        dlg.on_save()
-        self.assertEqual(dlg.result_data, {"sell_date": "", "sell_price": 0.0, "sell_qty": 0.0, "sell_amount": 0.0})
+    # The sell / buy edit dialog checks went with those dialogs (2026-12-03,
+    # docs/ui.md 8.54: trades are read-only); the entry dialog keeps the
+    # non-finite check.
 
     def test_non_finite_amounts_are_rejected(self):
-        from ui.dialogs.trade_edit import BuyEditDialog, SellEditDialog
-        buy = BuyEditDialog({"buy_date": "2026-01-05", "buy_price": 1.0, "qty": 1.0})
-        buy.buy_amount_edit.setText("inf")
-        sell = SellEditDialog({"buy_date": "2026-01-05", "qty": 1.0, "sell_date": "2026-02-05",
-                               "sell_price": 1.0, "sell_qty": 1.0})
-        sell.sell_amount_edit.setText("nan")
-        for dlg in (buy, sell):
-            with patch("ui.dialogs.trade_edit.QMessageBox.warning") as warn:
-                dlg.on_save()
-            warn.assert_called_once()
-            self.assertIsNone(dlg.result_data)
+        from ui.dialogs.trade_edit import TradeEntryDialog
+        dlg = TradeEntryDialog()
+        dlg.ticker_edit.setText("005930")
+        dlg.buy_date_edit.setText("2026-01-05")
+        dlg.buy_price_edit.setText("1")
+        dlg.qty_edit.setText("1")
+        dlg.buy_amount_edit.setText("inf")
+        with patch("ui.dialogs.trade_edit.QMessageBox.warning") as warn,                 patch("ui.dialogs.trade_edit.TickerValidateThread") as thread:
+            dlg.on_save()
+        warn.assert_called_once()
+        thread.assert_not_called()
+        self.assertIsNone(dlg.result_data)
 
 
 # ── review_agy C2: TradeEntryDialog while the ticker check runs ─────────────
@@ -451,22 +436,6 @@ class TestHistoryNumbers(_TabMixin, unittest.TestCase):
                           dict(lot("b", "005930", "2026-10-02", 1, 100.0), curr_price=150.0)]
         _m, total_pl, total_buy, total_sell = tab._stock_history_rows("N005930", True)
         self.assertEqual((total_pl, total_buy, total_sell), (50.0, 300.0, 150.0))
-
-    def test_cutting_a_closed_lots_sell_qty_splits_it(self):
-        rec = dict(lot(None, "005930", "2026-10-01", 10, 100.0), sell_date="2026-11-01",
-                   sell_price=120.0, sell_qty=10.0, sell_amount=1200.0)
-        trade_db.upsert_trade(rec)
-        tab = self._tab()
-        closed = tab._closed_data[0]
-        dlg = MagicMock()
-        dlg.exec.return_value = QDialog.DialogCode.Accepted
-        dlg.result_data = {"sell_date": "2026-11-01", "sell_price": 120.0, "sell_qty": 4.0, "sell_amount": 480.0}
-        with patch("ui.history_tab.SellEditDialog", return_value=dlg):
-            tab._edit_sell_fields("closed", closed)
-        rows = sorted((r["qty"], r["sell_qty"], r["buy_amount"]) for r in trade_db.load_all_trades())
-        self.assertEqual(rows, [(4.0, 4.0, 400.0), (6.0, 0.0, 600.0)])
-        self.assertEqual([r["qty"] for r in tab._open_data], [6.0])
-
 
 # ── review_agy M13: labels ──────────────────────────────────────────────────
 class TestLabels(unittest.TestCase):
