@@ -13,7 +13,7 @@ import logging
 from typing import Literal
 from collections.abc import Callable
 
-from PyQt6.QtCore import QObject, QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QEvent, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QLineEdit, QPushButton, QTableWidget, QHeaderView, QLabel, QFrame, QHBoxLayout, QVBoxLayout,
     QWidget, QApplication, QGridLayout, QTabBar, QSizePolicy,
@@ -622,6 +622,35 @@ def install_table_keys(table: QTableWidget, on_activate=None, skip_row=None) -> 
 # ---------------------------------------------------------------------------
 # KPI strip (docs/ui.md 3.6 / 8.6)
 # ---------------------------------------------------------------------------
+# Width samples of a loaded KPI value (docs/ui.md 8.75): up to 999,999,999 won
+# and a three-digit percentage; a longer value still widens its cell.
+KPI_AMOUNT = "000,000,000"
+KPI_SIGNED = "+000,000,000"
+KPI_SIGNED_SMALL = "+00,000,000"   # a week's P/L, interest, the held lots' P/L
+KPI_PCT = "+000.0%"
+
+
+class _KpiValue(QLabel):
+    """A KPI figure at least as wide as its `sample` (docs/ui.md 8.75) and
+    never narrower than its own text: a value longer than the sample widens
+    the cell instead of being clipped."""
+
+    def __init__(self, sample: str = ""):
+        super().__init__("-")
+        self._sample = sample
+
+    def _floor(self, hint: QSize) -> QSize:
+        if self._sample:
+            hint.setWidth(max(hint.width(), self.fontMetrics().horizontalAdvance(self._sample)))
+        return hint
+
+    def sizeHint(self) -> QSize:
+        return self._floor(super().sizeHint())
+
+    def minimumSizeHint(self) -> QSize:
+        return self._floor(super().minimumSizeHint())
+
+
 class KpiStrip(QFrame):
     """The row of KPI cells under a tab's toolbar: a small caps label, a
     large value and a faint sub-label per cell, equal stretch per cell.
@@ -638,10 +667,13 @@ class KpiStrip(QFrame):
         self.cells: dict = {}
 
     def add(self, key: str, label: str, sub: str = "", widget: QWidget | None = None,
-            primary: bool = True):
+            primary: bool = True, sample: str = ""):
         """One cell. `primary=False` is a supporting figure (docs/ui.md 8.16):
         same cell, a body-size value instead of the KPI size, so the
-        headline numbers lead and the rest stay one glance away."""
+        headline numbers lead and the rest stay one glance away. `sample`
+        (KPI_AMOUNT, KPI_SIGNED, KPI_PCT) reserves the width of a loaded
+        value, so the cells do not move when "-" turns into figures
+        (docs/ui.md 8.75)."""
         box = QVBoxLayout()
         box.setSpacing(2)
         lbl = QLabel(label.upper())
@@ -655,7 +687,7 @@ class KpiStrip(QFrame):
             widget.setStyleSheet("border:none; padding:0px; background:transparent;")
             box.addWidget(widget)
         else:
-            value_lbl = QLabel("-")
+            value_lbl = _KpiValue(sample)
             value_lbl.setFont(value_font)
             box.addWidget(value_lbl)
         sub_lbl = QLabel(sub)

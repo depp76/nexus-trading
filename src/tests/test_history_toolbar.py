@@ -150,6 +150,24 @@ class TestHistoryToolbar(unittest.TestCase):
         self.assertEqual(strip.width(), before)
         self.assertEqual(before, strip.sizeHint().width())
 
+    def test_cells_stay_put_when_the_values_load(self):
+        # docs/ui.md 8.75: each cell reserves a loaded value's width, so "-"
+        # turning into figures moves nothing -- History and the Dashboard (8.77).
+        from ui.dashboard_tab import DashboardTab
+        dash = DashboardTab()
+        for t, strip in ((self.tab, self.tab._kpi), (dash, dash._kpi), (dash, dash._perf)):
+            t.resize(1800, 400)
+            t.show()
+            self.addCleanup(t.close)
+            for v, _s in strip.cells.values():
+                v.setText("-")
+            app.processEvents()
+            x = {k: v.mapTo(t, v.rect().topLeft()).x() for k, (v, _s) in strip.cells.items()}
+            for k, (v, _s) in strip.cells.items():
+                v.setText("+12.3%" if k.endswith(("pct", "ytd", "annual")) or k.startswith("twr") else "634,301,295")
+            app.processEvents()
+            self.assertEqual({k: v.mapTo(t, v.rect().topLeft()).x() for k, (v, _s) in strip.cells.items()}, x)
+
     def test_buttons_sit_where_the_universe_toolbar_sits(self):
         # A tab switch does not move the toolbar buttons (docs/ui.md 8.69).
         from ui.universe_tab import UniverseTab

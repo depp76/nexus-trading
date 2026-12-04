@@ -133,9 +133,11 @@ class TestSignalSlotArity(unittest.TestCase):
         self.assertEqual(tab._kpi_labels["cost_basis"][0].text(), "1,000")        # cost_total, not NAV
         self.assertEqual(tab._kpi_labels["eval_total"][0].text(), "1,200")
         self.assertEqual(tab._kpi_labels["pos_pl"][0].text(), "+200")
-        # The % on the tooltip, named 주식 손익 as on Total Asset (docs/ui.md 8.73).
-        self.assertIn("(+20.0%)", tab._kpi_labels["pos_pl"][0].toolTip())             # 200 / cost 1,000
-        self.assertNotIn("pos_pl_pct", keys)
+        # 주식 손익률 in its own cell right after 주식 손익 (docs/ui.md 8.74).
+        pct = tab._kpi_labels["pos_pl_pct"][0]
+        self.assertEqual(pct.text(), "+20.0%")                                          # 200 / cost 1,000
+        self.assertIn("1,000", pct.toolTip())
+        self.assertEqual(keys.index("pos_pl_pct"), keys.index("pos_pl") + 1)
         from ui.common import FONT_KPI
         sizes = {k: v.font().pointSize() for k, (v, _s) in tab._kpi_labels.items()}
         self.assertEqual(set(sizes.values()), {FONT_KPI}, sizes)                         # one size for every figure

@@ -132,7 +132,7 @@ class TestHistoryTabStockAccount(TempDBMixin, unittest.TestCase):
     def test_the_strip_holds_the_stock_account_only(self):
         tab = self._tab()
         self.assertEqual(list(tab._kpi_labels),
-                         ["stock_account", "deposit", "cost_basis", "eval_total", "pos_pl"])
+                         ["stock_account", "deposit", "cost_basis", "eval_total", "pos_pl", "pos_pl_pct"])
         for gone in ("_cma_edit", "_cma_principal_edit", "_principal_edit", "_withdrawal_edit"):
             self.assertFalse(hasattr(tab, gone), gone)
 
@@ -159,9 +159,10 @@ class TestHistoryTabStockAccount(TempDBMixin, unittest.TestCase):
 
     def test_deposit_is_a_plain_figure(self):
         # A label like every other cell (docs/ui.md 8.73), not an input field.
-        from PyQt6.QtWidgets import QLabel
+        from PyQt6.QtWidgets import QLabel, QLineEdit
         tab = self._tab()
-        self.assertIs(type(tab._deposit_lbl), QLabel)
+        self.assertIsInstance(tab._deposit_lbl, QLabel)
+        self.assertNotIsInstance(tab._deposit_lbl, QLineEdit)
         self.assertIs(tab._deposit_lbl, tab._kpi_labels["deposit"][0])
 
     def test_nothing_to_show_is_a_dash_and_old_colors_go(self):
@@ -169,7 +170,7 @@ class TestHistoryTabStockAccount(TempDBMixin, unittest.TestCase):
         tab = self._tab()
         tab._open_data, tab._closed_data = [], []
         tab._refresh_summary()
-        for key in ("cost_basis", "eval_total", "pos_pl"):
+        for key in ("cost_basis", "eval_total", "pos_pl", "pos_pl_pct"):
             self.assertEqual(tab._kpi_labels[key][0].text(), "-", key)
         rec = {"company": "A", "market": "KOSPI", "buy_date": "2026-01-01", "orig_key": "k1",
                "buy_price": 100.0, "qty": 10.0, "buy_amount": 1000.0, "curr_price": 120.0,

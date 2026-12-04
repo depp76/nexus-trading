@@ -387,7 +387,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._table.item(0, col["date"]).text(), "2026-01-16")    # newest first
         self.assertNotIn("week", col)                                           # no week column (2026-12-02)
         self.assertEqual(tab._table.item(1, col["week_flow"]).text(), "+1,000")
-        self.assertEqual(tab._kpi.cells["principal"][0].text(), "2,000")
+        self.assertFalse(hasattr(tab, "_kpi"))                                  # the KPIs are the Dashboard's (8.77)
         # No lasting footer line (2026-12-02); the message row (8.47) stays hidden until a message.
         self.assertEqual((tab._footer.text(), tab._footer.message.text()), ("", ""))
         self.assertTrue(tab._footer.isHidden())
@@ -459,7 +459,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertFalse(tab._table.isColumnHidden(col["stocks"]))
         # 마감 갱신 (8.59) exists but stays hidden while no closed week differs.
         self.assertEqual([b.text() for b in tab.findChildren(QPushButton) if not b.isHidden()],
-                         ["그래프", "구성 통화(KRW)"])
+                         ["그래프", "구성 통화(KRW)", "입출금 장부"])
         self.assertTrue(tab._resnap_btn.isHidden())
         self.assertEqual(tab.export_state(), {"currency": "KRW", "cash_pending": [], "cash_summary": ""})
 
@@ -555,21 +555,19 @@ class TestTotalAssetsTab(unittest.TestCase):
             self.assertEqual(tab._table.item(1, COL[key]).text(), "-", key)
         self.assertEqual(tab._table.item(1, COL["total"]).text(), "30,000,000")
 
-    def test_kpis_and_chart_stay_in_krw(self):
-        """The currency button touches neither the KPI strip nor the chart
-        (its hover box included)."""
+    def test_chart_stays_in_krw(self):
+        """The currency button does not touch the chart (its hover box
+        included); the KPIs are the Dashboard's since 8.77, always in won."""
         tab, _col = self._tab()
         chart = self._chart(tab)
 
         def snapshot():
-            kpis = {k: (val.text(), val.toolTip()) for k, (val, _sub) in tab._kpi.cells.items()}
             ax1, ax2 = chart.fig.axes
             lines = [(ln.get_label(), [float(v) for v in ln.get_ydata()]) for ln in ax2.get_lines()]
-            return kpis, lines, ax1.get_ylabel(), ax1.get_ylim(), ax2.get_legend_handles_labels()[1], chart.hover_text(1)
+            return lines, ax1.get_ylabel(), ax1.get_ylim(), ax2.get_legend_handles_labels()[1], chart.hover_text(1)
         before = snapshot()
-        self.assertEqual(before[0]["principal"][0], "2,000")
-        self.assertEqual(before[2], "억 원")
-        self.assertNotIn("$", before[5])
+        self.assertEqual(before[1], "억 원")
+        self.assertNotIn("$", before[4])
         fig_axes = list(chart.fig.axes)
         with __import__("unittest.mock").mock.patch.object(chart, "draw") as draw:
             tab._currency_btn.click()
@@ -577,9 +575,6 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._currency, "USD")
         self.assertEqual(snapshot(), before)
         self.assertEqual(list(chart.fig.axes), fig_axes)
-        self.assertFalse(any("$" in text for text, _tip in snapshot()[0].values()))
-        s = tab._result["summary"]
-        self.assertEqual(tab._kpi.cells["twr"][0].text(), f"{s['twr'] * 100:+.1f}%")
         tab.import_state({"currency": "KRW"})
         self.assertEqual(snapshot(), before)
 
@@ -603,8 +598,8 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertTrue(corner.isAncestorOf(tab._rate_lbl))
         self.assertEqual(tab._rate_lbl.text(), "매매기준율: 1,500.0")
         self.assertFalse(hasattr(tab, "_build_toolbar"))
-        # No toolbar row is left: the KPI strip is the first thing in the tab.
-        self.assertIs(tab.layout().itemAt(0).widget(), tab._kpi)
+        # No toolbar row and no KPI strip (8.77): the sub-tabs come first.
+        self.assertIs(tab.layout().itemAt(0).widget(), tab._tabs)
         self.assertEqual([lb for lb in tab.findChildren(QLabel) if lb.text().startswith("매매기준율")], [tab._rate_lbl])
         tab._loaded_once = True                                                # show() must not start the worker
         tab.resize(1400, 900)
@@ -680,55 +675,63 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(t.item(3, t.columnCount() - 1).text(), "+3")
 
     def test_one_total_and_the_cma_block(self):
-        """The rebuilt last day is the one total (docs/ui.md 8.66; Trading
-        History's live total is gone); the CMA block came over from History."""
+        """The rebuilt last day is the one total (docs/ui.md 8.66), each
+        account by its P/L (8.70, 8.71) -- on the Dashboard since 8.77."""
         tab, _col = self._tab()
+        dash = self._dash(tab)
         s = tab._result["summary"]
-        lbl = tab._kpi.cells["total"][0]
+        cells = dash.kpi_cells
+        lbl = cells["total"][0]
         self.assertEqual(lbl.text(), f"{s['total']:,.0f}")
         self.assertIn("2026-01-16 주식 계좌", lbl.toolTip())
-        self.assertNotIn("live", tab._kpi.cells)
-        self.assertNotEqual(tab._kpi.cells["week_pl"][0].text(), "-")
-        # FLOWS: 500 moved into the CMA, 5 of CMA interest; each account by its P/L (8.70).
-        cells = tab._kpi.cells
+        self.assertNotEqual(cells["week_pl"][0].text(), "-")
+        # FLOWS: 500 moved into the CMA, 5 of CMA interest.
         self.assertEqual(cells["cma"][0].text(), "505")
         self.assertEqual(cells["cma_interest"][0].text(), "+5")
         self.assertIn("순이체(투입금) 500", cells["cma"][0].toolTip())
         self.assertIn("연 수익률", cells["cma_interest"][0].toolTip())
         self.assertEqual(cells["stock_account"][0].text(), f"{s['stock_account']:,.0f}")
-        # 주식 손익 = the lots held now at their value minus their cost (8.71):
         # AAA 5 left x 130 - half of 1,001; QQQM 1 x 1.1 x 1,500 - 1,400; ZZZ at its buy price (no prices).
         self.assertAlmostEqual(s["stock_pl"], (5 * 130 - 500.5) + (1.1 * 1500 - 1400))
         self.assertEqual(cells["stock_pl"][0].text(), "+400")
         self.assertIn("매입 원가 1,950", cells["stock_pl"][0].toolTip())
         self.assertIn("실현", cells["total_pl"][0].toolTip())
-        # 총자산 · 총 손익 · 이번 주 손익 · 출금 · 원금 first (8.71).
-        self.assertEqual(list(cells)[:7], ["total", "total_pl", "week_pl", "withdrawal", "principal",
-                                           "stock_account", "stock_pl"])
-        for gone in ("securities", "cma_principal"):
-            self.assertNotIn(gone, cells)
+        self.assertEqual(cells["principal"][0].text(), "2,000")
+        # 총자산 · 총 손익 · 이번 주 손익 · 출금 · 원금 first (8.71), then the rates on their own strip.
+        self.assertEqual(list(dash._kpi.cells), ["total", "total_pl", "week_pl", "withdrawal", "principal",
+                                                 "stock_account", "stock_pl", "cma", "cma_interest"])
+        self.assertEqual(list(dash._perf.cells), ["twr", "twr_annual", "twr_ytd", "mwr_cum", "mwr_annual", "mwr_ytd",
+                                                  "kospi_ytd"])
+        self.assertEqual(cells["twr"][0].text(), f"{s['twr'] * 100:+.1f}%")
 
-    def test_strip_keeps_its_width(self):
+    def _dash(self, tab):
+        from ui.dashboard_tab import DashboardTab
+        dash = DashboardTab()
+        dash.set_asset_result(tab._result)
+        return dash
+
+    def test_strips_keep_their_width(self):
         # As on Trading History (docs/ui.md 8.72, 8.73): not stretched over a wide window.
-        tab = self._tab()[0]
-        tab.resize(2600, 500)
-        tab.show()
-        self.addCleanup(tab.close)
+        dash = self._dash(self._tab()[0])
+        dash.resize(3600, 800)     # wider than the strips under the offscreen font
+        dash.show()
+        self.addCleanup(dash.close)
         QApplication.processEvents()
-        self.assertEqual(tab._kpi.width(), tab._kpi.sizeHint().width())
+        for strip in (dash._kpi, dash._perf):
+            self.assertEqual(strip.width(), strip.sizeHint().width())
 
-    def test_ledger_cells_open_the_ledger(self):
-        from unittest.mock import patch
+    def test_ledger_cells_ask_for_the_ledger(self):
         from PyQt6.QtCore import QEvent, QPointF, Qt
         from PyQt6.QtGui import QMouseEvent
-        tab, _col = self._tab()
-        with patch.object(tab, "open_cash_ledger") as opened:
-            for key in ("principal", "withdrawal"):
-                lbl = tab._kpi.cells[key][0]
-                ev = QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(1, 1), QPointF(1, 1),
-                                 Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
-                self.assertTrue(tab.eventFilter(lbl, ev), key)
-            self.assertEqual(opened.call_count, 2)
+        dash = self._dash(self._tab()[0])
+        asked = []
+        dash.ledger_requested.connect(lambda: asked.append(1))
+        for key in ("principal", "withdrawal"):
+            lbl = dash.kpi_cells[key][0]
+            ev = QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(1, 1), QPointF(1, 1),
+                             Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+            self.assertTrue(dash.eventFilter(lbl, ev), key)
+        self.assertEqual(len(asked), 2)
 
     def _shown(self, tab):
         """Show `tab` for the test and destroy it afterwards: two shown tabs
@@ -752,15 +755,26 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(asked, [ticker])
 
     def test_currency_corner_only_on_the_weekly_tab(self):
+        # The weekly table's controls show on 주간 only; 입출금 장부 on every sub-tab (8.77).
         tab, _col = self._tab()
         self._shown(tab)
-        self.assertTrue(tab._corner.isVisible())
-        tab._tabs.setCurrentIndex(1)                      # 손익 분해
-        self.assertFalse(tab._corner.isVisible())
-        tab._tabs.setCurrentIndex(2)                      # 종목별
-        self.assertFalse(tab._corner.isVisible())
+        self.assertTrue(tab._currency_btn.isVisible())
+        for i in (1, 2):                                  # 손익 분해, 종목별
+            tab._tabs.setCurrentIndex(i)
+            self.assertFalse(tab._currency_btn.isVisible(), i)
+            self.assertFalse(tab._rate_lbl.isVisible(), i)
+            self.assertTrue(tab._ledger_btn.isVisible(), i)
         tab._tabs.setCurrentIndex(0)
-        self.assertTrue(tab._corner.isVisible())
+        self.assertTrue(tab._currency_btn.isVisible())
+
+    def test_ledger_button_opens_the_ledger(self):
+        from unittest.mock import patch
+        tab, _col = self._tab()
+        # The window class is patched: the button is wired to the bound method
+        # at construction, and a real modal window would wait for a click.
+        with patch("ui.assets_tab.CashLedgerDialog") as dlg:
+            tab._ledger_btn.click()
+        dlg.return_value.exec.assert_called_once()
 
 
 class TestSharedToolbarWidth(unittest.TestCase):
@@ -970,10 +984,10 @@ class TestMwr(unittest.TestCase):
         self.assertIsNotNone(s["mwr_annual"])
         self.assertAlmostEqual(s["mwr_ytd"], 0.10, places=9)     # 1.1M -> 1.21M, the deposit came on the last day
 
-    def test_the_tab_shows_the_mwr(self):
-        from ui.assets_tab import TradingRecordTab
-        tab = TradingRecordTab()
-        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
-                              "2026-01-16"))
+    def test_the_dashboard_shows_the_mwr(self):
+        from ui.dashboard_tab import DashboardTab
+        dash = DashboardTab()
+        dash.set_asset_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                                    "2026-01-16"))
         for key in ("mwr_annual", "mwr_ytd"):
-            self.assertNotEqual(tab._kpi.cells[key][0].text(), "-", key)
+            self.assertNotEqual(dash.kpi_cells[key][0].text(), "-", key)

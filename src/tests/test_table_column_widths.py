@@ -37,7 +37,7 @@ class TestHistoryColumnsStayPut(unittest.TestCase):
 
         self.tab._closed_data = [rec(i, True) for i in range(1, 50)]
         self.tab._open_data = [rec(i, False) for i in range(50, 55)]
-        self.tab.resize(1900, 700)
+        self.tab.resize(2600, 700)    # the offscreen font is wider than the real one (8.75 KPI widths)
         self.tab.show()
         self.addCleanup(self.tab.close)
         app.processEvents()
@@ -78,7 +78,7 @@ class TestUniverseColumnsStayPut(unittest.TestCase):
             {"ticker": f"{i:06d}", "name": f"Name{i}", "market": "KOSPI", "market_cap": 1000 - i, "price": 1000.0,
              "change_pct": 0.5, "per": 10.0, "fper": 9.0, "changes": {"3D": 1.0, "10D": 2.0, "20D": 3.0}}
             for i in range(60)]
-        self.tab.resize(1900, 700)
+        self.tab.resize(2600, 700)    # the offscreen font is wider than the real one (8.75 KPI widths)
         self.tab.show()
         self.addCleanup(self.tab.close)
         app.processEvents()
