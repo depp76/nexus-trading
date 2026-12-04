@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from strategy.trend_following import VARIANTS, StrategyParams, compute_features
-from strategy.trend_following.backtest import Engine, Position, run_backtest
+from strategy.trend_following.backtest import Engine, Position
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.costs import CostModel, TradeCost
 from strategy.trend_following.dataset import PriceBook
 from strategy.trend_following.research import ResearchRequest, run_research

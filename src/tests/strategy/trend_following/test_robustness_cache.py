@@ -10,7 +10,7 @@ from datetime import date
 
 import numpy as np
 
-from strategy.trend_following.backtest import run_backtest
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.config import StrategyParams
 from strategy.trend_following.factor_ic import FACTORS, row_rank_corr, run_factor_ic
 from strategy.trend_following.metrics import summarize_run

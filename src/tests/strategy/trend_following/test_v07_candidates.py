@@ -12,7 +12,7 @@ import numpy as np
 
 from strategy import signal_api
 from strategy.trend_following import run as run_mod
-from strategy.trend_following.backtest import run_backtest
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.config import (
     E2_NEIGHBORS, RESEARCH_VARIANTS, V06_C_VARIANTS, VARIANTS, StrategyParams, get_variant,
 )

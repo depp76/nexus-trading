@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from strategy.trend_following.backtest import WEIGHT_TRIM_REASON, Order, TrendFollowingPolicy, run_backtest
+from strategy.trend_following.backtest import WEIGHT_TRIM_REASON, Order, TrendFollowingPolicy
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.config import StrategyParams, VARIANTS
 from strategy.trend_following.costs import CostModel
 from strategy.trend_following.signals import compute_features

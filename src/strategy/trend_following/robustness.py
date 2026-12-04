@@ -27,7 +27,8 @@ from datetime import date
 
 import numpy as np
 
-from strategy.trend_following.backtest import TRIM_REASON, WEIGHT_TRIM_REASON, run_backtest
+from strategy.trend_following.backtest import TRIM_REASON, WEIGHT_TRIM_REASON
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.config import (
     DEV_END, E2_NEIGHBORS, E2_SHARPE_JUMP, E4_TOP_SHARE, PERIODS, StrategyParams, get_variant,
 )

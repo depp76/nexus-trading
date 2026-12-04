@@ -9,7 +9,7 @@ import unittest
 
 from data.dart import query
 from data.dart import segments as seg
-from data.dart.store import connect
+from data.dart.migrations import connect
 from data.dart.sync import run_sync
 from tests.test_dart import SAMSUNG, SMALL, FakeDart, FakeResp, _TmpMixin
 

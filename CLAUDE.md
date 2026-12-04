@@ -104,6 +104,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `Recommendation`, `load_score_inputs` / `run_universe_scoring` for the Universe button; the
   loader uses `data.cache.start_date()` so a fresh Universe refresh means no network calls),
   `scoring_policy.py` (`ScoringPolicy`: the C1-C3 orders from `compute_scores`' ranks, 9-16),
+  `runner.py` (`run_backtest`: one matrix row on the engine with its variant's policy; out of `backtest.py` since
+  2026-12-04 so `backtest` <-> `scoring_policy` is no cycle),
   `factor_ic.py` (6-1-2: `run_factor_ic` -> `FactorICResult`, `render_markdown`; 9-13),
   `robustness.py` (`RobustnessRequest` -> `run_robustness` -> `render_robustness_markdown`:
   E1 weekdays, E2 pre-registered neighbours, E4 top-trade share, E5 trial counter; 9-17),
@@ -244,9 +246,13 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   fin_std: CFS before OFS, IS before CIS, Q4 = annual - Q3 cumulative; financial-sector filers get no
   revenue, by user decision), `documents.py` (the income statement read from a report's document.xml for
   periods the API answers 013 -- financial filers before 2023 H2), `store.py` (schema incl. `fin_issue`,
-  views `v_fin_latest`/`v_fin_growth` with the calendar quarter; `connect()` is the collector's
-  read-write connection and runs the schema script only on a version change, `open_readonly()` is what
-  every reader uses -- never open dart.db read-write just to query it), `query.py` (`get_financials(code,
+  views `v_fin_latest`/`v_fin_growth` with the calendar quarter, `SCHEMA_VERSION`, state helpers; imports no
+  module of the package), `migrations.py` (`connect()`, the collector's read-write connection, runs the schema
+  script and the data-fix migrations only on a version change; it uses `filings`/`financials`/`segments`, so it
+  sits above them), `readonly.py` (`open_readonly()`, what every reader uses -- never open dart.db read-write just
+  to query it; it imports `migrations` only to bring an old file up to date, which keeps `query` -- imported at
+  start-up -- from loading the segment readers). Split out of `store.py` on 2026-12-04 (code review/gemini.md P0:
+  the package had one import cycle; `tests/test_review_2026_12_04_gemini.py` checks there is none), `query.py` (`get_financials(code,
   as_of=)`: only filings received by then -- the one read entry point for screens and strategies; also
   the growth table and issue reports), `lock.py` (`cache/dart/sync.lock`), `sync.py` (`run_sync(mode,
   trigger, ...)`: the only collection logic, no Qt; records `sync_run`). `tools/dart_sync.py`

@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 import paths  # noqa: E402
-from data.dart import query, store  # noqa: E402
+from data.dart import query, readonly, store  # noqa: E402
 
 # 2025 quarterly revenue / operating income (KRW, consolidated) of the plan-7
 # verification stocks, checked on 2026-11-26 against each report's own income
@@ -55,7 +55,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Check dart.db against the 2025 verification figures.")
     ap.add_argument("--db", default=paths.DART_DB_FILE, help="dart.db to check (default: the app's)")
     args = ap.parse_args(argv)
-    conn = store.open_readonly(args.db, migrate=False)      # the user's data: never migrated here
+    conn = readonly.open_readonly(args.db, migrate=False)      # the user's data: never migrated here
     if conn is None:
         print(f"no dart.db at {args.db}")
         return 2

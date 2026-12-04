@@ -10,7 +10,7 @@ import numpy as np
 import polars as pl
 
 from strategy.trend_following import run as run_mod
-from strategy.trend_following.backtest import run_backtest
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.config import StrategyParams, VARIANTS
 from strategy.trend_following.costs import CostModel
 from strategy.trend_following.dataset import (

@@ -5,7 +5,8 @@ from datetime import date
 
 import numpy as np
 
-from strategy.trend_following.backtest import run_backtest, TRIM_REASON, WEIGHT_TRIM_REASON
+from strategy.trend_following.backtest import TRIM_REASON, WEIGHT_TRIM_REASON
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.config import StrategyParams, VARIANTS
 from strategy.trend_following.costs import CostModel
 from strategy.trend_following.signals import compute_features
