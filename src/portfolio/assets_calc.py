@@ -1,4 +1,4 @@
-"""ui/assets_calc.py — pure maths behind the Total Assets tab (docs/ui.md 8.40,
+"""portfolio/assets_calc.py — pure maths behind the Total Assets tab (docs/ui.md 8.40,
 8.41, 8.44; was the Asset Trend tab's, merged into Total Assets on 2026-12-02).
 No Qt and no network: prices come in as plain series, so every rule is
 unit-tested on made-up numbers.
@@ -7,7 +7,7 @@ For every valuation day the securities accounts are rebuilt from the records
 instead of being typed in:
 
 * **cash** (stock account) = the ledger's stock-account flows (deposits,
-  withdrawals, CMA moves, income; ui.cash_flow_calc) - buy amounts + sell
+  withdrawals, CMA moves, income; portfolio.cash_flow_calc) - buy amounts + sell
   amounts, both of which already carry fees and taxes (docs/ui.md 8.28);
 * **stocks** = every lot held that day x the day's close (US closes x the
   day's USD/KRW; a missing price falls back to the lot's buy price and is
@@ -47,7 +47,7 @@ import datetime as _dt
 
 from data_fetcher import is_us_market
 from i18n import tr
-from ui.cash_flow_calc import CMA_SIGN, STOCK_SIGN, replay
+from portfolio.cash_flow_calc import CMA_SIGN, STOCK_SIGN, replay
 from portfolio.split_calc import split_factor
 
 _EXTERNAL = {"deposit": 1, "withdrawal": -1}

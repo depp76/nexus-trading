@@ -4,7 +4,7 @@ Total assets rebuilt from the records instead of typed in week by week (the
 Asset Trend tab merged into this one on 2026-12-02, user decision): the
 securities accounts -- cash from the cash-flow ledger and the trades, the
 stocks at each day's close, the CMA -- plus the withdrawals that became
-other assets. Maths in the Qt-free ui.assets_calc; inputs from
+other assets. Maths in the Qt-free portfolio.assets_calc; inputs from
 AssetTrendThread.
 
 No KPI strip since 2026-12-04 (docs/ui.md 8.77): the figures it showed (the
@@ -64,10 +64,10 @@ from PyQt6.QtWidgets import (
 import trade_db
 from i18n import tr
 from threads.account_threads import AssetTrendThread, KisCashThread
-from ui.cash_flow_calc import KIS_START, check_proposals, check_summary, split_auto
+from portfolio.cash_flow_calc import KIS_START, check_proposals, check_summary, split_auto
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
-from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build, snapshot_of, week_closed, week_key
+from portfolio.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build, snapshot_of, week_closed, week_key
 from ui.colors import LOSS, PROFIT, WARN
 from ui.dialogs.assets_chart import AssetsChartDialog, fmt_amount as _fmt, fmt_pct as _pct
 from ui.common import (

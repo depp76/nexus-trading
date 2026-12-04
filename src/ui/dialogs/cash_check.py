@@ -12,9 +12,9 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout
 
 from i18n import tr
-from ui.cash_flow_calc import INCOME_KINDS, KIND_LABELS
+from portfolio.cash_flow_calc import INCOME_KINDS
 from ui.common import button_row, fit_to_screen, install_table_keys, make_button, setup_table
-from ui.dialogs.cash_flow import CashFlowDialog
+from ui.dialogs.cash_flow import KIND_LABELS, CashFlowDialog
 from ui.table_items import NumericItem
 
 COLUMNS = ["", tr("날짜", "Date"), tr("종류", "Kind"), tr("금액", "Amount"), tr("종목", "Stock"), tr("메모", "Memo")]

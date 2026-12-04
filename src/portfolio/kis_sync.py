@@ -1,4 +1,4 @@
-"""ui/kis_sync.py — turn KIS executed orders into Trading History rows (pure, no Qt).
+"""portfolio/kis_sync.py — turn KIS executed orders into Trading History rows (pure, no Qt).
 
 The history tab's "KIS 조회" button (docs/ui.md 8.28) fetches the account's
 deposit, holdings and executed orders; `plan_kis_import` works out what that

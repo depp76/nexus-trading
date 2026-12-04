@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 
-from ui.assets_calc import mwr, week_pl
+from portfolio.assets_calc import mwr, week_pl
 
 # The market cards, matched by ticker -- never by row number or display
 # name, which sorting and the language switch change (docs/ui.md 8.76, 8.78).

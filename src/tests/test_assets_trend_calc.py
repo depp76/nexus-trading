@@ -1,13 +1,13 @@
 """tests/test_assets_trend_calc.py — the Total Assets tab (docs/ui.md 8.40, 8.44;
 the Asset Trend tab until 2026-12-02): daily values rebuilt from the ledger
 and the trades, the TWR chain in KRW and USD, the weekly rows and the summary
-(ui.assets_calc), and the tab on made-up inputs. No network."""
+(portfolio.assets_calc), and the tab on made-up inputs. No network."""
 import unittest
 
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication
 
-from ui.assets_calc import (
+from portfolio.assets_calc import (
     PL_BEFORE, PL_MONTH_START, PL_PARTS, Series, build, chain_twr, daily_values, pl_breakdown, summary,
     valuation_days, weekly_rows,
 )
@@ -193,7 +193,7 @@ class TestAccruedInterest(unittest.TestCase):
              {"id": 5, "date": "2026-01-21", "kind": "cma_interest", "amount": 4.0}]
 
     def test_periods_and_accrual(self):
-        from ui.assets_calc import accrual_periods, accrued
+        from portfolio.assets_calc import accrual_periods, accrued
         periods = accrual_periods(self.FLOWS, "2026-02-28")
         self.assertEqual(periods, [("2025-12-31", "2026-01-11", 10.0), ("2026-01-11", "2026-01-31", 20.0)])
         self.assertAlmostEqual(accrued(periods, "2025-12-31"), 0.0)
@@ -242,7 +242,7 @@ class TestSplitAdjustedLots(unittest.TestCase):
                 "sell_price": 459500.0, "sell_amount": 4_585_000.0}
 
     def test_split_factor_steps(self):
-        from ui.assets_calc import split_factor
+        from portfolio.assets_calc import split_factor
         self.assertEqual(split_factor(320000, 62200), 5.0)          # the real LS ELECTRIC day
         self.assertEqual(split_factor(476500, 96000), 5.0)
         self.assertEqual(split_factor(100, 50.5), 2.0)
@@ -274,7 +274,7 @@ class TestSplitAdjustedLots(unittest.TestCase):
 
     def test_a_sale_after_the_split_in_new_shares(self):
         """Bought 10 before the split, sold the 50 new shares after it."""
-        from ui.assets_calc import split_adjusted
+        from portfolio.assets_calc import split_adjusted
         t = dict(self.LS_TRADE, sell_date="2026-02-03", sell_qty=50.0, sell_price=96000.0, sell_amount=4_790_000.0)
         prices = {k: Series(v) for k, v in self.LS_PRICES.items()}
         [a] = split_adjusted([t], prices, Series({}), set())
@@ -284,7 +284,7 @@ class TestSplitAdjustedLots(unittest.TestCase):
         self.assertEqual(t["qty"], 10.0)                                     # the input is not changed
 
     def test_lots_without_a_split_pass_through(self):
-        from ui.assets_calc import split_adjusted
+        from portfolio.assets_calc import split_adjusted
         prices = {t: Series(p) for t, p in PRICES.items()}
         out = split_adjusted(TRADES, prices, Series(FX), {"QQQM"})
         self.assertTrue(all(a is t for a, t in zip(out, TRADES)))           # US lots compared in won
@@ -299,14 +299,14 @@ class TestWeeklySnapshots(unittest.TestCase):
         trade_db.init_db()
 
     def test_week_closes_on_the_monday_after(self):
-        from ui.assets_calc import week_closed, week_key
+        from portfolio.assets_calc import week_closed, week_key
         self.assertEqual(week_key("2026-01-09"), "2026-W02")
         self.assertFalse(week_closed("2026-01-09", "2026-01-10"))     # Saturday
         self.assertFalse(week_closed("2026-01-09", "2026-01-11"))     # Sunday: a weekend entry can still land
         self.assertTrue(week_closed("2026-01-09", "2026-01-12"))      # Monday
 
     def test_reconcile(self):
-        from ui.assets_calc import reconcile_snapshots, snapshot_of
+        from portfolio.assets_calc import reconcile_snapshots, snapshot_of
         weekly = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
                        "2026-01-16")["weekly"]
         first, last = weekly
@@ -325,7 +325,7 @@ class TestWeeklySnapshots(unittest.TestCase):
 
     def test_store_round_trip(self):
         import trade_db
-        from ui.assets_calc import snapshot_of
+        from portfolio.assets_calc import snapshot_of
         row = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
                     "2026-01-16")["weekly"][0]
         trade_db.save_weekly_snapshots([snapshot_of(row)])
@@ -908,7 +908,7 @@ class TestMwr(unittest.TestCase):
     document's check cases."""
 
     def _annual(self, cf):
-        from ui.assets_calc import annual_rate, xirr
+        from portfolio.assets_calc import annual_rate, xirr
         return annual_rate(*xirr(cf))
 
     def test_one_deposit_ten_percent(self):
@@ -924,14 +924,14 @@ class TestMwr(unittest.TestCase):
         self.assertAlmostEqual(self._annual(cf), 0.10, places=9)
 
     def test_two_rates_or_none_show_nothing(self):
-        from ui.assets_calc import xirr
+        from portfolio.assets_calc import xirr
         self.assertIsNone(xirr([("2023-01-01", -100), ("2024-01-01", 230), ("2024-12-31", -132)])[0])  # 10% and 20%
         self.assertIsNone(xirr([("2023-01-01", -100), ("2024-01-01", 0.0)])[0])                         # total loss
         self.assertIsNone(xirr([("2023-01-01", -100), ("2023-01-01", 110)])[0])                         # one day
         self.assertIsNone(xirr([])[0])
 
     def test_a_few_days_are_solved_on_the_span(self):
-        from ui.assets_calc import xirr
+        from portfolio.assets_calc import xirr
         growth, days = xirr([("2026-01-02", -100), ("2026-01-05", 105)])
         self.assertEqual(days, 3)
         self.assertAlmostEqual(growth, 1.05)
@@ -940,7 +940,7 @@ class TestMwr(unittest.TestCase):
         return {"date": date, "securities": securities, "flow": flow}
 
     def test_daily_rows_use_the_securities_and_the_flows(self):
-        from ui.assets_calc import annual_rate, mwr
+        from portfolio.assets_calc import annual_rate, mwr
         # Withdrawn money is not part of the end value (the screen's total would give 50%).
         daily = [self._row("2023-01-01", 1e6, 1e6), self._row("2023-06-01", 1.05e6),
                  self._row("2024-01-01", 7e5, -4e5)]
@@ -954,7 +954,7 @@ class TestMwr(unittest.TestCase):
         """docs/ui.md 8.70: a move between the stock account and the CMA changes
         each account's value and net money in by the same amount, so neither
         P/L nor the CMA's yield moves with it."""
-        from ui.assets_calc import cma_yield
+        from portfolio.assets_calc import cma_yield
 
         def day(date, cash, stocks, cma, cma_in, flow=0.0):
             return {"date": date, "cash": cash, "stocks": stocks, "cma": cma, "cma_principal": cma_in,

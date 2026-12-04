@@ -11,7 +11,7 @@ import polars as pl
 
 import data.cache as dcache
 import data.history as dh
-from ui.assets_calc import build, reconcile_snapshots
+from portfolio.assets_calc import build, reconcile_snapshots
 
 
 def _reset_hist_cache():

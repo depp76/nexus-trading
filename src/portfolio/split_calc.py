@@ -24,7 +24,7 @@ Where a lot's factor comes from, the first that has one:
 
 Both tabs use the same rule: Trading History for its open lots
 (TradingHistoryTab, PositionPriceFetchThread), Total Assets for every lot
-(ui.assets_calc.split_adjusted).
+(portfolio.assets_calc.split_adjusted).
 """
 from __future__ import annotations
 

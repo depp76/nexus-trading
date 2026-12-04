@@ -12,8 +12,20 @@ from PyQt6.QtWidgets import QComboBox, QDateEdit, QDialog, QFormLayout, QLabel, 
 
 import trade_db
 from i18n import tr
-from ui.cash_flow_calc import KIND_LABELS
 from ui.common import button_row, make_button
+
+# The ledger kinds' labels: tr() constants, so they live with the screens the
+# language switch rebuilds, not in portfolio.cash_flow_calc (2026-12-04).
+KIND_LABELS = {
+    "deposit": tr("입금", "Deposit"),
+    "withdrawal": tr("출금", "Withdrawal"),
+    "to_cma": tr("주식→CMA", "Stock→CMA"),
+    "from_cma": tr("CMA→주식", "CMA→Stock"),
+    "dividend": tr("배당", "Dividend"),
+    "interest": tr("예탁금 이자", "Deposit Interest"),
+    "cma_interest": tr("CMA 이자", "CMA Interest"),
+    "other": tr("기타", "Other"),
+}
 
 
 

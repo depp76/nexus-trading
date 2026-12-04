@@ -31,7 +31,7 @@ from ui.common import (
     FOOTER_MESSAGE_MS, ThreadOwnerMixin, create_font,
 )
 from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, fill_asset_kpis
-from ui.dashboard_calc import asset_figures, composition, format_change, format_price, market_cards, mwr_series, perf_series
+from portfolio.dashboard_calc import asset_figures, composition, format_change, format_price, market_cards, mwr_series, perf_series
 from ui.dashboard_charts import CompositionChart, PerfChart
 
 # The eight market cards in one row from this width, else two rows of four (8.78).

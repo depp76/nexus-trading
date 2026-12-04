@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QApplication
 import trade_db
 from data.collectors import kis
 from tests.test_trade_db import TempDBMixin
-from ui.history_calc import summarize_positions
+from portfolio.history_calc import summarize_positions
 from ui.theme import TEXT as TEXT_COLOR
 
 app = QApplication.instance() or QApplication([])

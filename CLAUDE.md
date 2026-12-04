@@ -128,13 +128,12 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/ui/`**: `universe_tab.py` (`UniverseTab`), `history_tab.py` (`TradingHistoryTab`),
   `dashboard_tab.py` (`DashboardTab`, docs/ui.md 8.76: no fetch, timer or DB read of its own -- `MainWindow._wire_dashboard` feeds it
   `UniverseTab.index_rows_changed` and `TradingRecordTab.result_ready`/`result_failed`, and its `assets_needed` calls
-  `TradingRecordTab.ensure_loaded`; Qt-free picks in `dashboard_calc.py`, charts in `dashboard_charts.py`),
+  `TradingRecordTab.ensure_loaded`; Qt-free picks in `portfolio/dashboard_calc.py`, charts in `dashboard_charts.py`),
   `asset_kpis.py` (the 15 asset KPIs -- cells and `fill_asset_kpis` from a Total Asset result -- shown on the
-  Dashboard; Total Asset's own strip until 8.77), `assets_tab.py` (`TradingRecordTab`), `cash_flow_calc.py` (Qt-free: the `cash_flows` ledger's re-deposit rule,
-  the KIS check's gaps, dividend estimates and `split_auto`; docs/ui.md 8.39, 8.42, 8.43; its windows are
+  Dashboard; Total Asset's own strip until 8.77), `assets_tab.py` (`TradingRecordTab`; its maths in `portfolio/assets_calc.py`, the ledger's in
+  `portfolio/cash_flow_calc.py`, whose windows are
   `dialogs/cash_ledger.py` `CashLedgerDialog`, `dialogs/cash_check.py` `CashCheckDialog`, `dialogs/cash_flow.py`
-  `CashFlowDialog`), `assets_calc.py` (Qt-free maths of `TradingRecordTab`: daily values, the KRW/USD TWR, the MWR (XIRR, docs/mwr.md), weekly rows,
-  summary, P/L breakdown, the closed-week snapshots' rules; docs/ui.md 8.40, 8.41, 8.44, 8.59, 8.62), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
+  `CashFlowDialog` -- the last also holds the ledger kinds' `KIND_LABELS`), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
   `STRATEGY_TABS` pages (built from `strategy.registry.STRATEGIES`) switched by each page's strategy selector; merges their `collect_threads_to_stop()`), `trend_following_tab.py`
   (`TrendFollowingTab`: run toolbar (전략 selector | 시장 toggles KOSPI·KOSDAQ·NASDAQ·NYSE | 기간 | 매매전략... | 중지 백테스트, one line or two fixed lines by width; buttons at the shared toolbar width) + status line, rules and run conditions in `ui/dialogs/trend_conditions.py` `TrendConditionsDialog` (`TrendConditions`); docs/ui.md 8.19 -> result head (basis, "다음 실행에 적용", Reset (`clear_result`), Save) ->
   `TrendFollowingResearchThread` -> variant/cost segments, KPI cards, NAV + drawdown chart,
@@ -173,8 +172,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   for a KOSPI/KOSDAQ stock the dialog has `차트 | 기업 정보` tabs -- `stock_financials.py` `StockFinancialsTab`,
   DART results and segments, numbers from the Qt-free `ui/dart_financials_model.py`; docs/ui.md 8.34),
   `history_table.py` (cell factories, `fill_table_rows`, `SectionTable` + the column
-  `SECTIONS` for the history grid), `history_calc.py` (pure P/L maths, no Qt:
-  `compute_pl_fields`, `build_monthly_rows`, `summarize_positions`), `common.py`
+  `SECTIONS` for the history grid; its P/L maths in `portfolio/history_calc.py`), `common.py`
   (`create_font` + the `FONT_*` point-size scale, `FONT_FAMILIES` / `FONT_FAMILY_CSS`,
   `apply_matplotlib_font`, status color constants,
   input validators, `make_button`/`BTN_H` (every push button), `register_toolbar_labels`/`toolbar_button_width`/`fix_toolbar_widths` (the one toolbar button width shared by Universe, History, Total Assets and Strategy; each tab module registers its labels), `setup_table`/`TABLE_ROW_H` (every data
@@ -185,12 +183,20 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   reference each other
   directly; `MainWindow` connects their signals (`status_message`, `refresh_started`,
   `auto_lightweight_tick`, `cash_check_requested`).
-- **`src/portfolio/`** (since 2026-12-04, code review/gemini.md P0): Qt-free portfolio maths shared by `ui/`
-  and `threads/`, so a worker never imports `ui/` (`tests/test_review_2026_12_04_gemini.py` checks it). Now only
-  `split_calc.py` (stock splits between the read-only trade records and the split-adjusted prices, shared by Trading
-  History and Total Assets; the KIS balance settles a factor into `trade_splits`, else the fill price over that day's
-  close; docs/ui.md 8.57, 8.58; was `ui/split_calc.py`). It imports `data_fetcher` and nothing from `ui`/`threads`/Qt;
-  the language switch does not reload it, so it holds no `tr()` text.
+- **`src/portfolio/`** (since 2026-12-04, code review/gemini.md P0 and 3A; all six were in `ui/` before): Qt-free
+  portfolio maths shared by `ui/` and `threads/`, so a worker never imports `ui/`. `split_calc.py` (stock splits
+  between the read-only trade records and the split-adjusted prices, shared by Trading History and Total Assets;
+  the KIS balance settles a factor into `trade_splits`, else the fill price over that day's close; docs/ui.md 8.57,
+  8.58), `assets_calc.py` (Total Asset's maths: daily values, the KRW/USD TWR, the MWR (XIRR, docs/mwr.md), weekly
+  rows, summary, P/L breakdown, the closed-week snapshots' rules; docs/ui.md 8.40, 8.41, 8.44, 8.59, 8.62),
+  `cash_flow_calc.py` (the `cash_flows` ledger's re-deposit rule, the KIS check's gaps, dividend estimates and
+  `split_auto`; docs/ui.md 8.39, 8.42, 8.43), `history_calc.py` (Trading History's P/L: `compute_pl_fields`,
+  `build_monthly_rows`, `summarize_positions`), `kis_sync.py` (plans History's KIS import), `dashboard_calc.py`
+  (the Dashboard's picks, docs/ui.md 8.76). They import `data_fetcher`, `i18n` and each other, nothing from
+  `ui`/`threads`/Qt/matplotlib; the language switch does not reload them, so `tr()` is called inside functions only
+  and labels that are `tr()` constants stay with their screen (`tests/test_review_2026_12_04_gemini.py` checks
+  all three rules). `ui/dart_financials_model.py` and `ui/index_valuation.py` are Qt-free too but no portfolio maths,
+  and no worker uses them: they stay in `ui/`.
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
   `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and
@@ -297,7 +303,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59) and
   `trade_splits` (a lot's split factor as the KIS balance settled it, docs/ui.md 8.58;
   `apply_kis_import()` drops it when it rewrites that lot in current shares), since 2026-11-18, `kis_imports` (KIS orders already imported by Trading History's KIS 조회 —
-  `apply_kis_import()` saves trades and these marks in one transaction; `ui/kis_sync.py` plans the import),
+  `apply_kis_import()` saves trades and these marks in one transaction; `portfolio/kis_sync.py` plans the import),
   since 2026-09-19, `asset_records` (the weekly totals typed into Total Assets until 2026-12-02 —
   `load_asset_records()` / `save_asset_records()`, a full replace per save; kept, no screen reads it since). Prefer
   `upsert_trades()` for trade batches; trades are never edited or deleted from the UI (docs/ui.md 8.54), so there is no delete function. Do not generate `orig_key` values in callers:

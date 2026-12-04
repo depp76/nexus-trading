@@ -40,7 +40,18 @@ class TestLayers(unittest.TestCase):
     def test_portfolio_imports_no_qt_and_no_screen(self):
         for p in (SRC / "portfolio").glob("*.py"):
             for m in _imported_modules(p):
-                self.assertFalse(m.split(".")[0] in ("PyQt6", "ui", "threads"), f"{p.name}: {m}")
+                self.assertFalse(m.split(".")[0] in ("PyQt6", "matplotlib", "ui", "threads"), f"{p.name}: {m}")
+
+    def test_portfolio_has_no_tr_at_import(self):
+        """The language switch does not reload portfolio/: a tr() constant would
+        keep the language the app started in."""
+        for p in (SRC / "portfolio").glob("*.py"):
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                calls = [c for c in ast.walk(node) if isinstance(c, ast.Call) and getattr(c.func, "id", None) == "tr"]
+                self.assertEqual(calls, [], f"{p.name}: tr() at line {node.lineno}")
 
 
 def _package_graph(pkg: str) -> dict[str, set[str]]:

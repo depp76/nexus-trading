@@ -39,7 +39,7 @@ def _num(value: float, fmt: str = "{:,.0f}") -> NumericItem:
 
 
 class KisSyncDialog(QDialog):
-    """`plan`: ui.kis_sync.ImportPlan; `deposit`: the KRW deposit just read."""
+    """`plan`: portfolio.kis_sync.ImportPlan; `deposit`: the KRW deposit just read."""
 
     def __init__(self, plan, deposit: float, parent=None):
         super().__init__(parent)

@@ -1,5 +1,5 @@
 """tests/test_cash_flow.py — the Cash Flow ledger (docs/ui.md 8.39): the
-re-deposit rule and the KIS check (ui.cash_flow_calc), the cash_flows table
+re-deposit rule and the KIS check (portfolio.cash_flow_calc), the cash_flows table
 (trade_db), the Kiwoom statement parser (data.kiwoom_statement) and the tab.
 Synthetic data only; no network, no PDF."""
 import math
@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 import trade_db
 from data.kiwoom_statement import check_balances, ledger_entries, parse_statement_text
 from tests.test_trade_db import TempDBMixin
-from ui.cash_flow_calc import (
+from portfolio.cash_flow_calc import (
     check_proposals, dividend_detail, expected_dividends, ledger_memo, merge_dividends, name_tickers, reconcile, replay,
     rights_dividends, split_auto, suggest, withholding_net,
 )

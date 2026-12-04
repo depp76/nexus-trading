@@ -34,8 +34,8 @@ from ui.dialogs import (
     StockTradeHistoryDialog,
     KisSyncDialog,
 )
-from ui.cash_flow_calc import KIS_START
-from ui.kis_sync import plan_kis_import
+from portfolio.cash_flow_calc import KIS_START
+from portfolio.kis_sync import plan_kis_import
 from portfolio.split_calc import kis_split_corrections, recorded, set_split
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ from ui.common import (
     fix_toolbar_widths, register_toolbar_labels, retire_thread,
 )
 from ui.colors import PROFIT, LOSS
-from ui.history_calc import compute_pl_fields, build_monthly_rows, summarize_positions
+from portfolio.history_calc import compute_pl_fields, build_monthly_rows, summarize_positions
 from ui.history_table import fill_table_rows, SectionTable, SECTIONS, COLUMNS
 from ui.delegates import TradeStateDelegate
 
@@ -538,12 +538,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # ---Delegates to the split-out modules (kept so callers/tests are unchanged) ---
     @staticmethod
     def _compute_pl_fields(rec: dict) -> None:
-        """See ui.history_calc.compute_pl_fields."""
+        """See portfolio.history_calc.compute_pl_fields."""
         compute_pl_fields(rec)
 
     @staticmethod
     def _build_monthly_rows(all_rows: list) -> list:
-        """See ui.history_calc.build_monthly_rows."""
+        """See portfolio.history_calc.build_monthly_rows."""
         return build_monthly_rows(all_rows)
 
     # ---Real-time lightweight price fetch (1-min loop) ---
@@ -1090,7 +1090,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                        for r in self._open_data} - {""})
 
     def _refresh_summary(self):
-        """Recompute the position aggregates (ui.history_calc.summarize_positions)
+        """Recompute the position aggregates (portfolio.history_calc.summarize_positions)
         and render the stock account's KPIs (docs/ui.md 8.66)."""
         deposit = self._get_deposit()
         agg = summarize_positions(self._open_data, self._closed_data, deposit=deposit, withdrawal=0.0, principal=0.0)

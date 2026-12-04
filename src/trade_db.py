@@ -31,7 +31,7 @@ asset_records  (Total Assets tab's weekly snapshots; was trading_record.json,
   manual       INTEGER  DEFAULT 1   – 1 = typed by the user, 0 = auto-filled from the live total
   created_at / updated_at TEXT
 
-kis_imports  (KIS executed orders already in trades, ui/kis_sync.py; 2026-11-18)
+kis_imports  (KIS executed orders already in trades, portfolio/kis_sync.py; 2026-11-18)
   order_key    TEXT     PRIMARY KEY – "YYYY-MM-DD:<KIS order no>"
   qty / amount REAL               – the order's cumulative fill already imported
   imported_at  TEXT
@@ -578,7 +578,7 @@ def upsert_trades(records: list[dict], kis_imports: list | None = None,
 
 
 def apply_kis_import(records: list[dict], kis_imports: list, skipped: list | None = None) -> list[str]:
-    """Save an import plan (ui/kis_sync.py): the trades, the imported-order
+    """Save an import plan (portfolio/kis_sync.py): the trades, the imported-order
     marks and the skipped sells (ImportPlan.skipped) together, so a failure
     leaves none of them. The plan works in current shares (docs/ui.md 8.58):
     a lot that carried a split factor is written in them, so its factor goes."""
