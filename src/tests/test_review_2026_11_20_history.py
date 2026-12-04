@@ -20,7 +20,7 @@ import i18n  # noqa: E402
 import trade_db  # noqa: E402
 from data.collectors import kis  # noqa: E402
 from tests.test_trade_db import TempDBMixin  # noqa: E402
-from ui.kis_sync import plan_kis_import  # noqa: E402
+from portfolio.kis_sync import plan_kis_import  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 

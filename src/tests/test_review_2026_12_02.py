@@ -18,8 +18,8 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import trade_db
 from tests.test_trade_db import TempDBMixin
-from ui import assets_calc
-from ui.cash_flow_calc import check_proposals, check_summary, reconcile, split_auto, suggest
+from portfolio import assets_calc
+from portfolio.cash_flow_calc import check_proposals, check_summary, reconcile, split_auto, suggest
 
 app = QApplication.instance() or QApplication([])
 NAN = float("nan")

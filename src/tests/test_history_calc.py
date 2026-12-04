@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
 
 from ui.history_tab import TradingHistoryTab  # noqa: E402
-from ui.history_calc import summarize_positions  # noqa: E402
+from portfolio.history_calc import summarize_positions  # noqa: E402
 
 
 def _rec(**kw):

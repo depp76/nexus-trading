@@ -8,7 +8,7 @@ the strip and its tooltips read exactly as they did.
 from __future__ import annotations
 
 from i18n import tr
-from ui.assets_calc import week_pl
+from portfolio.assets_calc import week_pl
 from ui.colors import LOSS, PROFIT
 from ui.common import KPI_AMOUNT, KPI_PCT, KPI_SIGNED, KPI_SIGNED_SMALL
 from ui.dialogs.assets_chart import fmt_amount as _fmt, fmt_pct as _pct

@@ -152,7 +152,7 @@ class TestStoreAndTotalAssets(TempDBMixin, unittest.TestCase):
         self.assertEqual((row["qty"], row["buy_price"], row["sell_qty"]), (50.0, 64000.0, 50.0))
 
     def test_total_assets_takes_the_kis_factor(self):
-        from ui.assets_calc import build
+        from portfolio.assets_calc import build
         t = lot("a", "010120", "2025-10-21", 10, 320000.0)
         inputs = {"flows": [{"id": 1, "date": "2025-10-21", "kind": "deposit", "amount": 4e6, "source": "manual"}],
                   "trades": [t], "prices": {"010120": {"2025-10-21": 64000.0, "2025-10-22": 66000.0}},

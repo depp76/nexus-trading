@@ -1103,7 +1103,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   예수금은 이전처럼 예수금 칸에 바로 넣고 결과는 상태 표시줄. 사용자 결정: 거래 추가로 매매를 하나씩 적는 번거로움을 없애되, 체결 가져오기를 따로 두지 않고 예수금 조회에 합친다.
 - **체결 조회**: KIS 주식일별주문체결조회(`inquire-daily-ccld`), 오늘부터 89일 안은 `TTTC0081R`, 그 앞은 `CTSC9215R`(`data.collectors.kis.fetch_kis_executions`).
   조회 시작일은 마지막으로 가져온 주문의 날짜, 처음이면 89일 전.
-- **반영 규칙**(`ui/kis_sync.py` `plan_kis_import`, Qt 없음):
+- **반영 규칙**(`portfolio/kis_sync.py` `plan_kis_import`, Qt 없음):
   - (2026-11-24 사용자 지시: 모든 매매는 독립된 거래, 평균 내지 않음) 같은 날·같은 종목·같은 방향이라도 **가격이 다르면 다른 행**, 같은 가격의 주문만 한 행.
     한 주문이 여러 가격에 체결되면 KIS가 주는 그 주문의 평균가로 한 행(주문별 체결가는 이 조회에 없다).
     (2026-12-01) 이미 일부를 가져온 주문의 추가 체결은 **그 차이분의 가격**(늘어난 금액 ÷ 늘어난 수량)으로 묶는다. 누적 평균가로 묶으면 그 평균과 우연히 같은 가격의 다른 주문과 섞여 실제로 없던 가격의 한 행이 되었다(reviews/codex.md P2).
@@ -1349,7 +1349,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **장부** `portfolio.db` `cash_flows`(`trade_db.load/add/update/delete_cash_flow(s)`): 날짜, 종류, 금액, 종목, 메모, 출처, `ext_key`(가져온 행의 키 —
   다시 가져와도 중복 없음). 종류: 입금·출금·주식→CMA·CMA→주식(금액은 양수, 종류가 방향) / 배당·예탁금 이자·CMA 이자·기타(부호 있음, 세금은 음수).
   CMA로 바로 넣은 돈은 입금 + 주식→CMA 같은 날.
-- **계산**(`ui/cash_flow_calc.py`, Qt 없음): 출금은 출금 누계에 더하고, 입금은 먼저 출금 누계를 갚고 남는 만큼만 원금(8.16의 재입금 규칙).
+- **계산**(`portfolio/cash_flow_calc.py`, Qt 없음): 출금은 출금 누계에 더하고, 입금은 먼저 출금 누계를 갚고 남는 만큼만 원금(8.16의 재입금 규칙).
   같은 날은 출금 먼저(당일 왕복은 변화 없음). 어떤 입금을 재입금으로 보든 새 원금으로 보든 총 손익은 같다 — 총자산과 출금의 나뉨만 다르다.
   CMA 투입금 = 주식→CMA − CMA→주식.
 - **키움 가져오기** `tools/import_kiwoom_statements.py PDF... [--dry-run]`(비밀번호는 입력받음, pdfplumber는 requirements-dev): `data/kiwoom_statement.py`가
@@ -1449,7 +1449,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **없앤 것**: 주간 기록 직접 입력(기록 추가 · 표 수정 · 삭제, `AddRecordDialog`), 월초·월중 리포트(`AssetsReportDialog`, `ui/assets_report.py`,
   `AssetReportThread`), 환율·KOSPI 미리 읽기(`AssetMetricsPreloadThread`), 기존 기록 비교 칸과 점선. `asset_records`(portfolio.db)는 지우지 않고
   읽지도 않는다.
-- **화면**(`ui/assets_tab.py` `TradingRecordTab`, 계산은 `ui/assets_calc.py`, 입력은 `AssetTrendThread`): 툴바 통화(KRW) · 매매기준율 →
+- **화면**(`ui/assets_tab.py` `TradingRecordTab`, 계산은 `portfolio/assets_calc.py`, 입력은 `AssetTrendThread`): 툴바 통화(KRW) · 매매기준율 →
   KPI 띠 총자산(실시간) · 이번 주 손익 | 증권 계좌 · 출금 · 원금 · 총 손익 | TWR 누적 · 연환산 · 올해 · KOSPI 올해 → 차트(구성 면 + TWR vs KOSPI) →
   하위 탭 주간 | 손익 분해 | 종목별. 탭을 처음 열 때 한 번 계산, 그 뒤는 새로고침.
 - **주간 표**(최신 위, 8.30의 머리글 구성 유지): 주차 · 날짜 | KOSPI 종가 · 주간 % · 누적 % | 총자산 | KOSPI 대비(= 누적 TWR − KOSPI 누적) |
@@ -1589,7 +1589,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   거래는 KIS 조회(8.28)가 실제 수수료·세금까지 넣어 가져온다. 손으로 고칠 이유가 없고 실수로 값을 바꿀 위험만 남아 있었다.
 - **수정 없음**: 거래 행의 더블클릭·Enter는 아무것도 바꾸지 않고 상태 줄에 "거래 기록은 수정할 수 없습니다 (키움 거래내역 대조 완료 · 이후는
   KIS 조회로 기록)"를 띄운다(월 요약 행은 조용히 무시). 종목명·코드 입력 창, `BuyEditDialog` / `SellEditDialog`, 수기 부분 매도 분할, 코드 변경 뒤
-  이름 다시 찾기가 함께 없어졌다. KIS 조회의 부분 매도 분할(`ui/kis_sync.py`)은 그대로다.
+  이름 다시 찾기가 함께 없어졌다. KIS 조회의 부분 매도 분할(`portfolio/kis_sync.py`)은 그대로다.
 - **삭제 없음**: 거래 기록은 모두 남긴다. 우클릭 메뉴의 "거래 삭제..."와 Delete 키, `trade_db.delete_trade`를 없앴다. 우클릭 메뉴는 "종목 거래 이력"만.
 - **거래 추가는 유지**: KIS 조회가 가져오지 못하는 거래(해외 주식 — KIS 조회는 국내 주식만)는 `거래 추가`(`TradeEntryDialog`)로 넣는다.
 
@@ -1619,7 +1619,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **원인**: 일별 종가는 뒤의 분할까지 반영한 수정주가(국내 Naver `siseJson`, 미국 yfinance `auto_adjust=True`)인데, 거래는 그날의 수량·가격 그대로다.
   LS ELECTRIC(010120)은 2025-10-21 320,000원에 산 10주가 이력에서 62,200원(5:1 분할 뒤)으로 평가돼, 2025-10-21 ~ 12-26 보유 기간의
   총자산이 약 1/5로 낮았고, 산 주에 가짜 손실, 판 주(2025-12-28)에 가짜 이익 약 +565만 원이 잡혔다.
-- **보정**(`ui.assets_calc.split_adjusted`, `build`가 계산 전에 부름; 판정 규칙은 8.58부터 `portfolio/split_calc.py`): 매수분마다 매수가 ÷ 매수일 종가(미국은 원화로 바꾼 종가), 매도가 ÷ 매도일 종가를 본다.
+- **보정**(`portfolio.assets_calc.split_adjusted`, `build`가 계산 전에 부름; 판정 규칙은 8.58부터 `portfolio/split_calc.py`): 매수분마다 매수가 ÷ 매수일 종가(미국은 원화로 바꾼 종가), 매도가 ÷ 매도일 종가를 본다.
   ×1.4 안이면 그대로, 밖이면 가장 가까운 분할 비율(1.5 · 2 · 2.5 · 3 · 4 · 5 · 6 · 8 · 10 · 20 · 25 · 50 · 100과 그 역수, ±12%)로 수량 × 비율, 가격 ÷ 비율.
   맞는 비율이 없으면 그대로 둔다. 매수·매도 금액(수수료·세금 포함)은 바꾸지 않으므로 예수금 · 원가 · 실현 손익은 기록 그대로.
   분할 전에 사서 분할 뒤 새 주식 수로 판 경우도 매도 쪽 비율을 따로 봐서 맞는다. DB의 거래는 바꾸지 않는다(계산할 때만).

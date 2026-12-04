@@ -1,4 +1,4 @@
-"""ui/history_calc.py — Pure P/L maths for the Trading History tab (no Qt).
+"""portfolio/history_calc.py — Pure P/L maths for the Trading History tab (no Qt).
 
 Split out of TradingHistoryTab on 2026-09-17; the class keeps thin delegates
 (_compute_pl_fields / _build_monthly_rows) for existing callers and tests.

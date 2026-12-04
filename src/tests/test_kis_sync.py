@@ -1,5 +1,5 @@
 """tests/test_kis_sync.py — Trading History's KIS 조회 (2026-11-18, docs/ui.md 8.28):
-KIS executed orders -> Trading History rows (ui/kis_sync.py), the execution
+KIS executed orders -> Trading History rows (portfolio/kis_sync.py), the execution
 query's parsing and TR split (data/collectors/kis.py), the one-transaction save
 (trade_db.apply_kis_import) and the tab flow with the preview dialog.
 No network: the KIS calls are patched."""
@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication, QDialog
 import trade_db
 from data.collectors import kis
 from tests.test_trade_db import TempDBMixin
-from ui.kis_sync import order_key, plan_kis_import
+from portfolio.kis_sync import order_key, plan_kis_import
 
 app = QApplication.instance() or QApplication([])
 

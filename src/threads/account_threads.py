@@ -412,7 +412,7 @@ class DividendScheduleThread(QThread):
 class AssetTrendThread(QThread):
     """The Total Assets tab's inputs (docs/ui.md 8.40, 8.44): the cash-flow
     ledger, the trades and a daily close for every traded ticker, plus USD/KRW
-    and KOSPI. The tab does the maths (ui.assets_calc).
+    and KOSPI. The tab does the maths (portfolio.assets_calc).
 
     The closes are the valuation series (data.history.get_valuation_history,
     docs/ui.md 8.60): adjusted for splits, not for dividends, so a US

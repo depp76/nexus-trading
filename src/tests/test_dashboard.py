@@ -7,8 +7,8 @@ from unittest.mock import patch
 from PyQt6.QtWidgets import QApplication
 
 from tests.test_assets_trend_calc import FLOWS, FX, KOSPI, PRICES, TRADES
-from ui.assets_calc import build, week_pl
-from ui.dashboard_calc import asset_figures, composition, market_cards, perf_series
+from portfolio.assets_calc import build, week_pl
+from portfolio.dashboard_calc import asset_figures, composition, market_cards, perf_series
 
 app = QApplication.instance() or QApplication([])
 
@@ -37,7 +37,7 @@ class TestDashboardCalc(unittest.TestCase):
 
     def test_each_card_in_its_own_unit(self):
         # docs/ui.md 8.78: the 10Y yield in % and bp, VIX / VKOSPI in points, WTI in dollars.
-        from ui.dashboard_calc import format_change, format_price
+        from portfolio.dashboard_calc import format_change, format_price
         rows = [{"ticker": "^TNX", "price": 4.253, "changes": {"1d": 3.2}, "change_mode": "bp", "currency": "%"},
                 {"ticker": "^VIX", "price": 15.1, "changes": {"1d": -0.4}, "change_mode": "abs", "currency": ""},
                 {"ticker": "CL=F", "price": 71.2, "changes": {"1d": -0.45}, "change_mode": "abs", "currency": "$"},
@@ -51,7 +51,7 @@ class TestDashboardCalc(unittest.TestCase):
 
     def test_mwr_cum_is_the_span_growth(self):
         # 8.78: the cumulative MWR is G - 1 of the same XIRR the annualised one is G^(365/days) - 1 of.
-        from ui.assets_calc import annual_rate, mwr
+        from portfolio.assets_calc import annual_rate, mwr
         result = _result()
         s = result["summary"]
         g, days = mwr(result["daily"])
@@ -95,7 +95,7 @@ class TestDashboardCalc(unittest.TestCase):
 
     def test_mwr_series_ends_at_the_mwr_cell(self):
         # 8.80: the line's last point is the MWR (누적) cell's value.
-        from ui.dashboard_calc import mwr_series
+        from portfolio.dashboard_calc import mwr_series
         result = _result()
         dates = [w["date"] for w in result["weekly"]]
         values = mwr_series(result["daily"], dates)

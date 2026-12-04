@@ -2,7 +2,7 @@
 
 The ledger of money in and out of the securities accounts and the income
 they earned (trade_db.cash_flows), with 원금 / 출금 / CMA 투입금 worked out
-from it (ui.cash_flow_calc). It was the "Cash Flow" tab until 2026-12-02;
+from it (portfolio.cash_flow_calc). It was the "Cash Flow" tab until 2026-12-02;
 since then Trading History's 원금 · 출금 · CMA 투입금 cells show the ledger's
 figures and open this window on a click, and its KIS 조회 does the check
 that offers new rows (ui/dialogs/cash_check.py).
@@ -25,13 +25,13 @@ from PyQt6.QtWidgets import (
 import trade_db
 from i18n import tr
 from threads.account_threads import DividendScheduleThread
-from ui.cash_flow_calc import INCOME_KINDS, KIND_LABELS, dividend_detail, ledger_memo, name_tickers, replay
+from portfolio.cash_flow_calc import INCOME_KINDS, dividend_detail, ledger_memo, name_tickers, replay
 from ui.colors import LOSS, PROFIT
 from ui.common import (
     KpiStrip, TAB_SPACING, button_row, fit_to_screen, install_table_keys, make_button, make_footer_label,
     setup_table,
 )
-from ui.dialogs.cash_flow import CashFlowDialog
+from ui.dialogs.cash_flow import KIND_LABELS, CashFlowDialog
 from ui.table_items import NumericItem
 
 logger = logging.getLogger(__name__)

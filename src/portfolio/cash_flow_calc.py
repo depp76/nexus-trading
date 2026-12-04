@@ -1,4 +1,4 @@
-"""ui/cash_flow_calc.py — pure maths behind the Cash Flow tab (docs/ui.md 8.39).
+"""portfolio/cash_flow_calc.py — pure maths behind the Cash Flow tab (docs/ui.md 8.39).
 No Qt, so every rule is unit-tested without a widget.
 
 The ledger (trade_db.cash_flows) records the money that moved in or out of
@@ -36,16 +36,6 @@ SMALL_GAP = 10_000
 # The CMA earns more per month than the stock account's deposit interest.
 CMA_SMALL_GAP = 1_000_000
 
-KIND_LABELS = {
-    "deposit": tr("입금", "Deposit"),
-    "withdrawal": tr("출금", "Withdrawal"),
-    "to_cma": tr("주식→CMA", "Stock→CMA"),
-    "from_cma": tr("CMA→주식", "CMA→Stock"),
-    "dividend": tr("배당", "Dividend"),
-    "interest": tr("예탁금 이자", "Deposit Interest"),
-    "cma_interest": tr("CMA 이자", "CMA Interest"),
-    "other": tr("기타", "Other"),
-}
 INCOME_KINDS = ("dividend", "interest", "cma_interest", "other")
 
 # What each kind does to the stock account's cash and to the CMA's.

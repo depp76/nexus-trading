@@ -569,7 +569,7 @@ def fetch_kis_period_rights(start: str, end: str) -> list[dict]:
     record date, KIS answers KIER2620 "no data", returned here as []). The
     fields the KIS example names -- prdt_name, pdno, rght_type_cd,
     cash_dfrm_dt (cash payment day), last_alct_amt, tax_amt -- are read by
-    ui.cash_flow_calc.rights_dividends; every row is logged so their meaning
+    portfolio.cash_flow_calc.rights_dividends; every row is logged so their meaning
     can be checked against the first real dividend."""
     cano, prdt = _get_kis_account()
     params = {"INQR_DVSN": "03", "CUST_RNCNO25": "", "HMID": "", "CANO": cano, "ACNT_PRDT_CD": prdt,
