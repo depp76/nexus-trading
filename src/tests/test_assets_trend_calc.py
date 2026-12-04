@@ -4,6 +4,7 @@ and the trades, the TWR chain in KRW and USD, the weekly rows and the summary
 (ui.assets_calc), and the tab on made-up inputs. No network."""
 import unittest
 
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication
 
 from ui.assets_calc import (
@@ -160,11 +161,15 @@ class TestPlBreakdown(unittest.TestCase):
         self.assertAlmostEqual(y["2025-12"]["unrealized"], 8.0)                 # OLD 4 x 12 - 40 at 2025-12-31
         self.assertAlmostEqual(y["2025-12"]["unrealized"] + y["2026-01"]["unrealized"], b["total"]["unrealized"])
         self.assertEqual(y["2025-12"]["dividend"], 7.0)                         # income in the month of its date
-        self.assertAlmostEqual(y["2025-12"]["sum"], 15.0)
-        # January 2026: both sales, the other dividend, the interest and the CMA interest.
+        # The deposit interest paid 2026-01-16 built up from the ledger's first day,
+        # 2025-12-30: 2 of its 18 days fall in December (docs/ui.md 8.61).
+        self.assertAlmostEqual(y["2025-12"]["interest"], -2 / 18)
+        self.assertAlmostEqual(y["2025-12"]["sum"], 15.0 - 2 / 18)
+        # January 2026: both sales, the other dividend, the rest of the interest and the CMA interest.
         jan = y["2026-01"]
         self.assertAlmostEqual(jan["realized"], (599 - 500.5) + (30 - 40))
-        self.assertEqual((jan["dividend"], jan["interest"], jan["cma_interest"]), (3.0, -1.0, 5.0))
+        self.assertEqual((jan["dividend"], jan["cma_interest"]), (3.0, 5.0))
+        self.assertAlmostEqual(jan["interest"], -16 / 18)
         self.assertAlmostEqual(jan["unrealized"], b["total"]["unrealized"] - 8.0)   # the change over the month
         for month in labels[:11]:                                               # nothing happened before December
             self.assertEqual(y[month]["sum"], 0.0, month)
@@ -177,7 +182,197 @@ class TestPlBreakdown(unittest.TestCase):
         self.assertEqual([r["ticker"] for r in b["stocks"]][:2], ["AAA", "QQQM"])  # 255 > 250, largest first
 
 
+class TestAccruedInterest(unittest.TestCase):
+    """docs/ui.md 8.61: deposit interest builds up over the days since the last
+    payment instead of landing on its paying day."""
+
+    FLOWS = [{"id": 1, "date": "2026-01-01", "kind": "deposit", "amount": 1000.0, "source": "manual"},
+             {"id": 2, "date": "2026-01-11", "kind": "interest", "amount": 10.0},
+             {"id": 3, "date": "2026-01-31", "kind": "interest", "amount": 22.0},
+             {"id": 4, "date": "2026-01-31", "kind": "interest", "amount": -2.0},        # the tax line
+             {"id": 5, "date": "2026-01-21", "kind": "cma_interest", "amount": 4.0}]
+
+    def test_periods_and_accrual(self):
+        from ui.assets_calc import accrual_periods, accrued
+        periods = accrual_periods(self.FLOWS, "2026-02-28")
+        self.assertEqual(periods, [("2025-12-31", "2026-01-11", 10.0), ("2026-01-11", "2026-01-31", 20.0)])
+        self.assertAlmostEqual(accrued(periods, "2025-12-31"), 0.0)
+        self.assertAlmostEqual(accrued(periods, "2026-01-06"), 10.0 * 6 / 11)
+        self.assertAlmostEqual(accrued(periods, "2026-01-11"), 10.0)
+        self.assertAlmostEqual(accrued(periods, "2026-01-21"), 10.0 + 20.0 * 10 / 20)
+        self.assertAlmostEqual(accrued(periods, "2026-02-01"), 30.0)
+        self.assertEqual(accrual_periods(self.FLOWS, "2026-01-20"), [("2025-12-31", "2026-01-11", 10.0)])
+
+    def test_daily_cash_and_an_even_twr(self):
+        days = [f"2026-01-{d:02d}" for d in range(1, 32)]
+        daily = chain_twr(daily_values(self.FLOWS, [], {}, Series({}), days, set()))
+        d = {r["date"]: r for r in daily}
+        self.assertAlmostEqual(d["2026-01-06"]["cash"], 1000 + 10 * 6 / 11)
+        self.assertAlmostEqual(d["2026-01-31"]["cash"], 1030.0)                 # all of it by the paying day
+        self.assertAlmostEqual(d["2026-01-31"]["cma"], 4.0)                      # CMA interest stays on its day
+        # No jump on a paying day: the 30 spreads over the month.
+        r_pay = (1 + d["2026-01-31"]["twr"]) / (1 + d["2026-01-30"]["twr"]) - 1
+        self.assertLess(r_pay, 0.0015)
+
+    def test_breakdown_splits_by_month_and_keeps_the_total(self):
+        flows = self.FLOWS + [{"id": 6, "date": "2026-02-10", "kind": "interest", "amount": 10.0}]
+        b = pl_breakdown(flows, [], {}, Series({}), set(), "2026-02-28")
+        m = {r["month"]: r for r in b["months"]}
+        self.assertAlmostEqual(m["2026-01"]["interest"], 30.0)
+        self.assertAlmostEqual(m["2026-02"]["interest"], 10.0 * 10 / 10)        # 2026-02-01..10 are all February
+        self.assertAlmostEqual(b["total"]["interest"], 40.0)
+        b = pl_breakdown(flows + [{"id": 7, "date": "2026-03-05", "kind": "interest", "amount": 25.0}],
+                         [], {}, Series({}), set(), "2026-03-31")
+        m = {r["month"]: r for r in b["months"]}
+        self.assertAlmostEqual(m["2026-02"]["interest"], 10.0 + 25.0 * 18 / 23)   # 02-11..02-28
+        self.assertAlmostEqual(m["2026-03"]["interest"], 25.0 * 5 / 23)
+
+
+class TestSplitAdjustedLots(unittest.TestCase):
+    """docs/ui.md 8.57: the closes are split-adjusted, the trades are not.
+    The LS ELECTRIC case: bought at 320,000 and sold at 459,500 before a
+    5-for-1 split, the series shows 64,000 / 91,900 for those days."""
+
+    LS_CAL = ["2025-10-21", "2025-10-24", "2025-12-26", "2026-02-02", "2026-02-03"]
+    LS_PRICES = {"010120": {"2025-10-21": 64000.0, "2025-10-24": 66000.0, "2025-12-26": 91900.0,
+                            "2026-02-02": 95000.0, "2026-02-03": 96000.0}}
+    LS_FLOWS = [{"id": 1, "date": "2025-10-21", "kind": "deposit", "amount": 4_000_000.0, "source": "manual"}]
+    LS_TRADE = {"ticker": "010120", "market": "KOSPI", "buy_date": "2025-10-21", "buy_price": 320000.0,
+                "qty": 10.0, "buy_amount": 3_200_480.0, "sell_date": "2025-12-26", "sell_qty": 10.0,
+                "sell_price": 459500.0, "sell_amount": 4_585_000.0}
+
+    def test_split_factor_steps(self):
+        from ui.assets_calc import split_factor
+        self.assertEqual(split_factor(320000, 62200), 5.0)          # the real LS ELECTRIC day
+        self.assertEqual(split_factor(476500, 96000), 5.0)
+        self.assertEqual(split_factor(100, 50.5), 2.0)
+        self.assertEqual(split_factor(100, 1010), 0.1)              # a 1-for-10 reverse split
+        self.assertEqual(split_factor(130, 100), 1.0)               # a wild day, not a split
+        self.assertEqual(split_factor(76, 100), 1.0)
+        self.assertEqual(split_factor(350, 100), 1.0)               # x3.5: between 3 and 4, no step fits
+        self.assertEqual(split_factor(100, None), 1.0)
+        self.assertEqual(split_factor(0, 100), 1.0)
+
+    def test_lots_before_a_split_are_valued_at_the_real_price(self):
+        def run(trade):
+            return build({"flows": self.LS_FLOWS, "trades": [trade], "prices": self.LS_PRICES,
+                          "kospi": {d: 100.0 for d in self.LS_CAL}, "fx": {}}, "2026-02-03")
+        res = run(self.LS_TRADE)
+        d = {r["date"]: r for r in res["daily"]}
+        self.assertAlmostEqual(d["2025-10-24"]["stocks"], 50 * 66000.0)     # 10 old shares = 50 series shares
+        self.assertAlmostEqual(d["2025-10-21"]["stocks"], 50 * 64000.0)
+        # The buy day loses only the gap to the close and the fee, not four fifths of the lot.
+        self.assertAlmostEqual(d["2025-10-21"]["total"], 4_000_000 - 3_200_480 + 50 * 64000)
+        self.assertEqual(d["2025-12-26"]["stocks"], 0.0)                    # all 50 sold
+        # The realized P/L is the recorded amounts: unchanged by the scaling.
+        self.assertAlmostEqual(res["breakdown"]["total"]["realized"], 4_585_000 - 3_200_480)
+        # Weekly P/L adds up to the final P/L, with no fake gain on the sale.
+        weeks = res["weekly"]
+        self.assertAlmostEqual(sum(w["week_pl"] for w in weeks), weeks[-1]["cum_pl"])
+        sale_week = next(w for w in weeks if w["date"] >= "2025-12-26")
+        self.assertAlmostEqual(sale_week["week_pl"], 4_585_000 - 50 * 66000)   # from the last close held
+
+    def test_a_sale_after_the_split_in_new_shares(self):
+        """Bought 10 before the split, sold the 50 new shares after it."""
+        from ui.assets_calc import split_adjusted
+        t = dict(self.LS_TRADE, sell_date="2026-02-03", sell_qty=50.0, sell_price=96000.0, sell_amount=4_790_000.0)
+        prices = {k: Series(v) for k, v in self.LS_PRICES.items()}
+        [a] = split_adjusted([t], prices, Series({}), set())
+        self.assertEqual((a["qty"], a["sell_qty"], a["buy_price"]), (50.0, 50.0, 64000.0))
+        self.assertEqual(a["split_factor"], (5.0, 1.0))
+        self.assertEqual((a["buy_amount"], a["sell_amount"]), (t["buy_amount"], t["sell_amount"]))
+        self.assertEqual(t["qty"], 10.0)                                     # the input is not changed
+
+    def test_lots_without_a_split_pass_through(self):
+        from ui.assets_calc import split_adjusted
+        prices = {t: Series(p) for t, p in PRICES.items()}
+        out = split_adjusted(TRADES, prices, Series(FX), {"QQQM"})
+        self.assertTrue(all(a is t for a, t in zip(out, TRADES)))           # US lots compared in won
+
+
+class TestWeeklySnapshots(unittest.TestCase):
+    """docs/ui.md 8.59: a week is frozen once it has ended; a later change to
+    the records shows as a difference until it is accepted."""
+
+    def setUp(self):
+        import trade_db
+        trade_db.init_db()
+
+    def test_week_closes_on_the_monday_after(self):
+        from ui.assets_calc import week_closed, week_key
+        self.assertEqual(week_key("2026-01-09"), "2026-W02")
+        self.assertFalse(week_closed("2026-01-09", "2026-01-10"))     # Saturday
+        self.assertFalse(week_closed("2026-01-09", "2026-01-11"))     # Sunday: a weekend entry can still land
+        self.assertTrue(week_closed("2026-01-09", "2026-01-12"))      # Monday
+
+    def test_reconcile(self):
+        from ui.assets_calc import reconcile_snapshots, snapshot_of
+        weekly = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                       "2026-01-16")["weekly"]
+        first, last = weekly
+        new, diffs = reconcile_snapshots(weekly, {}, "2026-01-16")
+        self.assertEqual([n["week"] for n in new], ["2026-W02"])               # the open week is not frozen
+        self.assertEqual(new[0]["total"], first["total"])
+        self.assertEqual(reconcile_snapshots(weekly, {}, "2026-01-16", fx_source="yahoo"), ([], {}))
+        stale = [dict(first, stale=1), last]
+        self.assertEqual(reconcile_snapshots(stale, {}, "2026-01-16"), ([], {}))
+        saved = {"2026-W02": snapshot_of(first)}
+        self.assertEqual(reconcile_snapshots(weekly, saved, "2026-01-16"), ([], {}))
+        moved = {"2026-W02": dict(snapshot_of(first), total=first["total"] - 5)}
+        self.assertEqual(reconcile_snapshots(weekly, moved, "2026-01-16")[1], moved)
+        tiny = {"2026-W02": dict(snapshot_of(first), total=first["total"] + 0.2)}   # under a won
+        self.assertEqual(reconcile_snapshots(weekly, tiny, "2026-01-16")[1], {})
+
+    def test_store_round_trip(self):
+        import trade_db
+        from ui.assets_calc import snapshot_of
+        row = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                    "2026-01-16")["weekly"][0]
+        trade_db.save_weekly_snapshots([snapshot_of(row)])
+        got = trade_db.load_weekly_snapshots()["2026-W02"]
+        self.assertEqual((got["date"], got["total"]), (row["date"], row["total"]))
+        trade_db.save_weekly_snapshots([dict(snapshot_of(row), total=1.0)])
+        self.assertEqual(trade_db.load_weekly_snapshots()["2026-W02"]["total"], 1.0)
+
+    def test_tab_freezes_flags_and_accepts(self):
+        from unittest.mock import patch
+        import trade_db
+        from PyQt6.QtWidgets import QMessageBox
+        from ui.assets_tab import COL, TradingRecordTab
+        from ui.colors import WARN
+        inputs = {"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX}
+        tab = TradingRecordTab()
+        tab.show_result(build(inputs, "2026-01-16"))
+        self.assertEqual(set(trade_db.load_weekly_snapshots()), {"2026-W02"})      # frozen on the first run
+        self.assertTrue(tab._resnap_btn.isHidden())
+        # A deposit dated in the closed week shows up later.
+        late = FLOWS + [{"id": 9, "date": "2026-01-08", "kind": "deposit", "amount": 100.0, "source": "manual"}]
+        tab.show_result(build({**inputs, "flows": late, "snapshots": trade_db.load_weekly_snapshots()},
+                              "2026-01-16"), auto=True)
+        self.assertFalse(tab._resnap_btn.isHidden())
+        self.assertEqual(tab._resnap_btn.text(), "마감 갱신 (1)")
+        rows = {tab._table.item(r, COL["date"]).text(): r for r in range(tab._table.rowCount())}
+        cell = tab._table.item(rows["2026-01-09"], COL["total"])
+        self.assertEqual(cell.foreground().color().name(), QColor(WARN).name())
+        self.assertIn("차이 +100", cell.toolTip())
+        self.assertIn("진행 중인 주", tab._table.item(rows["2026-01-16"], COL["date"]).toolTip())
+        with patch("ui.assets_tab.QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+            self.assertFalse(tab.accept_snapshot_diffs())
+        with patch("ui.assets_tab.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes) as ask:
+            self.assertTrue(tab.accept_snapshot_diffs())
+        self.assertIn("2026-01-09", ask.call_args.args[2])
+        self.assertTrue(tab._resnap_btn.isHidden())
+        new_total = tab._result["weekly"][0]["total"]
+        self.assertEqual(trade_db.load_weekly_snapshots()["2026-W02"]["total"], new_total)
+        rows = {tab._table.item(r, COL["date"]).text(): r for r in range(tab._table.rowCount())}
+        self.assertIn("마감 값", tab._table.item(rows["2026-01-09"], COL["date"]).toolTip())
+
+
 class TestTotalAssetsTab(unittest.TestCase):
+
+    def setUp(self):
+        import trade_db
+        trade_db.init_db()          # conftest's temporary DB: the closed week's snapshot is saved there (8.59)
 
     def _tab(self):
         from ui.assets_tab import COL, TradingRecordTab
@@ -262,7 +457,10 @@ class TestTotalAssetsTab(unittest.TestCase):
         from PyQt6.QtWidgets import QPushButton
         tab, col = self._tab()
         self.assertFalse(tab._table.isColumnHidden(col["stocks"]))
-        self.assertEqual([b.text() for b in tab.findChildren(QPushButton)], ["그래프", "구성 통화(KRW)"])
+        # 마감 갱신 (8.59) exists but stays hidden while no closed week differs.
+        self.assertEqual([b.text() for b in tab.findChildren(QPushButton) if not b.isHidden()],
+                         ["그래프", "구성 통화(KRW)"])
+        self.assertTrue(tab._resnap_btn.isHidden())
         self.assertEqual(tab.export_state(), {"currency": "KRW"})
 
     def test_missing_tickers_are_reported_in_the_status_bar(self):

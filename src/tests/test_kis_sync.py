@@ -421,7 +421,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             self.assertEqual(started, [])
             tab._kis_preview_open = False
             tab.auto_kis_sync_tick()
-            self.assertEqual(started, [{"auto": True}])
+            self.assertEqual(started, [{"auto": True, "blank_markets": set()}])   # 8.55 adds the blank markets
             thread_cls.return_value.isRunning.return_value = False
             tab.auto_kis_sync_tick()                         # within the interval
             self.assertEqual(len(started), 1)
@@ -439,7 +439,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             thread_cls.return_value.isRunning.return_value = False
             thread_cls.side_effect = lambda *a, **k: started.append(k) or thread_cls.return_value
             tab.run_startup_kis_sync()
-            self.assertEqual(started, [{}])                  # the button's query, not the auto one
+            self.assertEqual(started, [{"blank_markets": set()}])   # the button's query, not the auto one
             tab.auto_kis_sync_tick()                         # the first tick right after: no second query
             self.assertEqual(len(started), 1)
         with patch("ui.history_tab.QMessageBox.critical") as crit:

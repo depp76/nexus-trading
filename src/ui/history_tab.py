@@ -13,21 +13,17 @@ import datetime as _dt
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
-    QTableWidget, QLineEdit, QHeaderView, QPushButton, QMessageBox, QDialog, QInputDialog, QMenu,
+    QTableWidget, QLineEdit, QHeaderView, QPushButton, QMessageBox, QDialog, QMenu,
 )
 from PyQt6.QtCore import Qt, QEvent, QThread, pyqtSignal, QSettings, QTimer
-from PyQt6.QtGui import QKeySequence, QShortcut
 
 import trade_db
 from data_fetcher import is_kr_code
 
 from threads.account_threads import KisAccountThread, KisCashThread, PositionPriceFetchThread
-from threads.universe_threads import SingleStockFetchThread
 from threads.realtime import RealtimePriceThread
 from ui.table_headers import GroupedHeaderView
 from ui.dialogs import (
-    BuyEditDialog,
-    SellEditDialog,
     TradeEntryDialog,
     StockTradeHistoryDialog,
     KisSyncDialog,
@@ -36,6 +32,7 @@ from ui.dialogs import (
 )
 from ui.cash_flow_calc import KIS_START, check_proposals, check_summary, replay, split_auto
 from ui.kis_sync import plan_kis_import
+from ui.split_calc import kis_split_corrections, recorded, set_split
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +128,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # 60 s price refresh result -> MainWindow's header refresh status (docs/ui.md 8.8)
     price_refresh_failed = pyqtSignal(str)
     price_refresh_ok = pyqtSignal()
-    status_message = pyqtSignal(str)  # forwards background-thread progress text to the shown tab's footer row
+    status_message = pyqtSignal(str)  # short-lived result text for the shown tab's footer row (docs/ui.md 8.47)
+    progress_message = pyqtSignal(str)  # price-fetch progress for the header line; "" clears (8.56)
     # The tickers of the open positions, sorted, sent when that set changes:
     # Trading Universe marks them 보유 (docs/ui.md 8.48).
     held_tickers_changed = pyqtSignal(list)
@@ -156,6 +154,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # (review_codex.md C10; see _on_prices_ready).
         self._price_req_id = 0
         self._price_req: list = []
+        # Split factors of the open lots (docs/ui.md 8.58, ui/split_calc.py):
+        # orig_key -> factor the KIS balance settled (trade_db.trade_splits,
+        # read at every load) and the price test's answers, kept across
+        # reloads so a reload does not show recorded shares until prices return.
+        self._kis_splits: dict = {}
+        self._price_splits: dict = {}
         # True while the price fetch for freshly loaded open lots is running:
         # until it answers the lots are valued at cost, so total_asset_updated
         # is held back (review 2026-11-23 #2; see _refresh_summary).
@@ -272,8 +276,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         root.addLayout(self._build_controls_row())
         root.addWidget(self._build_kpi_strip(), 0)
         root.addWidget(self._build_history_table(), 1)   # stretch=1: fills the rest
-        # Footer row: "loading current prices" and the short-lived messages
-        # (docs/ui.md 8.47); it takes no height while empty.
+        # Footer row: the short-lived result messages (docs/ui.md 8.47); it
+        # takes no height while empty. Price-fetch progress ("loading current
+        # prices", "waiting for Yahoo") goes to the header line instead (8.56).
         self._footer = FooterBar(hide_when_empty=True)
         root.addWidget(self._footer)
 
@@ -549,21 +554,18 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         grouped_hdr.setMinimumSectionSize(40)
         tbl.setHorizontalHeader(grouped_hdr)
         tbl.setItemDelegateForColumn(0, TradeStateDelegate(tbl))
-        # Ctrl+C copies the selected trades, Enter edits like a double-click
-        # (docs/ui.md 1.8 / 8.6); month summary rows are not trades.
+        # Ctrl+C copies the selected trades, Enter acts like a double-click
+        # (docs/ui.md 1.8 / 8.6; read-only since 8.54); month summary rows are not trades.
         install_table_keys(tbl, on_activate=self._on_cell_double_clicked, skip_row=self._is_summary_row)
         # Clicking or tabbing elsewhere drops the row highlight (it used to stay
         # on the last clicked trade until another row was clicked).
         clear_selection_on_outside_click(tbl, focus_root=self)
         tbl.cellDoubleClicked.connect(self._on_cell_double_clicked)
-        # Delete: right-click menu or the Delete key on the selected rows.
-        # trade_db.delete_trade() existed for a long time with no UI path to
-        # it, so a mistyped trade could only be removed by editing the DB.
+        # Right-click menu: the stock's trade history. Trades are never deleted
+        # (user decision 2026-12-03, docs/ui.md 8.54: the menu's 거래 삭제 and the
+        # Delete key were removed).
         tbl.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         tbl.customContextMenuRequested.connect(self._on_table_context_menu)
-        self._delete_shortcut = QShortcut(QKeySequence.StandardKey.Delete, tbl)
-        self._delete_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
-        self._delete_shortcut.activated.connect(self._delete_selected_trades)
         return tbl
 
     def _is_summary_row(self, row: int) -> bool:
@@ -584,48 +586,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # the removed holdings combo (open rows) and Search button (closed rows).
         history_action = menu.addAction(tr("종목 거래 이력", "Stock Trade History"))
         history_action.setEnabled(len({rec.get("company", "") for _, rec in targets}) == 1)
-        delete_action = menu.addAction(tr("거래 삭제...", "Delete Trade..."))
         chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
-        if chosen is delete_action:
-            self._delete_selected_trades()
-        elif chosen is history_action:
+        if chosen is history_action:
             kind, rec = targets[0]
             self._show_stock_history(rec.get("company", ""), is_open=(kind == "open"))
-
-    def _delete_selected_trades(self):
-        targets = self._selected_trade_records()
-        if not targets:
-            return
-        names = ", ".join(f"{rec.get('company', '')} ({rec.get('buy_date', '')})" for _, rec in targets[:3])
-        if len(targets) > 3:
-            names += tr(f" 외 {len(targets) - 3}건", f" and {len(targets) - 3} more")
-        reply = QMessageBox.question(
-            self, _TITLE,
-            tr(f"거래 {len(targets)}건을 삭제할까요?\n{names}\n\nportfolio.db에서 지워집니다.", f"Delete {len(targets)} trade(s)?\n{names}\n\nThis removes them from portfolio.db."),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-        deleted_keys = set()
-        for _kind, rec in targets:
-            key = rec.get("orig_key")
-            try:
-                if key:
-                    trade_db.delete_trade(key)
-                    deleted_keys.add(key)
-            except Exception as e:  # boundary: UI action; any DB failure is reported to the user
-                logger.error("Failed to delete trade %s: %s", key, e, exc_info=True)
-                QMessageBox.warning(self, _TITLE, tr(f"거래를 삭제하지 못했습니다:\n{e}", f"Failed to delete trade:\n{e}"))
-                break
-        # Filter by orig_key rather than list.remove(rec): dict equality would
-        # match a different row with identical field values (e.g. two same-day
-        # same-qty buys of the same stock), deleting the wrong one.
-        if deleted_keys:
-            self._closed_data[:] = [r for r in self._closed_data if r.get("orig_key") not in deleted_keys]
-            self._open_data[:] = [r for r in self._open_data if r.get("orig_key") not in deleted_keys]
-        self._refresh_summary()
-        self._apply_filter()
 
     def _fit_columns(self):
         """Set column widths to fill the viewport without horizontal scrolling
@@ -662,6 +626,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         """Load all trade data from SQLite DB (portfolio.db)."
         This is the primary data source, replacing the old JSON files."""
         all_trades = trade_db.load_all_trades()
+        try:
+            self._kis_splits = trade_db.load_split_factors()
+        except sqlite3.Error:
+            logger.error("trade_splits read failed; the last split factors stay", exc_info=True)
         # A 60 s quote started before this reload must not overwrite the
         # fresh prices the full fetch below brings (review_agy M7).
         retire_thread(self, "_rt_price_thread")
@@ -673,6 +641,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 self._closed_data.append(rec)
             else:
                 self._open_data.append(rec)
+                factor = self._split_of(rec)
+                if factor != 1.0:
+                    set_split(rec, factor)
         # The fresh records carry no quotes yet (_start_price_fetch below).
         self._valuation_pending = bool(self._open_data)
         self._refresh_summary()
@@ -681,6 +652,13 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _reload_current(self):
         self.load_from_db()
+
+    def _split_of(self, rec: dict) -> float:
+        """An open lot's split factor: KIS's, else the price test's, else 1 (8.58)."""
+        key = rec.get("orig_key")
+        if key in self._kis_splits:
+            return self._kis_splits[key]
+        return self._price_splits.get(key, 1.0)
 
     def _save_custom_trade(self, record) -> bool:
         """Persist a manually-added trade to the SQLite database."""
@@ -707,27 +685,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     def _build_monthly_rows(all_rows: list) -> list:
         """See ui.history_calc.build_monthly_rows."""
         return build_monthly_rows(all_rows)
-
-    def _save_overrides(self, records: list) -> bool:
-        """Persist just the given edited records back to the DB in one
-        transaction; True on success.
-
-        Used to re-upsert every closed/overridden/custom trade on each edit
-        (one cell change -> N rows rewritten, growing with the trade log);
-        every call site knows exactly which record(s) it changed, so it
-        passes those instead."""
-        try:
-            if records:
-                trade_db.upsert_trades(records)
-            return True
-        except Exception as e:  # boundary: UI action; any DB failure is reported to the user
-            logger.error("Failed to save overrides to DB: %s", e, exc_info=True)
-            QMessageBox.warning(
-                self, _TITLE,
-                tr(f"수정한 거래를 데이터베이스에 저장하지 못했습니다:\n{e}", f"Failed to save modified trades to database:\n{e}")
-            )
-            return False
-
 
     # ---Real-time lightweight price fetch (1-min loop) ---
     def _start_realtime_price_update(self):
@@ -769,7 +726,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._track_thread(RealtimePriceThread(list(kr_tickers), list(us_tickers)), '_rt_price_thread')
         self._rt_price_thread.failed.connect(self._on_realtime_failed)
         self._rt_price_thread.prices_fetched.connect(self._on_realtime_prices_fetched)
-        self._rt_price_thread.status_message.connect(self.status_message.emit)
+        self._rt_price_thread.status_message.connect(self.progress_message.emit)
         self._rt_price_thread.start()
 
     def _from_retired_rt_thread(self) -> bool:
@@ -861,12 +818,16 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             buy_amts.append(0)
             is_open.append(False)
             
+        buy_dates, split_check = [""] * len(names), [False] * len(names)
         for r in self._open_data:
             names.append(r["company"])
             tickers.append(r.get("ticker", ""))
             markets.append(r.get("market", ""))
             skip_fetch.append(False)
-            buy_prices.append(r["buy_price"])
+            # The recorded price: the thread tests it against the buy day's close (8.58).
+            buy_prices.append(r.get("recorded_price", r["buy_price"]))
+            buy_dates.append(r.get("buy_date", ""))
+            split_check.append(r.get("orig_key") not in self._kis_splits)
             qtys.append(r["qty"])
             buy_amts.append(r["buy_amount"])
             is_open.append(True)
@@ -876,12 +837,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                            for r in self._closed_data + self._open_data]
         thread = self._track_thread(PositionPriceFetchThread(
             names, tickers, markets, buy_prices, qtys, buy_amts, is_open, skip_fetch,
-            request_id=self._price_req_id,
+            request_id=self._price_req_id, buy_dates=buy_dates, split_check=split_check,
         ), '_price_thread')
         self._valuation_pending = bool(self._open_data)
         thread.prices_ready.connect(self._on_prices_ready)
-        thread.status_message.connect(self.status_message.emit)
-        self._footer.setText(tr("현재가 불러오는 중...", "Loading current prices..."))
+        thread.status_message.connect(self.progress_message.emit)
+        self.progress_message.emit(tr("현재가 불러오는 중...", "Loading current prices..."))
         thread.start()
 
     def _on_prices_ready(self, results: list, request_id: int):
@@ -897,7 +858,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         ticker was edited since the request is dropped."""
         if request_id != self._price_req_id:
             return
-        self._footer.setText("")
+        self.progress_message.emit("")
         closed_ids = {id(r) for r in self._closed_data}
         open_ids = {id(r) for r in self._open_data}
         updated = False
@@ -919,6 +880,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 rec["market"] = res.get("market")
             if res.get("name"):
                 rec["company"] = res.get("name")
+            if not is_closed and "split" in res and rec.get("orig_key") not in self._kis_splits:
+                self._price_splits[rec.get("orig_key")] = res["split"]
+                if res["split"] != rec.get("split", 1.0):
+                    set_split(rec, res["split"])
             curr_price = res.get("curr_price", 0.0)
             # Open: curr_price only, P/L is calculated in _refresh_summary.
             # A failed quote (0) keeps the price the record already has
@@ -1023,7 +988,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._kis_startup = startup
         self._fetch_dep_btn.setEnabled(False)
         self.status_message.emit(tr("KIS에서 예수금·체결 내역 조회 중...", "Fetching deposit and executions from KIS..."))
-        self._track_thread(KisAccountThread(self._kis_query_start()), '_deposit_thread')
+        self._track_thread(KisAccountThread(self._kis_query_start(), blank_markets=self._blank_market_tickers()),
+                           '_deposit_thread')
         self._deposit_thread.finished.connect(self._on_kis_account_fetched)
         self._deposit_thread.start()
 
@@ -1064,12 +1030,16 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._kis_auto_last = now
         self._kis_startup = False
         self._fetch_dep_btn.setEnabled(False)
-        self._track_thread(KisAccountThread(self._kis_query_start(), auto=True), '_deposit_thread')
+        self._track_thread(KisAccountThread(self._kis_query_start(), auto=True,
+                                            blank_markets=self._blank_market_tickers()), '_deposit_thread')
         self._deposit_thread.finished.connect(self._on_kis_account_fetched)
         self._deposit_thread.start()
 
     def _plan_from_result(self, result: dict):
-        """The import plan for a KisAccountThread result; raises sqlite3.Error."""
+        """The import plan for a KisAccountThread result; raises sqlite3.Error.
+        The KIS balance settles the open lots' split factors first (8.58), so
+        the plan matches sells and checks holdings in current shares."""
+        self._apply_kis_splits(result)
         imported = trade_db.load_kis_imports()
         # holdings_complete: False when the balance paging was cut off
         # (data.collectors.kis.fetch_account_balance); a result without the
@@ -1077,6 +1047,68 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         return plan_kis_import(result["executions"], imported, self._open_data, result.get("markets"),
                                result.get("holdings"), result.get("holdings_complete", True),
                                costs=result.get("costs"))     # KisAccountThread always sends it
+
+    def _apply_kis_splits(self, result: dict) -> None:
+        """Save and apply the split factors the KIS balance shows
+        (ui.split_calc.kis_split_corrections, docs/ui.md 8.58, 8.60); a ticker
+        with fills in this query waits for a query without. The lots' own
+        factors (the price test's answers so far, what KIS settled before) go
+        along as evidence: a count that more than one split would explain is
+        settled only with them. Factors the lots already show are saved
+        without a message (they only stop depending on the price test).
+        Raises sqlite3.Error."""
+        skip = {e.get("ticker", "") for e in result.get("executions") or []}
+        corrections = kis_split_corrections(self._open_data, result.get("holdings"),
+                                            result.get("holdings_complete", True), skip,
+                                            evidence={**self._price_splits, **self._kis_splits})
+        corrections = {k: f for k, f in corrections.items() if self._kis_splits.get(k) != f}
+        if not corrections:
+            return
+        trade_db.save_split_factors(corrections, "kis")
+        self._kis_splits.update(corrections)
+        changed: dict = {}
+        for rec in self._open_data:
+            key = rec.get("orig_key")
+            if key in corrections and corrections[key] != rec.get("split", 1.0):
+                set_split(rec, corrections[key])
+                changed.setdefault(rec.get("ticker", ""), (rec.get("company", ""), set()))[1].add(corrections[key])
+        logger.info("split factors from the KIS balance saved: %s", corrections)
+        if not changed:
+            return
+        text = ", ".join(f"{name}({t}) " + " · ".join(f"×{f:g}" for f in sorted(fs))
+                         for t, (name, fs) in sorted(changed.items()))
+        self.status_message.emit(tr(f"KIS 잔고 기준 분할 보정: {text}", f"Splits from the KIS balance: {text}"))
+        self._refresh_summary()
+        self._apply_filter()
+
+    # ---Blank market of a saved trade (docs/ui.md 8.55) ---
+    def _blank_market_tickers(self) -> set:
+        """KR tickers of saved trades whose market is blank."""
+        return {r.get("ticker", "") for r in self._open_data + self._closed_data
+                if not r.get("market") and is_kr_code(r.get("ticker", ""))}
+
+    def _fill_blank_markets(self, markets: dict) -> None:
+        """Fill the blank market of every saved KR trade `markets` knows
+        (KisAccountThread looks them up with the executions). Only the market
+        is written: the trades themselves stay read-only (8.54). A failed save
+        leaves screen and DB as they were; the next KIS 조회 tries again."""
+        targets = [r for r in self._open_data + self._closed_data
+                   if not r.get("market") and is_kr_code(r.get("ticker", "")) and markets.get(r.get("ticker", ""))]
+        if not targets:
+            return
+        # Written as recorded: a lot shown in current shares keeps its recorded ones (8.58).
+        filled = [dict(recorded(r), market=markets[r["ticker"]]) for r in targets]
+        try:
+            trade_db.upsert_trades(filled)
+        except (sqlite3.Error, ValueError):
+            logger.error("filling blank markets failed", exc_info=True)
+            return
+        for rec, new in zip(targets, filled):
+            rec["market"] = new["market"]
+        logger.info("filled the blank market of %d trade(s): %s", len(filled),
+                    ", ".join(sorted({f"{r['ticker']}={r['market']}" for r in filled})))
+        self._refresh_summary()
+        self._apply_filter()
 
     def _on_kis_auto_fetched(self, result: dict, err: str):
         """The unattended sync's reply: save the plan straight away, report on the
@@ -1089,7 +1121,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         try:
             plan = self._plan_from_result(result)
         except sqlite3.Error:
-            logger.error("KIS auto sync: kis_imports read failed", exc_info=True)
+            logger.error("KIS auto sync: kis_imports / trade_splits access failed", exc_info=True)
             return
         for w in plan.warnings:
             logger.warning("KIS auto sync: %s", w)
@@ -1126,6 +1158,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             return
         self._fetch_dep_btn.setEnabled(True)
         startup, self._kis_startup = self._kis_startup, False
+        if not err:
+            self._fill_blank_markets(result.get("markets") or {})
         if result.get("auto"):
             self._on_kis_auto_fetched(result, err)
             return
@@ -1167,7 +1201,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         try:
             plan = self._plan_from_result(result)
         except sqlite3.Error as e:
-            logger.error("kis_imports read failed", exc_info=True)
+            logger.error("kis_imports / trade_splits access failed", exc_info=True)
             QMessageBox.critical(self, _TITLE, tr(f"DB를 읽지 못했습니다:\n{e}", f"Could not read the DB:\n{e}"))
             return
         if not plan.rows and not plan.warnings:
@@ -1469,206 +1503,19 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._fit_columns()
         tbl.scrollToTop()
 
-    # ---Buy/Sell cell double-click edit ---
-    # Editable columns: Buy(3=Date, 4=Price, 5=Qty, 6=Amount), Sell(8=Date, 10=Price, 11=Qty, 12=Amount)
-    _EDITABLE_COLS = {
-        3:  ("buy_date",    "Buy Date (YYYY-MM-DD)", "str"),
-        4:  ("buy_price",   "Buy Price",               "float"),
-        5:  ("qty",         "Buy Quantity",               "float"),
-        6:  ("buy_amount",  "Buy Amount",               "float"),
-        7:  ("sell_date",   "Sell Date (YYYY-MM-DD)", "str"),
-        9:  ("sell_price",  "Sell Price",               "float"),
-        10: ("sell_qty",    "Sell Quantity",               "float"),
-        11: ("sell_amount", "Sell Amount",               "float"),
-    }
-    # Derived from _EDITABLE_COLS (the single source of truth for column ->
-    # field) instead of separately hardcoded {3,4,5,6}/{7,9,10,11} literals,
-    # so the two can't drift out of sync with it (review_agy.md #5).
-    _SELL_EDIT_COLS = {c for c, (key, _, _) in _EDITABLE_COLS.items() if key.startswith("sell_")}
-    _BUY_EDIT_COLS = set(_EDITABLE_COLS) - _SELL_EDIT_COLS
-
+    # ---Trades are read-only (user decision 2026-12-03, docs/ui.md 8.54) ---
+    # The Kiwoom-era rows were reconciled with the Kiwoom statements
+    # (2026-11-24) and every trade since comes from the KIS 조회 with its real
+    # fees and taxes, so a double-click or Enter no longer edits a cell: it
+    # only says so. Rows are never deleted either (the trade log keeps
+    # everything); a new trade the KIS 조회 cannot bring (a US stock) is still
+    # added with 거래 추가.
     def _on_cell_double_clicked(self, row: int, col: int):
-        """Edit a Buy/Sell field of a position via double-click."""
-        if row >= len(self._row_data):
+        if row >= len(self._row_data) or self._row_data[row][0] == "monthly":
             return
-        kind, rec = self._row_data[row]
-
-        # docs/ui.md 3.4: a month group-header row is not a trade -- it used
-        # to have no guard here at all, so double-clicking one opened
-        # Buy/SellEditDialog on the fake aggregate record (silently
-        # discarded on save since it's never in _open_data/_closed_data, but
-        # confusing: nothing told the user their "edit" went nowhere).
-        if kind == "monthly":
-            return
-
-        # Every edit is built on a copy and applied to `rec` only once the DB
-        # write succeeded, so a failed save leaves screen and DB on the
-        # pre-edit state (review_codex.md C11; the sell edit below did this
-        # already).
-        if col == 0:
-            self._edit_company_cell(rec)
-        elif col == 2:
-            self._edit_ticker_cell(rec)
-        elif col in self._BUY_EDIT_COLS:
-            self._edit_buy_fields(rec)
-        elif col in self._SELL_EDIT_COLS:
-            self._edit_sell_fields(kind, rec)
-
-    def _edit_company_cell(self, rec: dict) -> None:
-        """Company-name cell: rename the position."""
-        curr_val = rec.get("company", "")
-        new_str, ok = QInputDialog.getText(self, tr("수정", "Edit"), tr("종목명:", "Company Name:"), text=str(curr_val))
-        if ok and new_str.strip():
-            edited = dict(rec, company=new_str.strip(), is_overridden=True)
-            if not self._save_overrides([edited]):
-                return
-            rec.update(edited)
-            self._refresh_summary()
-            self._apply_filter()
-
-    def _edit_ticker_cell(self, rec: dict) -> None:
-        """Ticker cell: change the code, refetch prices and resolve the name."""
-        curr_val = rec.get("ticker", "")
-        new_str, ok = QInputDialog.getText(self, tr("수정", "Edit"), tr("코드:", "Ticker:"), text=str(curr_val))
-        if ok and new_str.strip():
-            new_ticker = new_str.strip()
-            edited = dict(rec, ticker=new_ticker, is_overridden=True)
-            if not self._save_overrides([edited]):
-                return            # no price or name lookup for an unsaved ticker
-            rec.update(edited)
-
-            self._start_price_fetch()
-            self._refresh_summary()
-            self._apply_filter()
-
-            # Resolve the company name for the new ticker in the background
-            # (used to be a synchronous fetch_single_stock call on the UI
-            # thread, roadmap 6-1c). The record is updated again when it lands.
-            thread = self._track_thread(SingleStockFetchThread(rec.get("market", ""), new_ticker))
-            thread.finished.connect(self._on_ticker_name_resolved)
-            thread.start()
-
-    def _edit_buy_fields(self, rec: dict) -> None:
-        """Buy date/price/qty/amount cells: BuyEditDialog."""
-        dlg = BuyEditDialog(rec, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_data:
-            res = dlg.result_data
-            edited = dict(rec)
-            edited["buy_date"]   = res["buy_date"]
-            edited["buy_price"]  = res["buy_price"]
-            edited["qty"]        = res["qty"]
-            edited["buy_amount"] = res["buy_amount"]
-            edited["is_overridden"] = True
-            if not self._save_overrides([edited]):
-                return
-            rec.update(edited)
-            self._compute_pl_fields(rec)
-            self._refresh_summary()
-            self._apply_filter()
-
-    def _edit_sell_fields(self, kind: str, rec: dict) -> None:
-        """Sell date/price/qty/amount cells: SellEditDialog; a partial sell of
-        an open lot splits it (see _split_partial_sell)."""
-        dlg = SellEditDialog(rec, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_data:
-            res = dlg.result_data
-            orig_qty = rec.get("qty", 0.0)
-            orig_buy_amount = rec.get("buy_amount", 0.0)
-            sell_qty = res["sell_qty"]
-
-            # Build the edited lot on a copy and only apply it to `rec`
-            # (and the open/closed lists) once the DB write succeeded, so a
-            # failed save leaves screen and DB on the pre-edit state.
-            edited = dict(rec)
-            edited["sell_date"]   = res["sell_date"]
-            edited["sell_price"]  = res["sell_price"]
-            edited["sell_qty"]    = sell_qty
-            edited["sell_amount"] = res["sell_amount"]  # dialog already fills price*qty when blank
-            edited["is_overridden"] = True
-
-            is_now_closed = bool(edited.get("sell_date") or edited.get("sell_price"))
-            remainder = None
-            # A closed lot whose sell quantity is cut below its quantity is
-            # split the same way (review_agy M12-7): the unsold rest used to
-            # stay on the closed row and count as sold.
-            if is_now_closed and 0 < sell_qty < orig_qty:
-                remainder = self._split_partial_sell(edited, orig_qty, orig_buy_amount, sell_qty)
-
-            # The closed sub-lot UPDATE and the remainder INSERT go through
-            # one upsert_trades() transaction: saved separately, a failure
-            # of either left the DB with the original unsold lot plus the
-            # remainder, or the closed sub-lot with no remainder (review_codex.md #1).
-            if not self._save_overrides([edited] if remainder is None else [edited, remainder]):
-                return
-
-            rec.update(edited)
-            self._compute_pl_fields(rec)
-            self._move_after_sell_edit(kind, rec, is_now_closed, remainder)
-
-            self._refresh_summary()
-            self._apply_filter()
-
-    def _split_partial_sell(self, edited: dict, orig_qty: float, orig_buy_amount: float, sell_qty: float) -> dict:
-        """Partial sell: split the lot instead of moving the whole
-        record to closed, which used to make the untouched
-        remainder disappear from open holdings/valuation
-        entirely (review_agy.md #5). `edited` becomes the closed
-        sub-lot sized to what was actually sold (changed in place); the
-        returned remainder keeps tracking as its own open position with its own
-        DB row (buy_amount split proportionally, no sell fields)."""
-        remainder_qty = orig_qty - sell_qty
-        edited["qty"] = sell_qty
-        edited["buy_amount"] = orig_buy_amount * (sell_qty / orig_qty) if orig_qty else 0.0
-        remainder = dict(edited)
-        remainder["orig_key"] = None
-        remainder["qty"] = remainder_qty
-        remainder["buy_amount"] = orig_buy_amount - edited["buy_amount"]
-        remainder["sell_date"] = ""
-        remainder["sell_price"] = 0.0
-        remainder["sell_qty"] = 0.0
-        remainder["sell_amount"] = 0.0
-        remainder["curr_price"] = 0.0
-        remainder["curr_pl"] = 0.0
-        remainder["curr_pl_pct"] = 0.0
-        remainder["curr_pct_pl"] = 0.0
-        remainder["position_w"] = 0.0
-        self._compute_pl_fields(remainder)
-        return remainder
-
-    def _move_after_sell_edit(self, kind: str, rec: dict, is_now_closed: bool, remainder: dict | None) -> None:
-        """Move `rec` between the open and closed lists after a saved sell
-        edit, and add a partial sell's remainder to the open list."""
-        # Filter by orig_key rather than list.remove(rec): dict
-        # equality would risk matching a different row (review_agy.md #2).
-        if kind == "open" and is_now_closed:
-            self._open_data[:] = [r for r in self._open_data if r.get("orig_key") != rec.get("orig_key")]
-            self._closed_data.append(rec)
-        elif kind == "closed" and not is_now_closed:
-            self._closed_data[:] = [r for r in self._closed_data if r.get("orig_key") != rec.get("orig_key")]
-            self._open_data.append(rec)
-        if remainder is not None:
-            self._open_data.append(remainder)
-    def _on_ticker_name_resolved(self, result, error: str, ticker: str):
-        """SingleStockFetchThread.finished for the ticker-cell edit above: apply the
-        resolved company name to every record now carrying that ticker."""
-        name = (result or {}).get("name")
-        if not name:
-            return
-        targets = [rec for rec in self._open_data + self._closed_data
-                   if rec.get("ticker") == ticker and rec.get("company") != name]
-        if not targets:
-            return
-        edited = [dict(rec, company=name, is_overridden=True) for rec in targets]
-        if not self._save_overrides(edited):     # C11: nothing applied unless saved
-            return
-        for rec, new in zip(targets, edited):
-            rec.update(new)
-        self._refresh_summary()
-        self._apply_filter()
-        # The price fetch the ticker edit started was asked for under the old
-        # company name; its results for these records are dropped
-        # (_on_prices_ready), so ask again under the resolved one.
-        self._start_price_fetch()
+        self.status_message.emit(tr(
+            "거래 기록은 수정할 수 없습니다 (키움 거래내역 대조 완료 · 이후는 KIS 조회로 기록)",
+            "Trades cannot be edited (Kiwoom records reconciled; later trades come from the KIS sync)"))
 
     def _show_add_trade_dialog(self):
         """Open TradeEntryDialog to add manual trade record."""

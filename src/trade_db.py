@@ -183,6 +183,37 @@ def init_db() -> None:
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_cash_flows_date ON cash_flows(date)")
+        # A lot's split factor as the KIS balance settled it (docs/ui.md 8.58,
+        # ui/split_calc.py): recorded shares x factor = current shares. The
+        # trade row itself stays as recorded (8.54); the row is removed when a
+        # KIS import rewrites that lot in current shares.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS trade_splits (
+                orig_key    TEXT PRIMARY KEY,
+                factor      REAL NOT NULL,
+                source      TEXT NOT NULL DEFAULT 'kis',
+                checked_at  TEXT DEFAULT (datetime('now','localtime'))
+            )
+        """)
+        # Total Assets' closed weeks (docs/ui.md 8.59): the weekly row as it
+        # was when its week ended, so a later change to the records shows up
+        # as a difference instead of rewriting the past silently.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_snapshots (
+                week        TEXT PRIMARY KEY,
+                date        TEXT NOT NULL,
+                total       REAL NOT NULL,
+                principal   REAL NOT NULL,
+                withdrawal  REAL NOT NULL,
+                securities  REAL NOT NULL,
+                stocks      REAL NOT NULL,
+                cash        REAL NOT NULL,
+                cma         REAL NOT NULL,
+                cum_pl      REAL NOT NULL,
+                twr         REAL NOT NULL,
+                saved_at    TEXT NOT NULL
+            )
+        """)
         conn.commit()
         # Total Assets snapshots (trading_record.json), once
         _migrate_asset_records_json(conn)
@@ -485,12 +516,14 @@ def _kis_import_rows(kis_imports: list, now: str) -> list:
 
 
 def upsert_trades(records: list[dict], kis_imports: list | None = None,
-                  kis_skipped: list | None = None) -> list[str]:
+                  kis_skipped: list | None = None, splits_done: list | None = None) -> list[str]:
     """Insert or update many trades in a single connection/transaction.
     Returns the list of orig_keys that were saved, in input order.
     `kis_imports` ((order_key, qty, amount) rows) are recorded in the same
     transaction (apply_kis_import), and clear those orders' kis_pending rows;
-    `kis_skipped` ((order_key, order date) rows) are added to kis_pending.
+    `kis_skipped` ((order_key, order date) rows) are added to kis_pending;
+    `splits_done` (orig_keys of lots now written in current shares) lose
+    their trade_splits row in the same transaction (docs/ui.md 8.58).
 
     Rows with an explicit orig_key are batched through one executemany upsert (no
     collision possible — the caller already identified the row). Rows needing a
@@ -498,7 +531,7 @@ def upsert_trades(records: list[dict], kis_imports: list | None = None,
     collision retries against the DB itself instead of an in-memory snapshot that
     could go stale against a concurrent writer (see upsert_trade's TOCTOU note).
     """
-    if not records and not kis_imports and not kis_skipped:
+    if not records and not kis_imports and not kis_skipped and not splits_done:
         return []
 
     now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -537,6 +570,8 @@ def upsert_trades(records: list[dict], kis_imports: list | None = None,
                 conn.executemany(
                     "INSERT OR IGNORE INTO kis_pending (order_key, order_date, noted_at) VALUES (?,?,?)",
                     [(k, d, now) for k, d in kis_skipped])
+            if splits_done:
+                conn.executemany("DELETE FROM trade_splits WHERE orig_key = ?", [(k,) for k in splits_done])
         for i, record, *_ in unkeyed_indices:
             record["orig_key"] = keys[i]
         return keys
@@ -545,8 +580,57 @@ def upsert_trades(records: list[dict], kis_imports: list | None = None,
 def apply_kis_import(records: list[dict], kis_imports: list, skipped: list | None = None) -> list[str]:
     """Save an import plan (ui/kis_sync.py): the trades, the imported-order
     marks and the skipped sells (ImportPlan.skipped) together, so a failure
-    leaves none of them."""
-    return upsert_trades(records, kis_imports, skipped)
+    leaves none of them. The plan works in current shares (docs/ui.md 8.58):
+    a lot that carried a split factor is written in them, so its factor goes."""
+    done = [r["orig_key"] for r in records if r.get("orig_key") and "split" in r]
+    return upsert_trades(records, kis_imports, skipped, done)
+
+
+_SNAPSHOT_FIELDS = ("week", "date", "total", "principal", "withdrawal", "securities", "stocks", "cash", "cma",
+                    "cum_pl", "twr")
+
+
+def load_weekly_snapshots() -> dict[str, dict]:
+    """week ("2026-W49") -> the saved snapshot of that closed week (docs/ui.md 8.59)."""
+    with _open() as conn:
+        return {r["week"]: dict(r) for r in conn.execute(
+            f"SELECT {', '.join(_SNAPSHOT_FIELDS)}, saved_at FROM weekly_snapshots")}
+
+
+def save_weekly_snapshots(rows: list[dict]) -> str:
+    """Save (insert or replace) snapshots in one transaction; returns their saved_at."""
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if not rows:
+        return now
+    cols = (*_SNAPSHOT_FIELDS, "saved_at")
+    updates = ", ".join(f"{c} = excluded.{c}" for c in cols[1:])
+    with _open() as conn:
+        with conn:
+            conn.executemany(
+                f"INSERT INTO weekly_snapshots ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))}) "
+                f"ON CONFLICT(week) DO UPDATE SET {updates}",
+                [tuple(r[c] for c in _SNAPSHOT_FIELDS) + (now,) for r in rows])
+    return now
+
+
+def load_split_factors() -> dict[str, float]:
+    """orig_key -> split factor the KIS balance settled (docs/ui.md 8.58)."""
+    with _open() as conn:
+        return {r["orig_key"]: float(r["factor"]) for r in conn.execute("SELECT orig_key, factor FROM trade_splits")}
+
+
+def save_split_factors(factors: dict[str, float], source: str = "kis") -> None:
+    """Save (insert or replace) the split factor of each orig_key."""
+    if not factors:
+        return
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _open() as conn:
+        with conn:
+            conn.executemany(
+                "INSERT INTO trade_splits (orig_key, factor, source, checked_at) VALUES (?,?,?,?) "
+                "ON CONFLICT(orig_key) DO UPDATE SET factor = excluded.factor, source = excluded.source, "
+                "checked_at = excluded.checked_at",
+                [(k, float(f), source, now) for k, f in factors.items()])
 
 
 def load_kis_imports() -> dict:
@@ -590,15 +674,6 @@ def backup_to(dest_path: str) -> None:
             dst.close()
     finally:
         src.close()
-
-
-def delete_trade(orig_key: str) -> bool:
-    """Delete a trade by its orig_key. Returns True if a row was deleted."""
-    with _open() as conn:
-        conn.execute("DELETE FROM trades WHERE orig_key = ?", (orig_key,))
-        conn.commit()
-        deleted = conn.execute("SELECT changes()").fetchone()[0]
-        return deleted > 0
 
 
 def db_path() -> str:

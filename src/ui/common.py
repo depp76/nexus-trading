@@ -380,6 +380,53 @@ class FooterBar(QWidget):
         return super().event(e)
 
 
+# How long a header progress line stays without a newer one.
+PROGRESS_MESSAGE_MS = 5000
+
+
+class ProgressLabel(QLabel):
+    """The header's background-fetch progress line beside the refresh time
+    (docs/ui.md 8.56): "국내 시세 받는 중...", "Yahoo Finance 응답 기다리는
+    중..." from the 60 s refresh. A fixed width with the text elided (all of
+    it in the tooltip), so neither the header nor any tab's table moves when a
+    line comes and goes -- in a hide-when-empty footer row (History, Total
+    Assets) it made the table one row shorter for 5 s every minute."""
+
+    SAMPLE = "Yahoo Finance 응답 기다리는 중..."   # sets the width: the longest usual line
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("faint")
+        self.setFont(create_font(FONT_BODY, style_name="Semilight"))
+        self.setFixedWidth(self.fontMetrics().horizontalAdvance(self.SAMPLE) + 8)
+        self._full = ""
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.clear_progress)
+
+    def full_text(self) -> str:
+        return self._full
+
+    def show_progress(self, text: str, ms: int = PROGRESS_MESSAGE_MS) -> None:
+        """Show `text` for `ms` (0: until replaced); an empty text clears."""
+        if not text:
+            self.clear_progress()
+            return
+        self._full = text
+        self.setText(self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width()))
+        self.setToolTip(text)
+        if ms > 0:
+            self._timer.start(ms)
+        else:
+            self._timer.stop()
+
+    def clear_progress(self) -> None:
+        self._timer.stop()
+        self._full = ""
+        self.clear()
+        self.setToolTip("")
+
+
 # ---------------------------------------------------------------------------
 # Live search box (docs/ui.md 8.26)
 # ---------------------------------------------------------------------------

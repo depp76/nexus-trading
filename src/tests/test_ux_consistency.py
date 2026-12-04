@@ -293,9 +293,8 @@ class TestButtonOrderAndSizing(unittest.TestCase):
         self.assertIsNotNone(row.itemAt(1).spacerItem())       # the stretch sits before the right group
 
     def test_edit_dialogs_put_cancel_before_save_and_enter_does_not_save(self):
-        from ui.dialogs.trade_edit import BuyEditDialog, SellEditDialog, TradeEntryDialog
-        for dlg in (BuyEditDialog({"buy_date": "2026-01-02", "buy_price": 1, "qty": 1}),
-                    SellEditDialog({"buy_date": "2026-01-02", "qty": 1}), TradeEntryDialog()):
+        from ui.dialogs.trade_edit import TradeEntryDialog     # the edit dialogs went on 2026-12-03 (8.54)
+        for dlg in (TradeEntryDialog(),):
             buttons = [b for b in dlg.findChildren(QPushButton) if b.text() in ("취소", "저장")]
             self.assertEqual(sorted(b.text() for b in buttons), ["저장", "취소"])
             cancel = next(b for b in buttons if b.text() == "취소")

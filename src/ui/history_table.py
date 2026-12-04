@@ -265,6 +265,12 @@ def _fill_buy_cells(tbl, r: int, rec: dict) -> None:
     tbl.setItem(r, 4, ni(rec["buy_price"]))
     tbl.setItem(r, 5, ni(rec["qty"]))
     tbl.setItem(r, 6, ni(rec["buy_amount"]))
+    if rec.get("split", 1.0) != 1.0:
+        # An open lot shown in current shares after a split (docs/ui.md 8.58).
+        tip = tr(f"분할 보정 ×{rec['split']:g}: 기록은 {rec['recorded_qty']:,.0f}주 @ {rec['recorded_price']:,.0f}",
+                 f"Split ×{rec['split']:g}: recorded {rec['recorded_qty']:,.0f} @ {rec['recorded_price']:,.0f}")
+        for c in (4, 5):
+            tbl.item(r, c).setToolTip(tip)
 
 
 def _fill_sell_cells(tbl, r: int, rec: dict, is_closed: bool) -> None:

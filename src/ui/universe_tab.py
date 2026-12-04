@@ -10,8 +10,10 @@ Cross-tab communication (mirrors the TradingHistoryTab pattern from Phase 4):
   status_text_changed — this tab's own footer line (footer_lbl) under the
     table (docs/ui.md 8.4; it used to be MainWindow's shared footer row).
   sync_time_changed — MainWindow's header refresh status (dot + last time).
-  status_message — short-lived progress text; MainWindow shows it in the
+  status_message — short-lived result text; MainWindow shows it in the
     current tab's footer row (show_status_message, docs/ui.md 8.47).
+  progress_message — the 60 s refresh's fetch progress; MainWindow shows it
+    in the header beside the refresh time (docs/ui.md 8.56).
   No refresh button (user direction 2026-12-02): the app start runs the full
   refresh, a market switched on is fetched on its own, and the 60 s tick
   (auto_update_tick) updates prices -- or runs the full refresh again when
@@ -99,6 +101,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     sync_time_changed = pyqtSignal(str)    # -> MainWindow's header refresh status
     refresh_failed = pyqtSignal(str)       # -> MainWindow's header refresh status (reason)
     status_message = pyqtSignal(str)       # -> the shown tab's footer row (docs/ui.md 8.47)
+    progress_message = pyqtSignal(str)     # fetch progress -> the header line (8.56)
     refresh_started = pyqtSignal()         # -> MainWindow also reloads Trading History tab
     auto_lightweight_tick = pyqtSignal()   # -> MainWindow also triggers Trading History realtime update
 
@@ -1125,7 +1128,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             self._track_thread(UniverseLightweightFetchThread(self.all_data), '_lw_fetch_thread')
             self._lw_fetch_thread.failed.connect(self._on_universe_lightweight_failed)
             self._lw_fetch_thread.finished_all.connect(self._on_universe_lightweight_loaded)
-            self._lw_fetch_thread.status_message.connect(self.status_message)
+            self._lw_fetch_thread.status_message.connect(self.progress_message)
             self._lw_fetch_thread.start()
 
             self.auto_lightweight_tick.emit()

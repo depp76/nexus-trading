@@ -36,22 +36,29 @@ the tab above the table from 2026-12-02 until then.
 
 The weekly records typed before the merge stay in portfolio.db
 (asset_records) but are no longer shown (user decision 2026-12-02).
+
+Closed weeks (docs/ui.md 8.59, 2026-12-04): a week's row is saved in
+weekly_snapshots once the week has ended; a later run whose total or
+principal differs marks the row and shows the 마감 갱신 button, which
+replaces the saved values after a confirmation.
 """
 from __future__ import annotations
 
 import datetime as _dt
 import logging
+import sqlite3
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QMenu, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+import trade_db
 from i18n import tr
 from threads.account_threads import AssetTrendThread
-from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build
-from ui.colors import LOSS, PROFIT
+from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build, snapshot_of, week_closed, week_key
+from ui.colors import LOSS, PROFIT, WARN
 from ui.dialogs.assets_chart import AssetsChartDialog, fmt_amount as _fmt, fmt_pct as _pct
 from ui.common import (
     BTN_H, EqualWidthTabBar, KpiStrip, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, install_table_keys,
@@ -70,6 +77,8 @@ _TITLE = "Total Assets"     # message boxes are titled with the tab name (docs/u
 _CHART_LABEL = tr("그래프", "Chart")
 # "구성 통화" (was "통화" until 2026-12-03, docs/ui.md 8.51): it converts only the
 # weekly table's 구성 columns; the button and the rate show on 주간 only.
+# The 마감 갱신 button (docs/ui.md 8.59): shown while closed weeks differ from their snapshots.
+_RESNAP_LABEL = tr("마감 갱신", "Re-close")
 _CURRENCY_STATES = (("KRW", tr("구성 통화(KRW)", "Parts (KRW)")), ("USD", tr("구성 통화(USD)", "Parts (USD)")))
 _GROUP_GAP = 12
 # Starting column widths of the 손익 분해 / 종목별 tables (px): month or code,
@@ -126,7 +135,8 @@ def _month_label(month: str) -> str:
 
 
 class TradingRecordTab(ThreadOwnerMixin, QWidget):
-    status_message = pyqtSignal(str)
+    status_message = pyqtSignal(str)       # result text for the shown tab's footer row (8.47)
+    progress_message = pyqtSignal(str)     # computation progress for the header line (8.56)
     # A 종목별 row asked for its trades (docs/ui.md 8.52): MainWindow shows them in Trading History.
     show_trades_requested = pyqtSignal(str)
 
@@ -198,6 +208,9 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._rate_lbl = QLabel(tr("매매기준율: -", "USD/KRW base rate: -"))
         self._rate_lbl.setObjectName("muted")
         row.addWidget(self._rate_lbl)
+        self._resnap_btn = make_button(_RESNAP_LABEL, on_click=self.accept_snapshot_diffs)
+        self._resnap_btn.hide()
+        row.addWidget(self._resnap_btn)
         self._chart_btn = make_button(_CHART_LABEL, on_click=self.open_chart,
                                       tooltip=tr("총자산 · 증권 계좌 · TWR · KOSPI 차트를 새 창으로 엽니다",
                                                  "Open the total, securities, TWR and KOSPI chart in a window"))
@@ -211,7 +224,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                                                     "base rate, the principal at each deposit's rate. The other "
                                                     "columns, the KPIs and the chart stay in KRW."))
         row.addWidget(self._currency_btn)
-        fix_toolbar_widths([self._chart_btn, self._currency_btn])
+        fix_toolbar_widths([self._resnap_btn, self._chart_btn, self._currency_btn])
         return corner
 
     def _build_kpi_strip(self) -> KpiStrip:
@@ -291,7 +304,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._auto = auto
         thread = AssetTrendThread()
         if not auto:
-            thread.progress.connect(self.status_message)
+            thread.progress.connect(self.progress_message)
         thread.finished.connect(self._on_inputs)
         self._track_thread(thread, "_thread")
         thread.start()
@@ -316,7 +329,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         repaints nothing; one that did keeps the table where it was. No
         footer line under the tables (user direction 2026-12-02): a manual
         run reports in the footer row (8.47), with the tickers valued at cost."""
-        if auto and self._result and _same_result(result, self._result):
+        closed_now = self._save_new_snapshots(result)
+        if auto and not closed_now and self._result and _same_result(result, self._result):
             return
         self._result = result
         self._render(keep_view=auto)
@@ -326,6 +340,92 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                 f" · 시세 없는 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",
                 f" · {len(missing)} tickers without prices valued at cost ({', '.join(missing)})") if missing else ""))
 
+    # ---closed weeks (docs/ui.md 8.59) ---
+    def _save_new_snapshots(self, result: dict) -> bool:
+        """Save the snapshots of weeks that closed since the last run (any
+        run, the 60 s tick included: the first one on Monday closes last
+        week); True when one was saved. A week this tab saved already (the
+        thread read the table before that save) keeps its saved snapshot. A
+        failed write is logged; the next run tries again."""
+        new = result.get("snapshot_new") or []
+        if not new:
+            return False
+        known = self._result.get("snapshots") or {}
+        snapshots = result.setdefault("snapshots", {})
+        snapshots.update({k: v for k, v in known.items() if k not in snapshots})
+        news = [snap for snap in new if snap["week"] not in known]
+        result["snapshot_new"] = []
+        if not news:
+            return False
+        try:
+            saved_at = trade_db.save_weekly_snapshots(news)
+        except sqlite3.Error:
+            logger.error("weekly snapshots could not be saved", exc_info=True)
+            return False
+        for snap in news:
+            snapshots[snap["week"]] = dict(snap, saved_at=saved_at)
+        logger.info("closed %d week(s): %s", len(news), ", ".join(s["week"] for s in news))
+        return True
+
+    def _sync_resnap_button(self) -> None:
+        n = len(self._result.get("snapshot_diffs") or {})
+        self._resnap_btn.setVisible(bool(n))
+        self._resnap_btn.setText(f"{_RESNAP_LABEL} ({n})" if n else _RESNAP_LABEL)
+        self._resnap_btn.setToolTip(tr(
+            f"마감한 주 {n}개의 지금 계산이 저장된 마감 값과 다릅니다 (지난 날짜의 기록이 바뀜). 눌러서 확인하고 갱신",
+            f"{n} closed week(s) now compute differently from their saved values (a past record changed). "
+            "Click to review and update"))
+
+    def accept_snapshot_diffs(self, _checked: bool = False) -> bool:
+        """Show the closed weeks whose values changed and, when confirmed,
+        save the current values as their snapshots. True when saved."""
+        diffs = self._result.get("snapshot_diffs") or {}
+        rows = {week_key(w["date"]): w for w in self._result.get("weekly") or []}
+        changed = [(k, diffs[k], rows[k]) for k in sorted(diffs) if k in rows]
+        if not changed:
+            return False
+        lines = [f"{now['date']}: {snap['total']:,.0f} → {now['total']:,.0f} ({now['total'] - snap['total']:+,.0f})"
+                 for _k, snap, now in changed]
+        shown = "\n".join(lines[:15]) + (tr(f"\n… 외 {len(lines) - 15}주", f"\n… and {len(lines) - 15} more")
+                                          if len(lines) > 15 else "")
+        answer = QMessageBox.question(self, _TITLE, tr(
+            f"마감한 주 {len(changed)}개의 총자산이 저장된 값과 다릅니다 (마감 값 → 지금 계산):\n\n{shown}\n\n"
+            "지난 날짜의 기록(체결 · 입출금 · 분할 보정)이 바뀐 결과입니다. 지금 계산으로 마감 값을 바꿀까요?",
+            f"The total of {len(changed)} closed week(s) differs from the saved value (saved → now):\n\n{shown}\n\n"
+            "A past record (a fill, a cash flow, a split) changed. Replace the saved values with the current ones?"))
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            saved_at = trade_db.save_weekly_snapshots([snapshot_of(now) for _k, _s, now in changed])
+        except sqlite3.Error as e:
+            logger.error("weekly snapshots could not be updated", exc_info=True)
+            QMessageBox.critical(self, _TITLE, tr(f"마감 값을 저장하지 못했습니다:\n{e}", f"Could not save:\n{e}"))
+            return False
+        snapshots = self._result.setdefault("snapshots", {})
+        for k, _snap, now in changed:
+            snapshots[k] = dict(snapshot_of(now), saved_at=saved_at)
+            diffs.pop(k, None)
+        self._render(keep_view=True)
+        self.status_message.emit(tr(f"마감 값 {len(changed)}주 갱신", f"{len(changed)} closed week(s) updated"))
+        return True
+
+    def _week_note(self, w: dict) -> tuple[str, dict | None]:
+        """(tooltip of the row's date, the snapshot it differs from or None)."""
+        today = self._result.get("today") or _dt.date.today().isoformat()
+        if not week_closed(w["date"], today):
+            return tr("진행 중인 주: 실시간 값 (다음 주 월요일에 마감)",
+                      "Open week: live values (closed next Monday)"), None
+        key = week_key(w["date"])
+        snap = (self._result.get("snapshots") or {}).get(key)
+        if snap is None:
+            return tr("마감한 주, 아직 저장 전 (시세 없는 종목 또는 환율 대체가 풀리면 저장)",
+                      "Closed week, not saved yet (saved once every price and the base rate are in)"), None
+        when = str(snap.get("saved_at", ""))[:10]
+        diff = (self._result.get("snapshot_diffs") or {}).get(key)
+        if diff is None:
+            return tr(f"마감 값 ({when} 저장)과 같음", f"Same as the closed value (saved {when})"), None
+        return tr(f"마감 값 ({when} 저장)과 다름", f"Differs from the closed value (saved {when})"), diff
+
     def _render(self, keep_view: bool = False):
         result = self._result
         s = result.get("summary") or {}
@@ -333,6 +433,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         name = "USD/KRW (Yahoo): " if result.get("fx_source") == "yahoo" else tr("매매기준율: ", "USD/KRW base rate: ")
         self._rate_lbl.setText(name + (f"{fx:,.1f}" if fx else "-"))
         self._fill_kpis(s)
+        self._sync_resnap_button()
         tables = (self._table, self._pl_table, self._stock_table)
         scroll = [(t.verticalScrollBar().value(), t.horizontalScrollBar().value()) for t in tables]
         self._fill_table(result.get("weekly") or [], scroll_to_latest=not keep_view)
@@ -460,6 +561,16 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                     else:
                         cells[key] = self._amount(w["principal_usd"] if key == "principal" else w[key] / rate,
                                                   usd=True)
+                note, snap = self._week_note(w)
+                cells["date"].setToolTip(note)
+                if snap is not None:
+                    tip = tr(f"마감 값 {snap['total']:,.0f} · 지금 계산 {w['total']:,.0f} · 차이 {w['total'] - snap['total']:+,.0f}\n"
+                             f"원금: 마감 {snap['principal']:,.0f} · 지금 {w['principal']:,.0f}",
+                             f"Closed {snap['total']:,.0f} · now {w['total']:,.0f} · diff {w['total'] - snap['total']:+,.0f}\n"
+                             f"Principal: closed {snap['principal']:,.0f} · now {w['principal']:,.0f}")
+                    for key in ("date", "total"):
+                        cells[key].setForeground(QColor(WARN))
+                        cells[key].setToolTip(tip)
                 for key, item in cells.items():
                     table.setItem(r, COL[key], item)
         finally:
@@ -612,9 +723,9 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
 def _same_result(a: dict, b: dict) -> bool:
     """True when two results show the same numbers (an auto update that
     found nothing new)."""
-    keys = ("weekly", "summary", "breakdown", "missing", "fx_source")
+    keys = ("weekly", "summary", "breakdown", "missing", "fx_source", "snapshot_diffs")
     return all(a.get(k) == b.get(k) for k in keys)
 
 
 # Every label the currency button can show (it keeps the shared toolbar width).
-register_toolbar_labels(*(label for _, label in _CURRENCY_STATES), _CHART_LABEL)
+register_toolbar_labels(*(label for _, label in _CURRENCY_STATES), _CHART_LABEL, f"{_RESNAP_LABEL} (99)")

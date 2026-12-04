@@ -53,9 +53,9 @@ from data.collectors.kis import (
     fetch_kis_realtime_prices,
 )
 
-from data.listing import _get_listing_with_norm
+from data.listing import _get_listing_with_norm, kr_markets_of
 
-from data.history import get_historical_data
+from data.history import get_historical_data, get_valuation_history
 
 from data.fx import (
     get_usd_krw_base_history,

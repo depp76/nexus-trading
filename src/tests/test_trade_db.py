@@ -194,23 +194,6 @@ class TestQueries(TempDBMixin, unittest.TestCase):
         dates = [t["buy_date"] for t in trades]
         self.assertEqual(dates, sorted(dates))
 
-class TestDeleteTrade(TempDBMixin, unittest.TestCase):
-
-    def test_delete_existing(self):
-        key = trade_db.upsert_trade(_make_record())
-        self.assertTrue(trade_db.delete_trade(key))
-        self.assertIsNone(_get_trade(key))
-
-    def test_delete_nonexistent(self):
-        self.assertFalse(trade_db.delete_trade("nonexistent_key_xyz"))
-
-    def test_delete_does_not_affect_others(self):
-        k1 = trade_db.upsert_trade(_make_record(company="A", buy_date="2024-01-01", qty=1.0))
-        k2 = trade_db.upsert_trade(_make_record(company="B", buy_date="2024-01-02", qty=2.0))
-        trade_db.delete_trade(k1)
-        self.assertIsNotNone(_get_trade(k2))
-
-
 class TestDbPath(TempDBMixin, unittest.TestCase):
 
     def test_returns_string(self):

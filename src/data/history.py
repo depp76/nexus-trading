@@ -66,8 +66,12 @@ def get_historical_data(ticker: str, start: str) -> pl.DataFrame:
     `data.cache._HIST_CACHE_MAX` and have it take effect here. Tests patch
     `data.history._fetch_historical_uncached` / `_hist_df_is_stale`.
     """
-    cache_key = (ticker, start)
+    return _cached_fetch((ticker, start), lambda: _fetch_historical_uncached(ticker, start))
 
+
+def _cached_fetch(cache_key, fetch) -> pl.DataFrame:
+    """get_historical_data's cache and single-flight for one _HIST_CACHE key;
+    `fetch()` is the network call on a miss."""
     cached, fresh = _cached_entry(cache_key)
     if fresh:
         _record_hist_cache_lookup(hit=True)
@@ -81,7 +85,7 @@ def get_historical_data(ticker: str, start: str) -> pl.DataFrame:
 
         _record_hist_cache_lookup(hit=False)
 
-        df = _fetch_historical_uncached(ticker, start)
+        df = fetch()
         if df.is_empty():
             return cached if cached is not None else df
         max_size = _dc._HIST_CACHE_MAX
@@ -166,4 +170,47 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
     except Exception:
         # boundary: contract is an empty frame on any failure; the FDR fallback above raises arbitrary types.
         logger.warning("All history sources failed for ticker=%s, returning empty DataFrame", ticker, exc_info=True)
+        return pl.DataFrame()
+
+
+def get_valuation_history(ticker: str, start: str) -> pl.DataFrame:
+    """Daily history for valuing a holding on a past day (Total Assets, the
+    split test of Trading History; docs/ui.md 8.57, 8.60): closes adjusted for
+    splits but not for dividends.
+
+    get_historical_data's Yahoo closes (auto_adjust=True) also carry every
+    later dividend, so each ex-dividend day lowers all the closes before it:
+    a holding's past value kept changing, and a lot held for years drifted
+    away from its fill price. Here a Yahoo ticker's Close is the one Yahoo
+    lists (auto_adjust=False: split-adjusted only). KR codes are Naver's
+    수정주가 (splits and rights, no cash dividends) and go through
+    get_historical_data unchanged, as does a Yahoo ticker whose unadjusted
+    fetch fails (logged) -- a slightly low close is better than none.
+
+    Cached in _HIST_CACHE under its own key, (ticker, start, "valuation"), with
+    the same staleness rule and single-flight; charts, indicators and
+    strategies keep get_historical_data's series."""
+    if is_kr_code(ticker):
+        return get_historical_data(ticker, start)
+    df = _cached_fetch((ticker, start, "valuation"), lambda: _fetch_unadjusted_uncached(ticker, start))
+    if df.is_empty() or "Close" not in df.columns:
+        logger.warning("No unadjusted history for %s; valuing with the dividend-adjusted closes", ticker)
+        return get_historical_data(ticker, start)
+    return df
+
+
+def _fetch_unadjusted_uncached(ticker: str, start: str) -> pl.DataFrame:
+    """Yahoo's daily bars as listed (split-adjusted, not dividend-adjusted);
+    an empty frame on any failure."""
+    try:
+        import yfinance as yf
+        df_pd = yf.Ticker(ticker.replace(".", "-")).history(start=start, timeout=10, auto_adjust=False)
+        if df_pd is None or df_pd.empty:
+            return pl.DataFrame()
+        if isinstance(df_pd.columns, pd.MultiIndex):
+            df_pd.columns = df_pd.columns.get_level_values(0)
+        return _to_polars(df_pd)
+    except Exception:
+        # boundary: contract is an empty frame on any failure; yfinance raises arbitrary third-party types.
+        logger.warning("Unadjusted history fetch failed for ticker=%s", ticker, exc_info=True)
         return pl.DataFrame()
