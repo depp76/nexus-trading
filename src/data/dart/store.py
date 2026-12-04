@@ -50,7 +50,7 @@ import sqlite3
 #   the owners' profit read from the net income line). Only q_derived rows are computed
 #   again when an earlier quarter is stored; the stored rows are classified at once and
 #   an owners' value emptied by the old rule is put back (_add_q_derived).
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -405,6 +405,17 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
         # for each document once more and saves its slice (segments.slice_document);
         # a later change of the readers is read from the slices.
         conn.execute("DELETE FROM seg_fetch")
+    if old is not None and 13 <= old < 15:
+        # 15 (2026-12-04, docs/ui.md 8.84, 셀트리온 2026): a business-section
+        # product column with the same amounts as a kind-of-sale column beside it
+        # was dropped as a duplicate (segments.business._unique_readings). Only
+        # the receipts that may have lost a product reading are read again --
+        # those without a business-section product breakdown, apart from "na"
+        # (financial filers, nothing to read); their slices are saved, so the
+        # reread asks DART for (almost) nothing. Older DBs reread everything above.
+        conn.execute(
+            "DELETE FROM seg_fetch WHERE status <> 'na' AND rcept_no NOT IN "
+            "(SELECT rcept_no FROM segment_rev WHERE level = 'product' AND source = 'biz_product')")
     if old is not None and old < 8:
         # A correction marked done although the numbers stored for it came from an
         # older receipt (closed after the 7-day wait before schema 8) is asked

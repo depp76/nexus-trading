@@ -205,13 +205,22 @@ def _lists_something(k: int, heads: list[str], label_cols: list[int], about_prod
 
 def _unique_readings(cands: list) -> list:
     """The same breakdown read through a second label column (품목 next to its
-    부문, one product list per segment) is the segment reading again."""
-    seen, unique = set(), []
+    부문, one product list per segment) is the segment reading again: one
+    reading per amounts and period. Of two with the same amounts the one that
+    can be a product breakdown is kept -- a kind-of-sale or region column left
+    of the item column used to win and was then filtered out, leaving no
+    product level (셀트리온 2026: 매출유형 "제품 및 용역 등" beside 품목 "CT-P13
+    바이오시밀러 외" with the same amounts, docs/ui.md 8.84)."""
+    at: dict = {}
+    unique: list = []
     for cand in cands:
         sig = (tuple(round(v) for _n, v in cand.items), cand.label.split(" / ")[-1])
-        if sig not in seen:
-            seen.add(sig)
+        i = at.get(sig)
+        if i is None:
+            at[sig] = len(unique)
             unique.append(cand)
+        elif not is_product_breakdown(unique[i]) and is_product_breakdown(cand):
+            unique[i] = cand
     return unique
 
 
