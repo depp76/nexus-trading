@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 
-from ui.assets_calc import week_pl
+from ui.assets_calc import mwr, week_pl
 
 # The market cards, matched by ticker -- never by row number or display
 # name, which sorting and the language switch change (docs/ui.md 8.76, 8.78).
@@ -120,13 +120,31 @@ def composition(result: dict) -> dict:
     return {"kind": "donut", "parts": [(k, v, v / total) for k, v in values], "total": total, "date": last["date"]}
 
 
-def perf_series(result: dict) -> dict:
-    """Weekly cumulative TWR and KOSPI over the same span, since the start,
-    in percent. A week without a KOSPI close is None (drawn as a break in the
-    line, not bridged); None rather than NaN so two series compare equal and
-    an unchanged result does not redraw the chart."""
+def mwr_series(daily: list[dict], dates: list[str]) -> list[float | None]:
+    """The cumulative MWR at each of `dates`, in percent (docs/ui.md 8.80):
+    the XIRR growth G - 1 of the money put in up to that day, the figure the
+    MWR (누적) cell shows for the last day (assets_calc.summary's mwr_cum).
+    None for a date with no daily row or no single rate."""
+    pos = {r["date"]: i for i, r in enumerate(daily)}
+    out = []
+    for d in dates:
+        i = pos.get(d)
+        g = mwr(daily[:i + 1])[0] if i is not None else None
+        out.append((g - 1.0) * 100 if g is not None and _finite(g) else None)
+    return out
+
+
+def perf_series(result: dict, mwr_values: list | None = None) -> dict:
+    """Weekly cumulative TWR, cumulative MWR and KOSPI over the same span,
+    since the start, in percent (8.76, 8.80). A week without a value is None
+    (drawn as a break in the line, not bridged); None rather than NaN so two
+    series compare equal and an unchanged result does not redraw the chart.
+    `mwr_values` is mwr_series() already computed for these weeks (the
+    Dashboard keeps it while the daily rows stay the same)."""
     weekly = (result or {}).get("weekly") or []
     dates = [w["date"] for w in weekly]
     twr = [w["twr"] * 100 if _finite(w.get("twr")) else None for w in weekly]
     kospi = [w["kospi_cum"] * 100 if _finite(w.get("kospi_cum")) else None for w in weekly]
-    return {"dates": dates, "twr": twr, "kospi": kospi}
+    if mwr_values is None:
+        mwr_values = mwr_series((result or {}).get("daily") or [], dates)
+    return {"dates": dates, "twr": twr, "mwr": list(mwr_values), "kospi": kospi}

@@ -31,7 +31,7 @@ from ui.common import (
     FOOTER_MESSAGE_MS, ThreadOwnerMixin, create_font,
 )
 from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, fill_asset_kpis
-from ui.dashboard_calc import asset_figures, composition, format_change, format_price, market_cards, perf_series
+from ui.dashboard_calc import asset_figures, composition, format_change, format_price, market_cards, mwr_series, perf_series
 from ui.dashboard_charts import CompositionChart, PerfChart
 
 # The eight market cards in one row from this width, else two rows of four (8.78).
@@ -141,9 +141,10 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         charts = QHBoxLayout()
         charts.setSpacing(TAB_SPACING)
         self._comp_chart = CompositionChart()
+        self._mwr_cache = None            # ((weekly dates, daily rows), mwr_series) of the last result
         self._perf_chart = PerfChart()
         for title, chart, stretch in ((tr("운용자산 구성", "Invested Money"), self._comp_chart, 2),
-                                      (tr("투자 시작 이후 TWR vs KOSPI", "TWR vs KOSPI since the start"),
+                                      (tr("투자 시작 이후 수익률", "Return since the start"),
                                        self._perf_chart, 3)):
             box = QFrame()
             box.setObjectName("DashboardCard")
@@ -263,6 +264,17 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             "Trading Universe가 마지막으로 받은 지수 시세. 한국과 미국은 거래일이 다를 수 있습니다",
             "The index quotes Trading Universe last received; Korea and the US can trade on different days")))
 
+    def _perf_series(self) -> dict:
+        """perf_series for the current result. The weekly MWR is an XIRR per
+        week (about 0.1 s for two years), so it is computed again only when
+        the daily rows changed -- the 60-second refresh mostly sends the same."""
+        daily = self._result.get("daily") or []
+        dates = [w["date"] for w in self._result.get("weekly") or []]
+        key = (dates, daily)
+        if self._mwr_cache is None or self._mwr_cache[0] != key:
+            self._mwr_cache = (key, mwr_series(daily, dates))
+        return perf_series(self._result, self._mwr_cache[1])
+
     def _render_assets(self) -> None:
         today = _dt.date.today().isoformat()
         figs = asset_figures(self._result, today) if self._result is not None else None
@@ -282,7 +294,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._asset_status.setToolTip("\n".join(t for t in (text, self._asset_error) if t))
         # Charts redraw only when their own data changed (a market update never reaches here).
         self._comp_chart.show_data(composition(self._result) if self._result is not None else None)
-        self._perf_chart.show_data(perf_series(self._result) if self._result is not None else None)
+        self._perf_chart.show_data(self._perf_series() if self._result is not None else None)
 
     # ---language switch (main.switch_language) ---
     def export_state(self) -> dict:
