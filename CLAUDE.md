@@ -8,12 +8,14 @@ A single-user PyQt6 desktop app for tracking a Korean/US equity portfolio, with 
 top-level tabs: "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
 NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs/ui.md 2.1. The NASDAQ toggle
 ("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
-(manually-entered trade log backed by SQLite), "Total Assets" (total assets rebuilt day by day from the
+(manually-entered trade log backed by SQLite), "Total Asset" ("Total Assets" until 2026-12-04, docs/ui.md 8.65; older notes keep the old name) (total assets rebuilt day by day from the
 cash-flow ledger, the trades and daily closes, weekly vs. KOSPI in KRW or USD; docs/ui.md 8.44) and "Strategy" (research backtests; one sub-tab per strategy package, currently
-only Trend Following). Nothing places orders. The cash-flow ledger (`cash_flows`, docs/ui.md 8.39) feeds Trading
-History's 원금 / 출금 / CMA 투입금 since 2026-12-02 (read-only cells that open the 입출금 장부 window; its KIS 조회
-then checks the balances against the ledger, records interest unattended and offers the rest, 8.43 -- it was a
-"Cash Flow" tab for a day). Total Assets takes a TWR on the securities accounts (and a USD TWR) and splits the total
+only Trend Following). Nothing places orders. Since 2026-12-04 (docs/ui.md 8.66) Trading History is the stock
+account's tab (주식 계좌 = 평가액 + 예수금, 예수금, 매입 원가, 평가액, 평가 손익) and Total Asset holds the one total,
+the CMA and the cash-flow ledger (`cash_flows`, 8.39): its 원금 / 출금 / CMA 투입금 cells open the 입출금 장부 window,
+and History's KIS 조회 hands the balances over (`cash_check_requested`) so Total Asset checks them against the
+ledger, records interest unattended and offers the rest on its 입출금 button (8.43; History did this from 2026-12-02,
+and it was a "Cash Flow" tab for a day). Total Assets takes a TWR on the securities accounts (and a USD TWR) and splits the total
 P/L into realized, unrealized and income by month and by stock (8.40, 8.41, 8.44); it was the "Asset Trend" tab until it
 replaced the typed weekly records on 2026-12-02 (8.44).
 
@@ -176,10 +178,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `safe_load_json`, `retire_thread`, `ThreadOwnerMixin` -- since 2026-11-30 the input validators live in `ui/field_inputs.py`, the thread helpers in `ui/thread_owner.py` and the JSON helpers in `ui/json_store.py`; `ui.common` re-exports them, so callers still import from `ui.common`). Tabs never
   reference each other
   directly; `MainWindow` connects their signals (`status_message`, `refresh_started`,
-  `auto_lightweight_tick`, `total_asset_updated`).
+  `auto_lightweight_tick`, `cash_check_requested`).
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
-  `RealtimePriceThread`, `KisCashThread` (Trading History's cash check after a KIS 조회: deposit + CMA balance, the account's rights and
+  `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and
   the held stocks' dividend schedule, docs/ui.md 8.42, 8.43), `AssetTrendThread` (Total Assets' ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
   `TickerValidateThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
   `GeminiStockReportThread`, `AutoBackupThread`; since 2026-12-03 (code review gemini.md #1) by screen:

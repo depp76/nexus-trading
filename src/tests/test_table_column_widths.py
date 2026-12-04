@@ -48,7 +48,7 @@ class TestHistoryColumnsStayPut(unittest.TestCase):
         base = _widths(t)
         self.assertGreater(t.rowCount(), 30)
         for query in ("Co1", "", "zzz", ""):
-            self.tab._search_edit.setText(query)
+            self.tab.set_stock_filter(query)
             self.assertEqual(_widths(t), base, query)
         self.tab._sort_by_date = True
         self.tab._apply_filter()
@@ -58,8 +58,8 @@ class TestHistoryColumnsStayPut(unittest.TestCase):
 
     def test_no_horizontal_scroll_when_the_columns_fit(self):
         t = self.tab._table
-        self.tab._search_edit.setText("Co1")          # few rows
-        self.tab._search_edit.setText("")             # many rows
+        self.tab.set_stock_filter("Co1")          # few rows
+        self.tab.set_stock_filter("")             # many rows
         app.processEvents()
         self.assertLessEqual(sum(_widths(t)), t.viewport().width())
         self.assertFalse(t.horizontalScrollBar().isVisible())

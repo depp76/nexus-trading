@@ -110,12 +110,9 @@ class TestSignalSlotArity(unittest.TestCase):
                          {"portfolio.db", "custom_settings.json"})
 
     def test_history_tab_kpi_strip_matches_its_own_labels(self):
-        """Total Asset/Cumulative Asset/Cost Basis used to be mislabeled --
-        Total Asset silently included withdrawals despite its "Valuation +
-        cash" subtext, and Total Invest showed NAV under a "Cost basis"
-        subtext (review_agy.md #1). Pin the corrected values and confirm
-        total_asset_updated emits valuation + withdrawals (the cumulative
-        figure; user direction 2026-10-25, it was live NAV before)."""
+        """The stock account's strip (docs/ui.md 8.66; review_agy.md #1 pinned
+        the labels): 주식 계좌 = 평가액 + 예수금, 매입 원가 is the cost (not
+        NAV), the P/L % against that cost; every figure one size, no lines."""
         from ui.history_tab import TradingHistoryTab
         tab = TradingHistoryTab()
         rec = {"company": "A", "market": "KOSPI", "buy_date": "2026-01-01", "orig_key": "k1",
@@ -123,37 +120,27 @@ class TestSignalSlotArity(unittest.TestCase):
                "sell_date": "", "sell_price": 0.0, "sell_qty": 0.0, "sell_amount": 0.0}
         tab._open_data = [rec]
         tab._closed_data = []
-        tab._principal_edit.setText("3,000")
-        tab._deposit_edit.setText("500")
-        tab._withdrawal_edit.setText("100")
-
-        emitted = []
-        tab.total_asset_updated.connect(emitted.append)
+        tab._deposit_lbl.setText("500")
         tab._refresh_summary()
 
-        # eval=1200, cost=1000, deposit=500, withdrawal=100, principal=3000
-        # 총자산 = 평가액 + 예수금 + 출금 (2026-11-16), next to 원금
-        self.assertEqual(tab._kpi_labels["total_asset"][0].text(), "1,800")
-        self.assertIn("원금의 0.60배", tab._kpi_labels["total_asset"][0].toolTip())   # on the tooltip only
+        # eval=1200, cost=1000, deposit=500
+        self.assertEqual(tab._kpi_labels["stock_account"][0].text(), "1,700")
         for key, (_val, sub) in tab._kpi_labels.items():                                 # no line under any figure
             self.assertEqual(sub.text(), "", key)
             self.assertTrue(sub.isHidden(), key)
-        self.assertNotIn("cumulative_asset", tab._kpi_labels)
         keys = list(tab._kpi_labels)
-        self.assertEqual(keys[:2], ["total_asset", "principal"])
+        self.assertEqual(keys[:2], ["stock_account", "deposit"])
         self.assertEqual(tab._kpi_labels["cost_basis"][0].text(), "1,000")        # cost_total, not NAV
         self.assertEqual(tab._kpi_labels["eval_total"][0].text(), "1,200")
         self.assertEqual(tab._kpi_labels["pos_pl"][0].text(), "+200")
-        pct = tab._kpi_labels["pos_pl_pct"][0]                                       # its own cell (2026-12-02)
-        self.assertEqual(pct.text(), "+20.0%")                                          # 200 / cost 1,000, not / (500 + 1,000)
-        self.assertIn("1,000", pct.toolTip())
-        self.assertEqual(keys.index("pos_pl_pct"), keys.index("pos_pl") + 1)
+        # The % on the tooltip, named 주식 손익 as on Total Asset (docs/ui.md 8.73).
+        self.assertIn("(+20.0%)", tab._kpi_labels["pos_pl"][0].toolTip())             # 200 / cost 1,000
+        self.assertNotIn("pos_pl_pct", keys)
         from ui.common import FONT_KPI
-        sizes = {k: (v.font() if v is not None else getattr(tab, f"_{k}_edit").font()).pointSize()
-                 for k, (v, _s) in tab._kpi_labels.items()}
+        sizes = {k: v.font().pointSize() for k, (v, _s) in tab._kpi_labels.items()}
         self.assertEqual(set(sizes.values()), {FONT_KPI}, sizes)                         # one size for every figure
-        self.assertEqual(tab._kpi_labels["total_pl"][0].text(), "-1,200")         # cumulative - principal
-        self.assertEqual(emitted, [1800.0])                                       # nav + withdrawal
+        for gone in ("total_asset", "principal", "total_pl", "cma", "withdrawal"):
+            self.assertNotIn(gone, tab._kpi_labels)
         tab._settings_save_timer.stop()
 
 if __name__ == "__main__":

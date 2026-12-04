@@ -169,7 +169,6 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # the theme's input/button heights; no per-widget font.
         bar = QHBoxLayout()
         self._build_filter_bar(bar)
-        self._build_action_buttons(bar)
         self._unify_button_widths()
 
         universe_layout.addLayout(bar)
@@ -178,8 +177,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._build_footer(universe_layout)
 
     def _build_filter_bar(self, bar: QHBoxLayout) -> None:
-        """Left part of the toolbar: search, market toggles, status filter,
-        range filters and saved views, then the stretch."""
+        """The toolbar: search and 종목 추가, market toggles, status filter,
+        then the signal group (신호 포착 · 전략 신호), then the stretch."""
         self.search_input = SearchLineEdit()     # counts the IME syllable being composed
         self.search_input.setPlaceholderText(tr("종목명 또는 코드 검색", "Search name or ticker"))
         self.search_input.setMinimumWidth(180)
@@ -209,6 +208,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         bar.addSpacing(self._GROUP_GAP)
         self.filters_btn = make_button(tr("신호 포착", "Signal Scan"), checkable=True, on_click=self._open_range_filters)
         bar.addWidget(self.filters_btn)
+        # 전략 신호 beside it, one signal group (user direction 2026-12-04, docs/ui.md 8.64;
+        # it sat alone at the right end since the refresh button went, 2026-12-02).
+        self._build_signal_button(bar)
 
         bar.addStretch()
 
@@ -234,9 +236,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             self._market_buttons[m] = btn
         bar.addSpacing(self._GROUP_GAP)   # markets | status filter
 
-    def _build_action_buttons(self, bar: QHBoxLayout) -> None:
-        """Right end of the toolbar: 전략 신호, then the primary Refresh (종목
-        추가 moved next to the search box, 2026-11-16)."""
+    def _build_signal_button(self, bar: QHBoxLayout) -> None:
+        """전략 신호, right after 신호 포착 (docs/ui.md 8.64)."""
         # "전략 신호" (user direction 2026-11-16; was "추세 점수", the C1 row
         # only): pick a strategy variant from the menu and its Top / Bottom
         # lists are pinned to the top of the table (universe_signals.py).

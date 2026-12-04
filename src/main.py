@@ -305,7 +305,7 @@ class MainWindow(QMainWindow):
         # daily closes (docs/ui.md 8.44; the "Asset Trend" tab merged into it
         # on 2026-12-02).
         self.trading_record_tab = TradingRecordTab()
-        self.tabs.addTab(self.trading_record_tab, "Total Assets")
+        self.tabs.addTab(self.trading_record_tab, "Total Asset")
 
         # The cash-flow ledger (docs/ui.md 8.39) was a "Cash Flow" tab until
         # 2026-12-02; it is Trading History's 입출금 장부 window now (8.43).
@@ -318,7 +318,8 @@ class MainWindow(QMainWindow):
     def _wire_tabs(self) -> None:
         """Cross-tab and tab -> window signals, with the history load
         between them (original order)."""
-        self.trading_history_tab.total_asset_updated.connect(self.trading_record_tab.update_live_asset)
+        # The cash check after a KIS 조회 runs on Total Asset, which owns the ledger (docs/ui.md 8.66).
+        self.trading_history_tab.cash_check_requested.connect(self.trading_record_tab.run_cash_check)
         self.trading_history_tab.status_message.connect(self._on_thread_status_message)
         self.trading_record_tab.status_message.connect(self._on_thread_status_message)
         # Fetch progress goes to the header, not the footer row (docs/ui.md 8.56).

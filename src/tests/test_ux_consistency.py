@@ -283,6 +283,19 @@ class TestButtonOrderAndSizing(unittest.TestCase):
         return [layout.itemAt(i).widget().text() for i in range(layout.count())
                 if layout.itemAt(i).widget() is not None]
 
+    def test_universe_signal_buttons_are_one_group(self):
+        # 신호 포착 then 전략 신호, next to each other before the stretch (docs/ui.md 8.64).
+        from ui.universe_tab import UniverseTab
+        with patch("ui.universe_tab.safe_load_json", side_effect=lambda _p, default=None: default):
+            tab = UniverseTab()
+        bar = tab.layout().itemAt(0).layout()
+        items = [bar.itemAt(i) for i in range(bar.count())]
+        widgets = [it.widget() for it in items]
+        i = widgets.index(tab.filters_btn)
+        self.assertIs(widgets[i + 1], tab.signal_btn)
+        self.assertIsNotNone(items[i + 2].spacerItem())                  # the stretch comes after the group
+        self.assertEqual(i + 3, bar.count())                              # nothing at the right end
+
     def test_make_button_is_never_an_implicit_default(self):
         self.assertFalse(make_button("저장", "primary").autoDefault())
 

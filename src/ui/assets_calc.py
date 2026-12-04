@@ -205,7 +205,8 @@ def accrued(periods: list[tuple[str, str, float]], day: str) -> float:
 def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series], fx: Series,
                  days: list[str], us_tickers: set[str]) -> list[dict]:
     """One dict per day: cash, stocks, cma, securities, principal, withdrawal,
-    total, flow (external, that day), stale (lots valued at their buy price).
+    cma_principal (money moved into the CMA - out of it), stock_cost (what the
+    lots held that day cost, fees included), total, flow (external, that day), stale (lots valued at their buy price).
     Deposit interest is in `cash` as it builds up over its period
     (accrual_periods, docs/ui.md 8.61), not on the day it was paid."""
     replay_rows, _ = replay(flows)
@@ -216,7 +217,7 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
     buys = sorted(trades, key=lambda t: t.get("buy_date") or "")
     sells = sorted((t for t in trades if t.get("sell_date")), key=lambda t: t["sell_date"])
     cash = cma = 0.0
-    principal = withdrawal = 0.0
+    principal = withdrawal = cma_principal = 0.0
     prev_principal = principal_usd = 0.0
     for day in days:
         flow = 0.0
@@ -237,8 +238,9 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             ti_s += 1
         while ri < len(replay_rows) and replay_rows[ri]["date"] <= day:
             principal, withdrawal = replay_rows[ri]["principal"], replay_rows[ri]["withdrawal_total"]
+            cma_principal = replay_rows[ri]["cma_principal"]
             ri += 1
-        stocks, stale = 0.0, 0
+        stocks, stock_cost, stale = 0.0, 0.0, 0
         for t in trades:
             qty = _held_qty(t, day)
             if not qty:
@@ -246,6 +248,7 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             close, ok = _close(t, day, prices, fx, us_tickers)
             stale += not ok
             stocks += qty * close
+            stock_cost += _cost(t, qty)
         day_cash = cash + accrued(periods, day)
         securities = day_cash + stocks + cma
         rate = fx.at(day) if fx else None
@@ -258,7 +261,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             prev_principal = principal
         out.append({"date": day, "cash": day_cash, "stocks": stocks, "cma": cma, "securities": securities,
                     "principal": principal, "withdrawal": withdrawal, "total": securities + withdrawal,
-                    "flow": flow, "stale": stale, "fx": rate, "principal_usd": principal_usd})
+                    "flow": flow, "stale": stale, "fx": rate, "principal_usd": principal_usd,
+                    "cma_principal": cma_principal, "stock_cost": stock_cost})
     return out
 
 
@@ -353,6 +357,32 @@ def mwr(daily: list[dict], start: dict | None = None) -> tuple[float | None, int
     return xirr(cf)
 
 
+def cma_yield(daily: list[dict]) -> float | None:
+    """The CMA's annual yield (docs/ui.md 8.70): its interest (balance - net
+    money moved in) over its average balance, every calendar day from the
+    first with a balance to the last row counted at the balance of the row on
+    or before it, times 365 / days. Moves in and out change the balance, not
+    the rate. None before a day with a balance has passed."""
+    rows = [r for r in daily if r.get("cma", 0.0) > 0]
+    if not rows:
+        return None
+    first, last = _dt.date.fromisoformat(rows[0]["date"]), _dt.date.fromisoformat(daily[-1]["date"])
+    days = (last - first).days
+    if days <= 0:
+        return None
+    by_day = {r["date"]: r.get("cma", 0.0) for r in daily}
+    total, balance, day = 0.0, 0.0, first
+    for _ in range(days):                       # the balance held over each day, end of day before it
+        balance = by_day.get(day.isoformat(), balance)
+        total += balance
+        day += _dt.timedelta(days=1)
+    if total <= 0:
+        return None
+    end = daily[-1]
+    interest = end.get("cma", 0.0) - end.get("cma_principal", 0.0)
+    return interest / (total / days) * 365 / days
+
+
 def _usd(amount: float, rate: float | None) -> float | None:
     return amount / rate if rate else None
 
@@ -441,11 +471,23 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
         return (g ** (365 / days) - 1.0) if days > 0 and g > 0 else None
     u_last, u_base = 1 + last["twr_usd"], 1 + base["twr_usd"]
     rate = last.get("fx")
+    cma_interest = last.get("cma", 0.0) - last.get("cma_principal", 0.0)
     mwr_all = annual_rate(*mwr(daily))
     # This year from last year's last close; a history that began this year is the whole of it.
     g_year, _ = mwr(daily, start_year[-1]) if start_year else mwr(daily)
     mwr_ytd = g_year - 1.0 if g_year is not None else None
     return {"date": last["date"], "total": last["total"], "securities": last["securities"],
+            # Per account (docs/ui.md 8.66, 8.70, 8.71): money moves between the
+            # stock account and the CMA at any time; the net moves ("money in")
+            # are only a ledger fact. 주식 손익 is the stock account as it stands:
+            # the lots held now at their value minus what they cost (8.71; it was
+            # total P/L - CMA interest, everything ever realized included, in 8.70).
+            "stock_account": last.get("cash", 0.0) + last.get("stocks", 0.0),
+            "stock_in": last["principal"] - last.get("cma_principal", 0.0),
+            "stocks": last.get("stocks", 0.0), "stock_cost": last.get("stock_cost", 0.0),
+            "stock_pl": last.get("stocks", 0.0) - last.get("stock_cost", 0.0),
+            "cma": last.get("cma", 0.0), "cma_principal": last.get("cma_principal", 0.0),
+            "cma_interest": cma_interest, "cma_yield": cma_yield(daily),
             "withdrawal": last["withdrawal"], "principal": last["principal"],
             "total_pl": last["total"] - last["principal"],
             "twr": last["twr"], "twr_annual": annual(g_last),
