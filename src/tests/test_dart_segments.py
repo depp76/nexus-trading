@@ -9,7 +9,7 @@ import unittest
 
 from data.dart import query
 from data.dart import segments as seg
-from data.dart.store import connect
+from data.dart.migrations import connect
 from data.dart.sync import run_sync
 from tests.test_dart import SAMSUNG, SMALL, FakeDart, FakeResp, _TmpMixin
 
@@ -572,7 +572,9 @@ class TestLevelMigration(_TmpMixin, unittest.TestCase):
         conn = connect(self.db)
         self.addCleanup(conn.close)
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM seg_fetch").fetchone()[0], 0)
-        self.assertEqual(conn.execute("SELECT value FROM sync_state WHERE key = 'schema_version'").fetchone()[0], "14")
+        from data.dart.store import SCHEMA_VERSION
+        self.assertEqual(conn.execute("SELECT value FROM sync_state WHERE key = 'schema_version'").fetchone()[0],
+                         str(SCHEMA_VERSION))
         # Both levels may now hold the same name in one period.
         seg.store_segments(conn, "C", 2025, 4, "r1", "d", seg.Candidate("biz_product", [("DX", 2.0), ("DS", 1.0)]),
                            "ytd", 0.0, "ok", "biz_product", level="product")
@@ -1141,6 +1143,49 @@ class TestReviewAgy(_TmpMixin, unittest.TestCase):
 
 _ = (SMALL, FakeDart, os)
 
+
+
+class TestSameAmountColumns(_TmpMixin, unittest.TestCase):
+    """docs/ui.md 8.84 (셀트리온 2026): a kind-of-sale column with the same
+    amounts as the item column beside it must not hide the product reading."""
+
+    _TABLE = _table([[("바이오의약품", 1, 1), "제품 및 용역 등", "CT-P13 바이오시밀러 외", "3,890,800"],
+                     [("케미컬의약품", 1, 3), "제품 및 상품 등", "고덱스 외", "222,864"],
+                     ["용역", "기타 서비스 등", "538"], ["기타", "기타", "25"],
+                     [("합계", 3, 1), "4,114,227"]],
+                    [["사업부문", "매출유형", "품목", "매출액"]])
+
+    def test_the_item_column_is_the_product_reading(self):
+        cands = seg.biz_candidates(_biz_doc("<P>(단위 : 백만원)</P>" + self._TABLE, ""))
+        products = [c for c in cands if c.source == "biz_product"]
+        self.assertEqual([n for n, _v in products[0].items],
+                         ["CT-P13바이오시밀러외", "고덱스외", "기타서비스등", "기타"])
+        got = seg.choose_biz(cands, None, 4_114_227 * E, source="biz_product", fiscal_q=3)
+        self.assertIsNotNone(got)
+        self.assertEqual(got[0].items[0][0], "CT-P13바이오시밀러외")
+        # The segment reading is still there.
+        self.assertTrue(any(c.source == "biz_segment" for c in cands))
+
+    def test_the_first_reading_stays_when_both_are_products(self):
+        a = seg.Candidate("biz_product", [("가", 1.0), ("나", 2.0)], label="biz 품목 / 매출액")
+        b = seg.Candidate("biz_product", [("다", 1.0), ("라", 2.0)], label="biz 제품 / 매출액")
+        from data.dart.segments.business import _unique_readings
+        self.assertEqual(_unique_readings([a, b]), [a])
+
+    def test_schema_15_rereads_only_periods_without_a_business_section_product(self):
+        conn = connect(self.db)
+        conn.executemany("INSERT INTO seg_fetch (rcept_no, status, source, detail, fetched_at) VALUES (?, ?, ?, '', '')",
+                         [("r_biz", "ok", "xbrl"), ("r_none", "ok", "xbrl"), ("r_na", "na", ""),
+                          ("r_tag", "ok", "tag_segment")])
+        for rc, src in (("r_biz", "biz_product"), ("r_tag", "tag_product")):
+            seg.store_segments(conn, "C", 2026, 3, rc, "d", seg.Candidate(src, [("가", 2.0), ("나", 1.0)]),
+                               "ytd", 0.0, "ok", src, level="product")
+        conn.execute("UPDATE sync_state SET value = '14' WHERE key = 'schema_version'")
+        conn.commit()
+        conn.close()
+        conn = connect(self.db)
+        self.addCleanup(conn.close)
+        self.assertEqual(sorted(r[0] for r in conn.execute("SELECT rcept_no FROM seg_fetch")), ["r_biz", "r_na"])
 
 
 class TestReviewAgy2(_TmpMixin, unittest.TestCase):

@@ -18,9 +18,11 @@ from __future__ import annotations
 # Documents 18 (2026-11-27, review_agy 2): "재화의 판매 / 용역의 제공" and the timing
 # of recognition are kinds of sale (the business section's candidates are
 # filtered by it); read again from the saved slices.
+# Documents 19 (2026-12-04, docs/ui.md 8.84): of two business-section readings
+# with the same amounts the product breakdown is kept (_unique_readings).
 PARSER_VERSION = 13
 PREVIOUS_PARSER_VERSION = 12
-DOC_PARSER_VERSION = 18
+DOC_PARSER_VERSION = 19
 
 # The saved slice of a document (slice_document): bumped only when the *places*
 # read change (segment_spans, biz_spans, the tagged tables), not the reading.

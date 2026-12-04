@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from strategy.trend_following import run as run_mod
-from strategy.trend_following.backtest import Trade, run_backtest
+from strategy.trend_following.backtest import Trade
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.config import (
     E2_NEIGHBORS, E2_SHARPE_JUMP, PERIODS, V06_C_VARIANTS, VARIANTS, StrategyParams, get_variant,
 )

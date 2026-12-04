@@ -18,7 +18,7 @@ from data.dart import query
 from data.dart import segments as seg
 from data.dart.client import DartBudgetExceeded, DartCancelled, DartClient, calls_today
 from data.dart.lock import SyncLock
-from data.dart.store import connect
+from data.dart.migrations import connect
 from data.dart.sync import run_sync
 
 import paths  # noqa: E402
@@ -647,7 +647,7 @@ import sys  # noqa: E402
 
 import requests  # noqa: E402
 
-from data.dart import store  # noqa: E402
+from data.dart import readonly, store  # noqa: E402
 from data.dart import sync as dsync  # noqa: E402
 from data.dart.lock import pid_alive  # noqa: E402
 
@@ -669,7 +669,7 @@ class TestReviewStore(_TmpMixin, unittest.TestCase):
         writer.execute("INSERT INTO company(corp_code, stock_code, corp_name) VALUES ('C1', '000001', 'x')")
         writer.commit()
         writer.execute("BEGIN IMMEDIATE")                       # a collector mid-transaction
-        ro = store.open_readonly(self.db)
+        ro = readonly.open_readonly(self.db)
         self.addCleanup(ro.close)
         self.assertEqual(ro.execute("SELECT COUNT(*) FROM company").fetchone()[0], 1)
         self.assertEqual(query.get_financials("000001", db_path=self.db), [])
@@ -679,7 +679,7 @@ class TestReviewStore(_TmpMixin, unittest.TestCase):
         writer.rollback()
 
     def test_missing_db_is_empty_and_not_created(self):
-        self.assertIsNone(store.open_readonly(self.db))
+        self.assertIsNone(readonly.open_readonly(self.db))
         self.assertEqual(query.get_financials("005930", db_path=self.db), [])
         self.assertEqual(query.get_growth("005930", db_path=self.db), [])
         self.assertEqual(query.issues(db_path=self.db)["counts"], [])
@@ -698,7 +698,7 @@ class TestReviewStore(_TmpMixin, unittest.TestCase):
         conn.execute("INSERT INTO fin_raw(rcept_no, fs_div, sj_div, ord, currency) VALUES ('r1', 'CFS', 'IS', 1, 'USD')")
         conn.commit()
         conn.close()
-        ro = store.open_readonly(self.db)
+        ro = readonly.open_readonly(self.db)
         self.addCleanup(ro.close)
         self.assertEqual(ro.execute("SELECT currency FROM fin_std").fetchone()[0], "USD")
         self.assertEqual(ro.execute("SELECT value FROM sync_state WHERE key = 'schema_version'").fetchone()[0],
@@ -1275,7 +1275,7 @@ class TestReviewCodex(_TmpMixin, unittest.TestCase):
         conn.execute("INSERT INTO fin_fetch(rcept_no, status) VALUES ('r1', 'unmapped')")
         conn.commit()
         conn.close()
-        ro = store.open_readonly(self.db, migrate=False)
+        ro = readonly.open_readonly(self.db, migrate=False)
         self.assertFalse(store.schema_is_current(ro))
         ro.close()
         check = sqlite3.connect(self.db)
@@ -1822,7 +1822,7 @@ class TestQDerived(_TmpMixin, unittest.TestCase):
 
     def test_migration_classifies_the_stored_rows(self):
         self._schema_13()
-        ro = store.open_readonly(self.db)                       # a reader migrates an old file first
+        ro = readonly.open_readonly(self.db)                       # a reader migrates an old file first
         self.addCleanup(ro.close)
         self.assertTrue(store.schema_is_current(ro))
         got = {(r["corp_code"], r["fiscal_q"], r["metric"]): (r["value_q"], r["value_ytd"], r["derived"], r["q_derived"])
@@ -1860,7 +1860,7 @@ class TestQDerived(_TmpMixin, unittest.TestCase):
 
     def test_a_reader_that_does_not_migrate_still_reads_a_schema_13_file(self):
         self._schema_13()
-        ro = store.open_readonly(self.db, migrate=False)
+        ro = readonly.open_readonly(self.db, migrate=False)
         self.addCleanup(ro.close)
         self.assertFalse(store.schema_is_current(ro))
         rows = ro.execute("SELECT metric, value_q, derived FROM v_fin_latest WHERE corp_code = 'DIR' "

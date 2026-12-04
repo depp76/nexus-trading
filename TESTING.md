@@ -95,7 +95,7 @@ A change that breaks one of these is a defect even when every test passes.
 
 **Data and layering**
 - `dart.db` is data collected over days within the API's daily limit (the client stops at 19,000 calls), not a cache:
-  readers open it with `store.open_readonly()`, never read-write just to query.
+  readers open it with `readonly.open_readonly()` (`store.open_readonly()` until 2026-12-04), never read-write just to query.
 - `data/` never imports `data_fetcher` or a `strategy` package; nothing below `data/market.py` imports
   `from data.market`; strategy code imports `data.*` directly; screens get current signals only through
   `strategy.signal_api` (the registry's providers), never by importing a strategy package.

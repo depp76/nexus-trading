@@ -11,7 +11,8 @@ from datetime import date, datetime
 
 import numpy as np
 
-from strategy.trend_following.backtest import BacktestResult, run_backtest
+from strategy.trend_following.backtest import BacktestResult
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.benchmarks import run_benchmarks
 from strategy.trend_following.config import (
     SPEC_VERSION, COST_MULTIPLIERS, PERIODS, RESEARCH_VARIANTS, VARIANTS, StrategyParams, get_variant,

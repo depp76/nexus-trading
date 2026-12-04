@@ -20,7 +20,8 @@ import numpy as np
 import polars as pl
 
 from strategy.trend_following import VARIANTS, StrategyParams, compute_features
-from strategy.trend_following.backtest import Engine, run_backtest
+from strategy.trend_following.backtest import Engine
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.costs import CostModel
 from strategy.trend_following.dataset import PriceBook, build_dataset
 from strategy.trend_following.scoring import ScoreBook, compute_scores, weekly_recommendation

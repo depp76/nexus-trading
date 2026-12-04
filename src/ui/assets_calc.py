@@ -48,7 +48,7 @@ import datetime as _dt
 from data_fetcher import is_us_market
 from i18n import tr
 from ui.cash_flow_calc import CMA_SIGN, STOCK_SIGN, replay
-from ui.split_calc import split_factor
+from portfolio.split_calc import split_factor
 
 _EXTERNAL = {"deposit": 1, "withdrawal": -1}
 
@@ -103,7 +103,7 @@ def split_adjusted(trades: list[dict], prices: dict[str, Series], fx: Series, us
     the shares by it and the price by its inverse. Amounts (fees and taxes
     inside) never change, so cash, cost and realized P/L stay as recorded.
     `overrides` (orig_key -> buy factor, trade_db.load_split_factors: what
-    the KIS balance settled, ui.split_calc) win over the buy-side price test.
+    the KIS balance settled, portfolio.split_calc) win over the buy-side price test.
     Returns copies; a lot that needs nothing is passed through as it is."""
     overrides = overrides or {}
     out = []

@@ -72,7 +72,7 @@ class TestMoneyFields(_TabMixin, unittest.TestCase):
 
 class TestDartConnectClosesOnFailure(unittest.TestCase):
     def test_a_failed_migration_closes_the_connection(self):
-        from data.dart import store
+        from data.dart import migrations
         opened = []
         real_connect = sqlite3.connect
 
@@ -83,10 +83,10 @@ class TestDartConnectClosesOnFailure(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "dart.db")
-            with patch.object(store.sqlite3, "connect", side_effect=tracking_connect), \
-                    patch.object(store, "_migrate", side_effect=sqlite3.OperationalError("disk I/O error")), \
+            with patch.object(migrations.sqlite3, "connect", side_effect=tracking_connect), \
+                    patch.object(migrations, "_migrate", side_effect=sqlite3.OperationalError("disk I/O error")), \
                     self.assertRaises(sqlite3.OperationalError):
-                store.connect(path)
+                migrations.connect(path)
             self.assertEqual(len(opened), 1)
             with self.assertRaises(sqlite3.ProgrammingError):        # closed: any use raises
                 opened[0].execute("SELECT 1")

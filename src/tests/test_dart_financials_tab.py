@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication, QLabel
 from data.dart import financials as fin
 from data.dart import query
 from data.dart import segments as seg
-from data.dart.store import connect
+from data.dart.migrations import connect
 from tests.test_dart import SAMSUNG, _is_rows
 from ui import dart_financials_model as fm
 
@@ -343,7 +343,7 @@ class TestTab(unittest.TestCase):
     def test_check_row_names_another_axis_and_an_unsettled_period(self):
         """review_agy 2: regions stored as the segments say so, and a period
         whose table names no period is not shown as a plain "ok"."""
-        from data.dart.store import connect
+        from data.dart.migrations import connect
         conn = connect(self.db)
         conn.execute("UPDATE segment_rev SET axis = 'region' WHERE fiscal_year = 2024")
         conn.execute("UPDATE segment_rev SET basis = NULL WHERE fiscal_year = 2025")

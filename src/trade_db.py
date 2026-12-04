@@ -184,7 +184,7 @@ def init_db() -> None:
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_cash_flows_date ON cash_flows(date)")
         # A lot's split factor as the KIS balance settled it (docs/ui.md 8.58,
-        # ui/split_calc.py): recorded shares x factor = current shares. The
+        # portfolio/split_calc.py): recorded shares x factor = current shares. The
         # trade row itself stays as recorded (8.54); the row is removed when a
         # KIS import rewrites that lot in current shares.
         conn.execute("""

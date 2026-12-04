@@ -57,7 +57,9 @@ from data.dart.client import (
     is_fatal, kst_today,
 )
 from data.dart.lock import SyncLock
-from data.dart.store import connect, get_state, now_iso, open_readonly, set_state
+from data.dart.migrations import connect
+from data.dart.readonly import open_readonly
+from data.dart.store import get_state, now_iso, set_state
 
 logger = logging.getLogger(__name__)
 

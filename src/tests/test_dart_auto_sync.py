@@ -14,7 +14,7 @@ import unittest
 from PyQt6.QtCore import QCoreApplication
 from PyQt6.QtWidgets import QApplication
 
-from data.dart.store import connect
+from data.dart.migrations import connect
 from data.dart.sync import SyncResult, collection_status, is_due, is_initial_load
 from ui.colors import DANGER, WARN
 from ui.dart_sync_thread import DartAutoSync, DartSyncThread

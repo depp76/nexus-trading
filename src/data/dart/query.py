@@ -6,7 +6,7 @@ strategy could have used it; plan 1 and 4-5), with YoY / QoQ growth and the
 profit-turn flag computed over that same as-of set. Without ``as_of`` it is the
 newest value overall (what ``v_fin_growth`` shows).
 
-Every function here reads through ``store.open_readonly``: nothing is written
+Every function here reads through ``readonly.open_readonly``: nothing is written
 and no write lock is taken, so a query never waits for (or disturbs) a running
 collector, and a missing dart.db is simply "no data" (review_agy H1).
 """
@@ -18,7 +18,7 @@ import sqlite3
 
 import paths
 from data.dart.filings import is_attachment_only
-from data.dart.store import open_readonly
+from data.dart.readonly import open_readonly
 
 
 @contextlib.contextmanager

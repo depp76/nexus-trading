@@ -1,4 +1,4 @@
-"""dart.db: schema, connection and small write helpers (docs/dart_db_plan_2026-11-26.md 3).
+"""dart.db: schema and small helpers (docs/dart_db_plan_2026-11-26.md 3).
 
 Every table of plan section 3 is created here, plus two bookkeeping tables the
 plan's collection rules need (recorded in plan 3, "구현 메모"):
@@ -9,18 +9,19 @@ plan's collection rules need (recorded in plan 3, "구현 메모"):
 - ``fin_unmapped``: (filing, metric) pairs no account rule matched (plan 4-1:
   "매핑되지 않은 회사는 목록으로 남긴다").
 
-The connection is opened in WAL mode so a reader is never blocked by the
-collector (plan 3). The schema script (tables, views, migrations) runs only
-when the stored ``schema_version`` differs from ``SCHEMA_VERSION``, and the
-read side (``open_readonly``) never writes: a query no longer takes the write
-lock or recreates the views while a collector is running (review_agy H1).
+The read-write connection and the migrations are ``migrations.connect``, the
+read side is ``readonly.open_readonly`` (since 2026-12-04, code review/gemini.md
+P0): this module imports no other module of the package, so every layer can
+use it. The collector's connection is opened in WAL mode so a reader is never
+blocked (plan 3); the schema script (tables, views, migrations) runs only when
+the stored ``schema_version`` differs from ``SCHEMA_VERSION``, and the read
+side never writes: a query no longer takes the write lock or recreates the
+views while a collector is running (review_agy H1).
 """
 from __future__ import annotations
 
 import datetime as _dt
 import json
-import os
-import pathlib
 import sqlite3
 
 # 2 (2026-11-26): fin_issue; periods marked no_data are retried (document fallback).
@@ -50,7 +51,7 @@ import sqlite3
 #   the owners' profit read from the net income line). Only q_derived rows are computed
 #   again when an earlier quarter is stored; the stored rows are classified at once and
 #   an owners' value emptied by the old rule is put back (_add_q_derived).
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -300,28 +301,6 @@ def _add_segment_level(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE segment_rev_old")
 
 
-def _add_segment_axis(conn: sqlite3.Connection) -> None:
-    """segment_rev.axis / op_source (schema 13, review_agy 2). The rows already
-    stored get the axis their names and source give (Candidate.axis), so the
-    screen stops joining a year of kinds of sale to a year of segments before
-    the periods are read again; op_source stays empty until then."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(segment_rev)")}
-    if "op_source" not in cols:
-        conn.execute("ALTER TABLE segment_rev ADD COLUMN op_source TEXT")
-    if "axis" in cols:
-        return
-    conn.execute("ALTER TABLE segment_rev ADD COLUMN axis TEXT")
-    from data.dart.segments import Candidate
-    groups: dict = {}
-    for r in conn.execute("SELECT rcept_no, level, source, segment_raw, revenue, segment_code "
-                          "FROM segment_rev").fetchall():
-        if not str(r[5] or "").startswith("_"):            # adjustment rows take their segments' axis
-            groups.setdefault((r[0], r[1], r[2]), []).append((r[3], r[4]))
-    conn.executemany("UPDATE segment_rev SET axis = ? WHERE rcept_no = ? AND level = ? AND source IS ?",
-                     [(Candidate(source or "", items).axis(), rcept, level, source)
-                      for (rcept, level, source), items in groups.items()])
-
-
 _OWNERS_ISSUE = (
     "EXISTS (SELECT 1 FROM fin_issue i WHERE i.rcept_no = fin_std.rcept_no AND i.corp_code = fin_std.corp_code "
     "AND i.fiscal_year = fin_std.fiscal_year AND i.fiscal_q = fin_std.fiscal_q AND i.kind = 'owners_from_net_income')")
@@ -367,122 +346,8 @@ def _add_q_derived(conn: sqlite3.Connection) -> None:
         f"AND EXISTS (SELECT 1 {_NET_SIBLING} AND COALESCE(n.derived, 0) = 0 AND n.value_q IS NOT NULL)")
 
 
-def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
-    """Bring the DB to SCHEMA_VERSION: tables, column additions, data fixes, views."""
-    _add_segment_level(conn)
-    conn.executescript(_SCHEMA)
-    _add_segment_axis(conn)
-    if "currency" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
-        conn.execute("ALTER TABLE fin_std ADD COLUMN currency TEXT DEFAULT 'KRW'")
-        conn.execute(
-            "UPDATE fin_std SET currency = COALESCE((SELECT r.currency FROM fin_raw r "
-            "WHERE r.rcept_no = fin_std.rcept_no AND r.currency IS NOT NULL AND r.currency <> '' LIMIT 1), 'KRW')")
-    if "avail_dt" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
-        conn.execute("ALTER TABLE fin_std ADD COLUMN avail_dt TEXT")
-    if "ytd_derived" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
-        conn.execute("ALTER TABLE fin_std ADD COLUMN ytd_derived INTEGER DEFAULT 0")
-    _add_q_derived(conn)
-    if "retry_after" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_fetch)")}:
-        conn.execute("ALTER TABLE fin_fetch ADD COLUMN retry_after TEXT")
-    if old is not None and old < 12:
-        # Every period's segments are read again (the stored rows stay shown until
-        # then); the XBRL replies are cached, the documents are asked for again.
-        # 11: the level column; 12: the review_codex 5 reading rules -- seg_fetch
-        # skips a receipt already read, so a new parser version alone would leave
-        # the misread rows (order books, cost tables, customers) in place.
-        conn.execute("DELETE FROM seg_fetch")
-    elif old is not None and old < 13:
-        # 13 (2026-11-27, 기아): segment note tables whose labels run over several
-        # row columns, a region's own eliminations inside its total, and the
-        # document's XBRL-tagged cells as a source ahead of the table readers --
-        # every period not settled by the XBRL package is read again (a tagged
-        # product breakdown may fill the product level of those too: all of them).
-        # Also the review_agy readings of the same day ("all other segments",
-        # account names and instant columns left out, "&cr;", the net reading
-        # before the gross one, operating income filled in) and of review_agy 2
-        # (kinds of sale and regions are not taken for operating segments, a
-        # period no table settles keeps basis NULL). This reread asks
-        # for each document once more and saves its slice (segments.slice_document);
-        # a later change of the readers is read from the slices.
-        conn.execute("DELETE FROM seg_fetch")
-    if old is not None and old < 8:
-        # A correction marked done although the numbers stored for it came from an
-        # older receipt (closed after the 7-day wait before schema 8) is asked
-        # again once; attachment-only corrections change no statement and stay
-        # done (review_codex 3 P1).
-        from data.dart.filings import is_attachment_only
-        stale = [r[0] for r in conn.execute(
-            "SELECT x.rcept_no, f.report_nm FROM fin_fetch x JOIN filing f ON f.rcept_no = x.rcept_no "
-            "WHERE x.status IN ('ok', 'unmapped') AND x.src_rcept_no IS NOT NULL AND x.src_rcept_no < x.rcept_no "
-            "AND f.is_correction = 1").fetchall() if not is_attachment_only(r[1])]
-        conn.executemany("UPDATE fin_fetch SET status = 'awaiting_correction', retry_after = '' WHERE rcept_no = ?",
-                         [(r,) for r in stale])
-    if old is not None and old < 7:
-        # Periods closed as "no data" / "review" may have been closed by a failed
-        # request (review_codex 2 P1): look at them once more. A confirmed "no
-        # file" answer is in the negative cache, so this costs (almost) no calls.
-        conn.execute("DELETE FROM fin_fetch WHERE status = 'no_data'")
-        conn.execute("DELETE FROM seg_fetch WHERE status = 'review'")
-        # Q4 rows are rebuilt (currency-aware bases; one row per later Q3 version).
-        from data.dart.financials import derive_q4
-        for corp, year in conn.execute(
-                "SELECT DISTINCT corp_code, fiscal_year FROM fin_std WHERE fiscal_q = 4").fetchall():
-            derive_q4(conn, corp, year)
-    if old is not None and old < 2:
-        conn.execute("DELETE FROM fin_fetch WHERE status = 'no_data'")
-    if old is not None and old < 3:
-        conn.execute("DELETE FROM fin_fetch WHERE status = 'unmapped'")
-        conn.execute("DELETE FROM fin_unmapped")
-    conn.executescript(_VIEWS)
-    set_state(conn, "schema_version", str(SCHEMA_VERSION))
-    conn.commit()
-
-
-def connect(path: str) -> sqlite3.Connection:
-    """A read-write dart.db (WAL, rows by name) for the collector. The schema
-    script and migrations run only when the stored version is not current."""
-    conn = sqlite3.connect(path, timeout=30)
-    try:
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=30000")
-        old = _stored_version(conn)
-        if old != SCHEMA_VERSION:
-            conn.execute("PRAGMA journal_mode=WAL")
-            _migrate(conn, old)
-    except BaseException:
-        conn.close()            # a failed migration must not leave the file open (reviews/gemini.md 2026-12-01)
-        raise
-    return conn
-
-
 def schema_is_current(conn: sqlite3.Connection) -> bool:
     return _stored_version(conn) == SCHEMA_VERSION
-
-
-def open_readonly(path: str, migrate: bool = True) -> sqlite3.Connection | None:
-    """A read-only connection for queries and status displays, or None when
-    there is no dart.db yet. Nothing is written: no schema script, no state
-    update, no write lock. A DB left at an older schema is migrated first
-    through a short read-write connection (skipped when that is not possible,
-    e.g. a read-only folder; the caller then reads what is there).
-    `migrate=False` never touches the file whatever its version -- for a caller
-    that only inspects someone's data (the verification test; check
-    ``schema_is_current`` and say so instead)."""
-    if not os.path.exists(path):
-        return None
-    uri = pathlib.Path(path).resolve().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=30)
-    conn.row_factory = sqlite3.Row
-    if migrate and _stored_version(conn) != SCHEMA_VERSION:
-        conn.close()
-        try:
-            connect(path).close()
-        except sqlite3.Error:
-            pass
-        conn = sqlite3.connect(uri, uri=True, timeout=30)
-        conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
-    return conn
 
 
 def get_state(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:

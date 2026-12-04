@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from strategy.trend_following import VARIANTS, StrategyParams, compute_features
-from strategy.trend_following.backtest import run_backtest
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.costs import CostModel
 from tests.strategy.trend_following.helpers import synthetic_dataset
 

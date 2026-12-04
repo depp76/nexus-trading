@@ -28,8 +28,9 @@ from strategy.trend_following.signals import Features, compute_features, regime_
 from strategy.trend_following.dataset import Dataset, PriceBook, ResearchCancelled, HoldoutGuardError, HoldoutLedgerError, build_dataset, load_dataset
 from strategy.trend_following.snapshot import save_snapshot, load_snapshot, dataset_sha256
 from strategy.trend_following.backtest import (
-    BacktestResult, Trade, Engine, Policy, TrendFollowingPolicy, run_backtest,
+    BacktestResult, Trade, Engine, Policy, TrendFollowingPolicy,
 )
+from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.benchmarks import run_benchmarks, run_bm1, run_bm2, run_bm3, run_bm4
 from strategy.trend_following.metrics import summarize_run
 from strategy.trend_following.event_study import run_event_study
