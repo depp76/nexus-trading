@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 from ui.common import (
     ThreadOwnerMixin,
     BTN_H, FooterBar, make_button, setup_table, TAB_MARGINS, TAB_SPACING,
-    KpiStrip, install_table_keys, clear_selection_on_outside_click,
+    KPI_AMOUNT, KPI_PCT, KPI_SIGNED, KpiStrip, install_table_keys, clear_selection_on_outside_click,
     fix_toolbar_widths, register_toolbar_labels, retire_thread,
 )
 from ui.colors import PROFIT, LOSS
@@ -251,14 +251,16 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # 주식 계좌 (평가액 + 예수금) | 예수금 | 매입 원가 · 평가액 · 주식 손익 (8.66, 8.73:
         # named as on Total Asset, its % on the tooltip). 총자산, 원금, 총 손익,
         # the CMA and 출금 are Total Asset's.
-        card.add("stock_account", tr("주식 계좌", "Stock Account"))
-        card.add("deposit", tr("예수금", "Deposit"))
+        card.add("stock_account", tr("주식 계좌", "Stock Account"), sample=KPI_AMOUNT)
+        card.add("deposit", tr("예수금", "Deposit"), sample=KPI_AMOUNT)
         self._deposit_lbl = card.cells["deposit"][0]
         self._deposit_lbl.setToolTip(tr("주식 계좌 예수금 (KIS 조회가 채웁니다)", "Stock account cash (filled by KIS Sync)"))
         card.add_divider()
-        card.add("cost_basis", tr("매입 원가", "Cost Basis"))
-        card.add("eval_total", tr("평가액", "Valuation"))
-        card.add("pos_pl", tr("주식 손익", "Stock P/L"))
+        card.add("cost_basis", tr("매입 원가", "Cost Basis"), sample=KPI_AMOUNT)
+        card.add("eval_total", tr("평가액", "Valuation"), sample=KPI_AMOUNT)
+        card.add("pos_pl", tr("주식 손익", "Stock P/L"), sample=KPI_SIGNED)
+        # Its rate in a cell of its own again (user direction 2026-12-04, docs/ui.md 8.74).
+        card.add("pos_pl_pct", tr("주식 손익률", "Stock P/L %"), sample=KPI_PCT)
         # Figures only (user direction 2026-11-16): no line under any value.
         for _val, sub_lbl in self._kpi_labels.values():
             sub_lbl.hide()
@@ -1114,14 +1116,16 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                            "reports a gap"))
         pos_pl, cost = agg["pos_pl"], agg["cost_total"]
         if not held:
-            for key in ("cost_basis", "eval_total", "pos_pl"):
+            for key in ("cost_basis", "eval_total", "pos_pl", "pos_pl_pct"):
                 set_kpi(key, "-", tooltip=tr("보유 종목 없음", "No open positions"))
             return
         set_kpi("cost_basis", f"{cost:,.0f}", tooltip=tr("보유 종목 매입액", "Cost of the open positions"))
         set_kpi("eval_total", f"{agg['eval_total']:,.0f}", tooltip=tr("보유 종목 현재가 평가액", "Open positions at the current price"))
-        pct = f" ({agg['pos_pl_pct']:+.1f}%)" if cost > 0 else ""
         set_kpi("pos_pl", f"{pos_pl:+,.0f}", color(pos_pl),
-                tooltip=tr(f"평가액 − 매입 원가 {cost:,.0f}{pct}", f"Valuation − cost {cost:,.0f}{pct}"))
+                tooltip=tr(f"평가액 − 매입 원가 {cost:,.0f}", f"Valuation − cost {cost:,.0f}"))
+        rate = agg["pos_pl_pct"]
+        set_kpi("pos_pl_pct", f"{rate:+.1f}%" if cost > 0 else "-", color(pos_pl) if cost > 0 else None,
+                tooltip=tr(f"주식 손익 ÷ 매입 원가 {cost:,.0f}", f"Stock P/L ÷ cost {cost:,.0f}"))
 
     def _stock_history_rows(self, company: str, is_open: bool):
         """(matches, total P/L, total buy, total sell) of one company's closed

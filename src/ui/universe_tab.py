@@ -104,6 +104,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     progress_message = pyqtSignal(str)     # fetch progress -> the header line (8.56)
     refresh_started = pyqtSignal()         # -> MainWindow also reloads Trading History tab
     auto_lightweight_tick = pyqtSignal()   # -> MainWindow also triggers Trading History realtime update
+    index_rows_changed = pyqtSignal(list)  # -> the Dashboard's market cards (docs/ui.md 8.76)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1216,6 +1217,17 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     def update_last_sync_time(self):
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.sync_time_changed.emit(tr(f"갱신: {now_str}", f"Updated: {now_str}"))
+        # Every full and light update ends here: the Dashboard gets the index
+        # rows it accepted (docs/ui.md 8.76).
+        self.index_rows_changed.emit(self.index_rows())
+
+    def index_rows(self) -> list[dict]:
+        """Copies of the index rows in all_data -- ticker, price and the
+        change table only -- for the Dashboard (docs/ui.md 8.76). Matched by
+        ticker there, never by row number or display name."""
+        return [{"ticker": r.get("ticker"), "price": r.get("price"), "changes": dict(r.get("changes") or {}),
+                 "change_mode": r.get("change_mode", "pct"), "currency": r.get("currency", "")}
+                for r in self.all_data if r.get("is_index")]
 
     def update_total_status(self, prefix=None):
         if prefix is None:

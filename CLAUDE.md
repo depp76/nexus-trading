@@ -4,15 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-A single-user PyQt6 desktop app for tracking a Korean/US equity portfolio, with four
-top-level tabs: "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
+A single-user PyQt6 desktop app for tracking a Korean/US equity portfolio, with five
+top-level tabs: "Dashboard" (first, the tab the app opens on; read-only: the Universe's KOSPI/KOSDAQ/S&P500/Nasdaq
+index rows and Total Asset's result, with an invested-money donut and a TWR vs KOSPI chart; docs/ui.md 8.76), "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
 NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs/ui.md 2.1. The NASDAQ toggle
 ("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
 (manually-entered trade log backed by SQLite), "Total Asset" ("Total Assets" until 2026-12-04, docs/ui.md 8.65; older notes keep the old name) (total assets rebuilt day by day from the
 cash-flow ledger, the trades and daily closes, weekly vs. KOSPI in KRW or USD; docs/ui.md 8.44) and "Strategy" (research backtests; one sub-tab per strategy package, currently
 only Trend Following). Nothing places orders. Since 2026-12-04 (docs/ui.md 8.66) Trading History is the stock
 account's tab (주식 계좌 = 평가액 + 예수금, 예수금, 매입 원가, 평가액, 평가 손익) and Total Asset holds the one total,
-the CMA and the cash-flow ledger (`cash_flows`, 8.39): its 원금 / 출금 / CMA 투입금 cells open the 입출금 장부 window,
+the CMA and the cash-flow ledger (`cash_flows`, 8.39): its 입출금 장부 button (and the Dashboard's 원금 / 출금 cells) open the
+ledger window; its KPI strip moved to the Dashboard on 2026-12-04 (`ui/asset_kpis.py`, docs/ui.md 8.77),
 and History's KIS 조회 hands the balances over (`cash_check_requested`) so Total Asset checks them against the
 ledger, records interest unattended and offers the rest on its 입출금 button (8.43; History did this from 2026-12-02,
 and it was a "Cash Flow" tab for a day). Total Assets takes a TWR on the securities accounts (and a USD TWR) and splits the total
@@ -117,12 +119,16 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Strategy code imports `data.*` directly (never `data_fetcher`); `data/` never imports it.
   Tests live in `src/tests/strategy/trend_following/` on synthetic price paths
   (`helpers.synthetic_dataset`).
-- **`src/main.py`** (~580 lines): `MainWindow` builds the four tabs, wires cross-tab
+- **`src/main.py`** (~580 lines): `MainWindow` builds the five tabs, wires cross-tab
   signals, owns the 60-second `global_auto_timer` (the only auto-refresh timer; the "Auto
   Update" checkbox starts and stops it and everything downstream), the app stylesheet, and
   logging setup (root INFO; `app.log` gets INFO and above, the console WARNING and above).
 - **`src/ui/`**: `universe_tab.py` (`UniverseTab`), `history_tab.py` (`TradingHistoryTab`),
-  `assets_tab.py` (`TradingRecordTab`), `cash_flow_calc.py` (Qt-free: the `cash_flows` ledger's re-deposit rule,
+  `dashboard_tab.py` (`DashboardTab`, docs/ui.md 8.76: no fetch, timer or DB read of its own -- `MainWindow._wire_dashboard` feeds it
+  `UniverseTab.index_rows_changed` and `TradingRecordTab.result_ready`/`result_failed`, and its `assets_needed` calls
+  `TradingRecordTab.ensure_loaded`; Qt-free picks in `dashboard_calc.py`, charts in `dashboard_charts.py`),
+  `asset_kpis.py` (the 15 asset KPIs -- cells and `fill_asset_kpis` from a Total Asset result -- shown on the
+  Dashboard; Total Asset's own strip until 8.77), `assets_tab.py` (`TradingRecordTab`), `cash_flow_calc.py` (Qt-free: the `cash_flows` ledger's re-deposit rule,
   the KIS check's gaps, dividend estimates and `split_auto`; docs/ui.md 8.39, 8.42, 8.43; its windows are
   `dialogs/cash_ledger.py` `CashLedgerDialog`, `dialogs/cash_check.py` `CashCheckDialog`, `dialogs/cash_flow.py`
   `CashFlowDialog`), `assets_calc.py` (Qt-free maths of `TradingRecordTab`: daily values, the KRW/USD TWR, the MWR (XIRR, docs/mwr.md), weekly rows,
@@ -360,7 +366,7 @@ not fixtures. Trading History principal/deposit/withdrawal live in `QSettings`
   worded as in `docs/ui_redesign_2026-11.md` (2026-11-13).
   Third and broadest (user direction, 2026-11-13): **visible UI labels are Korean** for
   buttons, toolbar labels and placeholders, context menus, dialog buttons/titles/field labels
-  and message-box texts (docs/ui.md 8.11). Kept English: the four top-level tab names,
+  and message-box texts (docs/ui.md 8.11). Kept English: the five top-level tab names,
   message-box titles (they are the tab names, 8.5), metric abbreviations (CAGR, MDD, Sharpe,
   tPER, MA20 Div, RSI ...), the narrow numeric column headers, IDs (A0-C3, BM1-BM4) and
   market names. The MA chart dialogs (`StockMaDialog` incl. its Trend Score section,

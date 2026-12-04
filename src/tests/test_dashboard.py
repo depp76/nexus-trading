@@ -1,0 +1,276 @@
+"""The Dashboard tab (docs/ui.md 8.76): its figures are what Trading Universe
+and Total Asset computed, matched by ticker, each area failing on its own."""
+import math
+import unittest
+from unittest.mock import patch
+
+from PyQt6.QtWidgets import QApplication
+
+from tests.test_assets_trend_calc import FLOWS, FX, KOSPI, PRICES, TRADES
+from ui.assets_calc import build, week_pl
+from ui.dashboard_calc import asset_figures, composition, market_cards, perf_series
+
+app = QApplication.instance() or QApplication([])
+
+ROWS = [{"ticker": "^IXIC", "price": 19812.1, "changes": {"1d": 0.6}},
+        {"ticker": "^NDX", "price": 21000.0, "changes": {"1d": 9.9}},          # Nasdaq-100: not a card
+        {"ticker": "^KS11", "price": 2612.35, "changes": {"1d": 0.83}},
+        {"ticker": "^GSPC", "price": 6021.6, "changes": {"1d": -0.42}}]       # no KOSDAQ row
+
+
+def _result():
+    return build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX}, "2026-01-16")
+
+
+class TestDashboardCalc(unittest.TestCase):
+
+    def test_market_cards_by_ticker_in_a_fixed_order(self):
+        cards = market_cards(ROWS)
+        self.assertEqual([c["label"] for c in cards],
+                         ["KOSPI", "KOSDAQ", "S&P500", "NASDAQ", "US 10Y", "VIX", "VKOSPI", "WTI"])
+        self.assertEqual((cards[0]["price"], cards[0]["change"]), (2612.35, 0.83))
+        self.assertEqual((cards[1]["price"], cards[1]["change"]), (None, None))     # missing row
+        self.assertEqual(cards[3]["price"], 19812.1)                                 # ^IXIC, not ^NDX
+        self.assertEqual(market_cards(list(reversed(ROWS))), cards)                  # order does not matter
+        bad = market_cards([{"ticker": "^KS11", "price": 0.0, "changes": {"1d": 0.0}}])
+        self.assertEqual((bad[0]["price"], bad[0]["change"]), (None, None))         # no price: not a 0% day
+
+    def test_each_card_in_its_own_unit(self):
+        # docs/ui.md 8.78: the 10Y yield in % and bp, VIX / VKOSPI in points, WTI in dollars.
+        from ui.dashboard_calc import format_change, format_price
+        rows = [{"ticker": "^TNX", "price": 4.253, "changes": {"1d": 3.2}, "change_mode": "bp", "currency": "%"},
+                {"ticker": "^VIX", "price": 15.1, "changes": {"1d": -0.4}, "change_mode": "abs", "currency": ""},
+                {"ticker": "CL=F", "price": 71.2, "changes": {"1d": -0.45}, "change_mode": "abs", "currency": "$"},
+                {"ticker": "VKOSPI", "price": 20.0, "changes": {"1d": 1.5}}]                # an older cache row
+        cards = {c["ticker"]: c for c in market_cards(rows)}
+        self.assertEqual((format_price(cards["^TNX"]), format_change(cards["^TNX"])), ("4.25%", "+3.2bp"))
+        self.assertEqual((format_price(cards["^VIX"]), format_change(cards["^VIX"])), ("15.10", "-0.40"))
+        self.assertEqual((format_price(cards["CL=F"]), format_change(cards["CL=F"])), ("$71.20", "-$0.45"))
+        self.assertEqual(format_change(cards["VKOSPI"]), "+1.50")                   # abs by default
+        self.assertEqual((format_price(cards["^KS11"]), format_change(cards["^KS11"])), ("-", "-"))
+
+    def test_mwr_cum_is_the_span_growth(self):
+        # 8.78: the cumulative MWR is G - 1 of the same XIRR the annualised one is G^(365/days) - 1 of.
+        from ui.assets_calc import annual_rate, mwr
+        result = _result()
+        s = result["summary"]
+        g, days = mwr(result["daily"])
+        self.assertAlmostEqual(s["mwr_cum"], g - 1)
+        self.assertAlmostEqual(s["mwr_annual"], annual_rate(g, days))
+
+    def test_week_pl_against_the_last_earlier_week(self):
+        weekly = [{"date": "2026-01-09", "cum_pl": 99.0}, {"date": "2026-01-16", "cum_pl": 503.0}]
+        self.assertEqual(week_pl(weekly, 503.0, "2026-01-16"), (404.0, "2026-01-09"))
+        self.assertIsNone(week_pl(weekly[:1], 99.0, "2026-01-09"))                   # no earlier week
+
+    def test_asset_figures(self):
+        figs = asset_figures(_result(), "2026-01-16")
+        s = _result()["summary"]
+        self.assertEqual((figs["total"], figs["total_pl"]), (s["total"], s["total_pl"]))
+        self.assertEqual((figs["week_pl"], figs["week_base"]), (404.0, "2026-01-09"))
+        self.assertEqual(figs["mwr_ytd"], s["mwr_ytd"])
+        self.assertIsNone(asset_figures({"summary": {}}, "2026-01-16"))              # empty ledger
+
+    def test_composition_kinds(self):
+        def res(**last):
+            return {"daily": [dict({"date": "2026-01-16", "stocks": 0.0, "cash": 0.0, "cma": 0.0}, **last)]}
+        donut = composition(res(stocks=600.0, cash=250.0, cma=150.0))
+        self.assertEqual(donut["kind"], "donut")
+        self.assertEqual(donut["total"], 1000.0)
+        self.assertEqual([round(s, 2) for _k, _v, s in donut["parts"]], [0.6, 0.25, 0.15])
+        self.assertEqual(composition(res())["kind"], "zero")
+        table = composition(res(stocks=2350.0, cash=-652.0, cma=505.0))                # negative cash
+        self.assertEqual(table["kind"], "table")
+        self.assertEqual([s for _k, _v, s in table["parts"]], [None, None, None])     # no shares from |values|
+        self.assertEqual(composition(res(cash=math.nan))["kind"], "missing")
+        self.assertEqual(composition({})["kind"], "missing")
+
+    def test_perf_series_breaks_on_a_missing_kospi(self):
+        series = perf_series({"weekly": [{"date": "2026-01-09", "twr": 0.1, "kospi_cum": 0.04},
+                                         {"date": "2026-01-16", "twr": 0.2, "kospi_cum": None}]})
+        self.assertEqual(series["twr"], [10.0, 20.0])
+        self.assertEqual(series["kospi"][1], None)
+        self.assertEqual(perf_series({"weekly": []})["dates"], [])
+
+
+class TestDashboardTab(unittest.TestCase):
+
+    def setUp(self):
+        import trade_db
+        trade_db.init_db()
+        from ui.dashboard_tab import DashboardTab
+        self.tab = DashboardTab()
+
+    def _price(self, i):
+        return self.tab._market_cards[i].cells["price"][0].text()
+
+    def test_markets_fill_and_a_failure_keeps_the_values(self):
+        self.tab.set_index_rows(ROWS)
+        self.assertEqual(self._price(0), "2,612.35")
+        self.assertEqual(self._price(1), "-")
+        self.assertIn("수신", self.tab._market_status.text())
+        self.tab.set_market_failed("timeout")
+        self.assertEqual(self._price(0), "2,612.35")                                # last values stay
+        self.assertIn("갱신 실패", self.tab._market_status.text())
+        self.tab.set_index_rows(ROWS)
+        self.assertNotIn("갱신 실패", self.tab._market_status.text())
+
+    def test_same_figures_as_total_asset(self):
+        from ui.assets_tab import TradingRecordTab
+        assets = TradingRecordTab()
+        assets.result_ready.connect(self.tab.set_asset_result)
+        assets.show_result(_result())
+        s = assets._result["summary"]
+        cells = self.tab.kpi_cells
+        self.assertEqual(cells["total"][0].text(), f"{s['total']:,.0f}")
+        self.assertEqual(cells["total_pl"][0].text(), f"{s['total_pl']:+,.0f}")
+        self.assertEqual(cells["mwr_ytd"][0].text(), f"{s['mwr_ytd'] * 100:+.1f}%")
+        # The weekly table's last row and this week's P/L agree.
+        got = week_pl(assets._result["weekly"], s["total_pl"], __import__("datetime").date.today().isoformat())
+        self.assertEqual(cells["week_pl"][0].text(), f"{got[0]:+,.0f}" if got else "-")
+        self.assertIn("평가 기준일 2026-01-16", self.tab._asset_status.text())
+
+    def test_asset_failure_marks_only_its_area(self):
+        self.tab.set_index_rows(ROWS)
+        self.tab.set_asset_result(_result())
+        total = self.tab._kpi.cells["total"][0].text()
+        self.tab.set_asset_failed("network")
+        self.assertEqual(self.tab._kpi.cells["total"][0].text(), total)
+        self.assertIn("계산 실패", self.tab._asset_status.text())
+        self.assertNotIn("실패", self.tab._market_status.text())
+        self.tab.set_asset_result({"summary": {}, "daily": [], "weekly": []})          # empty ledger clears
+        self.assertEqual(self.tab._kpi.cells["total"][0].text(), "-")
+
+    def test_donut_labels_sit_on_the_chart(self):
+        # 8.78: name, amount and share on the ring, or just outside a thin slice.
+        from ui.dashboard_charts import short_amount
+        self.assertEqual(short_amount(100_021_025), "1.00억")
+        self.assertEqual(short_amount(93_934_925), "9,393만")
+        self.assertEqual(short_amount(512), "512")
+        self.tab._comp_chart.show_data({"kind": "donut", "date": "2026-12-04", "total": 1000.0,
+                                        "parts": [("stocks", 30.0, 0.03), ("cash", 470.0, 0.47), ("cma", 500.0, 0.5)]})
+        ax = self.tab._comp_chart.fig.axes[0]
+        texts = [t.get_text() for t in ax.texts]
+        self.assertIn("예수금\n470\n47%", texts)
+        self.assertIn("주식\n30\n3%", texts)                                  # outside, with a leader line
+        self.assertIsNone(ax.get_legend())
+
+    def test_twr_marker_follows_the_mouse(self):
+        chart = self.tab._perf_chart
+        chart.show_data({"dates": ["2026-01-09", "2026-01-16"], "twr": [10.0, 20.0], "kospi": [4.0, None]})
+        chart.show_hover(1)
+        vline, dot_twr, dot_kospi, box = chart._hover
+        self.assertTrue(box.get_visible())
+        self.assertIn("2026-01-16", box.get_text())
+        self.assertIn("+20.0%", box.get_text())
+        self.assertIn("KOSPI  -", box.get_text())                                      # no close that week
+        chart.show_hover(None)
+        self.assertFalse(box.get_visible())
+
+    def test_nothing_moves_when_the_data_arrives(self):
+        # docs/ui.md 8.79: cards, strips and charts keep their geometry through
+        # the empty start, quotes, a result, failures, a long message and an
+        # empty ledger; the message no longer opens a footer row.
+        from PyQt6.QtWidgets import QApplication
+        tab = self.tab
+        tab.resize(1600, 760)
+        tab.show()
+
+        def geometry():
+            QApplication.processEvents()
+            boxes = [c.geometry() for c in tab._market_cards]
+            boxes += [tab._kpi.geometry(), tab._perf.geometry(),
+                      tab._comp_chart.parentWidget().geometry(), tab._perf_chart.parentWidget().geometry()]
+            return [b.getRect() for b in boxes]
+        base = geometry()
+        rows = [{"ticker": "^KS11", "price": 2612.35, "changes": {"1d": 0.83}},
+                {"ticker": "CL=F", "price": 71.2, "changes": {"1d": -0.45}, "change_mode": "abs", "currency": "$"}]
+        result = _result()
+        # A few synthetic weeks annualise to millions of percent; a real rate
+        # fits the reserved +000.0% (a wider one widens its cell by design, 8.75).
+        result["summary"].update(twr_annual=0.742, mwr_annual=1.28)
+        for step in (lambda: tab.set_index_rows(rows), lambda: tab.set_asset_result(result),
+                     lambda: tab.set_market_failed("timeout " * 30), lambda: tab.set_asset_failed("network " * 30),
+                     lambda: tab.show_status_message("총자산 계산 완료 " * 20),
+                     lambda: tab.set_asset_result({"summary": {}, "daily": [], "weekly": []})):
+            step()
+            self.assertEqual(geometry(), base)
+        self.assertIn("총자산 계산 완료", tab._message.text())
+        tab._clear_message()
+        self.assertEqual(tab._message.text(), "")
+
+    def test_donut_keeps_its_size(self):
+        # 8.79: a thin slice's outside label no longer shrinks the ring.
+        chart = self.tab._comp_chart
+        chart.resize(500, 300)
+
+        def box(parts):
+            chart.show_data({"kind": "donut", "date": "x", "total": 100.0, "parts": parts})
+            chart.canvas.draw()
+            return tuple(round(v, 3) for v in chart.fig.axes[0].get_window_extent().bounds)
+        self.assertEqual(box([("stocks", 30.0, 0.3), ("cash", 40.0, 0.4), ("cma", 30.0, 0.3)]),
+                         box([("stocks", 3.0, 0.03), ("cash", 47.0, 0.47), ("cma", 50.0, 0.5)]))
+
+    def test_charts_redraw_only_on_their_own_change(self):
+        self.tab.set_asset_result(_result())
+        drawn = (self.tab._comp_chart.draw_count, self.tab._perf_chart.draw_count)
+        self.tab.set_asset_result(_result())                                          # same values
+        self.tab.set_index_rows(ROWS)                                                 # markets only
+        self.assertEqual((self.tab._comp_chart.draw_count, self.tab._perf_chart.draw_count), drawn)
+
+    def test_shown_first_asks_for_the_assets_once(self):
+        from ui.assets_tab import TradingRecordTab
+        assets = TradingRecordTab()
+        self.tab.assets_needed.connect(assets.ensure_loaded)
+        with patch("ui.assets_tab.AssetTrendThread.start") as start:
+            self.tab.show()
+            self.addCleanup(self.tab.close)
+            app.processEvents()
+            assets.show()                                       # then Total Asset: no second computation
+            self.addCleanup(assets.close)
+            app.processEvents()
+        self.assertEqual(start.call_count, 1)
+
+    def test_market_cards_fold_on_a_narrow_window(self):
+        # The fold width is moved rather than the window shrunk: the offscreen
+        # font makes the tab's minimum wider than the real one.
+        self.tab.resize(1600, 700)
+        self.tab.show()
+        self.addCleanup(self.tab.close)
+        app.processEvents()
+        tops = {c.mapTo(self.tab, c.rect().topLeft()).y() for c in self.tab._market_cards}
+        self.assertEqual(len(tops), 1)
+        with patch("ui.dashboard_tab.MARKET_FOLD_WIDTH", self.tab.width() + 100):
+            self.tab.resize(self.tab.width(), 760)          # any resize re-checks the width
+            app.processEvents()
+            tops = {c.mapTo(self.tab, c.rect().topLeft()).y() for c in self.tab._market_cards}
+        self.assertEqual(len(tops), 2)
+
+    def test_state_survives_a_language_switch(self):
+        from ui.dashboard_tab import DashboardTab
+        self.tab.set_index_rows(ROWS)
+        self.tab.set_asset_result(_result())
+        again = DashboardTab()
+        again.import_state(self.tab.export_state())
+        self.assertEqual(again._market_cards[0].cells["price"][0].text(), "2,612.35")
+        self.assertEqual(again._kpi.cells["total"][0].text(), self.tab._kpi.cells["total"][0].text())
+
+
+class TestMainWindowWiring(unittest.TestCase):
+
+    def test_dashboard_is_the_first_tab(self):
+        import main
+        w = main.MainWindow(initial_refresh=False, run_backup=False)
+        self.addCleanup(w.close)
+        self.assertEqual(w.tabs.tabText(0), "Dashboard")
+        self.assertIs(w.tabs.currentWidget(), w.dashboard_tab)
+        w.dashboard_tab.open_tab_requested.emit("assets")
+        self.assertIs(w.tabs.currentWidget(), w.trading_record_tab)
+        rows = [{"ticker": "^KS11", "price": 2600.0, "changes": {"1d": 1.0}, "is_index": True}]
+        w.universe_tab.all_data = rows
+        w.universe_tab.update_last_sync_time()
+        self.assertEqual(w.dashboard_tab._market_cards[0].cells["price"][0].text(), "2,600.00")
+
+
+if __name__ == "__main__":
+    unittest.main()

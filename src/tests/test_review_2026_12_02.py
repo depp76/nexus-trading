@@ -310,14 +310,17 @@ class TestUsdPrincipalAndWeeklyRate(unittest.TestCase):
         from ui.assets_tab import COL, TradingRecordTab
         flows = [_f("2026-11-02", "deposit", 1_000.0, 1), _f("2026-11-04", "other", -1_000.0, 2)]
         kospi = {"2026-11-02": 1.0, "2026-11-10": 1.0, "2026-12-02": 1.0}
+        from ui.dashboard_tab import DashboardTab
         tab = TradingRecordTab()
+        dash = DashboardTab()                                        # the KPIs are the Dashboard's (8.77)
+        tab.result_ready.connect(dash.set_asset_result)
         tab.show_result(_build(flows, [], {}, "2026-12-02", kospi=kospi))
         self.assertEqual(tab._table.item(0, COL["week_twr"]).text(), "-")
-        self.assertEqual(tab._kpi.cells["principal"][0].text(), "1,000")
+        self.assertEqual(dash.kpi_cells["principal"][0].text(), "1,000")
         tab.show_result(_build([], [], {}, "2026-12-02"))           # the last rows were deleted
         for key in ("stock_account", "stock_pl", "cma", "cma_interest", "withdrawal", "principal", "total_pl", "twr",
                     "twr_annual", "twr_ytd", "mwr_annual", "mwr_ytd", "kospi_ytd"):
-            self.assertEqual(tab._kpi.cells[key][0].text(), "-", key)
+            self.assertEqual(dash.kpi_cells[key][0].text(), "-", key)
 
 
 # ---threads ---

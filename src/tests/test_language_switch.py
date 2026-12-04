@@ -61,7 +61,7 @@ _SCRIPT = textwrap.dedent(r'''
     req = ResearchRequest(start=date(2021, 1, 4), variant_ids=("A0",), cost_multipliers=(1.0,), run_event_study=False)
     tf.set_variant_choice(("A0",))
     tf._on_research_finished(run_research(synthetic_dataset(), req), "")
-    w.tabs.setCurrentIndex(3)
+    w.tabs.setCurrentIndex(4)                # Strategy (Dashboard is first since 8.76)
 
     def state(win):
         t = win.strategy_tab.trend_following_tab

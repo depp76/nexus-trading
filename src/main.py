@@ -79,6 +79,7 @@ from threads.fetch_threads import AutoBackupThread
 # --- Phase 4: split out to ui/history_tab.py, ui/assets_tab.py ---
 from ui.history_tab import TradingHistoryTab
 from ui.assets_tab import TradingRecordTab
+from ui.dashboard_tab import DashboardTab
 
 # --- Phase 5: split out to ui/universe_tab.py ---
 from ui.universe_tab import UniverseTab
@@ -101,6 +102,7 @@ _UI_NAMES = {
     "threads.fetch_threads": ("AutoBackupThread",),
     "ui.history_tab": ("TradingHistoryTab",),
     "ui.assets_tab": ("TradingRecordTab",),
+    "ui.dashboard_tab": ("DashboardTab",),
     "ui.universe_tab": ("UniverseTab",),
     "ui.strategy_tab": ("StrategyTab",),
 }
@@ -293,6 +295,12 @@ class MainWindow(QMainWindow):
         # Schema + one-time JSON migrations before any tab reads the DB.
         trade_db.init_db()
 
+        # 0. Dashboard, the first tab and the one the app opens on (user
+        # direction 2026-12-04, docs/ui.md 8.76): read-only, fed by the
+        # Universe's index rows and Total Asset's result (wired below).
+        self.dashboard_tab = DashboardTab()
+        self.tabs.addTab(self.dashboard_tab, "Dashboard")
+
         # 1. Trading Universe Tab
         self.universe_tab = UniverseTab()
         self.tabs.addTab(self.universe_tab, "Trading Universe")
@@ -348,6 +356,29 @@ class MainWindow(QMainWindow):
         # load above ran before this connection, so sync once by hand.
         self.trading_history_tab.held_tickers_changed.connect(self.universe_tab.sync_held_tickers)
         self.universe_tab.sync_held_tickers(self.trading_history_tab.held_tickers())
+        self._wire_dashboard()
+
+    def _wire_dashboard(self) -> None:
+        """The Dashboard reads what the Universe and Total Asset computed
+        (docs/ui.md 8.76): no fetch or timer of its own."""
+        dash = self.dashboard_tab
+        self.universe_tab.index_rows_changed.connect(dash.set_index_rows)
+        self.universe_tab.refresh_failed.connect(dash.set_market_failed)
+        self.trading_record_tab.result_ready.connect(dash.set_asset_result)
+        self.trading_record_tab.result_failed.connect(dash.set_asset_failed)
+        dash.assets_needed.connect(self.trading_record_tab.ensure_loaded)
+        dash.open_tab_requested.connect(self._open_tab)
+        # 원금 / 출금 on the Dashboard open Total Asset's ledger window (docs/ui.md 8.77).
+        dash.ledger_requested.connect(self.trading_record_tab.open_cash_ledger)
+        dash.status_message.connect(self._on_thread_status_message)
+        # The Universe loaded its cache before this connection: hand those rows over once.
+        if self.universe_tab.index_rows():
+            dash.set_index_rows(self.universe_tab.index_rows())
+
+    def _open_tab(self, name: str) -> None:
+        tab = {"universe": self.universe_tab, "assets": self.trading_record_tab}.get(name)
+        if tab is not None:
+            self.tabs.setCurrentWidget(tab)
 
     def _show_stock_trades(self, ticker: str) -> None:
         self.tabs.setCurrentWidget(self.trading_history_tab)
@@ -415,6 +446,7 @@ class MainWindow(QMainWindow):
             "universe": self.universe_tab.export_state(),
             "history": self.trading_history_tab.export_state(),
             "assets": self.trading_record_tab.export_state(),
+            "dashboard": self.dashboard_tab.export_state(),
             "strategy": self.strategy_tab.export_state(),
         }
 
@@ -432,6 +464,7 @@ class MainWindow(QMainWindow):
         self.dart_sync.import_state(state.get("dart"))
         self.trading_history_tab.import_state(state["history"])
         self.trading_record_tab.import_state(state["assets"])
+        self.dashboard_tab.import_state(state.get("dashboard"))
         self.strategy_tab.import_state(state["strategy"])
         self.universe_tab.import_state(state["universe"])
         if state["universe"].get("refreshing"):
@@ -443,7 +476,7 @@ class MainWindow(QMainWindow):
             threads.append(self._auto_backup_thread)
         if hasattr(self, "dart_sync"):
             threads.extend(self.dart_sync.threads())
-        for tab in ("universe_tab", "trading_history_tab", "trading_record_tab", "strategy_tab"):
+        for tab in ("dashboard_tab", "universe_tab", "trading_history_tab", "trading_record_tab", "strategy_tab"):
             if hasattr(self, tab):
                 threads.extend(getattr(self, tab).collect_threads_to_stop())
         return threads + list(getattr(self, "_pending_threads", []))

@@ -357,6 +357,18 @@ def mwr(daily: list[dict], start: dict | None = None) -> tuple[float | None, int
     return xirr(cf)
 
 
+def week_pl(weekly: list[dict], total_pl: float, today: str) -> tuple[float, str] | None:
+    """This week's P/L (docs/ui.md 8.44): `total_pl` minus the cumulative P/L
+    of the last weekly row of an earlier ISO week, and that row's date; None
+    with no earlier week. Shared by Total Asset and the Dashboard (8.76)."""
+    this_week = _dt.date.fromisoformat(today).isocalendar()[:2]
+    before = [w for w in weekly if _dt.date.fromisoformat(w["date"]).isocalendar()[:2] < this_week]
+    if not before:
+        return None
+    last = before[-1]
+    return total_pl - last["cum_pl"], last["date"]
+
+
 def cma_yield(daily: list[dict]) -> float | None:
     """The CMA's annual yield (docs/ui.md 8.70): its interest (balance - net
     money moved in) over its average balance, every calendar day from the
@@ -472,7 +484,11 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
     u_last, u_base = 1 + last["twr_usd"], 1 + base["twr_usd"]
     rate = last.get("fx")
     cma_interest = last.get("cma", 0.0) - last.get("cma_principal", 0.0)
-    mwr_all = annual_rate(*mwr(daily))
+    g_all, days_all = mwr(daily)
+    mwr_all = annual_rate(g_all, days_all)
+    # The cumulative MWR (docs/ui.md 8.78): the span's growth rate G - 1, the
+    # rate the annualised figure is G ** (365 / days) - 1 of.
+    mwr_cum = g_all - 1.0 if g_all is not None else None
     # This year from last year's last close; a history that began this year is the whole of it.
     g_year, _ = mwr(daily, start_year[-1]) if start_year else mwr(daily)
     mwr_ytd = g_year - 1.0 if g_year is not None else None
@@ -492,7 +508,7 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
             "total_pl": last["total"] - last["principal"],
             "twr": last["twr"], "twr_annual": annual(g_last),
             "twr_ytd": g_last / g_base - 1.0 if g_base else None,
-            "mwr_annual": mwr_all, "mwr_ytd": mwr_ytd,
+            "mwr_cum": mwr_cum, "mwr_annual": mwr_all, "mwr_ytd": mwr_ytd,
             "kospi":kospi_change(first_money, last),
             "kospi_ytd": kospi_change(base, last),
             "fx": rate, "total_usd": _usd(last["total"], rate), "securities_usd": _usd(last["securities"], rate),
