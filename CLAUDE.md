@@ -123,8 +123,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `assets_tab.py` (`TradingRecordTab`), `cash_flow_calc.py` (Qt-free: the `cash_flows` ledger's re-deposit rule,
   the KIS check's gaps, dividend estimates and `split_auto`; docs/ui.md 8.39, 8.42, 8.43; its windows are
   `dialogs/cash_ledger.py` `CashLedgerDialog`, `dialogs/cash_check.py` `CashCheckDialog`, `dialogs/cash_flow.py`
-  `CashFlowDialog`), `assets_calc.py` (Qt-free maths of `TradingRecordTab`: daily values, the KRW/USD TWR, weekly rows,
-  summary, P/L breakdown, the closed-week snapshots' rules; docs/ui.md 8.40, 8.41, 8.44, 8.59), `split_calc.py` (Qt-free: stock splits between the read-only trade records and the split-adjusted
+  `CashFlowDialog`), `assets_calc.py` (Qt-free maths of `TradingRecordTab`: daily values, the KRW/USD TWR, the MWR (XIRR, docs/mwr.md), weekly rows,
+  summary, P/L breakdown, the closed-week snapshots' rules; docs/ui.md 8.40, 8.41, 8.44, 8.59, 8.62), `split_calc.py` (Qt-free: stock splits between the read-only trade records and the split-adjusted
   prices, shared by Trading History and Total Assets; the KIS balance settles a factor into `trade_splits`, else the fill price
   over that day's close; docs/ui.md 8.57, 8.58), `strategy_tab.py` (`StrategyTab`: a `QStackedWidget` of the
   `STRATEGY_TABS` pages (built from `strategy.registry.STRATEGIES`) switched by each page's strategy selector; merges their `collect_threads_to_stop()`), `trend_following_tab.py`
