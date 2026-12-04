@@ -9,7 +9,8 @@ AssetTrendThread.
 
 KPI strip: the live total Trading History sends (update_live_asset) and this
 week's P/L | securities · withdrawn · principal · total P/L | TWR (since the
-start, annualised, this year) and KOSPI this year. Below, three sub-tabs of one width:
+start, annualised, this year), MWR (annualised since the start, this year;
+docs/ui.md 8.62) and KOSPI this year. Below, three sub-tabs of one width:
 주간 (the weekly table) | 손익 분해 (one row per month from
 assets_calc.PL_MONTH_START, a row for what came before it, and the total) |
 종목별.
@@ -241,6 +242,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         strip.add("twr", tr("TWR (누적)", "TWR (cum.)"))
         strip.add("twr_annual", tr("TWR (연환산)", "TWR (ann.)"))
         strip.add("twr_ytd", tr("TWR (올해)", "TWR (YTD)"))
+        strip.add("mwr_annual", tr("MWR (연환산)", "MWR (ann.)"))
+        strip.add("mwr_ytd", tr("MWR (올해)", "MWR (YTD)"))
         strip.add("kospi_ytd", tr("KOSPI (올해)", "KOSPI (YTD)"))
         for _val, sub in strip.cells.values():
             sub.hide()
@@ -472,7 +475,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             # Nothing left to value (the last trade and ledger row were deleted):
             # the figures of the result before must not stay (review 2026-12-02).
             for key in ("securities", "withdrawal", "principal", "total_pl", "twr", "twr_annual", "twr_ytd",
-                        "kospi_ytd"):
+                        "mwr_annual", "mwr_ytd", "kospi_ytd"):
                 self._kpi.set_value(key, "-", tooltip="")
             self._update_live_kpis()
             return
@@ -489,6 +492,16 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         for key in ("twr_annual", "twr_ytd", "kospi_ytd"):
             v = s.get(key)
             set_value(key, _pct(v), _color(v))
+        # 8.62: the money-weighted return; "-" when the flows allow no single rate.
+        mwr_tip = tr("금액가중수익률(XIRR): 입금·출금한 날짜와 금액, 지금 증권 계좌 평가액으로 계산. "
+                     "돈이 많을 때의 수익률이 더 크게 반영된다. 해가 없거나 둘 이상이면 -",
+                     "Money-weighted return (XIRR) from the days and amounts of each deposit and withdrawal and "
+                     "today's securities; the return while more money was in counts more. - when no single rate fits")
+        v = s.get("mwr_annual")
+        set_value("mwr_annual", _pct(v), _color(v), tooltip=tr(f"{s['since']}부터, 연환산. ", f"Since {s['since']}, annualised. ") + mwr_tip)
+        v = s.get("mwr_ytd")
+        set_value("mwr_ytd", _pct(v), _color(v), tooltip=tr("작년 마지막 평가액부터 올해 기간 수익률. ",
+                                                            "This year's period return from last year's last value. ") + mwr_tip)
         self._update_live_kpis()
 
     def update_live_asset(self, current_total: float):

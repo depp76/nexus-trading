@@ -279,6 +279,80 @@ def chain_twr(daily: list[dict]) -> list[dict]:
     return daily
 
 
+# MWR (docs/mwr.md, docs/ui.md 8.62): the XIRR of the investor's cash flows on
+# the securities (stock account + CMA, the same scope as the TWR). Solved for
+# the growth over the whole span (so a span of a few days is no harder than a
+# year), scanned on a log grid and bisected only when the NPV changes sign
+# exactly once there: a ledger whose flows allow two rates shows none rather
+# than whichever one a solver lands on.
+_MWR_GRID = [0.01 * (10_000 ** (i / 800)) for i in range(801)]     # span growth 0.01 .. 100
+
+
+def _npv(growth: float, flows: list[tuple[float, float]]) -> float:
+    return sum(v / growth ** t for t, v in flows)
+
+
+def xirr(cash_flows: list[tuple[str, float]]) -> tuple[float | None, int]:
+    """(G, days): the growth G over the `days` from the first to the last
+    date that discounts `cash_flows` ((date, amount), the investor's view:
+    money put in negative, money out and the end value positive) to zero,
+    each amount at G ** (its day / days). The annual rate is
+    G ** (365 / days) - 1, the period return G - 1. Same-day amounts are
+    netted. G is None when there is no such growth in 0.01 .. 100 or more
+    than one."""
+    by_day: dict[str, float] = {}
+    for day, amount in cash_flows:
+        by_day[day] = by_day.get(day, 0.0) + amount
+    if len(by_day) < 2 or not all(v == v and abs(v) != float("inf") for v in by_day.values()):
+        return None, 0
+    first, last = _dt.date.fromisoformat(min(by_day)), _dt.date.fromisoformat(max(by_day))
+    span = (last - first).days
+    flows = [((_dt.date.fromisoformat(d) - first).days / span, v) for d, v in sorted(by_day.items()) if v]
+    if not any(v < 0 for _, v in flows) or not any(v > 0 for _, v in flows):
+        return None, span
+    values = [_npv(g, flows) for g in _MWR_GRID]
+    brackets = [i for i in range(len(values) - 1) if values[i] == 0 or values[i] * values[i + 1] < 0]
+    if len(brackets) != 1:
+        return None, span
+    lo, hi = _MWR_GRID[brackets[0]], _MWR_GRID[brackets[0] + 1]
+    f_lo = _npv(lo, flows)
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        f_mid = _npv(mid, flows)
+        if f_lo * f_mid <= 0:
+            hi = mid
+        else:
+            lo, f_lo = mid, f_mid
+    return (lo + hi) / 2, span
+
+
+def annual_rate(growth: float | None, days: int) -> float | None:
+    """growth ** (365 / days) - 1, None when it cannot be told or overflows."""
+    if growth is None or days <= 0:
+        return None
+    try:
+        return growth ** (365 / days) - 1.0
+    except OverflowError:
+        return None
+
+
+def mwr(daily: list[dict], start: dict | None = None) -> tuple[float | None, int]:
+    """(G, days) as `xirr` for the securities from `start` -- a daily row
+    whose close value goes in as the money put in, its own flows left out --
+    or from the first deposit, to the last row. Each day's external flow is
+    -flow (the rows hold the account's view); the last row's securities come
+    back at the end."""
+    rows = [r for r in daily if start is None or r["date"] > start["date"]]
+    if start is None:
+        rows = [r for r in rows if r["securities"] > 0 or r["flow"]]
+    if not rows:
+        return None, 0
+    cf = [(start["date"], -start["securities"])] if start is not None else []
+    cf += [(r["date"], -r["flow"]) for r in rows if r["flow"]]
+    cf.append((rows[-1]["date"], rows[-1]["securities"]))
+    return xirr(cf)
+
+
 def _usd(amount: float, rate: float | None) -> float | None:
     return amount / rate if rate else None
 
@@ -345,7 +419,8 @@ def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
 def summary(daily: list[dict], kospi: Series, year: str) -> dict:
     """The KPI figures: today's total, securities, withdrawal, principal,
     total P/L, cumulative TWR (and annualised), this year's TWR and KOSPI
-    over the same two spans."""
+    over the same two spans, and the MWR (`mwr`, docs/ui.md 8.62): annual since
+    the first deposit and this year's (the annual rate over this year's days)."""
     if not daily:
         return {}
     last = daily[-1]
@@ -366,12 +441,17 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
         return (g ** (365 / days) - 1.0) if days > 0 and g > 0 else None
     u_last, u_base = 1 + last["twr_usd"], 1 + base["twr_usd"]
     rate = last.get("fx")
+    mwr_all = annual_rate(*mwr(daily))
+    # This year from last year's last close; a history that began this year is the whole of it.
+    g_year, _ = mwr(daily, start_year[-1]) if start_year else mwr(daily)
+    mwr_ytd = g_year - 1.0 if g_year is not None else None
     return {"date": last["date"], "total": last["total"], "securities": last["securities"],
             "withdrawal": last["withdrawal"], "principal": last["principal"],
             "total_pl": last["total"] - last["principal"],
             "twr": last["twr"], "twr_annual": annual(g_last),
             "twr_ytd": g_last / g_base - 1.0 if g_base else None,
-            "kospi": kospi_change(first_money, last),
+            "mwr_annual": mwr_all, "mwr_ytd": mwr_ytd,
+            "kospi":kospi_change(first_money, last),
             "kospi_ytd": kospi_change(base, last),
             "fx": rate, "total_usd": _usd(last["total"], rate), "securities_usd": _usd(last["securities"], rate),
             "withdrawal_usd": _usd(last["withdrawal"], rate), "principal_usd": last["principal_usd"],

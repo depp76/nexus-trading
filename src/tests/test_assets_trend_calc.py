@@ -849,3 +849,70 @@ class TestBreakdownTablesLayout(unittest.TestCase):
         self.assertEqual(tab._pl_table.columnWidth(1), _AMOUNT_COL_W)
         self.assertEqual(tab._stock_table.columnWidth(0), _NAME_COL_W)
         self.assertFalse(tab._pl_table.horizontalHeader().stretchLastSection())
+
+
+class TestMwr(unittest.TestCase):
+    """The money-weighted return (docs/mwr.md, docs/ui.md 8.62) on the
+    document's check cases."""
+
+    def _annual(self, cf):
+        from ui.assets_calc import annual_rate, xirr
+        return annual_rate(*xirr(cf))
+
+    def test_one_deposit_ten_percent(self):
+        self.assertAlmostEqual(self._annual([("2023-01-01", -1e6), ("2024-01-01", 1.1e6)]), 0.10, places=9)
+
+    def test_a_later_deposit_runs_for_less_time(self):
+        cf = [("2023-01-01", -1e6), ("2024-01-01", -5e5), ("2024-12-31", 1.76e6)]
+        self.assertAlmostEqual(self._annual(cf), 0.10, places=9)
+
+    def test_same_day_amounts_are_netted(self):
+        # 400k withdrawn and 700k left on the last day: 1.1M back, 10%.
+        cf = [("2023-01-01", -1e6), ("2024-01-01", 4e5), ("2024-01-01", 7e5)]
+        self.assertAlmostEqual(self._annual(cf), 0.10, places=9)
+
+    def test_two_rates_or_none_show_nothing(self):
+        from ui.assets_calc import xirr
+        self.assertIsNone(xirr([("2023-01-01", -100), ("2024-01-01", 230), ("2024-12-31", -132)])[0])  # 10% and 20%
+        self.assertIsNone(xirr([("2023-01-01", -100), ("2024-01-01", 0.0)])[0])                         # total loss
+        self.assertIsNone(xirr([("2023-01-01", -100), ("2023-01-01", 110)])[0])                         # one day
+        self.assertIsNone(xirr([])[0])
+
+    def test_a_few_days_are_solved_on_the_span(self):
+        from ui.assets_calc import xirr
+        growth, days = xirr([("2026-01-02", -100), ("2026-01-05", 105)])
+        self.assertEqual(days, 3)
+        self.assertAlmostEqual(growth, 1.05)
+
+    def _row(self, date, securities, flow=0.0):
+        return {"date": date, "securities": securities, "flow": flow}
+
+    def test_daily_rows_use_the_securities_and_the_flows(self):
+        from ui.assets_calc import annual_rate, mwr
+        # Withdrawn money is not part of the end value (the screen's total would give 50%).
+        daily = [self._row("2023-01-01", 1e6, 1e6), self._row("2023-06-01", 1.05e6),
+                 self._row("2024-01-01", 7e5, -4e5)]
+        self.assertAlmostEqual(annual_rate(*mwr(daily)), 0.10, places=9)
+        # From a start row: its value goes in, its own flow is left out.
+        growth, days = mwr(daily, daily[1])
+        self.assertEqual(days, 214)
+        self.assertAlmostEqual(growth, 1.1e6 / 1.05e6)
+
+    def test_summary_has_the_mwr(self):
+        daily = [dict(self._row("2025-01-01", 1e6, 1e6), twr=0.0, twr_usd=0.0, total=1e6, withdrawal=0.0,
+                      principal=1e6, principal_usd=0.0, fx=None),
+                 dict(self._row("2025-12-31", 1.1e6), twr=0.1, twr_usd=0.1, total=1.1e6, withdrawal=0.0,
+                      principal=1e6, principal_usd=0.0, fx=None),
+                 dict(self._row("2026-07-02", 1.21e6 + 5e5, 5e5), twr=0.21, twr_usd=0.21, total=1.71e6,
+                      withdrawal=0.0, principal=1.5e6, principal_usd=0.0, fx=None)]
+        s = summary(daily, Series({}), "2026")
+        self.assertIsNotNone(s["mwr_annual"])
+        self.assertAlmostEqual(s["mwr_ytd"], 0.10, places=9)     # 1.1M -> 1.21M, the deposit came on the last day
+
+    def test_the_tab_shows_the_mwr(self):
+        from ui.assets_tab import TradingRecordTab
+        tab = TradingRecordTab()
+        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                              "2026-01-16"))
+        for key in ("mwr_annual", "mwr_ytd"):
+            self.assertNotEqual(tab._kpi.cells[key][0].text(), "-", key)

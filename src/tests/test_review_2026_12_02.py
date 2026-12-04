@@ -310,7 +310,8 @@ class TestUsdPrincipalAndWeeklyRate(unittest.TestCase):
         self.assertEqual(tab._table.item(0, COL["week_twr"]).text(), "-")
         self.assertEqual(tab._kpi.cells["principal"][0].text(), "1,000")
         tab.show_result(_build([], [], {}, "2026-12-02"))           # the last rows were deleted
-        for key in ("securities", "withdrawal", "principal", "total_pl", "twr", "twr_annual", "twr_ytd", "kospi_ytd"):
+        for key in ("securities", "withdrawal", "principal", "total_pl", "twr", "twr_annual", "twr_ytd", "mwr_annual",
+                    "mwr_ytd", "kospi_ytd"):
             self.assertEqual(tab._kpi.cells[key][0].text(), "-", key)
 
 
