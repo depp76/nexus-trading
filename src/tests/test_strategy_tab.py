@@ -1262,7 +1262,7 @@ class TestMainTabsOneWidth(unittest.TestCase):
         from ui.common import EqualWidthTabBar
         tabs = QTabWidget()
         tabs.setTabBar(EqualWidthTabBar())
-        for name in ("Trading Universe", "Trading History", "Total Assets", "Strategy"):
+        for name in ("Trading Universe", "Trading History", "Total Asset", "Strategy"):
             tabs.addTab(QWidget(), name)
         bar = tabs.tabBar()
         widths = {bar.tabSizeHint(i).width() for i in range(bar.count())}

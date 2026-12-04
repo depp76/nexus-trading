@@ -57,24 +57,17 @@ class TestMoneyFields(_TabMixin, unittest.TestCase):
         tab = self._tab()
         for text in ("nan", "inf", "-inf", "NaN", "1e999"):
             with self.subTest(text=text):
-                tab._deposit_edit.setText(text)
-                tab._cma_edit.setText(text)
-                self.assertEqual((tab._get_deposit(), tab._get_cma()), (0.0, 0.0))
-        tab._deposit_edit.setText("1,234")
+                tab._deposit_lbl.setText(text)
+                self.assertEqual(tab._get_deposit(), 0.0)
+        tab._deposit_lbl.setText("1,234")
         self.assertEqual(tab._get_deposit(), 1234.0)
 
-    def test_total_asset_signal_stays_finite(self):
+    def test_stock_account_stays_finite(self):
+        # The total History sent went on 2026-12-04 (docs/ui.md 8.66); its own figure stays a number.
         tab = self._tab()
-        sent = []
-        tab.total_asset_updated.connect(lambda *a: sent.append(a))
-        tab._deposit_edit.setText("nan")
-        tab._cma_edit.setText("inf")
+        tab._deposit_lbl.setText("nan")
         tab._refresh_summary()
-        self.assertTrue(sent)
-        for args in sent:
-            for v in args:
-                if isinstance(v, float):
-                    self.assertTrue(math.isfinite(v), args)
+        self.assertEqual(tab._kpi_labels["stock_account"][0].text(), "0")
 
 
 class TestDartConnectClosesOnFailure(unittest.TestCase):

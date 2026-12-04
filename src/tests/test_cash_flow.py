@@ -6,7 +6,6 @@ import math
 import unittest
 from unittest.mock import patch
 
-from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import trade_db
@@ -319,31 +318,32 @@ class TestLedgerDividendColumns(TempDBMixin, unittest.TestCase):
         self.assertEqual(dlg._table.item(0, 6).text(), "삼성전자 · 850주 × 374원")
 
 
-class TestHistoryCashCheck(_Ledger, unittest.TestCase):
-    """Trading History's three ledger cells and the check after a KIS 조회 (docs/ui.md 8.43)."""
+class TestTotalAssetCashCheck(_Ledger, unittest.TestCase):
+    """The check after a KIS 조회 (docs/ui.md 8.43): Trading History hands it
+    over, Total Asset runs it and keeps the rows left for later (8.66)."""
 
     def _tab(self):
-        from ui.history_tab import TradingHistoryTab
-        patcher = patch.object(TradingHistoryTab, "_start_price_fetch", lambda self: None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        tab = TradingHistoryTab()
-        self.addCleanup(tab._settings_save_timer.stop)
-        return tab
+        from ui.assets_tab import TradingRecordTab
+        return TradingRecordTab()
 
     @staticmethod
     def _result(deposit, cma, auto):
         return {"deposit": deposit, "cma": cma, "cma_error": "", "rights": [], "schedule": {},
                 "dividend_error": "", "auto": auto}
 
-    def test_cells_come_from_the_ledger_and_keep_the_typed_values(self):
-        QSettings("PortfolioManagement", "PortfolioManagement").setValue("trading_history/principal", "123")
-        tab = self._tab()
-        self.assertEqual([e.text() for e in tab._ledger_edits()], ["200,000,000", "0", "100,000,000"])
-        self.assertTrue(all(e.isReadOnly() for e in tab._ledger_edits()))
-        s = QSettings("PortfolioManagement", "PortfolioManagement")
-        self.assertEqual(s.value("trading_history/principal"), "200,000,000")     # the Total Assets report reads it
-        self.assertEqual(s.value("trading_history/manual_backup/principal"), "123")
+    def test_history_hands_the_check_to_total_asset(self):
+        from ui.history_tab import TradingHistoryTab
+        with patch.object(TradingHistoryTab, "_start_price_fetch", lambda self: None):
+            history = TradingHistoryTab()
+        self.addCleanup(history._settings_save_timer.stop)
+        history._open_data = [{"ticker": "005930"}, {"ticker": "QQQM"}]
+        history._closed_data = [{"ticker": "000660", "sell_date": "2026-01-02"},     # before KIS_START
+                                {"ticker": "035420", "sell_date": "2026-10-01"}]
+        sent = []
+        history.cash_check_requested.connect(lambda b, t, u: sent.append((b, t, u)))
+        history._start_cash_check({"deposit": 1.0}, unattended=True)
+        self.assertEqual(sent, [({"deposit": 1.0}, ["005930", "035420"], True)])
+        self.assertFalse(hasattr(history, "_cash_pending_btn"))
 
     def test_unattended_check_records_interest_and_leaves_the_rest(self):
         tab = self._tab()
@@ -371,7 +371,6 @@ class TestHistoryCashCheck(_Ledger, unittest.TestCase):
         self.assertEqual(trade_db.load_cash_flows()[-1]["kind"], "cma_interest")
         self.assertEqual(len(trade_db.load_cash_flows()), 5)
         self.assertEqual([r["kind"] for r in tab._cash_pending], ["deposit"])
-        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")
 
     def test_in_balance_clears_the_pending_rows(self):
         tab = self._tab()

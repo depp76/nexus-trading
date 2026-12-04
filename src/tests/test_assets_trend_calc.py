@@ -461,7 +461,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual([b.text() for b in tab.findChildren(QPushButton) if not b.isHidden()],
                          ["그래프", "구성 통화(KRW)"])
         self.assertTrue(tab._resnap_btn.isHidden())
-        self.assertEqual(tab.export_state(), {"currency": "KRW"})
+        self.assertEqual(tab.export_state(), {"currency": "KRW", "cash_pending": [], "cash_summary": ""})
 
     def test_missing_tickers_are_reported_in_the_status_bar(self):
         from ui.assets_tab import TradingRecordTab
@@ -559,8 +559,6 @@ class TestTotalAssetsTab(unittest.TestCase):
         """The currency button touches neither the KPI strip nor the chart
         (its hover box included)."""
         tab, _col = self._tab()
-        tab.update_live_asset(5000.0)
-
         chart = self._chart(tab)
 
         def snapshot():
@@ -588,7 +586,7 @@ class TestTotalAssetsTab(unittest.TestCase):
     def test_currency_survives_a_new_result_and_the_state_round_trip(self):
         tab, col = self._tab()
         tab.import_state({"currency": "USD"})
-        self.assertEqual(tab.export_state(), {"currency": "USD"})
+        self.assertEqual(tab.export_state()["currency"], "USD")
         self.assertTrue(tab._currency_btn.isChecked())
         tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
                               "2026-01-16"))
@@ -681,16 +679,56 @@ class TestTotalAssetsTab(unittest.TestCase):
                          ["전체", "2025-02", "2025-01", "2025년 이전"])
         self.assertEqual(t.item(3, t.columnCount() - 1).text(), "+3")
 
-    def test_live_total_and_this_week(self):
+    def test_one_total_and_the_cma_block(self):
+        """The rebuilt last day is the one total (docs/ui.md 8.66; Trading
+        History's live total is gone); the CMA block came over from History."""
         tab, _col = self._tab()
-        lbl = tab._kpi.cells["live"][0]
-        # Before Trading History sends its value: the rebuilt total, its day on the tooltip (8.51).
-        self.assertIn("2026-01-16 기준 재계산", lbl.toolTip())
-        tab.update_live_asset(5000.0)
-        self.assertEqual(lbl.text(), "5,000")
-        self.assertIn("Trading History의 실시간", lbl.toolTip())
-        tab.update_live_asset(0.0)                        # a real 0 is shown, not replaced
-        self.assertEqual(lbl.text(), "0")
+        s = tab._result["summary"]
+        lbl = tab._kpi.cells["total"][0]
+        self.assertEqual(lbl.text(), f"{s['total']:,.0f}")
+        self.assertIn("2026-01-16 주식 계좌", lbl.toolTip())
+        self.assertNotIn("live", tab._kpi.cells)
+        self.assertNotEqual(tab._kpi.cells["week_pl"][0].text(), "-")
+        # FLOWS: 500 moved into the CMA, 5 of CMA interest; each account by its P/L (8.70).
+        cells = tab._kpi.cells
+        self.assertEqual(cells["cma"][0].text(), "505")
+        self.assertEqual(cells["cma_interest"][0].text(), "+5")
+        self.assertIn("순이체(투입금) 500", cells["cma"][0].toolTip())
+        self.assertIn("연 수익률", cells["cma_interest"][0].toolTip())
+        self.assertEqual(cells["stock_account"][0].text(), f"{s['stock_account']:,.0f}")
+        # 주식 손익 = the lots held now at their value minus their cost (8.71):
+        # AAA 5 left x 130 - half of 1,001; QQQM 1 x 1.1 x 1,500 - 1,400; ZZZ at its buy price (no prices).
+        self.assertAlmostEqual(s["stock_pl"], (5 * 130 - 500.5) + (1.1 * 1500 - 1400))
+        self.assertEqual(cells["stock_pl"][0].text(), "+400")
+        self.assertIn("매입 원가 1,950", cells["stock_pl"][0].toolTip())
+        self.assertIn("실현", cells["total_pl"][0].toolTip())
+        # 총자산 · 총 손익 · 이번 주 손익 · 출금 · 원금 first (8.71).
+        self.assertEqual(list(cells)[:7], ["total", "total_pl", "week_pl", "withdrawal", "principal",
+                                           "stock_account", "stock_pl"])
+        for gone in ("securities", "cma_principal"):
+            self.assertNotIn(gone, cells)
+
+    def test_strip_keeps_its_width(self):
+        # As on Trading History (docs/ui.md 8.72, 8.73): not stretched over a wide window.
+        tab = self._tab()[0]
+        tab.resize(2600, 500)
+        tab.show()
+        self.addCleanup(tab.close)
+        QApplication.processEvents()
+        self.assertEqual(tab._kpi.width(), tab._kpi.sizeHint().width())
+
+    def test_ledger_cells_open_the_ledger(self):
+        from unittest.mock import patch
+        from PyQt6.QtCore import QEvent, QPointF, Qt
+        from PyQt6.QtGui import QMouseEvent
+        tab, _col = self._tab()
+        with patch.object(tab, "open_cash_ledger") as opened:
+            for key in ("principal", "withdrawal"):
+                lbl = tab._kpi.cells[key][0]
+                ev = QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(1, 1), QPointF(1, 1),
+                                 Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+                self.assertTrue(tab.eventFilter(lbl, ev), key)
+            self.assertEqual(opened.call_count, 2)
 
     def _shown(self, tab):
         """Show `tab` for the test and destroy it afterwards: two shown tabs
@@ -897,6 +935,29 @@ class TestMwr(unittest.TestCase):
         growth, days = mwr(daily, daily[1])
         self.assertEqual(days, 214)
         self.assertAlmostEqual(growth, 1.1e6 / 1.05e6)
+
+    def test_account_pl_ignores_moves_between_the_accounts(self):
+        """docs/ui.md 8.70: a move between the stock account and the CMA changes
+        each account's value and net money in by the same amount, so neither
+        P/L nor the CMA's yield moves with it."""
+        from ui.assets_calc import cma_yield
+
+        def day(date, cash, stocks, cma, cma_in, flow=0.0):
+            return {"date": date, "cash": cash, "stocks": stocks, "cma": cma, "cma_principal": cma_in,
+                    "stock_cost": 40.0 if stocks else 0.0,
+                    "securities": cash + stocks + cma, "flow": flow, "principal": 1000.0, "withdrawal": 0.0,
+                    "total": cash + stocks + cma, "twr": 0.0, "twr_usd": 0.0, "principal_usd": 0.0, "fx": None}
+        # 1,000 in; 600 to the CMA on day 1; 10 of interest by day 366; 300 back to stocks on day 366.
+        before = [day("2025-01-01", 1000, 0, 0, 0, 1000), day("2025-01-02", 400, 0, 600, 600),
+                  day("2026-01-02", 400, 50, 610, 600)]
+        after = before[:-1] + [day("2026-01-02", 700, 50, 310, 300)]
+        a, b = summary(before, Series({}), "2026"), summary(after, Series({}), "2026")
+        # 주식 손익 is the held lots' value - cost (8.71): 50 - 40.
+        self.assertEqual((a["stock_pl"], a["cma_interest"]), (10.0, 10.0))
+        self.assertEqual((b["stock_pl"], b["cma_interest"]), (10.0, 10.0))
+        self.assertEqual((a["stock_in"], b["stock_in"]), (400.0, 700.0))       # only the ledger fact moves
+        self.assertAlmostEqual(cma_yield(before), 10 / 600)                     # 365 days at 600
+        self.assertIsNone(cma_yield(before[:1]))
 
     def test_summary_has_the_mwr(self):
         daily = [dict(self._row("2025-01-01", 1e6, 1e6), twr=0.0, twr_usd=0.0, total=1e6, withdrawal=0.0,

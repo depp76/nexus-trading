@@ -140,14 +140,14 @@ class TestDepositUnreadable(_TabMixin, unittest.TestCase):
 
     def test_tab_keeps_the_existing_deposit(self):
         tab = self._tab()
-        tab._deposit_edit.setText("500,000")
+        tab._deposit_lbl.setText("500,000")
         msgs = []
         tab.status_message.connect(msgs.append)
         tab._on_kis_account_fetched(self._result([], deposit=float("nan")), "")
-        self.assertEqual(tab._deposit_edit.text(), "500,000")
+        self.assertEqual(tab._deposit_lbl.text(), "500,000")
         self.assertIn("읽지 못해", msgs[-1])
         tab._on_kis_account_fetched(self._result([], deposit=0.0), "")
-        self.assertEqual(tab._deposit_edit.text(), "0")                           # a real 0 is applied
+        self.assertEqual(tab._deposit_lbl.text(), "0")                           # a real 0 is applied
 
 
 # ── review_codex.md #4: ledger-only symbols and balance paging ──────────────
@@ -349,12 +349,12 @@ class TestStaleSignals(_TabMixin, unittest.TestCase):
 
     def test_stale_kis_reply_is_dropped(self):
         tab = self._tab()
-        tab._deposit_edit.setText("7")
+        tab._deposit_lbl.setText("7")
         tab._deposit_thread = object()
         stale = _Emitter()
         stale.kis.connect(tab._on_kis_account_fetched)
         stale.kis.emit(self._result([], deposit=5.0), "")
-        self.assertEqual(tab._deposit_edit.text(), "7")
+        self.assertEqual(tab._deposit_lbl.text(), "7")
 
 
 # ── review_agy H17: debounced settings flushed ──────────────────────────────
@@ -362,17 +362,17 @@ class TestSettingsFlush(_TabMixin, unittest.TestCase):
 
     def test_export_state_writes_the_pending_edit(self):
         tab = self._tab()
-        tab._principal_edit.setText("1,234")
+        tab._deposit_lbl.setText("1,234")
         tab._on_deposit_changed()
         self.assertTrue(tab._settings_save_timer.isActive())
         tab.export_state()
         self.assertFalse(tab._settings_save_timer.isActive())
-        self.assertEqual(tab._settings.value("trading_history/principal"), "1,234")
+        self.assertEqual(tab._settings.value("trading_history/deposit"), "1,234")
 
     def test_nothing_written_without_a_pending_edit(self):
         tab = self._tab()
         tab.flush_pending_settings()
-        self.assertIsNone(tab._settings.value("trading_history/principal"))
+        self.assertIsNone(tab._settings.value("trading_history/deposit"))
 
 
 # ── review_agy H18 / M12-6: trade edit dialogs ──────────────────────────────

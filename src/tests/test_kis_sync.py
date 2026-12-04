@@ -370,7 +370,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         execs = [ex("2026-11-20", "1", "005930", "buy", 3, 100.0, name="삼성전자")]
         with patch("ui.history_tab.KisSyncDialog.exec", return_value=QDialog.DialogCode.Accepted):
             tab._on_kis_account_fetched(self._result(execs, holdings=[{"ticker": "005930", "qty": 3.0}]), "")
-        self.assertEqual(tab._deposit_edit.text(), "1,000,000")
+        self.assertEqual(tab._deposit_lbl.text(), "1,000,000")
         self.assertEqual([(r["company"], r["qty"]) for r in tab._open_data], [("삼성전자", 3.0)])
         self.assertIn("체결 1건 반영", msgs[-1])
         self.assertEqual(tab._kis_dialog.table.rowCount(), 1)
@@ -393,12 +393,12 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         tab = self._tab()
         with patch("ui.history_tab.QMessageBox.warning") as warn:
             tab._on_kis_account_fetched(dict(self._result([], deposit=5.0), exec_error="boom"), "")
-        self.assertEqual(tab._deposit_edit.text(), "5")
+        self.assertEqual(tab._deposit_lbl.text(), "5")
         self.assertIn("boom", warn.call_args.args[2])
 
     def test_auto_sync_saves_without_the_preview_and_leaves_the_deposit(self):
         tab = self._tab()
-        tab._deposit_edit.setText("7")
+        tab._deposit_lbl.setText("7")
         msgs = []
         tab.status_message.connect(msgs.append)
         execs = [ex("2026-11-20", "1", "005930", "buy", 3, 100.0, name="삼성전자")]
@@ -406,7 +406,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         with patch("ui.history_tab.KisSyncDialog.exec") as dlg_exec:
             tab._on_kis_account_fetched(dict(self._result(execs), costs=costs, auto=True), "")
         dlg_exec.assert_not_called()
-        self.assertEqual(tab._deposit_edit.text(), "7")
+        self.assertEqual(tab._deposit_lbl.text(), "7")
         self.assertEqual([(r["company"], r["buy_amount"]) for r in tab._open_data], [("삼성전자", 301.0)])
         self.assertIn("KIS 자동 반영: 체결 1건", msgs[-1])
 
@@ -451,7 +451,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         with patch("ui.history_tab.QMessageBox.warning") as warn:
             tab._on_kis_account_fetched(dict(self._result([], deposit=5.0), exec_error="boom"), "")
         warn.assert_not_called()
-        self.assertEqual(tab._deposit_edit.text(), "5")
+        self.assertEqual(tab._deposit_lbl.text(), "5")
         self.assertIn("체결 내역 조회 실패", msgs[-1])
         # a later manual 조회 shows its failure in a message box again
         with patch("ui.history_tab.QMessageBox.critical") as crit:

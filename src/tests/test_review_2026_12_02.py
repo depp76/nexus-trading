@@ -75,7 +75,12 @@ class TestCashCheck(unittest.TestCase):
         self.assertEqual(reconcile(flows, trades, deposit=600.0, cma=0.0)["deposit_gap"], 600 - (6_000 - 700 - 700 + 900))
 
 
-class TestCashCheckInTheTab(_HistoryTab, unittest.TestCase):
+class TestCashCheckInTheTab(TempDBMixin, unittest.TestCase):
+    """The cash check runs on Total Asset since 2026-12-04 (docs/ui.md 8.66)."""
+
+    def _tab(self):
+        from ui.assets_tab import TradingRecordTab
+        return TradingRecordTab()
 
     def test_an_unreadable_deposit_still_checks_the_cma(self):
         trade_db.add_cash_flows([{"date": "2026-12-01", "kind": "deposit", "amount": 1_000.0},
@@ -310,8 +315,8 @@ class TestUsdPrincipalAndWeeklyRate(unittest.TestCase):
         self.assertEqual(tab._table.item(0, COL["week_twr"]).text(), "-")
         self.assertEqual(tab._kpi.cells["principal"][0].text(), "1,000")
         tab.show_result(_build([], [], {}, "2026-12-02"))           # the last rows were deleted
-        for key in ("securities", "withdrawal", "principal", "total_pl", "twr", "twr_annual", "twr_ytd", "mwr_annual",
-                    "mwr_ytd", "kospi_ytd"):
+        for key in ("stock_account", "stock_pl", "cma", "cma_interest", "withdrawal", "principal", "total_pl", "twr",
+                    "twr_annual", "twr_ytd", "mwr_annual", "mwr_ytd", "kospi_ytd"):
             self.assertEqual(tab._kpi.cells[key][0].text(), "-", key)
 
 

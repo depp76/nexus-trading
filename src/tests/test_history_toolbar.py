@@ -42,39 +42,23 @@ class TestHistoryToolbar(unittest.TestCase):
         self.tab.status_message.connect(msgs.append)
         self.tab.show_stock_trades("005930")
         self.assertEqual(self._companies(), ["Samsung", "Samsung"])          # the closed and the open lot
-        self.assertEqual(self.tab._search_edit.text(), "005930")
+        self.assertEqual(self.tab._stock_filter, "005930")
         self.assertIn("005930", msgs[-1])
-
-    def test_search_filters_open_and_closed_rows_by_name_or_ticker(self):
-        tab = self.tab
-        tab._search_edit.setText("sams")
-        self.assertEqual(self._companies(), ["Samsung", "Samsung"])
-        tab._search_edit.setText("035720")
-        self.assertEqual(self._companies(), ["Kakao"])
-        tab._search_edit.clear()
+        chip = self.tab._filter_chip                                         # no search box (8.68): the chip clears it
+        self.assertFalse(chip.isHidden())
+        self.assertIn("005930", chip.text())
+        chip.click()
         self.assertEqual(len(self._companies()), 4)
+        self.assertTrue(chip.isHidden())
+        self.assertFalse(hasattr(self.tab, "_search_edit"))
 
-    def test_search_counts_the_korean_syllable_still_being_composed(self):
-        """2026-11-18: a Korean IME keeps the last syllable in pre-edit (out of
-        QLineEdit.text(), no textChanged), so "삼성전기" used to filter on "삼성전"
-        and list 삼성전자 as well until Enter."""
-        from PyQt6.QtGui import QInputMethodEvent
+    def test_filter_matches_open_and_closed_rows_by_name_or_ticker(self):
         tab = self.tab
-        tab._open_data[0]["company"] = "삼성전자"
-        tab._closed_data[1]["company"] = "삼성전기"
-        tab._apply_filter()
-        for committed, preedit in (("삼", ""), ("", "성"), ("성", "ㅈ"), ("", "전"), ("전", "ㄱ"), ("", "기")):
-            ev = QInputMethodEvent(preedit, [])
-            ev.setCommitString(committed)
-            QApplication.sendEvent(tab._search_edit, ev)
-        self.assertEqual(tab._search_edit.text(), "삼성전")              # Qt's committed text
-        self.assertEqual(tab._search_edit.search_text(), "삼성전기")
-        self.assertEqual(self._companies(), ["삼성전기"])
-        ev = QInputMethodEvent("", [])
-        ev.setCommitString("기")                                           # Enter / next key commits it
-        QApplication.sendEvent(tab._search_edit, ev)
-        self.assertEqual(self._companies(), ["삼성전기"])
-        tab._search_edit.clear()
+        tab.set_stock_filter("sams")
+        self.assertEqual(self._companies(), ["Samsung", "Samsung"])
+        tab.set_stock_filter("035720")
+        self.assertEqual(self._companies(), ["Kakao"])
+        tab.clear_stock_filter()
         self.assertEqual(len(self._companies()), 4)
 
     def test_period_and_summary_buttons_are_gone(self):
@@ -130,7 +114,9 @@ class TestHistoryToolbar(unittest.TestCase):
                 self.assertEqual(btn.width(), width)
                 self.assertGreaterEqual(width, btn.sizeHint().width())
 
-    def test_toolbar_is_one_row_with_add_trade_last(self):
+    def test_toolbar_is_one_row_kpis_first_add_trade_last(self):
+        # docs/ui.md 8.68: the KPI strip on the left, no search box.
+        from ui.common import KpiStrip
         tab = self.tab
         tab.resize(1500, 800)
         tab.show()
@@ -138,12 +124,44 @@ class TestHistoryToolbar(unittest.TestCase):
         app.processEvents()
         y = lambda w: w.mapTo(tab, w.rect().center()).y()   # noqa: E731
         x = lambda w: w.mapTo(tab, w.rect().topLeft()).x()  # noqa: E731
-        order = [tab._search_edit, tab._group_btn, tab._stale_btn,
-                 tab._fetch_dep_btn, tab._add_trade_btn]
-        self.assertEqual(len({y(w) for w in order}), 1)
+        strip = tab.findChild(KpiStrip)
+        buttons = [tab._group_btn, tab._stale_btn, tab._fetch_dep_btn, tab._add_trade_btn]
+        self.assertEqual(len({y(w) for w in buttons}), 1)
+        # Top-aligned with the KPI strip (8.69), not centred on it.
+        top = lambda w: w.mapTo(tab, w.rect().topLeft()).y()  # noqa: E731
+        self.assertEqual({top(w) for w in buttons}, {top(strip)})
+        order = [strip] + buttons
         self.assertEqual([x(w) for w in order], sorted(x(w) for w in order))
         self.assertFalse(hasattr(tab, "_open_stocks_combo"))
         self.assertFalse(hasattr(tab, "_reload_btn"))          # 2026-11-18: Universe refresh reloads this tab
+
+    def test_strip_keeps_its_width(self):
+        # 8.72: the strip does not stretch over the row, so a filter chip
+        # appearing does not change its spacing.
+        from ui.common import KpiStrip
+        strip = self.tab.findChild(KpiStrip)
+        self.tab.resize(1920, 600)
+        self.tab.show()
+        self.addCleanup(self.tab.close)
+        app.processEvents()
+        before = strip.width()
+        self.tab.set_stock_filter("005930")
+        app.processEvents()
+        self.assertEqual(strip.width(), before)
+        self.assertEqual(before, strip.sizeHint().width())
+
+    def test_buttons_sit_where_the_universe_toolbar_sits(self):
+        # A tab switch does not move the toolbar buttons (docs/ui.md 8.69).
+        from ui.universe_tab import UniverseTab
+        with patch("ui.universe_tab.safe_load_json", side_effect=lambda _p, default=None: default):
+            u = UniverseTab()
+        for t in (self.tab, u):
+            t.resize(1500, 600)
+            t.show()
+            self.addCleanup(t.close)
+        app.processEvents()
+        top = lambda w, t: w.mapTo(t, w.rect().topLeft()).y()  # noqa: E731
+        self.assertEqual(top(self.tab._add_trade_btn, self.tab), top(u.filters_btn, u))
 
     def test_stock_history_uses_open_lots_or_closed_trades(self):
         tab = self.tab
@@ -164,11 +182,13 @@ class TestHistoryToolbar(unittest.TestCase):
 
     def test_language_state_carries_the_search(self):
         tab = self.tab
-        tab._search_edit.setText("kakao")
+        tab.set_stock_filter("kakao")
         tab._group_btn.click()
         state = tab.export_state()
-        tab._search_edit.clear()
+        tab.clear_stock_filter()
         tab._on_grouping_changed("buy")
         tab.import_state(state)
-        self.assertEqual(tab._search_edit.text(), "kakao")
+        self.assertEqual(tab._stock_filter, "kakao")
+        self.assertEqual(self._companies(), ["Kakao"])
+        self.assertFalse(tab._filter_chip.isHidden())
         self.assertEqual((tab._group_btn.text(), tab._sort_by_date), ("보기(매수월별)", True))

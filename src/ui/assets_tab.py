@@ -1,4 +1,4 @@
-"""ui/assets_tab.py — TradingRecordTab, the "Total Assets" tab (docs/ui.md 8.44).
+"""ui/assets_tab.py — TradingRecordTab, the "Total Asset" tab (named "Total Assets" until 2026-12-04) (docs/ui.md 8.44).
 
 Total assets rebuilt from the records instead of typed in week by week (the
 Asset Trend tab merged into this one on 2026-12-02, user decision): the
@@ -7,10 +7,16 @@ stocks at each day's close, the CMA -- plus the withdrawals that became
 other assets. Maths in the Qt-free ui.assets_calc; inputs from
 AssetTrendThread.
 
-KPI strip: the live total Trading History sends (update_live_asset) and this
-week's P/L | securities · withdrawn · principal · total P/L | TWR (since the
-start, annualised, this year), MWR (annualised since the start, this year;
-docs/ui.md 8.62) and KOSPI this year. Below, three sub-tabs of one width:
+KPI strip (docs/ui.md 8.66): the total -- the last rebuilt day, today's live
+prices included; the one total of the app since History became the stock
+account's tab -- and this week's P/L | securities · CMA · CMA money-in · CMA
+interest | withdrawn · principal · total P/L | TWR (since the start,
+annualised, this year), MWR (annualised since the start, this year; 8.62)
+and KOSPI this year. 원금 · 출금 · CMA 투입금 open the cash-flow ledger.
+
+The cash check after a KIS 조회 (8.43) is run here since 2026-12-04 (8.66):
+Trading History fetches the balances and sends them (run_cash_check); the
+rows it leaves for the user wait on the 입출금 button in the corner. Below, three sub-tabs of one width:
 주간 (the weekly table) | 손익 분해 (one row per month from
 assets_calc.PL_MONTH_START, a row for what came before it, and the total) |
 종목별.
@@ -49,15 +55,19 @@ import datetime as _dt
 import logging
 import sqlite3
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QDialog, QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QWidget,
 )
 
 import trade_db
 from i18n import tr
-from threads.account_threads import AssetTrendThread
+from threads.account_threads import AssetTrendThread, KisCashThread
+from ui.cash_flow_calc import KIS_START, check_proposals, check_summary, split_auto
+from ui.dialogs.cash_check import CashCheckDialog
+from ui.dialogs.cash_ledger import CashLedgerDialog
 from ui.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build, snapshot_of, week_closed, week_key
 from ui.colors import LOSS, PROFIT, WARN
 from ui.dialogs.assets_chart import AssetsChartDialog, fmt_amount as _fmt, fmt_pct as _pct
@@ -71,7 +81,7 @@ from ui.theme import TEXT_SUB
 
 logger = logging.getLogger(__name__)
 
-_TITLE = "Total Assets"     # message boxes are titled with the tab name (docs/ui.md 8.5)
+_TITLE = "Total Asset"      # message boxes are titled with the tab name (docs/ui.md 8.5)
 
 # Cycle buttons (value, label); the first is the default and shows unchecked.
 # The 그래프 button (docs/ui.md 8.53): opens the chart window.
@@ -80,6 +90,11 @@ _CHART_LABEL = tr("그래프", "Chart")
 # weekly table's 구성 columns; the button and the rate show on 주간 only.
 # The 마감 갱신 button (docs/ui.md 8.59): shown while closed weeks differ from their snapshots.
 _RESNAP_LABEL = tr("마감 갱신", "Re-close")
+# Rows a KIS cash check found and nobody recorded yet (docs/ui.md 8.43, 8.66).
+_CASH_PENDING_LABEL = tr("입출금", "Cash")
+_LEDGER_TIP = tr("입출금 장부에서 계산 (누르면 장부가 열립니다)", "From the cash-flow ledger (click to open it)")
+# The KPI cells that open the ledger.
+_LEDGER_KEYS = ("principal", "withdrawal")
 _CURRENCY_STATES = (("KRW", tr("구성 통화(KRW)", "Parts (KRW)")), ("USD", tr("구성 통화(USD)", "Parts (USD)")))
 _GROUP_GAP = 12
 # Starting column widths of the 손익 분해 / 종목별 tables (px): month or code,
@@ -147,13 +162,17 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._result: dict = {}
         self._loaded_once = False
         self._currency = "KRW"
-        self._live_total: float | None = None   # Trading History's live total; None until it sends one
+        self._cash_thread = None          # the cash check after a KIS 조회 (8.43, 8.66)
+        self._cash_pending: list = []     # rows a check offered and the user left for later
+        self._cash_summary = ""
         self._auto = False            # the running computation is a 60 s tick
 
         root = QVBoxLayout(self)
         root.setContentsMargins(*TAB_MARGINS)
         root.setSpacing(TAB_SPACING)
-        root.addWidget(self._build_kpi_strip())
+        # Its own width, as on Trading History (docs/ui.md 8.72, 8.73): the
+        # cells keep their spacing on a wide window.
+        root.addWidget(self._build_kpi_strip(), 0, Qt.AlignmentFlag.AlignLeft)
         self._chart_dlg: AssetsChartDialog | None = None   # the 그래프 window, made on first use (8.53)
         self._tabs = QTabWidget()
         # 주간 | 손익 분해 | 종목별 at one width; the row is tall enough for the corner's button.
@@ -209,6 +228,10 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._rate_lbl = QLabel(tr("매매기준율: -", "USD/KRW base rate: -"))
         self._rate_lbl.setObjectName("muted")
         row.addWidget(self._rate_lbl)
+        self._cash_pending_btn = make_button(_CASH_PENDING_LABEL, on_click=self.review_cash_pending, tooltip=tr(
+            "KIS 대조에서 찾은 입출금·배당 중 아직 기록하지 않은 것", "Cash flows and dividends the KIS check found, not recorded yet"))
+        self._cash_pending_btn.hide()
+        row.addWidget(self._cash_pending_btn)
         self._resnap_btn = make_button(_RESNAP_LABEL, on_click=self.accept_snapshot_diffs)
         self._resnap_btn.hide()
         row.addWidget(self._resnap_btn)
@@ -225,19 +248,27 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                                                     "base rate, the principal at each deposit's rate. The other "
                                                     "columns, the KPIs and the chart stay in KRW."))
         row.addWidget(self._currency_btn)
-        fix_toolbar_widths([self._resnap_btn, self._chart_btn, self._currency_btn])
+        fix_toolbar_widths([self._cash_pending_btn, self._resnap_btn, self._chart_btn, self._currency_btn])
         return corner
 
     def _build_kpi_strip(self) -> KpiStrip:
         strip = KpiStrip()
         self._kpi = strip
-        strip.add("live", tr("총자산(실시간)", "Total (live)"))
+        # The whole wealth first (user direction 2026-12-04, docs/ui.md 8.71):
+        # 총자산 · 총 손익 · 이번 주 손익 · 출금 · 원금 | each account | the rates.
+        strip.add("total", tr("총자산", "Total"))
+        strip.add("total_pl", tr("총 손익", "Total P/L"))
         strip.add("week_pl", tr("이번 주 손익", "This Week P/L"))
-        strip.add_divider()
-        strip.add("securities", tr("증권 계좌", "Securities"))
         strip.add("withdrawal", tr("출금", "Withdrawn"))
         strip.add("principal", tr("원금", "Principal"))
-        strip.add("total_pl", tr("총 손익", "Total P/L"))
+        strip.add_divider()
+        # Each account (8.70): money moves between them at any time, so their
+        # net "money in" is no base for a figure.
+        strip.add("stock_account", tr("주식 계좌", "Stock Account"))
+        strip.add("stock_pl", tr("주식 손익", "Stock P/L"))
+        strip.add_divider()
+        strip.add("cma", "CMA")
+        strip.add("cma_interest", tr("CMA 이자", "CMA Interest"))
         strip.add_divider()
         strip.add("twr", tr("TWR (누적)", "TWR (cum.)"))
         strip.add("twr_annual", tr("TWR (연환산)", "TWR (ann.)"))
@@ -247,7 +278,20 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         strip.add("kospi_ytd", tr("KOSPI (올해)", "KOSPI (YTD)"))
         for _val, sub in strip.cells.values():
             sub.hide()
+        # 원금 · 출금 come from the ledger: a click opens it (moved from
+        # Trading History, docs/ui.md 8.66; CMA 투입금's cell went in 8.70).
+        for key in _LEDGER_KEYS:
+            lbl = strip.cells[key][0]
+            lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+            lbl.installEventFilter(self)
         return strip
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
+                and any(obj is self._kpi.cells[k][0] for k in _LEDGER_KEYS)):
+            self.open_cash_ledger()
+            return True
+        return super().eventFilter(obj, event)
 
     def _build_table(self) -> QTableWidget:
         table = QTableWidget(0, len(COLUMNS))
@@ -474,68 +518,94 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         if not s:
             # Nothing left to value (the last trade and ledger row were deleted):
             # the figures of the result before must not stay (review 2026-12-02).
-            for key in ("securities", "withdrawal", "principal", "total_pl", "twr", "twr_annual", "twr_ytd",
-                        "mwr_annual", "mwr_ytd", "kospi_ytd"):
+            for key in ("total", "total_pl", "week_pl", "withdrawal", "principal", "stock_account", "stock_pl", "cma",
+                        "cma_interest", "twr", "twr_annual", "twr_ytd", "mwr_annual", "mwr_ytd", "kospi_ytd"):
                 self._kpi.set_value(key, "-", tooltip="")
-            self._update_live_kpis()
             return
         set_value = self._kpi.set_value
-        for key in ("securities", "withdrawal", "principal"):
-            set_value(key, _fmt(s[key]))
+        set_value("total", _fmt(s["total"]), tooltip=tr(
+            f"{s['date']} 주식 계좌 {s['stock_account']:,.0f} + CMA {s['cma']:,.0f} + 출금 {s['withdrawal']:,.0f} "
+            "(장부 · 거래 · 종가로 다시 계산, 오늘은 실시간 시세)",
+            f"{s['date']} stock account {s['stock_account']:,.0f} + CMA {s['cma']:,.0f} + withdrawn "
+            f"{s['withdrawal']:,.0f} (rebuilt from the ledger, the trades and the closes; today at live prices)"))
+        # Per account (8.70): the P/L of each, unchanged by moves between them;
+        # the net moves are a ledger fact on the tooltips.
+        net_in = tr(f"\n순이체(투입금) {s['stock_in']:,.0f} = 원금 − CMA 순이체 -- 계좌 사이 이체마다 바뀌어 성과의 기준이 아님",
+                    f"\nNet money in {s['stock_in']:,.0f} = principal − CMA net moves -- changes with every move "
+                    "between the accounts, so no base for a return")
+        set_value("stock_account", _fmt(s["stock_account"]), tooltip=tr(
+            "예수금 + 주식 평가액", "Cash + stocks at their value") + net_in)
+        # 8.71: the lots held now, at their value minus their cost.
+        stock_pl, cost = s["stock_pl"], s["stock_cost"]
+        pct = f" ({stock_pl / cost * 100:+.1f}%)" if cost > 0 else ""
+        set_value("stock_pl", _fmt(stock_pl, signed=True), _color(stock_pl), tooltip=tr(
+            f"보유 종목 평가액 {s['stocks']:,.0f} − 매입 원가 {cost:,.0f}{pct}. 지금 주식 계좌 기준 "
+            "(Trading History의 평가 손익과 같은 값), 판 종목의 손익은 총 손익에",
+            f"Held lots at {s['stocks']:,.0f} − their cost {cost:,.0f}{pct}. The stock account as it "
+            "stands (Trading History's position P/L); what sold lots made is in the total P/L"))
+        cma_in = tr(f"\nCMA 순이체(투입금) {s['cma_principal']:,.0f} = 옮긴 돈 − 뺀 돈",
+                    f"\nCMA net money in {s['cma_principal']:,.0f} = moved in − taken out")
+        set_value("cma", _fmt(s["cma"]), tooltip=tr("장부의 CMA 잔고. KIS 잔고와의 차이는 KIS 조회의 대조가 알려 줍니다",
+                                                    "The ledger's CMA balance; KIS 조회's check reports a gap to "
+                                                    "the KIS balance") + cma_in)
+        interest, rate = s["cma_interest"], s.get("cma_yield")
+        set_value("cma_interest", _fmt(interest, signed=True), _color(interest) if round(interest) else None,
+                  tooltip=tr("CMA − 순이체: CMA의 성과", "CMA − net money in: what the CMA earned") + (tr(
+                      f"\n연 수익률 약 {rate * 100:.2f}% (이자 ÷ 평균 잔고, 이체와 무관)",
+                      f"\nAbout {rate * 100:.2f}% a year (interest ÷ average balance; moves do not change it)")
+                      if rate is not None else ""))
+        set_value("withdrawal", _fmt(s["withdrawal"]), tooltip=_LEDGER_TIP + tr(
+            "\n순출금: 뺀 돈 − 다시 넣은 돈. 주식 계좌와 CMA 사이의 이체는 출금이 아닙니다.",
+            "\nNet withdrawal: money taken out − money put back. Moves between the stock account "
+            "and the CMA are not withdrawals."))
+        set_value("principal", _fmt(s["principal"]), tooltip=_LEDGER_TIP + tr(
+            "\n입금 − 그중 출금을 되돌려 넣은 몫 (출금 누계를 넘는 초과분만 원금)",
+            "\nDeposits − the part that paid back withdrawals (only money beyond them is principal)"))
         pl = s["total_pl"]
-        set_value("total_pl", _fmt(pl, signed=True), _color(pl), tooltip=tr("총자산 − 원금", "Total assets − principal"))
+        part = (self._result or {}).get("breakdown", {}).get("total") or {}
+        detail = ""
+        if part:
+            detail = tr(f"\n= 실현 {part.get('realized', 0):+,.0f} + 평가 {part.get('unrealized', 0):+,.0f} "
+                        f"+ 배당 {part.get('dividend', 0):+,.0f} + 예탁금 이자 {part.get('interest', 0):+,.0f} "
+                        f"+ CMA 이자 {part.get('cma_interest', 0):+,.0f} + 기타 {part.get('other', 0):+,.0f}",
+                        f"\n= realized {part.get('realized', 0):+,.0f} + unrealized {part.get('unrealized', 0):+,.0f} "
+                        f"+ dividends {part.get('dividend', 0):+,.0f} + deposit interest {part.get('interest', 0):+,.0f} "
+                        f"+ CMA interest {part.get('cma_interest', 0):+,.0f} + other {part.get('other', 0):+,.0f}")
+        set_value("total_pl", _fmt(pl, signed=True), _color(pl), tooltip=tr(
+            "총자산 − 원금 (출금한 수익 포함, 누적)", "Total − principal (withdrawn gains included, since the start)") + detail)
         twr = s.get("twr")
         set_value("twr", _pct(twr), _color(twr), tooltip=tr(
-            f"{s['since']}부터, 증권 계좌 자산 기준 시간가중수익률 (같은 기간 KOSPI {_pct(s.get('kospi'))})",
-            f"Since {s['since']}, time-weighted return of the securities "
-            f"(KOSPI over the same span {_pct(s.get('kospi'))})"))
+            f"{s['since']}부터, 전체 운용 자산(주식 계좌 + CMA) 기준 시간가중수익률. 외부 입출금만 반영, "
+            f"계좌 사이 이체는 무관 (같은 기간 KOSPI {_pct(s.get('kospi'))})",
+            f"Since {s['since']}, time-weighted return of all the invested money (stock account + CMA); "
+            f"only money in and out of them counts, not moves between them (KOSPI over the same span "
+            f"{_pct(s.get('kospi'))})"))
         for key in ("twr_annual", "twr_ytd", "kospi_ytd"):
             v = s.get(key)
             set_value(key, _pct(v), _color(v))
         # 8.62: the money-weighted return; "-" when the flows allow no single rate.
-        mwr_tip = tr("금액가중수익률(XIRR): 입금·출금한 날짜와 금액, 지금 증권 계좌 평가액으로 계산. "
+        mwr_tip = tr("금액가중수익률(XIRR): 전체 운용 자산(주식 계좌 + CMA)에 입금·출금한 날짜와 금액, 지금 평가액으로 계산. "
                      "돈이 많을 때의 수익률이 더 크게 반영된다. 해가 없거나 둘 이상이면 -",
-                     "Money-weighted return (XIRR) from the days and amounts of each deposit and withdrawal and "
-                     "today's securities; the return while more money was in counts more. - when no single rate fits")
+                     "Money-weighted return (XIRR) of all the invested money (stock account + CMA) from the days "
+                     "and amounts of each deposit and withdrawal and today's value; the return while more money was in counts more. - when no single rate fits")
         v = s.get("mwr_annual")
         set_value("mwr_annual", _pct(v), _color(v), tooltip=tr(f"{s['since']}부터, 연환산. ", f"Since {s['since']}, annualised. ") + mwr_tip)
         v = s.get("mwr_ytd")
         set_value("mwr_ytd", _pct(v), _color(v), tooltip=tr("작년 마지막 평가액부터 올해 기간 수익률. ",
                                                             "This year's period return from last year's last value. ") + mwr_tip)
-        self._update_live_kpis()
+        self._fill_week_pl(s)
 
-    def update_live_asset(self, current_total: float):
-        """Trading History's live total (its total_asset_updated signal)."""
-        self._live_total = current_total
-        self._update_live_kpis()
-
-    def _update_live_kpis(self):
-        s = (self._result or {}).get("summary") or {}
+    def _fill_week_pl(self, s: dict):
+        """This week's P/L: today's total P/L minus that of the last row of an
+        earlier week (flows excluded, docs/ui.md 8.44)."""
         weekly = (self._result or {}).get("weekly") or []
-        # A real 0 from Trading History is a value, not "missing" (8.51); until
-        # History sends one, the rebuilt total of the last day stands in and
-        # the tooltip says so, with its day.
-        if self._live_total is not None:
-            live = self._live_total
-            tip = tr("Trading History의 실시간 총자산 (평가액 + 예수금 + CMA + 출금)",
-                     "Trading History's live total (valuation + cash + CMA + withdrawn)")
-        else:
-            live = s.get("total")
-            tip = tr(f"{s.get('date', '-')} 기준 재계산 값 (장부 · 거래 · 종가). Trading History의 실시간 값이 오면 바뀝니다",
-                     f"Rebuilt for {s.get('date', '-')} (ledger, trades, closes); replaced by Trading History's "
-                     "live total when it arrives")
-        if live is None:
-            self._kpi.set_value("live", "-")
-            self._kpi.set_value("week_pl", "-")
-            return
-        self._kpi.set_value("live", _fmt(live), tooltip=tip)
         this_week = _dt.date.today().isocalendar()[:2]
         before = [w for w in weekly if _dt.date.fromisoformat(w["date"]).isocalendar()[:2] < this_week]
         if not before or not s:
             self._kpi.set_value("week_pl", "-")
             return
         last = before[-1]
-        pl = live - s["principal"] - last["cum_pl"]
+        pl = s["total_pl"] - last["cum_pl"]
         self._kpi.set_value("week_pl", _fmt(pl, signed=True), _color(pl), tooltip=tr(
             f"{last['date']} 종가 대비 총 손익의 변화 (입출금 제외)",
             f"Change of the total P/L since the {last['date']} close (flows excluded)"))
@@ -727,10 +797,109 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
 
     # ---language switch (main.switch_language) ---
     def export_state(self) -> dict:
-        return {"currency": self._currency}
+        # The rows a cash check left for the user are plain dicts; without this
+        # they would be gone until the next check.
+        return {"currency": self._currency, "cash_pending": [dict(r) for r in self._cash_pending],
+                "cash_summary": self._cash_summary}
 
     def import_state(self, state: dict) -> None:
         self._set_currency(state.get("currency", "KRW"))
+        if state.get("cash_pending"):
+            self._cash_summary = state.get("cash_summary", "")
+            self._set_cash_pending(state["cash_pending"])
+
+    # ---the cash-flow ledger and the cash check (docs/ui.md 8.43; here since 8.66) ---
+    def open_cash_ledger(self) -> None:
+        dlg = CashLedgerDialog(self)
+        dlg.changed.connect(self._on_ledger_changed)
+        dlg.exec()
+
+    def _on_ledger_changed(self) -> None:
+        """The ledger changed: recompute (quietly once the tab has loaded)."""
+        if self._loaded_once:
+            self.refresh(auto=True)
+
+    def run_cash_check(self, balances, tickers: list, unattended: bool) -> None:
+        """Trading History's KIS 조회 finished (its cash_check_requested):
+        compare the KIS balances with the ledger and the trades, and look for
+        dividends of `tickers`. `balances` is the KisAccountThread result when
+        it read both accounts; None lets the thread read them. Unattended (the
+        auto sync, the start-up sync): interest is recorded straight away, the
+        rest waits on the 입출금 button; otherwise one window."""
+        if self._cash_thread is not None and self._cash_thread.isRunning():
+            return
+        if balances is not None and (balances.get("cma_error") or "cma" not in balances):
+            balances = None
+        thread = KisCashThread(list(tickers), KIS_START, balances=balances, auto=unattended)
+        thread.finished.connect(self._on_cash_checked)
+        self._track_thread(thread, "_cash_thread")
+        thread.start()
+
+    def _on_cash_checked(self, result: dict, err: str):
+        if stale_sender(self, "_cash_thread"):
+            return
+        if err:
+            logger.warning("Cash check failed: %s", err)
+            self.status_message.emit(tr(f"입출금 대조 실패: {err}", f"Cash check failed: {err}"))
+            return
+        try:
+            flows, trades = trade_db.load_cash_flows(), trade_db.load_all_trades()
+        except sqlite3.Error:
+            logger.error("Cash check: DB read failed", exc_info=True)
+            return
+        check, proposals = check_proposals(result, flows, trades, _dt.date.today().isoformat())
+        self._cash_summary = check_summary(result, check)
+        if result.get("dividend_error"):
+            logger.warning("Cash check: dividend lookup failed: %s", result["dividend_error"])
+        if result.get("auto"):
+            auto, rest = split_auto(proposals)
+            saved = self._save_cash_rows(auto)
+            self._set_cash_pending(rest)
+            if saved:
+                self.status_message.emit(tr(f"입출금: 이자 {saved}건 자동 기록", f"Cash: {saved} interest entr(y/ies) recorded"))
+            if rest:
+                self.status_message.emit(tr(f"입출금: 확인할 기록 {len(rest)}건 (Total Asset의 입출금 버튼)",
+                                            f"Cash: {len(rest)} entr(y/ies) to confirm (the Cash button on Total Asset)"))
+            return
+        self._set_cash_pending(proposals)
+        if not proposals:
+            self.status_message.emit(tr("입출금: 장부와 KIS 잔고가 일치합니다", "Cash: the ledger matches the KIS balances"))
+            return
+        self.review_cash_pending()
+
+    def review_cash_pending(self, _checked: bool = False) -> None:
+        """The window with the rows waiting (CashCheckDialog): 기록 saves the
+        ticked ones; what is left stays pending."""
+        if not self._cash_pending:
+            return
+        dlg = CashCheckDialog(self._cash_pending, self._cash_summary, self)
+        self._cash_dialog = dlg            # tests drive it
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = dlg.chosen()
+        saved = self._save_cash_rows(chosen)
+        self._set_cash_pending(dlg.left() if saved == len(chosen) else self._cash_pending)
+        if saved:
+            self.status_message.emit(tr(f"입출금: {saved}건 기록", f"Cash: {saved} entr(y/ies) recorded"))
+
+    def _save_cash_rows(self, rows: list[dict]) -> int:
+        """Add rows to the ledger and recompute; returns how many."""
+        if not rows:
+            return 0
+        try:
+            n = trade_db.add_cash_flows([dict(r, source=r.get("source") or "kis_check") for r in rows])
+        except (sqlite3.Error, ValueError) as e:
+            logger.error("Cash flow save failed", exc_info=True)
+            self.status_message.emit(tr(f"입출금 저장 실패: {e}", f"Cash flow save failed: {e}"))
+            return 0
+        self._on_ledger_changed()
+        return n
+
+    def _set_cash_pending(self, rows: list[dict]) -> None:
+        self._cash_pending = list(rows)
+        n = len(self._cash_pending)
+        self._cash_pending_btn.setText(f"{_CASH_PENDING_LABEL} ({n})" if n else _CASH_PENDING_LABEL)
+        self._cash_pending_btn.setVisible(bool(n))
 
 
 def _same_result(a: dict, b: dict) -> bool:
@@ -741,4 +910,5 @@ def _same_result(a: dict, b: dict) -> bool:
 
 
 # Every label the currency button can show (it keeps the shared toolbar width).
-register_toolbar_labels(*(label for _, label in _CURRENCY_STATES), _CHART_LABEL, f"{_RESNAP_LABEL} (99)")
+register_toolbar_labels(*(label for _, label in _CURRENCY_STATES), _CHART_LABEL, f"{_RESNAP_LABEL} (99)",
+                        f"{_CASH_PENDING_LABEL} (99)")

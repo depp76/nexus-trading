@@ -13,6 +13,7 @@ import trade_db
 from data.collectors import kis
 from tests.test_trade_db import TempDBMixin
 from ui.history_calc import summarize_positions
+from ui.theme import TEXT as TEXT_COLOR
 
 app = QApplication.instance() or QApplication([])
 
@@ -110,7 +111,9 @@ class TestSummaryWithCma(unittest.TestCase):
         self.assertEqual(agg["cma_interest"], 0.0)
 
 
-class TestHistoryTabCma(TempDBMixin, unittest.TestCase):
+class TestHistoryTabStockAccount(TempDBMixin, unittest.TestCase):
+    """Trading History shows the stock account only (docs/ui.md 8.66): no CMA,
+    no ledger figures, no total; 예수금 is KIS 조회's read-only figure (8.63)."""
 
     def _tab(self):
         from ui.history_tab import TradingHistoryTab
@@ -122,61 +125,72 @@ class TestHistoryTabCma(TempDBMixin, unittest.TestCase):
         self.addCleanup(tab._settings_save_timer.stop)
         return tab
 
-    def _result(self, cma, cma_error=""):
-        return {"deposit": 1_000_000.0, "cma": cma, "cma_error": cma_error, "holdings": [],
+    def _result(self, deposit, cma=5_000_000.0):
+        return {"deposit": deposit, "cma": cma, "cma_error": "", "holdings": [],
                 "executions": [], "markets": {}, "exec_error": ""}
 
-    def _ledger(self, *rows):
-        trade_db.add_cash_flows([{"date": d, "kind": k, "amount": a} for d, k, a in rows])
-
-    def test_kis_fills_the_cma_and_the_ledger_gives_the_money_in(self):
-        # 투입금 comes from the cash-flow ledger since 2026-12-02 (docs/ui.md 8.43).
-        self._ledger(("2026-12-01", "deposit", 101_000_000.0), ("2026-12-01", "to_cma", 100_000_000.0))
+    def test_the_strip_holds_the_stock_account_only(self):
         tab = self._tab()
-        msgs = []
-        tab.status_message.connect(msgs.append)
-        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")
-        tab._on_kis_account_fetched(self._result(100_000_000.0), "")
-        self.assertEqual(tab._cma_edit.text(), "100,000,000")
-        self.assertTrue(any("CMA 100,000,000" in m for m in msgs))
-        self.assertEqual(tab._kpi_labels["total_asset"][0].text(), "101,000,000")
-        self.assertEqual(tab._kpi_labels["cma_interest"][0].text(), "+0")
+        self.assertEqual(list(tab._kpi_labels),
+                         ["stock_account", "deposit", "cost_basis", "eval_total", "pos_pl"])
+        for gone in ("_cma_edit", "_cma_principal_edit", "_principal_edit", "_withdrawal_edit"):
+            self.assertFalse(hasattr(tab, gone), gone)
 
-        tab._on_kis_account_fetched(self._result(100_250_000.0), "")
-        self.assertEqual(tab._cma_principal_edit.text(), "100,000,000")      # only the balance moves
-        self.assertEqual(tab._kpi_labels["cma_interest"][0].text(), "+250,000")
-        self.assertEqual(tab._kpi_labels["total_asset"][0].text(), "101,250,000")
-
-    def test_total_pl_includes_the_cma_interest(self):
-        self._ledger(("2026-12-01", "deposit", 100_000_000.0), ("2026-12-01", "to_cma", 99_000_000.0))
+    def test_the_strip_sits_in_the_toolbar_row(self):
+        # First in the toolbar row, no row of its own (docs/ui.md 8.67, 8.68).
         tab = self._tab()
-        tab._on_kis_account_fetched(self._result(99_000_000.0), "")      # money in 99M, deposit 1M
-        tab._on_kis_account_fetched(self._result(99_300_000.0), "")      # +300k interest
-        total_pl = tab._kpi_labels["total_pl"][0]
-        self.assertEqual(total_pl.text(), "+300,000")
-        self.assertIn("CMA 이자 +300,000", total_pl.toolTip())
-        self.assertIn("주식 등 +0", total_pl.toolTip())
-        self.assertEqual(tab._kpi_labels["total_pl_pct"][0].text(), "+0.3%")
+        row = tab.layout().itemAt(0).layout()
+        widgets = [row.itemAt(i).widget() for i in range(row.count())]
+        strip = tab._kpi_labels["stock_account"][0].parentWidget().parentWidget()
+        self.assertIs(widgets[0], strip)
+        self.assertLess(widgets.index(strip), widgets.index(tab._group_btn))
+        from ui.common import KpiStrip
+        self.assertEqual(tab.findChildren(KpiStrip), [strip])                  # the only strip
+        self.assertNotIsInstance(tab.layout().itemAt(1).widget(), KpiStrip)    # the table comes next
 
-    def test_failed_or_unreadable_cma_keeps_the_fields(self):
+    def test_kis_fills_the_deposit_and_the_stock_account(self):
+        trade_db.add_cash_flows([{"date": "2026-12-01", "kind": "deposit", "amount": 9_000_000.0}])
         tab = self._tab()
-        tab._cma_edit.setText("5,000")
-        for result in (self._result(float("nan")), self._result(float("nan"), "boom")):
-            tab._on_kis_account_fetched(result, "")
-            self.assertEqual(tab._cma_edit.text(), "5,000")
-            self.assertEqual(tab._cma_principal_edit.text(), "0")             # the (empty) ledger's figure
-        self.assertEqual(tab._kpi_labels["cma_interest"][0].text(), "—")
+        tab._on_kis_account_fetched(self._result(1_000_000.0), "")
+        self.assertEqual(tab._deposit_lbl.text(), "1,000,000")
+        # No open lots: the stock account is the deposit; the CMA and the ledger stay out of it.
+        self.assertEqual(tab._kpi_labels["stock_account"][0].text(), "1,000,000")
+        self.assertIn("Total Asset", tab._kpi_labels["stock_account"][0].toolTip())
 
-    def test_cma_balance_is_saved_and_reloaded(self):
+    def test_deposit_is_a_plain_figure(self):
+        # A label like every other cell (docs/ui.md 8.73), not an input field.
+        from PyQt6.QtWidgets import QLabel
         tab = self._tab()
-        tab._cma_edit.setText("7,000")
-        tab._on_deposit_changed()
+        self.assertIs(type(tab._deposit_lbl), QLabel)
+        self.assertIs(tab._deposit_lbl, tab._kpi_labels["deposit"][0])
+
+    def test_nothing_to_show_is_a_dash_and_old_colors_go(self):
+        # 8.73: "-" with no positions; a P/L back at 0 loses its color.
+        tab = self._tab()
+        tab._open_data, tab._closed_data = [], []
+        tab._refresh_summary()
+        for key in ("cost_basis", "eval_total", "pos_pl"):
+            self.assertEqual(tab._kpi_labels[key][0].text(), "-", key)
+        rec = {"company": "A", "market": "KOSPI", "buy_date": "2026-01-01", "orig_key": "k1",
+               "buy_price": 100.0, "qty": 10.0, "buy_amount": 1000.0, "curr_price": 120.0,
+               "sell_date": "", "sell_price": 0.0, "sell_qty": 0.0, "sell_amount": 0.0}
+        tab._open_data = [rec]
+        tab._refresh_summary()
+        lbl = tab._kpi_labels["pos_pl"][0]
+        self.assertIn("color:#", lbl.styleSheet())
+        self.assertNotIn(TEXT_COLOR, lbl.styleSheet())
+        tab._open_data = [dict(rec, curr_price=100.0)]
+        tab._refresh_summary()
+        self.assertEqual(lbl.text(), "+0")
+        self.assertIn(TEXT_COLOR, lbl.styleSheet())
+
+    def test_deposit_is_saved_and_reloaded(self):
+        tab = self._tab()
+        tab._on_kis_account_fetched(self._result(7_000.0), "")
         tab.flush_pending_settings()
         settings = QSettings("PortfolioManagement", "PortfolioManagement")
-        self.assertEqual(settings.value("trading_history/cma"), "7,000")
+        self.assertEqual(settings.value("trading_history/deposit"), "7,000")
         again = self._tab()
-        self.assertEqual(again._cma_edit.text(), "7,000")
+        self.assertEqual(again._deposit_lbl.text(), "7,000")
 
 
-if __name__ == "__main__":
-    unittest.main()

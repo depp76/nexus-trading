@@ -3,6 +3,12 @@
 Split out from: main.py (2026-08-29 feat/3-1-modularize, Phase 4)
 Contains:
   TradingHistoryTab
+
+The stock account's tab since 2026-12-04 (user direction, docs/ui.md 8.66):
+its KPIs are the stock account only (주식 계좌 = 평가액 + 예수금, 예수금,
+매입 원가, 평가액, 평가 손익); 총자산, 원금, 출금, the CMA and the ledger
+moved to Total Asset, which also runs the cash check after a KIS 조회
+(cash_check_requested).
 """
 from i18n import tr
 import logging
@@ -13,24 +19,22 @@ import datetime as _dt
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
-    QTableWidget, QLineEdit, QHeaderView, QPushButton, QMessageBox, QDialog, QMenu,
+    QTableWidget, QHeaderView, QPushButton, QMessageBox, QDialog, QMenu,
 )
-from PyQt6.QtCore import Qt, QEvent, QThread, pyqtSignal, QSettings, QTimer
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSettings, QTimer
 
 import trade_db
 from data_fetcher import is_kr_code
 
-from threads.account_threads import KisAccountThread, KisCashThread, PositionPriceFetchThread
+from threads.account_threads import KisAccountThread, PositionPriceFetchThread
 from threads.realtime import RealtimePriceThread
 from ui.table_headers import GroupedHeaderView
 from ui.dialogs import (
     TradeEntryDialog,
     StockTradeHistoryDialog,
     KisSyncDialog,
-    CashCheckDialog,
-    CashLedgerDialog,
 )
-from ui.cash_flow_calc import KIS_START, check_proposals, check_summary, replay, split_auto
+from ui.cash_flow_calc import KIS_START
 from ui.kis_sync import plan_kis_import
 from ui.split_calc import kis_split_corrections, recorded, set_split
 
@@ -38,13 +42,12 @@ logger = logging.getLogger(__name__)
 
 
 from ui.common import (
-    _fmt_num_edit, ThreadOwnerMixin, SearchLineEdit,
+    ThreadOwnerMixin,
     BTN_H, FooterBar, make_button, setup_table, TAB_MARGINS, TAB_SPACING,
     KpiStrip, install_table_keys, clear_selection_on_outside_click,
     fix_toolbar_widths, register_toolbar_labels, retire_thread,
 )
 from ui.colors import PROFIT, LOSS
-from ui.theme import ACCENT, LINE_STRONG
 from ui.history_calc import compute_pl_fields, build_monthly_rows, summarize_positions
 from ui.history_table import fill_table_rows, SectionTable, SECTIONS, COLUMNS
 from ui.delegates import TradeStateDelegate
@@ -66,13 +69,13 @@ def _is_quote(price) -> bool:
         return False
 
 
-def _make_rw_edit(placeholder: str = "") -> QLineEdit:
-    e = QLineEdit()
-    e.setPlaceholderText(placeholder)
-    e.setAlignment(Qt.AlignmentFlag.AlignRight)
-    e.setFixedWidth(110)
-    e.setFixedHeight(_BTN_H)
-    return e
+def _fmt_amount_text(text: str) -> str:
+    """A saved amount with thousands commas ("1234" -> "1,234"); as it is when
+    it does not read as a number."""
+    try:
+        return f"{int(float(text.replace(',', ''))):,}"
+    except ValueError:
+        return text
 
 
 def _toolbar_hbox() -> QHBoxLayout:
@@ -85,8 +88,6 @@ def _toolbar_hbox() -> QHBoxLayout:
 
 # Message boxes are titled with the tab name (docs/ui.md 8.5).
 _TITLE = "Trading History"
-_LBL_CASH_PENDING = tr("입출금", "Cash")
-_LEDGER_TIP = tr("입출금 장부에서 계산 (누르면 장부가 열립니다)", "From the cash-flow ledger (click to open it)")
 # KIS 조회 with nothing imported yet: how far back to ask for executions (the recent TR covers ~3 months).
 _KIS_FIRST_LOOKBACK_DAYS = 89
 # Unattended KIS sync (user direction 2026-11-24, docs/ui.md 8.28): at most this
@@ -124,7 +125,10 @@ def _buy_order_key(row) -> tuple:
 
 class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     """Trading History tab - load from Excel and display closed/open positions."""
-    total_asset_updated = pyqtSignal(float)
+    # A KIS 조회 finished (docs/ui.md 8.43, 8.66): (the KisAccountThread result
+    # with both balances, or None to read them again; the KR tickers whose
+    # dividends to look for; unattended). Total Asset runs the cash check.
+    cash_check_requested = pyqtSignal(object, list, bool)
     # 60 s price refresh result -> MainWindow's header refresh status (docs/ui.md 8.8)
     price_refresh_failed = pyqtSignal(str)
     price_refresh_ok = pyqtSignal()
@@ -160,10 +164,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # reloads so a reload does not show recorded shares until prices return.
         self._kis_splits: dict = {}
         self._price_splits: dict = {}
-        # True while the price fetch for freshly loaded open lots is running:
-        # until it answers the lots are valued at cost, so total_asset_updated
-        # is held back (review 2026-11-23 #2; see _refresh_summary).
-        self._valuation_pending = False
         self._deposit_thread = None
         self._kis_dialog = None          # the last KIS 조회 preview (tests drive it)
         self._kis_preview_open = False   # a manual preview is waiting: the auto sync stays out
@@ -174,8 +174,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._kis_retry_timer.setSingleShot(True)
         self._kis_retry_timer.setInterval(_KIS_START_RETRY_MS)
         self._kis_retry_timer.timeout.connect(self._retry_startup_kis_sync)
-        self._cash_thread = None         # the cash check after a KIS 조회 (docs/ui.md 8.43)
-        self._cash_pending: list = []    # rows a check offered and the user left for later
         self._row_data: list = []   # (kind, rec) per visible table row
         self._settings = QSettings("PortfolioManagement", "PortfolioManagement")
         self._settings_save_timer = QTimer(self)
@@ -184,7 +182,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._settings_save_timer.timeout.connect(self._flush_settings)
         self._build_ui()
         self._load_settings()
-        self.load_ledger_figures()
 
         # Real-time price refresh is driven solely by MainWindow's global 60s
         # auto-update timer (UniverseTab.auto_lightweight_tick ->
@@ -215,55 +212,13 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._migrate_legacy_settings()
         for key, edit in self._money_edits().items():
             value = self._settings.value(f"trading_history/{key}", "")
-            if value:
-                edit.setText(str(value))
-                _fmt_num_edit(edit, str(value))
-
-    def _ledger_edits(self) -> tuple:
-        """The cells the cash-flow ledger fills (docs/ui.md 8.43)."""
-        return (self._principal_edit, self._withdrawal_edit, self._cma_principal_edit)
-
-    def eventFilter(self, obj, event):
-        if (event.type() == QEvent.Type.MouseButtonRelease and obj in self._ledger_edits()
-                and event.button() == Qt.MouseButton.LeftButton):
-            self.open_cash_ledger()
-            return True
-        return super().eventFilter(obj, event)
-
-    # ---the cash-flow ledger (docs/ui.md 8.39, 8.43) ---
-    _LEDGER_KEYS = ("principal", "withdrawal", "cma_principal")
-
-    def load_ledger_figures(self) -> None:
-        """원금 · 출금 · CMA 투입금 from the ledger. They are also written to
-        QSettings (where they were typed before; nothing reads them there since
-        the Total Assets report went, 2026-12-02); the values typed by
-        hand before the switch are kept once under manual_backup/."""
-        try:
-            _rows, totals = replay(trade_db.load_cash_flows())
-        except sqlite3.Error:
-            logger.error("cash_flows read failed; the three ledger cells keep their values", exc_info=True)
-            return
-        if not self._settings.value("trading_history/manual_backup/done", False, type=bool):
-            for key in self._LEDGER_KEYS:
-                self._settings.setValue(f"trading_history/manual_backup/{key}",
-                                        self._settings.value(f"trading_history/{key}", ""))
-            self._settings.setValue("trading_history/manual_backup/done", True)
-        for key, edit in zip(self._LEDGER_KEYS, self._ledger_edits()):
-            text = f"{totals[key]:,.0f}"
-            edit.setText(text)
-            self._settings.setValue(f"trading_history/{key}", text)
-        self._refresh_summary()
-
-    def open_cash_ledger(self) -> None:
-        dlg = CashLedgerDialog(self)
-        dlg.changed.connect(self.load_ledger_figures)
-        dlg.exec()
+            if value and value != "-":
+                edit.setText(_fmt_amount_text(str(value)))
 
     def _money_edits(self) -> dict:
-        """QSettings key -> its input field (the tab's editable KPI cells)."""
-        return {"principal": self._principal_edit, "deposit": self._deposit_edit,
-                "withdrawal": self._withdrawal_edit, "cma": self._cma_edit,
-                "cma_principal": self._cma_principal_edit}
+        """QSettings key -> its field: 예수금 only since 2026-12-04 (the other
+        keys of _SETTINGS_KEYS stay in QSettings, unread; docs/ui.md 8.66)."""
+        return {"deposit": self._deposit_lbl}
 
     # ---UI construction ---
     def _build_ui(self):
@@ -271,10 +226,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         root.setSpacing(TAB_SPACING)
         root.setContentsMargins(*TAB_MARGINS)
 
-        # docs/ui.md 8.4: toolbar -> KPI strip -> table -> footer, the same
-        # order as every tab.
+        # docs/ui.md 8.4: toolbar -> KPI strip -> table -> footer. Here the
+        # six stock-account figures sit inside the toolbar row, between the
+        # view buttons and KIS 조회 / 거래 추가 (user direction 2026-12-04,
+        # docs/ui.md 8.67): a row of their own under the buttons wasted the space.
         root.addLayout(self._build_controls_row())
-        root.addWidget(self._build_kpi_strip(), 0)
         root.addWidget(self._build_history_table(), 1)   # stretch=1: fills the rest
         # Footer row: the short-lived result messages (docs/ui.md 8.47); it
         # takes no height while empty. Price-fetch progress ("loading current
@@ -286,156 +242,61 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._footer.show_message(text)
 
     def _build_kpi_strip(self) -> KpiStrip:
-        """Read-only KPI strip (docs/ui.md 3.6, issue #7): Total Asset/Total
-        P/L/Total P/L(%)/Total Invest render as plain KPI text now instead
-        of QLineEdit(readOnly) fields styled like inputs you could type
-        into. Principal/Deposit/Withdrawal are the tab's only input-able
-        values (issue #7's fix: "입력 가능한 항목만 실제 필드로 남긴다"), so
-        each keeps a real editable field, just styled to sit in the strip."""
-        # The cell layout is ui.common.KpiStrip, shared with Total Assets
-        # (docs/ui.md 8.6).
+        """The stock account's KPI strip (docs/ui.md 8.66, 8.73): plain figures
+        drawn by KpiStrip.set_value, as on Total Asset; 예수금 is what KIS 조회
+        read, a label like the rest (an input field styled as text until 8.73)."""
         card = KpiStrip()
-        self._kpi_labels = card.cells  # key -> (value QLabel | None, sub QLabel)
-        cell = card.add
-
-        # Headline figures first at the KPI size, then the supporting ones
-        # (and the three inputs) at body size after a divider (docs/ui.md
-        # 8.16): every value and input stays in the strip.
-        # 총자산 = 평가액 + 예수금 + 출금 (user direction 2026-11-16): what the
-        # principal has grown into so far, withdrawals included, so the 원금
-        # input sits right next to it. The former "누적 자산" cell showed the
-        # same figure and is gone; the live NAV without withdrawals is no
-        # longer a cell of its own.
-        # No explanation lines under the figures (user direction 2026-11-16):
-        # the formulas are on the tooltips; only figures stay under a value
-        # (원금의 n배, 투자금의 n%).
-        # Four groups split by dividers, no captions (user direction
-        # 2026-12-02, docs/ui.md 8.38): 총자산 | stock account | CMA | 출금.
-        cell("total_asset", tr("총자산", "Total Assets"))
-        self._principal_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
-        cell("principal", tr("원금", "Principal"), "", self._principal_edit)
-        # Re-deposits (user decision 2026-11-16): money taken out and put back
-        # into the account lowers 출금 (net withdrawal) and lands in 예수금, so
-        # 총자산 does not jump on the day it comes back; only money beyond
-        # everything withdrawn so far is new principal.
-        # 원금 · 출금 · CMA 투입금 come from the cash-flow ledger since
-        # 2026-12-02 (user decision, docs/ui.md 8.43): read-only, a click opens it.
-        self._principal_edit.setToolTip(_LEDGER_TIP + tr(
-            "\n입금 − 그중 출금을 되돌려 넣은 몫 (출금 누계를 넘는 초과분만 원금)",
-            "\nDeposits − the part that paid back withdrawals (only money beyond them is principal)"))
-        # Left-aligned like the figures around them (all three inputs).
-        for edit in (self._principal_edit,):
-            edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        cell("total_pl", tr("총 손익", "Total P/L"))
-        cell("total_pl_pct", tr("총 손익 (%)", "Total P/L (%)"))
+        self._kpi = card
+        self._kpi_labels = card.cells  # key -> (value QLabel, sub QLabel)
+        # 주식 계좌 (평가액 + 예수금) | 예수금 | 매입 원가 · 평가액 · 주식 손익 (8.66, 8.73:
+        # named as on Total Asset, its % on the tooltip). 총자산, 원금, 총 손익,
+        # the CMA and 출금 are Total Asset's.
+        card.add("stock_account", tr("주식 계좌", "Stock Account"))
+        card.add("deposit", tr("예수금", "Deposit"))
+        self._deposit_lbl = card.cells["deposit"][0]
+        self._deposit_lbl.setToolTip(tr("주식 계좌 예수금 (KIS 조회가 채웁니다)", "Stock account cash (filled by KIS Sync)"))
         card.add_divider()
-        cell("cost_basis", tr("매입 원가", "Cost Basis"))
-        # Open positions at the current price and their P/L against the cash
-        # they were bought from (user direction 2026-11-16, ui.history_calc).
-        cell("eval_total", tr("평가액", "Valuation"))
-        cell("pos_pl", tr("평가 손익", "Position P/L"))
-        # Its rate on the strip (user direction 2026-12-02; was on the tooltip
-        # only): against the trading capital, as decided on 2026-11-16.
-        cell("pos_pl_pct", tr("평가 손익 (%)", "Position P/L (%)"))
-        self._deposit_edit = self._make_money_input(tr("예: 10,000,000", "e.g. 10,000,000"))
-        cell("deposit", tr("예수금", "Deposit"), "", self._deposit_edit)
-        # The CMA (user decision 2026-12-01, docs/ui.md 8.37): a separate KIS
-        # account where idle cash is kept. Its balance is part of 총자산 like
-        # the deposit, so moving money between the two changes nothing; KIS
-        # 조회 fills it. The interest is the balance minus 투입금 (money moved
-        # in), which the cash-flow ledger keeps since 2026-12-02 (8.43).
-        self._cma_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
-        card.add_divider()
-        cell("cma", "CMA", "", self._cma_edit)
-        self._cma_edit.setToolTip(tr("CMA 계좌 잔고 (KIS 조회가 채웁니다)",
-                                     "CMA account balance (filled by KIS Sync)"))
-        self._cma_principal_edit = self._make_money_input(tr("예: 100,000,000", "e.g. 100,000,000"))
-        cell("cma_principal", tr("CMA 투입금", "CMA In"), "", self._cma_principal_edit)
-        self._cma_principal_edit.setToolTip(_LEDGER_TIP + tr(
-            "\nCMA로 옮긴 돈 − CMA에서 뺀 돈", "\nMoney moved into the CMA − money taken out"))
-        cell("cma_interest", tr("CMA 이자", "CMA Interest"))
-        # 출금 last, after a divider (user direction 2026-12-02): it changes
-        # rarely and is not part of the investing itself.
-        card.add_divider()
-        self._withdrawal_edit = self._make_money_input(tr("예: 5,000,000", "e.g. 5,000,000"))
-        cell("withdrawal", tr("출금", "Withdrawal"), "", self._withdrawal_edit)
-        self._withdrawal_edit.setToolTip(_LEDGER_TIP + tr(
-            "\n순출금: 뺀 돈 − 다시 넣은 돈. 주식 계좌와 CMA 사이의 이체는 출금이 아닙니다.",
-            "\nNet withdrawal: money taken out − money put back. Moves between the stock account "
-            "and the CMA are not withdrawals."))
-
-        # Figures only, all at the KPI size (user direction 2026-11-16): no
-        # line under any value, so the empty sub-labels take no height.
+        card.add("cost_basis", tr("매입 원가", "Cost Basis"))
+        card.add("eval_total", tr("평가액", "Valuation"))
+        card.add("pos_pl", tr("주식 손익", "Stock P/L"))
+        # Figures only (user direction 2026-11-16): no line under any value.
         for _val, sub_lbl in self._kpi_labels.values():
             sub_lbl.hide()
-        # The inputs as tall as a figure label, so their numbers sit on the same
-        # line as the figures beside them (a 28 px field rode ~5 px higher).
-        figure_h = self._kpi_labels["total_asset"][0].sizeHint().height()
-        for edit in self._money_edits().values():
-            edit.setFixedHeight(figure_h)
-            edit.setTextMargins(0, 0, 0, 0)
-
-        # The three inputs read as plain figures in the strip, so nothing showed
-        # they can be typed into (user report 2026-11-16: "출금을 편집할 수
-        # 없는 것으로 아는데"). A dashed underline marks them, solid accent
-        # while editing; the tooltip says what goes in.
-        for edit in self._money_edits().values():
-            edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            edit.setStyleSheet(
-                f"QLineEdit {{ border:none; border-bottom:1px dashed {LINE_STRONG}; padding:0px; background:transparent; }}"
-                f"QLineEdit:hover {{ border-bottom:1px solid {LINE_STRONG}; }}"
-                f"QLineEdit:focus {{ border-bottom:1px solid {ACCENT}; }}")
-        # The ledger's three: no typing, no dashed underline (that marks an
-        # input); an accent underline on hover says a click opens something.
-        for edit in self._ledger_edits():
-            edit.setReadOnly(True)
-            edit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            edit.setCursor(Qt.CursorShape.PointingHandCursor)
-            edit.setPlaceholderText("")
-            edit.setStyleSheet(
-                "QLineEdit { border:none; border-bottom:1px solid transparent; padding:0px; background:transparent; }"
-                f"QLineEdit:hover {{ border-bottom:1px solid {ACCENT}; }}")
-            edit.installEventFilter(self)
-
-        # Every cell has the same stretch factor, so the columns come out
-        # equal whenever the window is wide enough; when it is not, each cell
-        # shrinks to its own content width. Cells used to be pinned to the
-        # widest cell's width, which made the strip 8x that width and pushed
-        # the tab past the screen edge (user report 2026-10-15).
         return card
 
-    def _make_money_input(self, placeholder: str) -> QLineEdit:
-        """Editable KRW field: re-formats with thousands separators as you type
-        and schedules a debounced QSettings save."""
-        edit = _make_rw_edit(placeholder)
-        edit.textEdited.connect(self._on_deposit_changed)
-        edit.textEdited.connect(lambda t, e=edit: _fmt_num_edit(e, t))
-        return edit
-
     def _build_controls_row(self) -> QHBoxLayout:
-        """The tab's one toolbar row (docs/ui.md 8.17, 2026-11-16 revision,
-        modelled on Trading Universe): live company search, then the three
-        cycle buttons for grouping / the 30-day rule | KIS Sync and Add Trade
-        (the primary) last. Every button
-        has one width, so a cycle never resizes it."""
+        """The tab's one toolbar row (docs/ui.md 8.17, 8.67, 8.68): the KPI
+        strip on the left, then the stock filter chip (only while Total
+        Asset's 종목별 has narrowed the table), the two cycle buttons for
+        grouping / the 30-day rule | KIS Sync and Add Trade (the primary)
+        last. Every button has one width, so a cycle never resizes it. No
+        search box since 2026-12-04 (user direction, 8.68)."""
         row = _toolbar_hbox()
-        self._search_edit = SearchLineEdit()     # counts the IME syllable being composed
-        self._search_edit.setPlaceholderText(tr("종목명 또는 코드 검색", "Search name or ticker"))
-        self._search_edit.setFixedHeight(_BTN_H)
-        self._search_edit.setMinimumWidth(180)
-        self._search_edit.setMaximumWidth(260)
-        self._search_edit.setClearButtonEnabled(True)
-        self._search_edit.searchTextChanged.connect(self._apply_filter)
-        row.addWidget(self._search_edit)
+        # The strip keeps its own width and the space left over goes between it
+        # and the buttons (user direction 2026-12-04, docs/ui.md 8.72): stretched
+        # over the row its six cells sat too far apart.
+        row.addWidget(self._build_kpi_strip(), 0, Qt.AlignmentFlag.AlignTop)
+        row.addStretch(1)
         row.addSpacing(_GROUP_GAP)
+        # The stock filter (was the search box, 2026-11-16 ~ 2026-12-04): set
+        # by show_stock_trades; the chip shows the code and clears it (8.68).
+        self._stock_filter = ""
+        self._filter_chip = make_button("", on_click=self.clear_stock_filter, tooltip=tr(
+            "이 종목의 거래만 표시 중 -- 누르면 전체", "Showing this stock's trades only -- click for all"))
+        self._filter_chip.hide()
+        # Buttons at the top of the row, not centred on the taller KPI strip
+        # (user direction 2026-12-04, docs/ui.md 8.69): they sit where every
+        # other tab's toolbar buttons sit, so a tab switch does not move them.
+        top = Qt.AlignmentFlag.AlignTop
+        row.addWidget(self._filter_chip, 0, top)
 
         self._sort_by_date = False
         self._hide_stale_closed = True
         self._group_btn = self._cycle_button(
             _GROUP_STATES, tr("매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행 "
-                              "(손익이 생긴 달은 Total Assets의 손익 분해)",
+                              "(손익이 생긴 달은 Total Asset의 손익 분해)",
                               "By buy: newest buys first, held or closed / By buy month: the same with a summary row "
-                              "per month bought (P/L by the month it happened is Total Assets' P/L Breakdown)"),
+                              "per month bought (P/L by the month it happened is Total Asset's P/L Breakdown)"),
             lambda: self._on_grouping_changed("buy" if self._sort_by_date else "month"))
         # docs/ui.md 3.5: the 30-day rule used to be hardcoded with no UI
         # trace of it, so a blank current-price cell had no explanation.
@@ -444,8 +305,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                               "Prices (30d): hide the current price of trades closed more than 30 days ago / Prices (All): show all"),
             lambda: self._on_stale_toggle_changed(not self._hide_stale_closed))
         for btn in (self._group_btn, self._stale_btn):
-            row.addWidget(btn)
-        row.addStretch()
+            row.addWidget(btn, 0, top)
+        row.addSpacing(_GROUP_GAP)
 
         # KIS 조회 (was 예수금 조회; 2026-11-18, docs/ui.md 8.28): deposit + executed orders in one go.
         self._fetch_dep_btn = make_button(
@@ -458,15 +319,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # from outside the app.
         # Add Trade is the tab's one primary (docs/ui.md 8.1), last.
         self._add_trade_btn = make_button(tr("거래 추가", "Add Trade"), "primary", self._show_add_trade_dialog)
-        # Rows a KIS check offered and nobody recorded yet (docs/ui.md 8.43);
-        # shown only while there are any.
-        self._cash_pending_btn = make_button(_LBL_CASH_PENDING, on_click=self.review_cash_pending, tooltip=tr(
-            "KIS 대조에서 찾은 입출금·배당 중 아직 기록하지 않은 것", "Cash flows and dividends the KIS check found, not recorded yet"))
-        self._cash_pending_btn.hide()
-        for btn in (self._cash_pending_btn, self._fetch_dep_btn):
-            row.addWidget(btn)
+        # The rows a KIS cash check leaves for later wait on Total Asset's 입출금 button (8.66).
+        row.addWidget(self._fetch_dep_btn, 0, top)
         row.addSpacing(_GROUP_GAP)
-        row.addWidget(self._add_trade_btn)
+        row.addWidget(self._add_trade_btn, 0, top)
         self._unify_button_widths()
         self._sync_cycle_buttons()
         return row
@@ -483,7 +339,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         (ui.common.toolbar_button_width; this tab's labels, every cycle label
         included, are registered at the bottom of this module)."""
         fix_toolbar_widths([self._group_btn, self._stale_btn,
-                            self._fetch_dep_btn, self._add_trade_btn, self._cash_pending_btn])
+                            self._fetch_dep_btn, self._add_trade_btn])
 
     def _sync_cycle_buttons(self) -> None:
         """Label and checked state of the two cycle buttons from the current
@@ -501,30 +357,34 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # The rebuilt tab reads principal/deposit/withdrawal from QSettings, so
         # an edit still inside the 400 ms debounce is written first (review_agy H17).
         self.flush_pending_settings()
-        # The rows a cash check left for the user wait on the toolbar button; they
-        # are plain dicts and would otherwise be gone until the next check.
         return {"by_month": self._sort_by_date,
-                "hide_stale": self._hide_stale_closed, "search": self._search_edit.text(),
-                "cash_pending": [dict(r) for r in self._cash_pending],
-                "cash_summary": getattr(self, "_cash_summary", "")}
+                "hide_stale": self._hide_stale_closed, "search": self._stock_filter}
 
     def show_stock_trades(self, ticker: str) -> None:
-        """Total Assets' 종목별 row asked for its trades (docs/ui.md 8.52): every
-        buy and sell of `ticker`, held or closed, through the search box (its
-        clear button brings the full list back)."""
-        self._search_edit.setText(ticker)          # searchTextChanged re-filters the table
-        self.status_message.emit(tr(f"{ticker}의 거래만 표시 중 (검색 칸을 비우면 전체)",
-                                    f"Showing {ticker}'s trades only (clear the search box for all)"))
+        """Total Asset's 종목별 row asked for its trades (docs/ui.md 8.52): every
+        buy and sell of `ticker`, held or closed; the filter chip brings the
+        full list back (8.68)."""
+        self.set_stock_filter(ticker)
+        self.status_message.emit(tr(f"{ticker}의 거래만 표시 중 (필터 버튼을 누르면 전체)",
+                                    f"Showing {ticker}'s trades only (click the filter button for all)"))
+
+    def set_stock_filter(self, text: str) -> None:
+        """Show only the trades whose company name or code contains `text`
+        (case-insensitive); "" shows every trade. The chip shows while set."""
+        self._stock_filter = (text or "").strip()
+        self._filter_chip.setText(f"{self._stock_filter} ✕")
+        self._filter_chip.setVisible(bool(self._stock_filter))
+        self._apply_filter()
+
+    def clear_stock_filter(self, _checked: bool = False) -> None:
+        self.set_stock_filter("")
 
     def import_state(self, state: dict) -> None:
-        self._search_edit.blockSignals(True)
-        self._search_edit.setText(state.get("search", ""))
-        self._search_edit.blockSignals(False)
+        self._stock_filter = state.get("search", "")
+        self._filter_chip.setText(f"{self._stock_filter} ✕")
+        self._filter_chip.setVisible(bool(self._stock_filter))
         self._hide_stale_closed = state["hide_stale"]
         self._on_grouping_changed("month" if state["by_month"] else "buy")
-        if state.get("cash_pending"):
-            self._cash_summary = state.get("cash_summary", "")
-            self._set_cash_pending(state["cash_pending"])
 
     def _on_grouping_changed(self, key: str):
         self._sort_by_date = key == "month"
@@ -644,8 +504,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 factor = self._split_of(rec)
                 if factor != 1.0:
                     set_split(rec, factor)
-        # The fresh records carry no quotes yet (_start_price_fetch below).
-        self._valuation_pending = bool(self._open_data)
         self._refresh_summary()
         self._apply_filter()
         self._start_price_fetch()
@@ -839,7 +697,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             names, tickers, markets, buy_prices, qtys, buy_amts, is_open, skip_fetch,
             request_id=self._price_req_id, buy_dates=buy_dates, split_check=split_check,
         ), '_price_thread')
-        self._valuation_pending = bool(self._open_data)
         thread.prices_ready.connect(self._on_prices_ready)
         thread.status_message.connect(self.progress_message.emit)
         self.progress_message.emit(tr("현재가 불러오는 중...", "Loading current prices..."))
@@ -901,21 +758,16 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                     rec[key] = res[key]
             updated = True
 
-        # This run answered (even an empty, failed one): the summary may send
-        # the total on, a lot still without a quote at cost as before.
-        released = self._valuation_pending
-        self._valuation_pending = False
         if updated:
             self._refresh_summary()
             self._apply_filter()
-        elif released:
-            self._refresh_summary()
 
     # ---Input handler ---
     def _flush_settings(self):
         """Flush the money inputs to QSettings (called by debounce timer)."""
         for key, edit in self._money_edits().items():
-            self._settings.setValue(f"trading_history/{key}", edit.text())
+            text = edit.text()
+            self._settings.setValue(f"trading_history/{key}", "" if text == "-" else text)
 
     def flush_pending_settings(self) -> None:
         """Write a debounced principal/deposit/withdrawal edit now (language
@@ -927,7 +779,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._settings.sync()
 
     def _on_deposit_changed(self, *args, **kwargs):
-        """Recompute summary whenever the user edits input fields."""
+        """KIS 조회 filled 예수금: save it (debounced) and recompute the summary."""
         try:
             # Debounce: write settings 400 ms after the last keystroke
             self._settings_save_timer.start()
@@ -936,10 +788,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             logger.error("Error in _on_deposit_changed: %s", e, exc_info=True)
 
     @staticmethod
-    def _amount_of(edit: QLineEdit) -> float:
+    def _amount_of(edit) -> float:
         """The field's number; 0 when empty, unreadable or not finite ("nan" and
         "inf" parse as floats and would carry into Total Assets, reviews/gemini.md 2026-12-01)."""
-        raw = edit.text().replace(',', '').strip()
+        raw = edit.text().replace(',', '').strip()     # "-" (nothing read yet) is not a number: 0
         try:
             val = float(raw) if raw else 0.0
         except ValueError:
@@ -947,19 +799,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         return val if math.isfinite(val) else 0.0
 
     def _get_deposit(self) -> float:
-        return self._amount_of(self._deposit_edit)
-
-    def _get_withdrawal(self) -> float:
-        return self._amount_of(self._withdrawal_edit)
-
-    def _get_principal(self) -> float:
-        return self._amount_of(self._principal_edit)
-
-    def _get_cma(self) -> float:
-        return self._amount_of(self._cma_edit)
-
-    def _get_cma_principal(self) -> float:
-        return self._amount_of(self._cma_principal_edit)
+        return self._amount_of(self._deposit_lbl)
 
     def _kis_query_start(self) -> _dt.date:
         """First day to ask KIS for executions: the last imported order's day (an
@@ -1176,7 +1016,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         val = result["deposit"]
         # Results on the footer row (docs/ui.md 8.4, 8.47), not a modal.
         if isinstance(val, (int, float)) and math.isfinite(val):
-            self._deposit_edit.setText(f"{int(val):,}")
+            self._deposit_lbl.setText(f"{int(val):,}")
             self._on_deposit_changed()
             deposit_msg = tr(f"계좌 예수금: {int(val):,} KRW (추정) -- 예수금에 입력했습니다",
                              f"Account deposit: {int(val):,} KRW (estimate) -- filled into Deposit")
@@ -1186,7 +1026,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             val = float("nan")
             deposit_msg = tr("계좌 예수금을 읽지 못해 예수금 칸은 그대로 두었습니다",
                              "The account deposit was unreadable; Deposit was left as it was")
-        deposit_msg += self._apply_kis_cma(result)
         if result.get("exec_error"):
             if startup:
                 logger.warning("KIS sync at start: executions failed: %s", result["exec_error"])
@@ -1231,104 +1070,16 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         if all(r.applied for r in plan.rows):
             self._start_cash_check(result, unattended=startup)
 
-    # ---the cash check after a KIS 조회 (docs/ui.md 8.43) ---
+    # ---the cash check after a KIS 조회 (docs/ui.md 8.43): Total Asset's since 8.66 ---
     def _start_cash_check(self, balances: dict | None, unattended: bool) -> None:
-        """Compare the KIS balances with the ledger and the (now complete)
-        trades, and look for dividends. `balances` is the KisAccountThread
-        result when it read both accounts; None lets the thread read them.
-        Unattended (the auto sync, the start-up sync): interest is recorded
-        straight away, the rest waits on the toolbar; otherwise one window."""
-        if self._cash_thread is not None and self._cash_thread.isRunning():
-            return
-        if balances is not None and (balances.get("cma_error") or "cma" not in balances):
-            balances = None
+        """Hand the KIS balances (None: Total Asset reads them) and the KR
+        tickers whose dividends matter -- held, or sold since KIS_START -- to
+        Total Asset, which compares them with the ledger (MainWindow wires
+        cash_check_requested to TradingRecordTab.run_cash_check)."""
         tickers = sorted({r.get("ticker") for r in self._open_data + self._closed_data
                           if r.get("ticker") and is_kr_code(r["ticker"])
                           and (not r.get("sell_date") or r["sell_date"] >= KIS_START)})
-        thread = KisCashThread(tickers, KIS_START, balances=balances, auto=unattended)
-        thread.finished.connect(self._on_cash_checked)
-        self._track_thread(thread, "_cash_thread")
-        thread.start()
-
-    def _on_cash_checked(self, result: dict, err: str):
-        sender = self.sender()
-        if sender is not None and sender is not self._cash_thread:
-            return
-        if err:
-            logger.warning("Cash check failed: %s", err)
-            self.status_message.emit(tr(f"입출금 대조 실패: {err}", f"Cash check failed: {err}"))
-            return
-        try:
-            flows, trades = trade_db.load_cash_flows(), trade_db.load_all_trades()
-        except sqlite3.Error:
-            logger.error("Cash check: DB read failed", exc_info=True)
-            return
-        check, proposals = check_proposals(result, flows, trades, _dt.date.today().isoformat())
-        self._cash_summary = check_summary(result, check)
-        if result.get("dividend_error"):
-            logger.warning("Cash check: dividend lookup failed: %s", result["dividend_error"])
-        if result.get("auto"):
-            auto, rest = split_auto(proposals)
-            saved = self._save_cash_rows(auto)
-            self._set_cash_pending(rest)
-            if saved:
-                self.status_message.emit(tr(f"입출금: 이자 {saved}건 자동 기록", f"Cash: {saved} interest entr(y/ies) recorded"))
-            if rest:
-                self.status_message.emit(tr(f"입출금: 확인할 기록 {len(rest)}건 (툴바의 입출금 버튼)",
-                                            f"Cash: {len(rest)} entr(y/ies) to confirm (the Cash button on the toolbar)"))
-            return
-        self._set_cash_pending(proposals)
-        if not proposals:
-            self.status_message.emit(tr("입출금: 장부와 KIS 잔고가 일치합니다", "Cash: the ledger matches the KIS balances"))
-            return
-        self.review_cash_pending()
-
-    def review_cash_pending(self) -> None:
-        """The window with the rows waiting (CashCheckDialog): 기록 saves the
-        ticked ones; what is left stays pending."""
-        if not self._cash_pending:
-            return
-        dlg = CashCheckDialog(self._cash_pending, getattr(self, "_cash_summary", ""), self)
-        self._cash_dialog = dlg            # tests drive it
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        chosen = dlg.chosen()
-        saved = self._save_cash_rows(chosen)
-        self._set_cash_pending(dlg.left() if saved == len(chosen) else self._cash_pending)
-        if saved:
-            self.status_message.emit(tr(f"입출금: {saved}건 기록", f"Cash: {saved} entr(y/ies) recorded"))
-
-    def _save_cash_rows(self, rows: list[dict]) -> int:
-        """Add rows to the ledger and re-read the three cells; returns how many."""
-        if not rows:
-            return 0
-        try:
-            n = trade_db.add_cash_flows([dict(r, source=r.get("source") or "kis_check") for r in rows])
-        except (sqlite3.Error, ValueError) as e:
-            logger.error("Cash flow save failed", exc_info=True)
-            self.status_message.emit(tr(f"입출금 저장 실패: {e}", f"Cash flow save failed: {e}"))
-            return 0
-        self.load_ledger_figures()
-        return n
-
-    def _set_cash_pending(self, rows: list[dict]) -> None:
-        self._cash_pending = list(rows)
-        n = len(self._cash_pending)
-        self._cash_pending_btn.setText(f"{_LBL_CASH_PENDING} ({n})" if n else _LBL_CASH_PENDING)
-        self._cash_pending_btn.setVisible(bool(n))
-
-    def _apply_kis_cma(self, result: dict) -> str:
-        """Put a manual KIS 조회's CMA balance into the CMA field (and into an
-        empty 투입금, the first time; docs/ui.md 8.37); returns the status-bar
-        addition. A failed or unreadable balance leaves both fields alone."""
-        if result.get("cma_error"):
-            return tr(" · CMA 조회 실패 (CMA 칸은 그대로)", " · CMA fetch failed (CMA left as it was)")
-        val = result.get("cma", float("nan"))
-        if not (isinstance(val, (int, float)) and math.isfinite(val)):
-            return tr(" · CMA 잔고를 읽지 못해 그대로 두었습니다", " · CMA balance unreadable, left as it was")
-        self._cma_edit.setText(f"{int(val):,}")
-        self._on_deposit_changed()
-        return f" · CMA {int(val):,} KRW"
+        self.cash_check_requested.emit(balances, tickers, unattended)
 
     # ---Summary ---
     def held_tickers(self) -> list:
@@ -1338,82 +1089,39 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _refresh_summary(self):
         """Recompute the position aggregates (ui.history_calc.summarize_positions)
-        and render them into the KPI strip."""
-        deposit    = self._get_deposit()
-        withdrawal = self._get_withdrawal()
-        principal  = self._get_principal()
-        cma, cma_principal = self._get_cma(), self._get_cma_principal()
-
-        agg = summarize_positions(
-            self._open_data, self._closed_data,
-            deposit=deposit, withdrawal=withdrawal, principal=principal,
-            cma=cma, cma_principal=cma_principal,
-        )
-        cumulative_asset, total_pl = agg["cumulative_asset"], agg["total_pl"]
-        # Account valuation + cumulative withdrawals (user direction
-        # 2026-10-25): this feeds Total Assets' "Current Total Assets" and its
-        # weekly-record autofill, which track the account's value as if
-        # nothing had been withdrawn, so a withdrawal is not a weekly loss.
-        # (2026-09-20 to 2026-10-25 this sent live NAV without withdrawals.)
-        # Not while the open lots still wait for their first quotes: that
-        # figure is at cost and would be auto-filled into a weekly record
-        # (review 2026-11-23 #2); Total Assets keeps the last real one.
-        if not self._valuation_pending:
-            self.total_asset_updated.emit(cumulative_asset)
+        and render the stock account's KPIs (docs/ui.md 8.66)."""
+        deposit = self._get_deposit()
+        agg = summarize_positions(self._open_data, self._closed_data, deposit=deposit, withdrawal=0.0, principal=0.0)
         held = self.held_tickers()
         if held != self._held_sent:
             self._held_sent = held
             self.held_tickers_changed.emit(held)
 
-        def _pos_color(v): return LOSS if v < 0 else PROFIT
-
-        # ---Update the KPI strip (docs/ui.md 3.6) ---
-        def set_kpi(key, text, color=None, tooltip=None):
-            val_lbl, sub_lbl = self._kpi_labels[key]
-            if val_lbl is not None:
-                val_lbl.setText(text)
-                if color:
-                    val_lbl.setStyleSheet(f"color:{color};")
-                if tooltip:
-                    val_lbl.setToolTip(tooltip)
-
-        # No lines under the figures (user direction 2026-11-16): the ratios
-        # (원금의 n배) are on the tooltips.
-        times = tr(f" · 원금의 {cumulative_asset / principal:.2f}배", f" · {cumulative_asset / principal:.2f}x principal")             if principal > 0 else ""
-        set_kpi("total_asset", f"{cumulative_asset:,.0f}",
-                tooltip=tr(f"평가액 {agg['eval_total']:,.0f} + 예수금 {deposit:,.0f} + CMA {cma:,.0f} + 출금 {withdrawal:,.0f}",
-                           f"Valuation {agg['eval_total']:,.0f} + cash {deposit:,.0f} + CMA {cma:,.0f} "
-                           f"+ withdrawals {withdrawal:,.0f}") + times)
-        # The tab's purpose is the return on the whole wealth -- stocks and the
-        # CMA together (user direction 2026-12-01, docs/ui.md 8.37): 총 손익
-        # already holds the CMA interest (the CMA is in 총자산); the tooltip
-        # shows the split.
-        cma_interest = agg["cma_interest"]
-        split = tr(f"\n= 주식 등 {total_pl - cma_interest:+,.0f} + CMA 이자 {cma_interest:+,.0f}",
-                   f"\n= stocks etc. {total_pl - cma_interest:+,.0f} + CMA interest {cma_interest:+,.0f}")
-        set_kpi("total_pl", f"{total_pl:+,.0f}", _pos_color(total_pl),
-                 tooltip=tr(f"총자산 ({cumulative_asset:,.0f}) - 원금 ({principal:,.0f})",
-                            f"Total Assets ({cumulative_asset:,.0f}) - Principal ({principal:,.0f})") + split)
-        set_kpi("total_pl_pct", f"{agg['total_pl_pct']:+.1f}%", _pos_color(agg["total_pl_pct"]),
-                tooltip=tr("총 손익(주식 + CMA) ÷ 원금", "Total P/L (stocks + CMA) ÷ principal"))
-        set_kpi("cost_basis", f"{agg['cost_total']:,.0f}", tooltip=tr("보유 종목 매입액", "Cost of the open positions"))
-        set_kpi("eval_total", f"{agg['eval_total']:,.0f}", tooltip=tr("보유 종목 현재가 평가액", "Open positions at the current price"))
-        # 매입 원가 ~ 평가 손익(%) share one basis, the open positions' cost
-        # (user direction 2026-12-02; the % was against deposit + cost before).
+        # KpiStrip.set_value, as on Total Asset (8.73): every call sets the
+        # color and the tooltip again, so a figure back at 0 loses its old
+        # color; "-" when there is nothing to show.
+        def color(v):
+            return (PROFIT if v > 0 else LOSS) if round(v) else None
+        set_kpi = self._kpi.set_value
+        has_deposit = self._deposit_lbl.text().strip() not in ("", "-")
+        held = bool(self._open_data)
+        stock_account = agg["eval_total"] + deposit
+        set_kpi("stock_account", f"{stock_account:,.0f}" if held or has_deposit else "-",
+                tooltip=tr(f"평가액 {agg['eval_total']:,.0f} + 예수금 {deposit:,.0f} (KIS 예수금 + 현재가). "
+                           "Total Asset의 주식 계좌는 장부로 다시 계산한 값이라 다를 수 있고, 차이는 KIS 조회의 대조가 알려 줍니다",
+                           f"Valuation {agg['eval_total']:,.0f} + cash {deposit:,.0f} (KIS cash + current prices). "
+                           "Total Asset's stock account is rebuilt from the ledger and can differ; KIS Sync's check "
+                           "reports a gap"))
         pos_pl, cost = agg["pos_pl"], agg["cost_total"]
-        set_kpi("pos_pl", f"{pos_pl:+,.0f}", _pos_color(pos_pl) if pos_pl else None,
-                tooltip=tr("평가액 − 매입 원가", "Valuation − cost"))
-        pct = agg["pos_pl_pct"]
-        set_kpi("pos_pl_pct", f"{pct:+.1f}%", _pos_color(pct) if pct else None,
-                tooltip=tr(f"평가 손익 ÷ 매입 원가 {cost:,.0f}", f"Position P/L ÷ cost {cost:,.0f}"))
-        if cma_principal > 0:
-            interest = agg["cma_interest"]
-            set_kpi("cma_interest", f"{interest:+,.0f}", _pos_color(interest) if interest else None,
-                    tooltip=tr(f"CMA {cma:,.0f} − 투입금 {cma_principal:,.0f} ({interest / cma_principal * 100:+.2f}%)",
-                               f"CMA {cma:,.0f} − money in {cma_principal:,.0f} ({interest / cma_principal * 100:+.2f}%)"))
-        else:
-            set_kpi("cma_interest", "—", tooltip=tr("CMA 투입금을 넣으면 이자가 계산됩니다",
-                                                    "Enter the CMA money-in to see the interest"))
+        if not held:
+            for key in ("cost_basis", "eval_total", "pos_pl"):
+                set_kpi(key, "-", tooltip=tr("보유 종목 없음", "No open positions"))
+            return
+        set_kpi("cost_basis", f"{cost:,.0f}", tooltip=tr("보유 종목 매입액", "Cost of the open positions"))
+        set_kpi("eval_total", f"{agg['eval_total']:,.0f}", tooltip=tr("보유 종목 현재가 평가액", "Open positions at the current price"))
+        pct = f" ({agg['pos_pl_pct']:+.1f}%)" if cost > 0 else ""
+        set_kpi("pos_pl", f"{pos_pl:+,.0f}", color(pos_pl),
+                tooltip=tr(f"평가액 − 매입 원가 {cost:,.0f}{pct}", f"Valuation − cost {cost:,.0f}{pct}"))
 
     def _stock_history_rows(self, company: str, is_open: bool):
         """(matches, total P/L, total buy, total sell) of one company's closed
@@ -1465,9 +1173,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         closed_src = self._closed_data if state in ("All", "Closed") else []
         open_src = self._open_data if state in ("All", "Open") else []
 
-        # Live search (2026-11-16, like Trading Universe): company name or
-        # ticker contains the text, case-insensitive; both open and closed rows.
-        query = self._search_edit.search_text().strip().lower() if hasattr(self, "_search_edit") else ""
+        # The stock filter (the search box's rule, 2026-11-16; no box since
+        # 2026-12-04, 8.68): company name or ticker contains the text,
+        # case-insensitive; both open and closed rows.
+        query = getattr(self, "_stock_filter", "").lower()
         if query:
             def hit(r):
                 return query in str(r.get("company", "")).lower() or query in str(r.get("ticker", "")).lower()
@@ -1594,5 +1303,5 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 register_toolbar_labels(
     *(label for states in (_GROUP_STATES, _STALE_STATES) for _, label in states),
     tr("KIS 조회", "KIS Sync"),
-    tr("거래 추가", "Add Trade"), f"{_LBL_CASH_PENDING} (99)",
+    tr("거래 추가", "Add Trade"),
 )
