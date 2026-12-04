@@ -90,7 +90,36 @@ class TestDashboardCalc(unittest.TestCase):
                                          {"date": "2026-01-16", "twr": 0.2, "kospi_cum": None}]})
         self.assertEqual(series["twr"], [10.0, 20.0])
         self.assertEqual(series["kospi"][1], None)
+        self.assertEqual(series["mwr"], [None, None])                        # no daily rows
         self.assertEqual(perf_series({"weekly": []})["dates"], [])
+
+    def test_mwr_series_ends_at_the_mwr_cell(self):
+        # 8.80: the line's last point is the MWR (누적) cell's value.
+        from ui.dashboard_calc import mwr_series
+        result = _result()
+        dates = [w["date"] for w in result["weekly"]]
+        values = mwr_series(result["daily"], dates)
+        self.assertEqual(len(values), len(dates))
+        self.assertAlmostEqual(values[-1], result["summary"]["mwr_cum"] * 100)
+        self.assertEqual(mwr_series(result["daily"], ["1999-01-01"]), [None])
+
+    def test_axis_from_january_2025_by_month(self):
+        # 8.80: ticks every month from 2025-01, the year on January.
+        import matplotlib.dates as mdates
+
+        from ui.dashboard_charts import PerfChart, _month_label
+        chart = PerfChart()
+        chart.show_data({"dates": ["2025-03-07", "2025-06-27"], "twr": [1.0, 2.0], "mwr": [1.0, 2.0],
+                         "kospi": [0.5, 1.0]})
+        ax = chart.fig.axes[0]
+        left, right = (mdates.num2date(v).date().isoformat() for v in ax.get_xlim())
+        self.assertEqual((left, right), ("2025-01-01", "2025-07-01"))
+        chart.canvas.draw()
+        ticks = [mdates.num2date(v).date().isoformat() for v in ax.get_xticks()]
+        self.assertEqual(ticks[0], "2025-01-01")
+        self.assertEqual(len(ticks), 7)                                          # 2025-01 .. 2025-07
+        self.assertEqual(_month_label(mdates.date2num(__import__("datetime").date(2026, 1, 1))), "26.01")
+        self.assertEqual(_month_label(mdates.date2num(__import__("datetime").date(2026, 2, 1))), "02")
 
 
 class TestDashboardTab(unittest.TestCase):
@@ -155,11 +184,36 @@ class TestDashboardTab(unittest.TestCase):
         self.assertIn("주식\n30\n3%", texts)                                  # outside, with a leader line
         self.assertIsNone(ax.get_legend())
 
+    def test_donut_labels_leave_a_thin_ring(self):
+        # 8.81: a label that does not fit the ring's thickness goes outside;
+        # a resize that changes that redraws the chart.
+        from ui.dashboard_charts import CompositionChart
+        chart = CompositionChart()
+
+        def size(w, h):
+            chart.resize(w, h)
+            app.processEvents()                                               # the canvas follows its widget
+        chart.show()
+        size(1400, 900)
+        comp = {"kind": "donut", "date": "x", "total": 200_588_950.0,
+                "parts": [("stocks", 6_633_000.0, 0.033), ("cash", 93_934_925.0, 0.468), ("cma", 100_021_025.0, 0.499)]}
+        chart.show_data(comp)
+        self.assertEqual(chart.inside, (False, True, True))                   # 3%: always outside
+        drawn = chart.draw_count
+        size(300, 170)
+        self.assertEqual(chart.inside, (False, False, False))                 # too thin for any label
+        size(1400, 900)
+        self.assertEqual(chart.inside, (False, True, True))
+        self.assertEqual(chart.draw_count, drawn)                             # a resize is not new data
+
     def test_twr_marker_follows_the_mouse(self):
         chart = self.tab._perf_chart
-        chart.show_data({"dates": ["2026-01-09", "2026-01-16"], "twr": [10.0, 20.0], "kospi": [4.0, None]})
+        chart.show_data({"dates": ["2026-01-09", "2026-01-16"], "twr": [10.0, 20.0], "mwr": [12.0, 25.5],
+                         "kospi": [4.0, None]})
         chart.show_hover(1)
-        vline, dot_twr, dot_kospi, box = chart._hover
+        vline, dots, box = chart._hover
+        self.assertEqual([k for k, _d in dots], ["twr", "mwr", "kospi"])
+        self.assertIn("누적 MWR  +25.5%", box.get_text())
         self.assertTrue(box.get_visible())
         self.assertIn("2026-01-16", box.get_text())
         self.assertIn("+20.0%", box.get_text())
