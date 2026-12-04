@@ -25,7 +25,9 @@ Modes (plan 11-3 order inside ``auto``):
   pending periods (stage 4, plan 5; the initial load is this explicit run --
   most periods need the report document, a few MB each): the Universe's KOSPI/KOSDAQ stocks and ``segment_targets.json``;
   annual reports of the whole window and the quarterly reports of the last
-  SEGMENT_QUARTER_YEARS fiscal years, newest first, once their financials are in.
+  SEGMENT_QUARTER_YEARS fiscal years, newest first, once their financials are in;
+  a period is read from its newest receipt that is not an attachment-only
+  correction (8.83).
 
 With ``tickers`` the list comes from per-company searches and only those
 companies' financials are fetched (verification runs).
@@ -84,7 +86,10 @@ FETCH_LOG_KEEP_DAYS = 90
 # walked again (past windows come from the cache). 2: one fiscal year before
 # the window is kept for non-December filers (review_agy H4).
 LIST_VERSION = "2"
-SEGMENT_QUARTER_YEARS = 2      # quarterly segment data for the current and the previous fiscal year
+# Quarterly segment data for the current fiscal year and the four before it, so
+# the 기업 정보 tab's five years (docs/ui.md 8.83, user direction 2026-12-04:
+# 2022-2026 in 2026, 2023-2027 in 2027) can be split by quarter. Was 2.
+SEGMENT_QUARTER_YEARS = 5
 _SEGMENT_TARGETS_FILE = os.path.join(os.path.dirname(__file__), "segment_targets.json")
 
 
@@ -731,15 +736,27 @@ class _Job:
         self.conn.executemany("INSERT OR IGNORE INTO temp.seg_targets VALUES (?, ?)",
                               [(c, i) for i, c in enumerate(targets)])
         rows = self.conn.execute(
-            "SELECT f.corp_code, f.bsns_year, f.reprt_code, MAX(f.rcept_no) AS rcept_no, t.pos, c.stock_code "
+            "SELECT f.corp_code, f.bsns_year, f.reprt_code, f.rcept_no, f.rcept_dt, f.report_nm, t.pos, c.stock_code "
             "FROM filing f JOIN company c ON c.corp_code = f.corp_code "
             "JOIN temp.seg_targets t ON t.stock_code = c.stock_code "
             "WHERE f.bsns_year >= ? AND (f.reprt_code = '11011' OR f.bsns_year >= ?) "
-            "GROUP BY f.corp_code, f.bsns_year, f.reprt_code "
-            "HAVING MAX(f.rcept_dt) >= ?", (self.first_year, first_q_year, since or "0000")).fetchall()
+            "ORDER BY f.rcept_no", (self.first_year, first_q_year)).fetchall()
+        # One receipt per period: the newest that is not a correction of
+        # attachments only. An "[첨부정정]" document carries the attachments,
+        # not the business section or the notes, so reading it gave "review"
+        # and the original's segments were never read (한화비전 2025, docs/ui.md
+        # 8.83). The period still counts as new from its newest receipt's day.
+        periods: dict = {}
+        for r in rows:
+            p = periods.setdefault((r["corp_code"], r["bsns_year"], r["reprt_code"]), {"pick": None, "last_dt": ""})
+            p["last_dt"] = max(p["last_dt"], r["rcept_dt"] or "")
+            if p["pick"] is None or not _attachment_only(r["report_nm"]):
+                p["pick"] = r
         done = {r[0] for r in self.conn.execute("SELECT rcept_no FROM seg_fetch")}
         q_of = fil.Q_BY_REPRT
-        out = [dict(r) for r in rows if r["rcept_no"] not in done]
+        out = [{k: p["pick"][k] for k in ("corp_code", "bsns_year", "reprt_code", "rcept_no", "pos", "stock_code")}
+               for p in periods.values()
+               if p["last_dt"] >= (since or "0000") and p["pick"]["rcept_no"] not in done]
         out.sort(key=lambda r: (r["pos"], -r["bsns_year"], -q_of[r["reprt_code"]]))
         return out
 

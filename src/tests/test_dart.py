@@ -1867,3 +1867,63 @@ class TestQDerived(_TmpMixin, unittest.TestCase):
                           "ORDER BY metric").fetchall()
         self.assertEqual([tuple(r) for r in rows], [("net_income", 100.0, 0), ("net_income_owners", 100.0, 1)])
         self.assertNotIn("q_derived", {r[1] for r in ro.execute("PRAGMA table_info(fin_std)")})
+
+
+class TestSegmentPendingWindow(_TmpMixin, unittest.TestCase):
+    """docs/ui.md 8.83: quarterly segments for five fiscal years, and a period is
+    read from its newest receipt that is not an attachment-only correction."""
+
+    def _job(self, today):
+        from data.dart.sync import _Job
+        conn = connect(self.db)
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO company(corp_code, stock_code, corp_name, fiscal_month) VALUES ('01867758', '489790', 'x', 12)")
+        return conn, _Job(conn, None, today, 5, None, None, None, [])
+
+    def _filing(self, conn, rcept, year, reprt, name):
+        conn.execute("INSERT INTO filing(rcept_no, corp_code, reprt_code, bsns_year, rcept_dt, report_nm) "
+                     "VALUES (?, '01867758', ?, ?, ?, ?)", (rcept, reprt, year, rcept[:8], name))
+
+    def test_quarters_of_the_newest_five_fiscal_years(self):
+        conn, job = self._job(dt.date(2026, 12, 4))
+        for year in (2021, 2022, 2026):
+            self._filing(conn, f"{year}0515000001", year, "11013", f"분기보고서 ({year}.03)")
+            self._filing(conn, f"{year + 1}0310000001", year, "11011", f"사업보고서 ({year}.12)")
+        got = {(p["bsns_year"], p["reprt_code"]) for p in job._segment_pending(["489790"])}
+        self.assertIn((2022, "11013"), got)                     # 2022-2026 quarters
+        self.assertNotIn((2021, "11013"), got)                  # 2021: annual only (the YoY base)
+        self.assertIn((2021, "11011"), got)
+
+    def test_an_attachment_only_correction_is_not_the_receipt_read(self):
+        conn, job = self._job(dt.date(2026, 12, 4))
+        self._filing(conn, "20260316001204", 2025, "11011", "사업보고서 (2025.12)")
+        self._filing(conn, "20260330000608", 2025, "11011", "[첨부정정]사업보고서 (2025.12)")
+        pending = job._segment_pending(["489790"])
+        self.assertEqual([p["rcept_no"] for p in pending], ["20260316001204"])
+        # Once the original is read the period is done, even though the newest receipt is unread.
+        conn.execute("INSERT INTO seg_fetch(rcept_no, status) VALUES ('20260316001204', 'ok')")
+        self.assertEqual(job._segment_pending(["489790"]), [])
+        # A real correction after it is read in its place.
+        self._filing(conn, "20260410000001", 2025, "11011", "[기재정정]사업보고서 (2025.12)")
+        self.assertEqual([p["rcept_no"] for p in job._segment_pending(["489790"])], ["20260410000001"])
+        # `since` still counts the period's newest receipt day.
+        self.assertEqual(job._segment_pending(["489790"], since="20260411"), [])
+
+    def test_the_reader_passes_over_an_attachment_only_correction(self):
+        # 8.83: the 2025 annual report's "[첨부정정]" was read as "review"; its
+        # original's segments must still be the period's rows.
+        from data.dart import query
+        conn, _job = self._job(dt.date(2026, 12, 4))
+        self._filing(conn, "20260316001204", 2025, "11011", "사업보고서 (2025.12)")
+        self._filing(conn, "20260330000608", 2025, "11011", "[첨부정정]사업보고서 (2025.12)")
+        conn.execute("INSERT INTO seg_fetch(rcept_no, status, source) VALUES ('20260316001204', 'ok', 'xbrl')")
+        conn.execute("INSERT INTO seg_fetch(rcept_no, status) VALUES ('20260330000608', 'review')")
+        conn.execute("INSERT INTO segment_rev(corp_code, fiscal_year, fiscal_q, level, segment_raw, segment_code, "
+                     "revenue, basis, source, check_status, rcept_no, rcept_dt, axis) VALUES "
+                     "('01867758', 2025, 4, 'segment', '시큐리티부문', '시큐리티', 2200.0, 'ytd', 'xbrl', 'ok', "
+                     "'20260316001204', '20260316', 'segment')")
+        conn.commit()
+        periods = query.segment_periods("489790", conn=conn)
+        self.assertEqual((periods[(2025, 4)]["rcept_no"], periods[(2025, 4)]["status"]), ("20260316001204", "ok"))
+        self.assertEqual([r["revenue"] for r in query.get_segments("489790", conn=conn)], [2200.0])
+        self.assertEqual(query.segment_breaks(conn), [])

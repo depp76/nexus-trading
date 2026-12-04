@@ -113,11 +113,12 @@ class _PinnedScroll:
 # pixels whatever their tick labels (tight_layout moved them), so the results and
 # the segment charts also stay one above the other; the tables get one width for
 # the item names and for every period column.
+YEARS_SHOWN = 5                     # fiscal years in both views, the newest included (8.83)
 CHART_H = 280                       # both charts
 TABLE_H = 262                       # both tables (their scroll bar under them)
 NAME_W = 132                        # the tables' frozen item-name column
 PERIOD_W = 104                      # every period column
-_MARGINS = (104, 60, 36, 10)        # chart plot area: left, right, bottom, top, in pixels
+_MARGINS = (104, 60, 84, 10)        # chart plot area: left, right, bottom (two tick lines), top, in pixels
 
 
 def _pin_margins(fig) -> None:
@@ -164,12 +165,19 @@ def _select_column(table: QTableWidget, col) -> None:
                      QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Columns)
 
 
+def quarter_tick_labels(keys) -> list[str]:
+    """Q1-Q4 under every quarter (user direction 2026-12-04, docs/ui.md 8.82)
+    and the year on a second line under its first quarter (or the first
+    column): "Q1" over "2024", "Q2", "Q3", "Q4", "Q1" over "2025", ..."""
+    return [f"Q{fq}\n{fy}" if fq == 1 or x == 0 else f"Q{fq}" for x, (fy, fq) in enumerate(keys)]
+
+
 def _quarter_ticks(ax, keys) -> None:
-    """The quarterly x axis of both charts: the year under its first quarter
-    (or the first column), a faint line between years."""
+    """The quarterly x axis of both charts: Q1-Q4 with the year under its
+    first quarter (quarter_tick_labels), a faint line between years."""
     xs = list(range(len(keys)))
     ax.set_xticks(xs)
-    ax.set_xticklabels([str(fy) if fq == 1 or x == 0 else "" for x, (fy, fq) in zip(xs, keys)])
+    ax.set_xticklabels(quarter_tick_labels(keys), linespacing=1.3)
     for x, (_fy, fq) in zip(xs, keys):
         if fq == 1 and x:
             ax.axvline(x - 0.5, color=TEXT_EMPTY, linewidth=0.6, alpha=0.5)
@@ -417,12 +425,16 @@ class StockFinancialsTab(QWidget):
     # ---- quarterly / annual chart and table -----------------------------------------
 
     def _refresh_mode(self) -> None:
+        # Both views cover the newest fiscal year and the four before it
+        # (YEARS_SHOWN; docs/ui.md 8.83): 2022-2026 while 2026 is the newest.
+        # The annual rows are cut after annual_rows, so the first year shown
+        # keeps its YoY against the year before.
+        first_fy = self._quarters[-1]["fiscal_year"] - YEARS_SHOWN + 1
         if self._mode == "q":
-            last_fy = self._quarters[-1]["fiscal_year"]
-            rows = [q for q in self._quarters if q["fiscal_year"] >= last_fy - 4]
+            rows = [q for q in self._quarters if q["fiscal_year"] >= first_fy]
             self._period_keys = [(r["fiscal_year"], r["fiscal_q"]) for r in rows]
         else:
-            rows = fm.annual_rows(self._quarters)
+            rows = [r for r in fm.annual_rows(self._quarters) if r["fiscal_year"] >= first_fy]
             self._period_keys = [(r["fiscal_year"], r["partial_q"] or 4) for r in rows]
         self._chart_title.setText("")
         self._draw_results_chart(rows)
