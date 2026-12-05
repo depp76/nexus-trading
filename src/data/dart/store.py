@@ -51,7 +51,7 @@ import sqlite3
 #   the owners' profit read from the net income line). Only q_derived rows are computed
 #   again when an earlier quarter is stored; the stored rows are classified at once and
 #   an owners' value emptied by the old rule is put back (_add_q_derived).
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -60,9 +60,21 @@ CREATE TABLE IF NOT EXISTS company (
   corp_name TEXT NOT NULL,
   market TEXT,
   fiscal_month INTEGER,
-  updated_at TEXT
+  updated_at TEXT,
+  unsupported TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_company_stock ON company(stock_code);
+
+-- The fiscal years of a company whose fiscal month changed (filings.FiscalCalendar,
+-- code review/codex.md 2026-12-06 P0 1): end month index (year * 12 + month - 1)
+-- and length in months; quarters of a short year count from its start.
+CREATE TABLE IF NOT EXISTS fiscal_period (
+  corp_code TEXT NOT NULL,
+  fiscal_year INTEGER NOT NULL,
+  end_idx INTEGER NOT NULL,
+  months INTEGER NOT NULL,
+  PRIMARY KEY (corp_code, fiscal_year)
+);
 
 CREATE TABLE IF NOT EXISTS filing (
   rcept_no TEXT PRIMARY KEY,
@@ -210,7 +222,8 @@ _VIEWS = """
 -- original (review_codex 4 P1). A Q4 restated under a later Q3 correction
 -- (derived = 2) is kept on its own and replaces that metric when it is newer.
 -- With the calendar position of the quarter (plan 4-7): period_end 'YYYY-MM'
--- and its calendar year / quarter, from the company's fiscal month (12 when unknown).
+-- and its calendar year / quarter, from the company's fiscal month (12 when unknown),
+-- or from fiscal_period for a company whose fiscal month changed.
 DROP VIEW IF EXISTS v_fin_growth;
 DROP VIEW IF EXISTS v_fin_latest;
 DROP VIEW IF EXISTS v_fin_version;
@@ -220,12 +233,13 @@ WHERE COALESCE(derived, 0) <> 2 GROUP BY corp_code, fiscal_year, fiscal_q;
 
 CREATE VIEW v_fin_latest AS
 SELECT s.*,
-       printf('%04d-%02d', (s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q)) / 12, (s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q)) % 12 + 1) AS period_end,
-       (s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q)) / 12 AS cal_year,
-       ((s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q)) % 12) / 3 + 1 AS cal_q
+       printf('%04d-%02d', (CASE WHEN fp.end_idx IS NULL THEN s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q) WHEN s.fiscal_q = 4 THEN fp.end_idx ELSE fp.end_idx - fp.months + 3 * s.fiscal_q END) / 12, (CASE WHEN fp.end_idx IS NULL THEN s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q) WHEN s.fiscal_q = 4 THEN fp.end_idx ELSE fp.end_idx - fp.months + 3 * s.fiscal_q END) % 12 + 1) AS period_end,
+       (CASE WHEN fp.end_idx IS NULL THEN s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q) WHEN s.fiscal_q = 4 THEN fp.end_idx ELSE fp.end_idx - fp.months + 3 * s.fiscal_q END) / 12 AS cal_year,
+       ((CASE WHEN fp.end_idx IS NULL THEN s.fiscal_year * 12 + COALESCE(c.fiscal_month, 12) - 1 - 3 * (4 - s.fiscal_q) WHEN s.fiscal_q = 4 THEN fp.end_idx ELSE fp.end_idx - fp.months + 3 * s.fiscal_q END) % 12) / 3 + 1 AS cal_q
 FROM fin_std s
 JOIN v_fin_version v ON v.corp_code = s.corp_code AND v.fiscal_year = s.fiscal_year AND v.fiscal_q = s.fiscal_q
 LEFT JOIN company c ON c.corp_code = s.corp_code
+LEFT JOIN fiscal_period fp ON fp.corp_code = s.corp_code AND fp.fiscal_year = s.fiscal_year
 WHERE (COALESCE(s.derived, 0) <> 2 AND s.rcept_no = v.rcept_no
        AND NOT EXISTS (SELECT 1 FROM fin_std t WHERE t.corp_code = s.corp_code AND t.fiscal_year = s.fiscal_year
                        AND t.fiscal_q = s.fiscal_q AND t.metric = s.metric AND t.derived = 2
