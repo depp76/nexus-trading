@@ -154,6 +154,9 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._mwr_cache = None            # (daily rows, weekly dates, mwr_series) of the last result
         self._perf_chart = PerfChart()
         self._asset_chart = AssetChart()          # Total Asset's 그래프 window until 8.88
+        # Both weekly charts show the same months while scrolling (8.89).
+        self._asset_chart.view_changed.connect(self._perf_chart.scroll_to)
+        self._perf_chart.view_changed.connect(self._asset_chart.scroll_to)
         for title, chart, stretch in ((tr("운용자산 구성", "Invested Money"), self._comp_chart, 2),
                                       (tr("자산 추이", "Wealth"), self._asset_chart, 3),
                                       (tr("누적 수익률", "Cumulative return"),

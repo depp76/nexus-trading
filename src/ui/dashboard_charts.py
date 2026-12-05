@@ -28,8 +28,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
 from matplotlib.ticker import FuncFormatter
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QVBoxLayout, QWidget
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import QScrollBar, QVBoxLayout, QWidget
 
 from i18n import tr
 from ui.colors import PROFIT, SERIES_PALETTE
@@ -61,6 +61,19 @@ _PERF_LINES = (
 )
 # The x axis starts here at the latest (user direction 2026-12-04, 8.80).
 AXIS_START = _dt.date(2025, 1, 1)
+# The weekly charts show this many months; a longer span scrolls (user
+# direction 2026-12-06, docs/ui.md 8.89).
+VIEW_MONTHS = 24
+
+
+def _add_months(d: _dt.date, n: int) -> _dt.date:
+    """The first of the month `n` months after `d`'s month."""
+    m = d.year * 12 + d.month - 1 + n
+    return _dt.date(m // 12, m % 12 + 1, 1)
+
+
+def _months_between(a: _dt.date, b: _dt.date) -> int:
+    return (b.year - a.year) * 12 + b.month - a.month
 
 
 def _month_label(value, _pos=None) -> str:
@@ -219,10 +232,31 @@ class _WeeklyChart(_Chart):
     last. A marker follows the mouse (8.78): a line at the nearest week, a
     dot on each series there and that week's values in a box. A subclass
     draws its series in _plot(ax, x) and returns the (key, dot) pairs, and
-    words the box in hover_text()."""
+    words the box in hover_text().
+
+    At most VIEW_MONTHS months are in view (8.89): over a longer span a
+    horizontal scroll bar under the chart moves the window a month a step,
+    opening on the newest months. A new result keeps the window where the
+    user left it, or on the newest months if it was there. `view_changed`
+    carries the window's first month so the Dashboard keeps both weekly
+    charts on the same months."""
+
+    view_changed = pyqtSignal(object)
 
     def __init__(self, parent=None, height: int = 260):
         super().__init__(parent, height)
+        self.scroll = QScrollBar(Qt.Orientation.Horizontal)
+        self.scroll.setSingleStep(1)
+        self.scroll.setPageStep(VIEW_MONTHS)
+        # Hidden it keeps its height, so the chart does not jump when it appears (8.79).
+        policy = self.scroll.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.scroll.setSizePolicy(policy)
+        self.scroll.hide()
+        self.scroll.valueChanged.connect(self._on_scroll)
+        self.layout().addWidget(self.scroll)
+        self._axis_first = None           # the first month of the whole axis
+        self._view_start = None           # the window's first month; None: the newest months
         self._series = None
         self._ax = None
         self._x = []
@@ -240,6 +274,8 @@ class _WeeklyChart(_Chart):
     def _paint(self, series) -> None:
         self._series, self._ax, self._x, self._hover, self.hovered = series, None, [], None, None
         if not series or not series["dates"]:
+            self.scroll.hide()
+            self._axis_first = None
             self._message(tr("주간 기록 없음", "No weekly rows yet") if series else tr("계산 중...", "Computing..."))
             return
         ax = self.fig.add_subplot()
@@ -251,7 +287,22 @@ class _WeeklyChart(_Chart):
         first = min(AXIS_START, x[0].replace(day=1))
         last = x[-1]
         end = _dt.date(last.year + (last.month == 12), last.month % 12 + 1, 1)
-        ax.set_xlim(first, end)
+        self._axis_first = first
+        months = _months_between(first, end)
+        if months > VIEW_MONTHS:
+            last_start = months - VIEW_MONTHS
+            at = last_start if self._view_start is None else min(max(_months_between(first, self._view_start), 0),
+                                                                     last_start)
+            self.scroll.blockSignals(True)
+            self.scroll.setRange(0, last_start)
+            self.scroll.setValue(at)
+            self.scroll.blockSignals(False)
+            self.scroll.show()
+            start = _add_months(first, at)
+            ax.set_xlim(start, _add_months(start, VIEW_MONTHS))
+        else:
+            self.scroll.hide()
+            ax.set_xlim(first, end)
         ax.xaxis.set_major_locator(mdates.MonthLocator())
         ax.xaxis.set_major_formatter(FuncFormatter(_month_label))
         ax.tick_params(labelsize=7.5)
@@ -263,6 +314,27 @@ class _WeeklyChart(_Chart):
                       bbox={"boxstyle": "round,pad=0.4", "facecolor": SURFACE, "edgecolor": TEXT_FAINT, "alpha": 0.95},
                       visible=False)
         self._hover = (vline, dots, box)
+
+    def _on_scroll(self, value: int) -> None:
+        if self._ax is None or self._axis_first is None:
+            return
+        start = _add_months(self._axis_first, value)
+        self._view_start = None if value == self.scroll.maximum() else start
+        self._ax.set_xlim(start, _add_months(start, VIEW_MONTHS))
+        if self.hovered is not None:
+            self.show_hover(None)             # the marked week may be out of view
+        else:
+            self.canvas.draw_idle()
+        self.view_changed.emit(start)
+
+    def scroll_to(self, start) -> None:
+        """Put the window's first month on `start` (the other weekly chart's)."""
+        if self._axis_first is not None and not self.scroll.isHidden():
+            self.scroll.setValue(_months_between(self._axis_first, start))
+
+    def view_range(self) -> tuple:
+        """The dates in view, for tests."""
+        return tuple(mdates.num2date(v).date() for v in self._ax.get_xlim())
 
     def show_hover(self, i: int | None) -> None:
         """Put the marker on week `i` (None hides it)."""
