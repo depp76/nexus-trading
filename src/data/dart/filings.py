@@ -38,6 +38,7 @@ import bisect
 import datetime as _dt
 import re
 
+from data.dart.client import DartApiError
 from data.dart.store import now_iso
 
 REPRT_ANNUAL, REPRT_HALF, REPRT_Q1, REPRT_Q3 = "11011", "11012", "11013", "11014"
@@ -104,14 +105,49 @@ def fetch_filing_list(client, bgn: _dt.date, end: _dt.date, *, corp_cls: str | N
             params["corp_cls"] = corp_cls
         if corp_code:
             params["corp_code"] = corp_code
-        data = client.get_json("list.json", params, cache_tag="list" if cacheable else None)
+        data = _get_list_page(client, params, cacheable)
         if data.get("status") != "000":
             break
-        rows.extend(data.get("list") or [])
+        rows.extend(data["list"])
         if page >= int(data.get("total_page") or 1):
             break
         page += 1
     return rows
+
+
+LIST_PAGE_TRIES = 3
+
+
+def check_list_page(data: dict) -> None:
+    """Raise DartApiError("bad_reply") for a "000" list.json page that is not
+    whole: `list` missing or not a list, a page count that is not a number,
+    or no rows although total_count says there are some (code review/codex.md
+    2026-12-06 P1 6: such a page was taken as empty, cached, and the backfill
+    cursor moved past filings it never stored)."""
+    if str(data.get("status", "")) != "000":
+        return
+    rows = data.get("list")
+    try:
+        total = int(data.get("total_count") or 0)
+        int(data.get("total_page") or 1)
+    except (TypeError, ValueError):
+        raise DartApiError("bad_reply", "list.json page without a page count") from None
+    if not isinstance(rows, list) or (total > 0 and not rows):
+        raise DartApiError("bad_reply", f"list.json page without its rows (total_count {total})")
+
+
+def _get_list_page(client, params: dict, cacheable: bool) -> dict:
+    """One list.json page, asked again (up to LIST_PAGE_TRIES) while it comes
+    back incomplete; the last failure is raised, so the run stops before the
+    backfill cursor moves past the window."""
+    for attempt in range(LIST_PAGE_TRIES):
+        try:
+            return client.get_json("list.json", params, cache_tag="list" if cacheable else None,
+                                   validate=check_list_page)
+        except DartApiError as e:
+            if e.status != "bad_reply" or attempt == LIST_PAGE_TRIES - 1:
+                raise
+    raise AssertionError("unreachable")
 
 
 # Filings are kept from one fiscal year before the window: a non-December

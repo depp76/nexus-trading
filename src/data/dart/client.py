@@ -176,18 +176,25 @@ class DartClient:
 
     # ---- public ------------------------------------------------------------------
 
-    def get_json(self, endpoint: str, params: dict, cache_tag: str | None = None) -> dict:
+    def get_json(self, endpoint: str, params: dict, cache_tag: str | None = None, validate=None) -> dict:
         """The decoded reply of `endpoint` ("list.json", ...). With a `cache_tag`
         the reply (000 or 013) is cached under it and served from there next
-        time; without one nothing is read from or written to the cache."""
+        time; without one nothing is read from or written to the cache.
+        `validate(data)` raises on a reply of the wrong shape -- before it is
+        cached, and also on a cached one (then it is fetched again)."""
         path = self._cache_path(endpoint, params, cache_tag, ".json") if cache_tag else None
         if path and os.path.exists(path):
             try:
                 with open(path, encoding="utf-8") as f:
-                    self.cache_hits += 1
-                    return json.load(f)
+                    cached = json.load(f)
+                if validate is not None:
+                    validate(cached)
+                self.cache_hits += 1
+                return cached
             except (OSError, ValueError):
                 logger.warning("Unreadable DART cache file %s; fetching again", path, exc_info=True)
+            except DartApiError:
+                logger.warning("Incomplete DART cache file %s; fetching again", path)
         resp = self._request(endpoint, params)
         try:
             data = resp.json()
@@ -197,6 +204,8 @@ class DartClient:
         status = str(data.get("status", ""))
         self._log(endpoint, params, status, None if status in (STATUS_OK, STATUS_NO_DATA) else data.get("message"))
         self._raise_for_status(status, data.get("message", ""))
+        if validate is not None:
+            validate(data)
         if path:
             self._write_cache(path, json.dumps(data, ensure_ascii=False).encode("utf-8"))
         return data

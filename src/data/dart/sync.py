@@ -257,6 +257,7 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
                 client = DartClient(conn, key, cache_dir, run_id=run_id, budget=budget, cancel=cancel)
             try:
                 job = _Job(conn, client, today, years, cancel, on_progress, tickers, priority)
+                job.heartbeat = lock.refresh          # a long run keeps its lock (codex.md 2026-12-06 P1 7)
                 status, error, stop_reason = "done", None, None
                 try:
                     job.run(mode)
@@ -339,11 +340,17 @@ class _Job:
 
     # ---- plumbing ----------------------------------------------------------------
 
+    heartbeat = None                         # SyncLock.refresh of the run's lock
+
     def _check(self):
+        if self.heartbeat is not None:
+            self.heartbeat()
         if _is_cancelled(self.cancel):
             raise _Cancelled("cancelled")
 
     def _progress(self, done, total, msg):
+        if self.heartbeat is not None:
+            self.heartbeat()
         if self.on_progress:
             try:
                 self.on_progress(done, total, msg)
@@ -636,14 +643,26 @@ class _Job:
             f"DELETE FROM fin_issue WHERE kind = 'no_data' AND rcept_no IN ({','.join('?' * len(members))})",
             [m["rcept_no"] for m in members])
         if not rows:
+            # Nothing readable for a correction of a period already stored from an
+            # older receipt: the correction waits and is asked again like one the
+            # API does not serve yet, instead of being closed as "no data" (code
+            # review/codex.md 2026-12-06 P0 5).
+            prior = self.conn.execute(
+                "SELECT MAX(rcept_no), MAX(fs_div) FROM fin_std WHERE corp_code = ? AND fiscal_year = ? "
+                "AND fiscal_q = ? AND COALESCE(derived, 0) <> 2", (corp, fy, q)).fetchone()
+            if prior[0] and any(m["rcept_no"] > prior[0] for m in members):
+                return self._close_receipts(corp, fy, q, members, prior[0], prior[1], "none", "ok", now)
             self.conn.executemany(
                 "INSERT OR REPLACE INTO fin_fetch(rcept_no, status, src_rcept_no, fs_div, fetched_at) "
                 "VALUES (?, 'no_data', NULL, NULL, ?)", [(m["rcept_no"], now) for m in members])
             fin.record_issue(self.conn, latest, corp, fy, q, "no_data",
                              "no API data and no income statement found in the document")
             return {m["rcept_no"] for m in members}
+        # A document's numbers are stored under the receipt they were read from
+        # (code review/codex.md 2026-12-06 P0 5), not the period's newest one.
+        doc_rcept = kw.pop("doc_rcept", None)
         src, missing = fin.store_period(self.conn, corp, fy, reprt, fs_div, rows, self.account_map,
-                                        fallback_rcept=latest, **kw)
+                                        fallback_rcept=doc_rcept or latest, **kw)
         if source == "document":
             fin.record_issue(self.conn, src, corp, fy, q, "from_document",
                              "API 013; read from the report's income statement table")
@@ -684,7 +703,8 @@ class _Job:
             got = docs.fetch_document_income(self.client, m["rcept_no"], reprt, self._cache_dir())
             if got:
                 fs_div, rows, financial, nci = got
-                return fs_div, rows, "document", {"raw": False, "financial": financial, "nci": nci}
+                return fs_div, rows, "document", {"raw": False, "financial": financial, "nci": nci,
+                                                  "doc_rcept": m["rcept_no"]}
         return None, [], "api", {}
 
     def _close_receipts(self, corp, fy, q, members, src, fs_div, source, status, now) -> set:
@@ -695,9 +715,11 @@ class _Job:
         # (asked again next run); after that it is kept as awaiting_correction
         # and asked again every CORRECTION_RETRY_DAYS -- never closed with the
         # older numbers (review_codex P1, review_codex 3 P1). An attachment-only
-        # correction changes no statement and is done with the rest.
-        stale = [m for m in members
-                 if source == "api" and m["rcept_no"] > src and not _attachment_only(m.get("report_nm"))]
+        # correction changes no statement and is done with the rest. The same
+        # holds when the numbers were read from a document: a correction whose
+        # own document had no readable income statement is not closed with the
+        # original's (code review/codex.md 2026-12-06 P0 5).
+        stale = [m for m in members if m["rcept_no"] > src and not _attachment_only(m.get("report_nm"))]
         waiting = {m["rcept_no"] for m in stale if self._is_recent(m)}
         awaiting = {m["rcept_no"] for m in stale} - waiting
         done = ({m["rcept_no"] for m in members} - waiting - awaiting) | {src}
@@ -709,8 +731,10 @@ class _Job:
             self.conn.execute(
                 "INSERT OR REPLACE INTO fin_fetch(rcept_no, status, src_rcept_no, fs_div, fetched_at, retry_after) "
                 "VALUES (?, 'awaiting_correction', ?, ?, ?, ?)", (r, src, fs_div, now, retry))
-            fin.record_issue(self.conn, r, corp, fy, q, "correction_not_served",
-                             f"the API still answers with {src}; asked again from {retry}")
+            served = {"api": f"the API still answers with {src}",
+                      "document": f"its document has no readable income statement; {src}'s numbers kept"}.get(
+                source, f"no statements from the API or its document; {src}'s numbers kept")
+            fin.record_issue(self.conn, r, corp, fy, q, "correction_not_served", f"{served}; asked again from {retry}")
         return done & {m["rcept_no"] for m in members}
 
     # ---- segments (stage 4) -------------------------------------------------------

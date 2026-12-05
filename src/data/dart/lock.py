@@ -2,8 +2,14 @@
 
 The lock is a file (``cache/dart/sync.lock``) created with O_EXCL and holding
 the owner's pid and start time. A second collector (app, CLI or scheduler) that
-finds it skips its run. A lock whose process is gone, or that is older than
-``STALE_AFTER`` seconds, is taken over (plan 8: stale-lock recovery).
+finds it skips its run. A lock whose process is gone, or whose owner has not
+renewed it for ``STALE_AFTER`` seconds, is taken over (plan 8: stale-lock
+recovery). The owner renews it (``refresh``, the ``beat`` time) at most every
+``BEAT_EVERY`` seconds while it works, so a run longer than STALE_AFTER keeps
+its lock (code review/codex.md 2026-12-06 P1 7: the age used to be counted
+from the start, and a live two-hour run lost its lock to a second collector,
+which then recorded it as interrupted). A lock without a beat (written before
+this) is judged by its start time as before.
 """
 from __future__ import annotations
 
@@ -15,7 +21,8 @@ import time
 
 logger = logging.getLogger(__name__)
 
-STALE_AFTER = 2 * 60 * 60   # seconds
+STALE_AFTER = 2 * 60 * 60   # seconds without a renewal
+BEAT_EVERY = 60             # seconds between renewals
 
 
 def pid_alive(pid: int) -> bool:
@@ -71,11 +78,13 @@ class SyncLock:
         self.stale_after = stale_after
         self._clock = clock
         self._token = None
+        self._beat_at = 0.0
 
     def acquire(self) -> bool:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         for _ in range(2):
-            token = {"pid": os.getpid(), "started": self._clock(), "nonce": os.urandom(4).hex()}
+            now = self._clock()
+            token = {"pid": os.getpid(), "started": now, "beat": now, "nonce": os.urandom(4).hex()}
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
@@ -85,8 +94,36 @@ class SyncLock:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(token, f)
             self._token = token
+            self._beat_at = token["beat"]
             return True
         return False
+
+    def refresh(self) -> None:
+        """Renew the lock's beat time (at most every BEAT_EVERY seconds): the
+        file is replaced whole, and only while it is still ours. A failed
+        write is retried on the next call."""
+        if self._token is None:
+            return
+        now = self._clock()
+        if now - self._beat_at < BEAT_EVERY:
+            return
+        self._beat_at = now
+        if self._read() != self._token:
+            logger.warning("DART sync lock %s is no longer ours; not renewed", self.path)
+            return
+        token = {**self._token, "beat": now}
+        tmp = f"{self.path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(token, f)
+            os.replace(tmp, self.path)
+            self._token = token
+        except OSError:
+            logger.warning("Could not renew DART sync lock %s", self.path, exc_info=True)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
     def release(self) -> None:
         if self._token is None:
@@ -110,10 +147,11 @@ class SyncLock:
             return None
 
     def _reclaim_if_stale(self) -> bool:
-        """Remove the existing lock when its owner is gone or it is too old."""
+        """Remove the existing lock when its owner is gone or has not renewed it
+        for STALE_AFTER seconds."""
         info = self._read()
         try:
-            started, pid = float(info.get("started", 0)), int(info.get("pid", -1))
+            started, pid = float(info.get("beat", info.get("started", 0))), int(info.get("pid", -1))
         except (AttributeError, TypeError, ValueError):
             info = None                 # not a lock this code wrote: judged by the file's age below
         if isinstance(info, dict):
