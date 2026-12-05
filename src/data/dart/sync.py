@@ -813,12 +813,15 @@ class _Job:
         if state == "na":
             seg.record_fetch(self.conn, rcept, "na", None, "financial filer: no revenue to check against")
             return True
-        rcept_dt = self.conn.execute("SELECT rcept_dt FROM filing WHERE rcept_no = ?", (rcept,)).fetchone()[0]
+        rcept_dt, report_nm = self.conn.execute("SELECT rcept_dt, report_nm FROM filing WHERE rcept_no = ?",
+                                                (rcept,)).fetchone()
+        parsed = fil.parse_report_name(report_nm or "")
+        period_end = f"{parsed[1]:04d}-{parsed[2]:02d}" if parsed else None
         rq, ry, fs_div = rev["value_q"], rev["value_ytd"], rev["fs_div"]
         cache = self._cache_dir()
         # A result of the parser version before is kept when it has no segments
         # or they reconcile; only a package that did not add up is asked for again.
-        xc = seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache,
+        xc = seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache, period_end=period_end,
                             accept=lambda old: not old or seg.choose(old, rq, ry, q)[3] == "ok")
         self._check()
         dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache)

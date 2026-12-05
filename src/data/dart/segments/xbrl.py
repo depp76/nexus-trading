@@ -147,9 +147,14 @@ def _segment_facts(x: str, contexts: dict, labels: dict) -> tuple[dict, dict, di
     return by_period, adjust, other
 
 
-def xbrl_candidates(zip_bytes: bytes, fs_div: str) -> list[Candidate]:
+def xbrl_candidates(zip_bytes: bytes, fs_div: str, period_end: str | None = None) -> list[Candidate]:
     """Segment candidates of an XBRL package: one per period (3-month and
-    cumulative) ending on the report's period end."""
+    cumulative) ending on the report's period end. `period_end` ('YYYY-MM',
+    from the report name) is that end; without it the latest end in the
+    package is taken. A package whose segment facts are all of other periods
+    (only last year's comparatives) gives none (code review/codex.md
+    2026-12-06 P0 4: last year's split was checked against this year's
+    revenue and could pass)."""
     package = _read_package(zip_bytes)
     if package is None:
         return []
@@ -158,7 +163,12 @@ def xbrl_candidates(zip_bytes: bytes, fs_div: str) -> list[Candidate]:
     by_period, adjust, other = _segment_facts(x, contexts, labels)
     if not by_period:
         return []
-    last_end = max(end for _s, end, _f in by_period)
+    ends = {end for _s, end, _f in by_period}
+    if period_end is not None:
+        ends = {end for end in ends if end[:7] == period_end}
+        if not ends:
+            return []
+    last_end = max(ends)
     other_name = labels.get(f"ifrs-full_{_OTHER_MEMBER}") or _OTHER_NAME
     out = []
     for (start, end, family), slot in sorted(by_period.items(), key=lambda kv: kv[0][0], reverse=True):

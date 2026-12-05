@@ -77,7 +77,20 @@ def _from_json(data):
     return out
 
 
-def fetch_xbrl(client, rcept_no: str, reprt_code: str, fs_div: str, cache_dir: str, accept=None) -> list[Candidate]:
+def _ends_in(data, period_end: str | None):
+    """The cached candidates whose duration ends in `period_end` ('YYYY-MM')."""
+    if period_end is None:
+        return data
+    out = []
+    for d in data:
+        m = _LABEL_DATES.match(d.get("label", ""))
+        if m and m.group(2)[:7] == period_end:
+            out.append(d)
+    return out
+
+
+def fetch_xbrl(client, rcept_no: str, reprt_code: str, fs_div: str, cache_dir: str, accept=None,
+               period_end: str | None = None) -> list[Candidate]:
     """XBRL candidates of a filing; only the parsed result is cached (the
     package itself is up to ~1 MB). DART's "no file" answer counts as none.
 
@@ -85,18 +98,27 @@ def fetch_xbrl(client, rcept_no: str, reprt_code: str, fs_div: str, cache_dir: s
     before this one will do (it has no segments at all, or they reconcile). It
     is then kept as this version's, so a version that only adds a reading
     (13: "all other segments") asks DART again only for the packages whose
-    result did not add up."""
+    result did not add up.
+
+    `period_end` ('YYYY-MM', the report's period end): only candidates of
+    durations ending then are returned (code review/codex.md 2026-12-06 P0 4).
+    A cached result read before that rule whose candidates all end elsewhere
+    is read again from the package."""
     path = _cache_path(cache_dir, f"xbrl_{fs_div}", rcept_no)
     data = _cached(path)
+    if isinstance(data, list) and data and not _ends_in(data, period_end):
+        data = None
     if data is None and accept is not None:
         old = _cached(_cache_path(cache_dir, f"xbrl_{fs_div}", rcept_no, versions.PREVIOUS_PARSER_VERSION))
-        if isinstance(old, list) and accept(_from_json(old)):
+        if isinstance(old, list) and old and not _ends_in(old, period_end):
+            old = None
+        if isinstance(old, list) and accept(_from_json(_ends_in(old, period_end))):
             data = old
             _save(path, data)
     if data is None:
         try:
             body = client.get_bytes("fnlttXbrl.xml", {"rcept_no": rcept_no, "reprt_code": reprt_code})
-            data = _to_json(xbrl_candidates(body, fs_div))
+            data = _to_json(xbrl_candidates(body, fs_div, period_end))
         except DartApiError as e:
             if not is_no_file(e):
                 raise                      # not an answer about the file: nothing cached, the period stays pending
@@ -104,7 +126,7 @@ def fetch_xbrl(client, rcept_no: str, reprt_code: str, fs_div: str, cache_dir: s
         except zipfile.BadZipFile as e:
             raise DartApiError("bad_reply", f"fnlttXbrl.xml of {rcept_no} is not a readable zip") from e
         _save(path, data)
-    return _from_json(data)
+    return _from_json(_ends_in(data, period_end))
 
 
 def fetch_document(client, rcept_no: str, fs_div: str, cache_dir: str) \
