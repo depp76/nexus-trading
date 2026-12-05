@@ -305,6 +305,50 @@ class TestWeeklySnapshots(unittest.TestCase):
         self.assertFalse(week_closed("2026-01-09", "2026-01-11"))     # Sunday: a weekend entry can still land
         self.assertTrue(week_closed("2026-01-09", "2026-01-12"))      # Monday
 
+    def test_weeks_end_on_friday(self):
+        """docs/ui.md 8.85: a weekend day opens the next week, so a week ends
+        on its Friday and closes on the Monday after it."""
+        from portfolio.assets_calc import week_closed, week_key
+        self.assertEqual(week_key("2026-01-10"), "2026-W03")                # Saturday -> next week
+        self.assertEqual(week_key("2026-01-11"), "2026-W03")                # Sunday -> next week
+        self.assertEqual(week_key("2026-12-27"), "2026-W53")                # 2026 has 53 ISO weeks
+        self.assertEqual(week_key("2027-01-02"), "2027-W01")                # across the year end
+        self.assertFalse(week_closed("2026-01-10", "2026-01-12"))           # its week ends on 01-16
+        self.assertTrue(week_closed("2026-01-10", "2026-01-19"))
+
+    def test_weekend_flow_opens_next_week(self):
+        """A Saturday deposit (or the CMA's weekend interest) no longer moves
+        the Friday value: it is in the next week's flow."""
+        sat = FLOWS + [{"id": 9, "date": "2026-01-10", "kind": "deposit", "amount": 100.0, "source": "manual"}]
+        weeks = build({"flows": sat, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                      "2026-01-16")["weekly"]
+        base = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                     "2026-01-16")["weekly"]
+        self.assertEqual([w["date"] for w in weeks], ["2026-01-09", "2026-01-16"])
+        self.assertEqual(weeks[0]["total"], base[0]["total"])
+        self.assertEqual([w["week_flow"] for w in weeks], [1000.0, 800.0])
+        self.assertAlmostEqual(weeks[1]["total"], base[1]["total"] + 100)
+
+    def test_us_close_on_a_krx_holiday_friday(self):
+        """A Friday the KRX is shut on still ends the week when a US series
+        has that day: the US lot is valued at the Friday close."""
+        cal = CAL[:-1]                                                      # 01-16 is a KRX holiday
+        kospi = {d: KOSPI[d] for d in cal}
+        prices = dict(PRICES, QQQM={"2026-01-12": 1.0, "2026-01-15": 1.0, "2026-01-16": 1.2})
+        out = build({"flows": FLOWS[:-1], "trades": TRADES[:2], "prices": prices, "kospi": kospi, "fx": FX},
+                    "2026-01-19")
+        self.assertEqual([w["date"] for w in out["weekly"]], ["2026-01-09", "2026-01-16", "2026-01-19"])
+        self.assertAlmostEqual(out["weekly"][1]["stocks"], 5 * 130 + 1.2 * 1500)
+
+    def test_snapshot_with_another_date_differs(self):
+        """A snapshot taken before 8.85 on a weekend date is flagged even when
+        its total is the same, so 마감 갱신 moves it to the Friday."""
+        from portfolio.assets_calc import reconcile_snapshots, snapshot_of
+        first = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                      "2026-01-16")["weekly"][0]
+        saved = {"2026-W02": dict(snapshot_of(first), date="2026-01-11")}
+        self.assertEqual(reconcile_snapshots([first], saved, "2026-01-16")[1], saved)
+
     def test_reconcile(self):
         from portfolio.assets_calc import reconcile_snapshots, snapshot_of
         weekly = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},

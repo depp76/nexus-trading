@@ -62,6 +62,8 @@ class TestDashboardCalc(unittest.TestCase):
         weekly = [{"date": "2026-01-09", "cum_pl": 99.0}, {"date": "2026-01-16", "cum_pl": 503.0}]
         self.assertEqual(week_pl(weekly, 503.0, "2026-01-16"), (404.0, "2026-01-09"))
         self.assertIsNone(week_pl(weekly[:1], 99.0, "2026-01-09"))                   # no earlier week
+        # 8.85: on a Saturday the week is the new one, against the Friday just gone.
+        self.assertEqual(week_pl(weekly, 510.0, "2026-01-17"), (7.0, "2026-01-16"))
 
     def test_asset_figures(self):
         figs = asset_figures(_result(), "2026-01-16")

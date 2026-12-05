@@ -142,6 +142,18 @@ def _cost(t: dict, qty: float) -> float:
     return float(t.get("buy_amount") or 0.0) * qty / full if full else 0.0
 
 
+def week_of(date: str) -> tuple[int, int]:
+    """The (ISO year, ISO week) a day is counted in (docs/ui.md 8.85): its own
+    week Monday to Friday; a Saturday or Sunday belongs to the next week, so
+    every week ends at its Friday (or the last trading day before it) and a
+    weekend ledger entry -- the CMA's daily interest, a Saturday transfer --
+    opens the next week instead of moving the Friday value."""
+    d = _dt.date.fromisoformat(date)
+    if d.weekday() >= 5:
+        d += _dt.timedelta(days=7 - d.weekday())
+    return tuple(d.isocalendar()[:2])
+
+
 def valuation_days(flows: list[dict], trades: list[dict], calendar: list[str], today: str) -> list[str]:
     """Every day to value: the trading calendar from the first flow on, plus
     the days a flow or trade fell on (a Saturday transfer), up to today."""
@@ -359,10 +371,11 @@ def mwr(daily: list[dict], start: dict | None = None) -> tuple[float | None, int
 
 def week_pl(weekly: list[dict], total_pl: float, today: str) -> tuple[float, str] | None:
     """This week's P/L (docs/ui.md 8.44): `total_pl` minus the cumulative P/L
-    of the last weekly row of an earlier ISO week, and that row's date; None
+    of the last weekly row of an earlier week (`week_of`: on a weekend that is
+    the Friday just gone, 8.85), and that row's date; None
     with no earlier week. Shared by Total Asset and the Dashboard (8.76)."""
-    this_week = _dt.date.fromisoformat(today).isocalendar()[:2]
-    before = [w for w in weekly if _dt.date.fromisoformat(w["date"]).isocalendar()[:2] < this_week]
+    this_week = week_of(today)
+    before = [w for w in weekly if week_of(w["date"]) < this_week]
     if not before:
         return None
     last = before[-1]
@@ -400,7 +413,8 @@ def _usd(amount: float, rate: float | None) -> float | None:
 
 
 def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
-    """The last day of every ISO week with: `week` (W49), the week's external
+    """The last day of every week (`week_of`: Monday to Friday, a weekend day
+    counted in the next week; docs/ui.md 8.85) with: `week` (W49), the week's external
     flows, P/L (change of total - principal) and TWR, the cumulative P/L and
     TWR, KOSPI's close and its weekly / cumulative change from the first
     day, `excess` (TWR - KOSPI), and each of those in USD (`*_usd`; KOSPI in
@@ -410,7 +424,7 @@ def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
     weeks: dict[tuple, dict] = {}
     flows: dict[tuple, float] = {}
     for row in daily:
-        key = _dt.date.fromisoformat(row["date"]).isocalendar()[:2]
+        key = week_of(row["date"])
         weeks[key] = row
         flows[key] = flows.get(key, 0.0) + row["flow"]
     first = daily[0]
@@ -522,24 +536,26 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
 
 
 # What a closed week's snapshot keeps (docs/ui.md 8.59): the weekly row's
-# figures, compared on "total" and "principal" (to the won).
+# figures, compared on "total" and "principal" (to the won) and on the date (a
+# snapshot taken before 8.85 may carry a weekend date the week no longer ends on).
 SNAPSHOT_KEYS = ("total", "principal", "withdrawal", "securities", "stocks", "cash", "cma", "cum_pl", "twr")
 _SNAPSHOT_COMPARED = ("total", "principal")
 
 
 def week_key(date: str) -> str:
-    """The ISO week of a YYYY-MM-DD date: "2026-W49"."""
-    year, week, _ = _dt.date.fromisoformat(date).isocalendar()
+    """The week (`week_of`) of a YYYY-MM-DD date: "2026-W49"."""
+    year, week = week_of(date)
     return f"{year}-W{week:02d}"
 
 
 def week_closed(date: str, today: str) -> bool:
-    """True once the ISO week (Mon-Sun) holding `date` has ended: from the
-    Monday after it. By then the Friday closes are in (the US one early on
-    Saturday, KST) and a weekend-dated ledger entry can still land in it."""
-    d = _dt.date.fromisoformat(date)
-    sunday = d + _dt.timedelta(days=6 - d.weekday())
-    return _dt.date.fromisoformat(today) > sunday
+    """True once the week (`week_of`) holding `date` is closed: from the
+    Monday after its Friday. By then the Friday closes are in (the US one
+    early on Saturday, KST) and the price sources have settled; a weekend
+    entry no longer lands in it (8.85)."""
+    year, week = week_of(date)
+    friday = _dt.date.fromisocalendar(year, week, 5)
+    return _dt.date.fromisoformat(today) > friday + _dt.timedelta(days=2)
 
 
 def snapshot_of(row: dict) -> dict:
@@ -548,6 +564,8 @@ def snapshot_of(row: dict) -> dict:
 
 
 def snapshot_differs(saved: dict, row: dict) -> bool:
+    if saved.get("date") and saved["date"] != row["date"]:
+        return True
     return any(round(float(saved[k])) != round(float(row[k])) for k in _SNAPSHOT_COMPARED)
 
 
@@ -586,9 +604,12 @@ def build(inputs: dict, today: str) -> dict:
     prices = {t: Series(p) for t, p in inputs.get("prices", {}).items()}
     kospi, fx = Series(inputs.get("kospi", {})), Series(inputs.get("fx", {}))
     us = {t["ticker"] for t in trades if is_us_market(t.get("market"))}
+    # 8.85: a US trading day the KRX is shut on (a Korean-holiday Friday) is a
+    # valuation day too, so the week ends on the US Friday close.
+    calendar_days = sorted(set(kospi.dates).union(*(prices[t].dates for t in us if t in prices)))
     # 8.57: lots in the series' (split-adjusted) shares; KIS-settled factors first (8.58).
     trades = split_adjusted(trades, prices, fx, us, inputs.get("splits"))
-    days = valuation_days(flows, trades, kospi.dates, today)
+    days = valuation_days(flows, trades, calendar_days, today)
     daily = chain_twr(daily_values(flows, trades, prices, fx, days, us))
     weekly = weekly_rows(daily, kospi)
     snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, inputs.get("snapshots") or {}, today,
