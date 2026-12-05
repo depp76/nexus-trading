@@ -441,8 +441,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         """(tooltip of the row's date, the snapshot it differs from or None)."""
         today = self._result.get("today") or _dt.date.today().isoformat()
         if not week_closed(w["date"], today):
-            return tr("진행 중인 주: 실시간 값 (다음 주 월요일에 마감)",
-                      "Open week: live values (closed next Monday)"), None
+            return tr("진행 중인 주: 실시간 값 (토 ~ 금, 금요일 다음 월요일에 마감)",
+                      "Open week: live values (Sat to Fri, closed the Monday after its Friday)"), None
         key = week_key(w["date"])
         snap = (self._result.get("snapshots") or {}).get(key)
         if snap is None:

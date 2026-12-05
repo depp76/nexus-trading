@@ -124,7 +124,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         # The asset KPIs, Total Asset's strip until 8.77: the wealth and each
         # account, then the rates -- two strips at their own width.
         head = QHBoxLayout()
-        head.addWidget(_section(tr("내 자산 (원) · 성과", "My Assets (KRW) · Performance")))
+        head.addWidget(_section(tr("내 자산", "My Assets")))
         self._asset_status = _status_label()
         head.addWidget(self._asset_status, 1)
         root.addLayout(head)
@@ -144,7 +144,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._mwr_cache = None            # ((weekly dates, daily rows), mwr_series) of the last result
         self._perf_chart = PerfChart()
         for title, chart, stretch in ((tr("운용자산 구성", "Invested Money"), self._comp_chart, 2),
-                                      (tr("투자 시작 이후 수익률", "Return since the start"),
+                                      (tr("누적 수익률", "Cumulative return"),
                                        self._perf_chart, 3)):
             box = QFrame()
             box.setObjectName("DashboardCard")
