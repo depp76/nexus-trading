@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A single-user PyQt6 desktop app for tracking a Korean/US equity portfolio, with five
 top-level tabs: "Dashboard" (first, the tab the app opens on; read-only: the Universe's KOSPI/KOSDAQ/S&P500/Nasdaq
-index rows and Total Asset's result, with an invested-money donut and a TWR vs KOSPI chart; docs/ui.md 8.76), "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
+index rows and Total Asset's result, with an invested-money donut, the weekly wealth (securities + withdrawn) and a TWR vs KOSPI chart; docs/ui.md 8.76, 8.88), "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
 NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs/ui.md 2.1. The NASDAQ toggle
 ("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
 (manually-entered trade log backed by SQLite), "Total Asset" ("Total Assets" until 2026-12-04, docs/ui.md 8.65; older notes keep the old name) (total assets rebuilt day by day from the
@@ -165,7 +165,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `QCalendarWidget` rules have no current caller and are kept for the next `QDateEdit`),
   `dialogs/` (one module per
   dialog group: `index_ma`, `stock_ma`, `trade_edit`, `trade_history`,
-  `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger`, `assets_chart` (Total Assets' chart window, docs/ui.md 8.53); import from `ui.dialogs`;
+  `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger` (the Total Assets chart window `assets_chart` was removed on 2026-12-06: its chart is the Dashboard's `AssetChart`, docs/ui.md 8.88); import from `ui.dialogs`;
   `StockMaDialog` is split into mixins over shared dialog state since 2026-11-15: `stock_ma_plot`
   (panels, slots, margins, end labels, toggles), `stock_ma_hover` (crosshair/hover), `stock_ma_view`
   (pan/zoom/period/autofit), plus `stock_ma_side` (right panel), `stock_ma_consts`, `stock_ma_helpers`;

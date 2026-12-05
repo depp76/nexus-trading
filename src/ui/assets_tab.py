@@ -24,9 +24,8 @@ Layout of 2026-12-02 (user direction): there is no toolbar row. The currency
 button and the 매매기준율 label sit in the sub-tab row's right corner, and
 the button changes only the weekly table's 구성 group -- header 구성(KRW) /
 구성(USD), its five columns in won or in dollars at the row's 매매기준율
-(the principal as principal_usd: each deposit at its own day's rate). The
-chart with its hover box and every other column are always won (and so are
-the Dashboard's KPIs); the table's USD group of the same morning was removed (the numbers no
+(the principal as principal_usd: each deposit at its own day's rate). Every
+other column is always won (and so are the Dashboard's KPIs and charts); the table's USD group of the same morning was removed (the numbers no
 longer fitted).
 
 No refresh button (user direction 2026-12-02): the first show computes, then
@@ -35,10 +34,10 @@ today's live prices; an unchanged result repaints nothing and a changed one
 keeps the table's scroll position. The 구성 button went the same day (the
 parts are always shown).
 
-The chart (the accounts as stacked areas, the TWR against KOSPI) opens in a
-window of its own from the 그래프 button beside the currency button
-(ui/dialogs/assets_chart.py, docs/ui.md 8.53, 2026-12-03); it was drawn in
-the tab above the table from 2026-12-02 until then.
+No chart (docs/ui.md 8.88, 2026-12-06): the accounts' stacked areas and the
+cumulative returns are the Dashboard's charts. The 그래프 button and its
+window (8.53, 2026-12-03 to 2026-12-06) were removed; the chart was drawn in
+the tab above the table before that.
 
 The weekly records typed before the merge stay in portfolio.db
 (asset_records) but are no longer shown (user decision 2026-12-02).
@@ -69,7 +68,7 @@ from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
 from portfolio.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build, snapshot_of, week_closed, week_key
 from ui.colors import LOSS, PROFIT, WARN
-from ui.dialogs.assets_chart import AssetsChartDialog, fmt_amount as _fmt, fmt_pct as _pct
+from ui.asset_kpis import fmt_amount as _fmt, fmt_pct as _pct
 from ui.common import (
     BTN_H, EqualWidthTabBar, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, install_table_keys,
     FooterBar, make_button, register_toolbar_labels, setup_table, stale_sender,
@@ -83,8 +82,6 @@ logger = logging.getLogger(__name__)
 _TITLE = "Total Asset"      # message boxes are titled with the tab name (docs/ui.md 8.5)
 
 # Cycle buttons (value, label); the first is the default and shows unchecked.
-# The 그래프 button (docs/ui.md 8.53): opens the chart window.
-_CHART_LABEL = tr("그래프", "Chart")
 # "구성 통화" (was "통화" until 2026-12-03, docs/ui.md 8.51): it converts only the
 # weekly table's 구성 columns; the button and the rate show on 주간 only.
 # The 마감 갱신 button (docs/ui.md 8.59): shown while closed weeks differ from their snapshots.
@@ -174,7 +171,6 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         # No KPI strip since 2026-12-04 (user decision, docs/ui.md 8.77): the
         # figures are on the Dashboard, which gets every result (result_ready);
         # this tab keeps the tables and the ledger.
-        self._chart_dlg: AssetsChartDialog | None = None   # the 그래프 window, made on first use (8.53)
         self._tabs = QTabWidget()
         # 주간 | 손익 분해 | 종목별 at one width; the row is tall enough for the corner's button.
         self._tabs.setTabBar(EqualWidthTabBar(min_height=BTN_H + 2))
@@ -219,7 +215,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
 
     # ---layout ---
     def _build_corner(self) -> QWidget:
-        """The sub-tab row's right corner: the day's rate, 마감 갱신, 그래프
+        """The sub-tab row's right corner: the day's rate, 마감 갱신
         and the currency button act on the weekly table and show on 주간 only
         (8.51); the ledger and the pending cash rows stay on every sub-tab
         (8.77: with the KPI strip gone, 입출금 장부 is the ledger's way in)."""
@@ -247,22 +243,18 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._resnap_btn = make_button(_RESNAP_LABEL, on_click=self.accept_snapshot_diffs)
         self._resnap_btn.hide()
         row.addWidget(self._resnap_btn)
-        self._chart_btn = make_button(_CHART_LABEL, on_click=self.open_chart,
-                                      tooltip=tr("총자산 · 증권 계좌 · TWR · KOSPI 차트를 새 창으로 엽니다",
-                                                 "Open the total, securities, TWR and KOSPI chart in a window"))
-        row.addWidget(self._chart_btn)
         self._currency_btn = make_button(_CURRENCY_STATES[0][1], checkable=True, on_click=self._on_currency_clicked,
                                          tooltip=tr("주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환. "
                                                     "달러는 그 행 날짜의 매매기준율, 원금은 입금한 날의 환율. "
-                                                    "나머지 칸 · 차트 · Dashboard는 늘 원화.",
+                                                    "나머지 칸과 Dashboard는 늘 원화.",
                                                     "Switch the weekly table's parts columns (stocks, cash, CMA, "
                                                     "withdrawn, principal) between KRW and USD. Dollars at the row's "
                                                     "base rate, the principal at each deposit's rate. The other "
-                                                    "columns, the chart and the Dashboard stay in KRW."))
+                                                    "columns and the Dashboard stay in KRW."))
         row.addWidget(self._currency_btn)
         outer.addWidget(self._cash_pending_btn)
         outer.addWidget(self._ledger_btn)
-        fix_toolbar_widths([self._ledger_btn, self._cash_pending_btn, self._resnap_btn, self._chart_btn,
+        fix_toolbar_widths([self._ledger_btn, self._cash_pending_btn, self._resnap_btn,
                             self._currency_btn])
         return corner
 
@@ -465,7 +457,6 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         scroll = [(t.verticalScrollBar().value(), t.horizontalScrollBar().value()) for t in tables]
         self._fill_table(result.get("weekly") or [], scroll_to_latest=not keep_view)
         self._fill_breakdown(result.get("breakdown") or {}, scroll_to_latest=not keep_view)
-        self._redraw_chart(keep_hover=keep_view)
         if keep_view:
             for t, (v, h) in zip(tables, scroll):
                 t.verticalScrollBar().setValue(v)
@@ -629,32 +620,10 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             self._pl_table.scrollToTop()
 
     def _on_sub_tab_changed(self, index: int):
-        # The rate, 그래프 and 구성 통화 act on the weekly table alone (8.51);
+        # The rate, 마감 갱신 and 구성 통화 act on the weekly table alone (8.51);
         # 입출금 장부 stays (8.77).
         self._weekly_box.setVisible(index == 0)
         self._scroll_breakdown()
-
-    # ---the 그래프 window (8.53) ---
-    def open_chart(self, _checked: bool = False):
-        """Open the chart window, or bring the open one to the front."""
-        if self._chart_dlg is None:
-            self._chart_dlg = AssetsChartDialog(self)
-            self._chart_dlg.chart.draw(self._result.get("weekly") or [])
-        self._chart_dlg.show()
-        self._chart_dlg.raise_()
-        self._chart_dlg.activateWindow()
-
-    def _redraw_chart(self, keep_hover: bool = False):
-        """A new result reaches the open chart window; a closed one is drawn
-        when it opens next."""
-        dlg = self._chart_dlg
-        if dlg is None:
-            return
-        if dlg.isVisible():
-            dlg.chart.draw(self._result.get("weekly") or [], keep_hover=keep_hover)
-        else:
-            dlg.deleteLater()            # stale; the next open builds it from the current result
-            self._chart_dlg = None
 
     # ---종목별 -> Trading History (8.52) ---
     def _stock_ticker_at(self, row: int) -> str:
@@ -794,5 +763,5 @@ def _same_result(a: dict, b: dict) -> bool:
 
 
 # Every label the currency button can show (it keeps the shared toolbar width).
-register_toolbar_labels(*(label for _, label in _CURRENCY_STATES), _CHART_LABEL, f"{_RESNAP_LABEL} (99)",
+register_toolbar_labels(*(label for _, label in _CURRENCY_STATES), f"{_RESNAP_LABEL} (99)",
                         f"{_CASH_PENDING_LABEL} (99)", _LEDGER_LABEL)

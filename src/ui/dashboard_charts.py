@@ -1,4 +1,4 @@
-"""The Dashboard's two charts (docs/ui.md 8.76).
+"""The Dashboard's three charts (docs/ui.md 8.76).
 
 `CompositionChart`: the invested money on the last day as a donut -- stocks,
 cash and CMA, their total in the middle, each part's amount and share beside
@@ -6,13 +6,16 @@ it. A negative balance, all zeros or a value missing show as text instead
 (dashboard_calc.composition decides), so no share is ever drawn from
 absolute values or from a gap filled with 0.
 
-`PerfChart`: the cumulative TWR since the start against KOSPI over the same
-weeks, both in percent on one axis, the KOSPI line broken where a week had no
-close.
+`PerfChart`: the cumulative TWR (and MWR) since the start against KOSPI over
+the same weeks, all in percent on one axis, the KOSPI line broken where a week
+had no close.
+
+`AssetChart` (8.88): the securities accounts and the withdrawn money as
+stacked areas in 100M won -- the upper panel of the Total Asset chart window,
+which was removed on 2026-12-06 with its 그래프 button.
 
 Each chart redraws only when its own data changed: a market-only update
-leaves both alone. Drawing follows the Total Asset chart window
-(dialogs/assets_chart.py): FigureCanvasQTAgg and draw_idle().
+leaves them alone. Drawing: FigureCanvasQTAgg and draw_idle().
 """
 from __future__ import annotations
 
@@ -210,12 +213,13 @@ class CompositionChart(_Chart):
                             arrowprops={"arrowstyle": "-", "color": TEXT_FAINT, "linewidth": 0.8})
 
 
-class PerfChart(_Chart):
-    """`data` is dashboard_calc.perf_series()'s dict (or None before a result).
-    Cumulative TWR, cumulative MWR and KOSPI (8.80), one tick a month from
-    AXIS_START (or the first week, if earlier) to the month after the last.
-    A marker follows the mouse (8.78): a line at the nearest week, a dot on
-    each series there and that week's values in a box."""
+class _WeeklyChart(_Chart):
+    """A weekly line chart on the Dashboard's month axis: one tick a month
+    from AXIS_START (or the first week, if earlier) to the month after the
+    last. A marker follows the mouse (8.78): a line at the nearest week, a
+    dot on each series there and that week's values in a box. A subclass
+    draws its series in _plot(ax, x) and returns the (key, dot) pairs, and
+    words the box in hover_text()."""
 
     def __init__(self, parent=None, height: int = 260):
         super().__init__(parent, height)
@@ -227,6 +231,12 @@ class PerfChart(_Chart):
         self.canvas.mpl_connect("motion_notify_event", self._on_motion)
         self.canvas.mpl_connect("axes_leave_event", self._on_leave)
 
+    def _plot(self, ax, x) -> list:
+        raise NotImplementedError
+
+    def hover_text(self, i: int) -> str:
+        raise NotImplementedError
+
     def _paint(self, series) -> None:
         self._series, self._ax, self._x, self._hover, self.hovered = series, None, [], None, None
         if not series or not series["dates"]:
@@ -236,18 +246,7 @@ class PerfChart(_Chart):
         self._ax = ax
         x = [_dt.date.fromisoformat(d) for d in series["dates"]]
         self._x = [mdates.date2num(d) for d in x]
-
-        def gaps(values):                 # None -> NaN: matplotlib breaks the line there
-            return [math.nan if v is None else v for v in values]
-        dots = []
-        for key, label, color, width, size in _PERF_LINES:
-            if key not in series:
-                continue
-            ax.plot(x, gaps(series[key]), color=color, linewidth=width, label=label)
-            dot, = ax.plot([], [], "o", color=color, markersize=size, visible=False)
-            dots.append((key, dot))
-        ax.axhline(0, color=TEXT_FAINT, linewidth=0.8)
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:+.0f}%"))
+        dots = self._plot(ax, x)
         # Every month (user direction 2026-12-04, 8.80), the year on January.
         first = min(AXIS_START, x[0].replace(day=1))
         last = x[-1]
@@ -265,15 +264,6 @@ class PerfChart(_Chart):
                       visible=False)
         self._hover = (vline, dots, box)
 
-    def hover_text(self, i: int) -> str:
-        s = self._series
-
-        def pct(v):
-            return "-" if v is None else f"{v:+.1f}%"
-        lines = [s["dates"][i]]
-        lines += [f"{label}  {pct(s[key][i])}" for key, label, _c, _w, _m in _PERF_LINES if key in s]
-        return "\n".join(lines)
-
     def show_hover(self, i: int | None) -> None:
         """Put the marker on week `i` (None hides it)."""
         if self._hover is None:
@@ -289,11 +279,16 @@ class PerfChart(_Chart):
             vline.set_xdata([x, x])
             for key, dot in dots:
                 v = self._series[key][i]
-                dot.set_data([x], [v] if v is not None else [math.nan])
+                dot.set_data([x], [self._scale(v)] if v is not None else [math.nan])
             box.set_text(self.hover_text(i))
             for artist in artists:
                 artist.set_visible(True)
         self.canvas.draw_idle()
+
+    @staticmethod
+    def _scale(v):
+        """A series value in the axis' unit."""
+        return v
 
     def _on_motion(self, event):
         if self._ax is None or event.inaxes is not self._ax or event.xdata is None or not self._x:
@@ -307,3 +302,82 @@ class PerfChart(_Chart):
     def _on_leave(self, _event):
         if self.hovered is not None:
             self.show_hover(None)
+
+
+def _gaps(values, scale=1.0):
+    """None -> NaN: matplotlib breaks the line (or the area) there."""
+    return [math.nan if v is None else v * scale for v in values]
+
+
+class PerfChart(_WeeklyChart):
+    """`data` is dashboard_calc.perf_series()'s dict (or None before a result).
+    Cumulative TWR, cumulative MWR and KOSPI (8.80), in percent on one axis."""
+
+    def _plot(self, ax, x) -> list:
+        series = self._series
+        dots = []
+        for key, label, color, width, size in _PERF_LINES:
+            if key not in series:
+                continue
+            ax.plot(x, _gaps(series[key]), color=color, linewidth=width, label=label)
+            dot, = ax.plot([], [], "o", color=color, markersize=size, visible=False)
+            dots.append((key, dot))
+        ax.axhline(0, color=TEXT_FAINT, linewidth=0.8)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:+.0f}%"))
+        return dots
+
+    def hover_text(self, i: int) -> str:
+        s = self._series
+
+        def pct(v):
+            return "-" if v is None else f"{v:+.1f}%"
+        lines = [s["dates"][i]]
+        lines += [f"{label}  {pct(s[key][i])}" for key, label, _c, _w, _m in _PERF_LINES if key in s]
+        return "\n".join(lines)
+
+
+def _eok_label(value, _pos=None) -> str:
+    """An amount tick in 100M won: "3억" (Korean) or "300M" (English)."""
+    eok = f"{value:,.2f}".rstrip("0").rstrip(".")
+    return tr(f"{eok}억", f"{value * 100:,.0f}M")
+
+
+class AssetChart(_WeeklyChart):
+    """`data` is dashboard_calc.asset_series()'s dict (or None before a result).
+    The securities accounts and the withdrawn money as stacked areas, in 100M
+    won (docs/ui.md 8.88; the Total Asset chart window's upper panel until
+    2026-12-06). Always in won."""
+
+    @staticmethod
+    def _scale(v):
+        return v / 1e8
+
+    def _plot(self, ax, x) -> list:
+        s = self._series
+        sec = _gaps(s["securities"], 1e-8)
+        tot = _gaps(s["total"], 1e-8)
+        ax.fill_between(x, 0, sec, color=ACCENT, alpha=0.55, linewidth=0, label=tr("증권 계좌", "Securities"))
+        ax.fill_between(x, sec, tot, color=TEXT_FAINT, alpha=0.35, linewidth=0,
+                        label=tr("출금 (다른 자산)", "Withdrawn (other assets)"))
+        ax.set_ylim(bottom=0)
+        ax.yaxis.set_major_formatter(FuncFormatter(_eok_label))
+        dots = []
+        for key, color in (("securities", ACCENT), ("total", TEXT_MUTED)):
+            dot, = ax.plot([], [], "o", color=color, markersize=4.5, visible=False)
+            dots.append((key, dot))
+        return dots
+
+    def hover_text(self, i: int) -> str:
+        s = self._series
+
+        def won(v, signed=False):
+            return "-" if v is None else (f"{v:+,.0f}" if signed else f"{v:,.0f}")
+        tot, sec = s["total"][i], s["securities"][i]
+        out = None if tot is None or sec is None else tot - sec
+        return "\n".join([
+            s["dates"][i],
+            tr("총자산", "Total") + "  " + won(tot),
+            tr("증권 계좌", "Securities") + "  " + won(sec),
+            tr("출금", "Withdrawn") + "  " + won(out),
+            tr("주간 손익", "Week P/L") + "  " + won(s["week_pl"][i], signed=True),
+        ])
