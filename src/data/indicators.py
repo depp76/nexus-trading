@@ -1,12 +1,13 @@
 """data/indicators.py — Technical indicator calculations using Polars & NumPy
 (_compute_indicators, fetch_historical_changes)."""
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 import math
 import polars as pl
 import numpy as np
 import logging
 
-from data.cache import start_date, _CHANGE_KEYS, _TD_PERIODS
+from data.cache import start_date, is_kr_code, _CHANGE_KEYS, _TD_PERIODS
 from data.frames import _to_polars
 from data.history import get_historical_data
 
@@ -164,6 +165,69 @@ def _fill_ma_ratios(changes, closes, current_price):
             changes["ma20_roc_1w"] = (ma20 / ma20_5d_ago - 1) * 100
 
 
+# Livermore's one-day reversal (docs/ui.md 8.94, code review/codex.md
+# 2026-12-06): on the latest *settled* session t against the session before, p,
+#   pattern   = H[t] > H[p] and C[t] < C[p] and V[t] > V[p]
+#   low break = pattern and C[t] < L[p]
+# A filter condition of the 신호 포착 panel only: the 3-year study found no
+# lower return after it, so it is shown as a pattern, not as a sell warning.
+REVERSAL_NONE, REVERSAL_PATTERN, REVERSAL_LOW_BREAK = 0, 1, 2
+# A session's daily bar is final this long after the close (exchange time).
+_SETTLED_AT = {True: (ZoneInfo("Asia/Seoul"), time(15, 40)),           # KRX closes 15:30 KST
+               False: (ZoneInfo("America/New_York"), time(16, 15))}    # US closes 16:00 ET
+# A KRX bar moves at most 30 % a day: a larger step between two bars is an
+# adjustment (split, rights) the two bars do not share, so they are not compared.
+_KR_LIMIT = 0.30
+
+
+def reversal_pattern(df, ticker: str, now: datetime | None = None) -> dict | None:
+    """The one-day reversal on the latest settled session of `df` (a daily
+    OHLCV frame of `ticker`), or None when it cannot be judged: fewer than two
+    bars, a non-positive or missing price or volume, a bar whose high / low do
+    not bracket its close, or (KR) a step beyond the daily limit. A bar of the
+    session still trading (dated today in exchange time, before the close
+    settles) is left out, so the result never changes intraday.
+
+    {"code": 0 | 1 | 2, "date": t, "prev_date": p, "high", "close", "volume",
+    "prev_high", "prev_low", "prev_close", "prev_volume"} -- code 1 is the
+    pattern, 2 the pattern with the close below the previous low."""
+    try:
+        frame = _to_polars(df) if not isinstance(df, pl.DataFrame) else df
+        if frame is None or frame.is_empty() or not {"Date", "High", "Low", "Close", "Volume"} <= set(frame.columns):
+            return None
+        frame = (frame.select(["Date", "High", "Low", "Close", "Volume"])
+                 .with_columns(pl.col("Date").cast(pl.Date),
+                               *[pl.col(c).cast(pl.Float64) for c in ("High", "Low", "Close", "Volume")])
+                 .filter(pl.col("Close").is_not_null()).sort("Date"))
+    except (pl.exceptions.PolarsError, TypeError, ValueError):
+        return None
+    if frame.height == 0:
+        return None
+    kr = is_kr_code(ticker)
+    tz, settled = _SETTLED_AT[kr]
+    local = now or datetime.now(tz)
+    local = local.astimezone(tz) if local.tzinfo else local.replace(tzinfo=tz)
+    rows = frame.rows()
+    if rows[-1][0] >= local.date() and local.time() < settled:
+        rows = rows[:-1]                       # today's session is still trading
+    if len(rows) < 2:
+        return None
+    (pd_, hp, lp, cp, vp), (td, h, lo, c, v) = rows[-2], rows[-1]
+    bars = ((hp, lp, cp, vp), (h, lo, c, v))
+    if any(x is None or not math.isfinite(x) or x <= 0 for bar in bars for x in bar):
+        return None
+    if any(not (low <= close <= high) for high, low, close, _vol in bars):
+        return None
+    if kr and abs(c / cp - 1) > _KR_LIMIT + 0.005:
+        return None
+    code = REVERSAL_NONE
+    if h > hp and c < cp and v > vp:
+        code = REVERSAL_LOW_BREAK if c < lp else REVERSAL_PATTERN
+    return {"code": code, "date": td.isoformat() if isinstance(td, date) else str(td),
+            "prev_date": pd_.isoformat() if isinstance(pd_, date) else str(pd_),
+            "high": h, "close": c, "volume": v, "prev_high": hp, "prev_low": lp, "prev_close": cp, "prev_volume": vp}
+
+
 def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct'):
     """Calculates historical changes (single-pass numpy, no redundant I/O).
 
@@ -189,6 +253,8 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct'):
 
         today = datetime.now()
         _fill_52w(changes, df, current_price, mode, today)
+        if mode == 'pct':
+            changes["reversal"] = reversal_pattern(df, ticker)
 
         # Period changes (single numpy array pass)
         # NaN closes too: one NaN in the last 20/60 made the MA ratios NaN, then 0 (M5).

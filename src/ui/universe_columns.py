@@ -96,7 +96,10 @@ GROUP_START_COLS = (COL_CAP, COL_PRICE, COL_RANGE52W, COL_D3, COL_TREND)
 GROUP_LINE_W = 1
 
 # Columns that take a range filter (ui.universe_views.RANGE_FIELDS) -> column index.
-_RANGE_FILTER_COLS = {f.key: next(i for i, c in enumerate(COLUMNS) if c.key == f.key) for f in RANGE_FIELDS}
+# A pattern condition (`choices`, the Livermore reversal) has no column: StockTable.row_values
+# reads it from the identity payload.
+_RANGE_FILTER_COLS = {f.key: next(i for i, c in enumerate(COLUMNS) if c.key == f.key) for f in RANGE_FIELDS
+                      if not f.choices}
 
 # Momentum columns paired with the changes{} dict key each one reads.
 _MOMENTUM_COLS = [(COL_D3, "3d"), (COL_D10, "10d"), (COL_D20, "20d"), (COL_D60, "60d"), (COL_D120, "120d")]

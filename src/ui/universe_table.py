@@ -31,6 +31,30 @@ from ui.universe_columns import (
 _RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
 
+def _reversal_code(item) -> int | None:
+    """The row's one-day reversal level (data.indicators.reversal_pattern), or
+    None: index rows, rows not in %, and rows it could not be judged on."""
+    if item.get('is_index') or item.get('change_mode', 'pct') != 'pct':
+        return None
+    found = (item.get('changes') or {}).get('reversal')
+    return found.get('code') if isinstance(found, dict) else None
+
+
+def _reversal_tip(item) -> str:
+    """The identity tooltip of a row with the reversal: the two sessions' figures (docs/ui.md 8.94)."""
+    found = (item.get('changes') or {}).get('reversal')
+    code = _reversal_code(item)
+    if not code:
+        return ""
+    low = tr(" · 전일 저가 이탈", " · below the previous low") if code == 2 else ""
+    return (tr(f"리버모어 반전 패턴{low} ({found['date']} vs {found['prev_date']})",
+               f"Livermore reversal{low} ({found['date']} vs {found['prev_date']})")
+            + "\n" + tr("고가", "High") + f" {found['high']:,.2f} > {found['prev_high']:,.2f}"
+            + " · " + tr("종가", "Close") + f" {found['close']:,.2f} < {found['prev_close']:,.2f}"
+            + " · " + tr("거래량", "Volume") + f" {found['volume']:,.0f} > {found['prev_volume']:,.0f}"
+            + (" · " + tr("전일 저가", "Prev low") + f" {found['prev_low']:,.2f}" if code == 2 else ""))
+
+
 def _price_value_and_text(item, mode):
     """(raw price, display text) for the Price cell: USD rows show their
     dollar price, yields a percent level, index/level rows two decimals and
@@ -784,7 +808,11 @@ class StockTable(QTableWidget):
                     else f"{ticker} · {_market_label(item.get('market', ''))}",
             "status": status,
             "mode": mode,
+            "reversal": _reversal_code(item),
         })
+        tip = _reversal_tip(item)
+        if tip:
+            identity_item.setToolTip(tip)
         if item.get('signal_tag'):
             # The pinned row's ticker, market and figure (RS, 52w-high
             # proximity or weekly score) on the tooltip (2026-11-16).
@@ -956,6 +984,7 @@ class StockTable(QTableWidget):
             if v is None or v == float('-inf') or (col == COL_RANGE52W and v < 0):
                 v = None
             values[key] = v
+        values["reversal"] = data.get("reversal")      # no column: carried in the identity payload
         return {
             "market": data.get("market", ""), "status": data.get("status", ""),
             "name": data.get("name", ""), "ticker": data.get("ticker", ""),

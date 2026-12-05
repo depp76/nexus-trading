@@ -8,7 +8,7 @@ already added, so it also edits and removes them (empty a row to remove it).
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QDialog, QGridLayout, QLabel, QLineEdit, QVBoxLayout
+from PyQt6.QtWidgets import QComboBox, QDialog, QGridLayout, QLabel, QLineEdit, QVBoxLayout
 
 from i18n import tr
 from ui.common import _set_field_error, button_row, make_button
@@ -59,8 +59,20 @@ class SignalConditionsDialog(QDialog):
         grid.setHorizontalSpacing(6)
         grid.setVerticalSpacing(4)
         self._edits = {}
+        self._choices = {}
         for r, f in enumerate(RANGE_FIELDS):
             lo, hi = (list(conditions.get(f.key) or []) + [None, None])[:2]
+            if f.choices:
+                # A pattern (docs/ui.md 8.94): pick a level instead of typing bounds.
+                combo = QComboBox()
+                combo.addItem(tr("사용 안 함", "Off"), None)
+                for value, text in f.choices:
+                    combo.addItem(text, value)
+                combo.setCurrentIndex(max(0, combo.findData(int(lo))) if lo is not None else 0)
+                grid.addWidget(QLabel(f.label), r, 0)
+                grid.addWidget(combo, r, 1, 1, 4)
+                self._choices[f.key] = combo
+                continue
             unit = QLabel(f.unit)
             unit.setObjectName("faint")
             lo_e, hi_e = QLineEdit(), QLineEdit()
@@ -95,6 +107,10 @@ class SignalConditionsDialog(QDialog):
                 lo, hi = hi, lo
             if lo is not None or hi is not None:
                 out[key] = [lo, hi]
+        for key, combo in self._choices.items():
+            value = combo.currentData()
+            if value is not None:
+                out[key] = [float(value), None]
         return out, ok
 
     def conditions(self) -> dict:
