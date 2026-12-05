@@ -80,6 +80,12 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
         conn.execute("ALTER TABLE company ADD COLUMN unsupported TEXT")
     if old is not None and old < 16:
         _fix_fiscal_calendars(conn)
+    if old is not None and 13 <= old < 17:
+        # 17 (2026-12-06, docs/ui.md 8.93): total rows named "연결후금액",
+        # "연결장부가액", ... and the single-segment statement outside the
+        # consolidated notes. Only the periods left unsettled are read again, from
+        # their saved slices (no DART calls); an older DB rereads everything above.
+        conn.execute("DELETE FROM seg_fetch WHERE status IN ('review', 'sum_mismatch')")
     if old is not None and old < 12:
         # Every period's segments are read again (the stored rows stay shown until
         # then); the XBRL replies are cached, the documents are asked for again.

@@ -20,9 +20,12 @@ from __future__ import annotations
 # filtered by it); read again from the saved slices.
 # Documents 19 (2026-12-04, docs/ui.md 8.84): of two business-section readings
 # with the same amounts the product breakdown is kept (_unique_readings).
+# Documents 20 (2026-12-06, docs/ui.md 8.93): more names of the consolidated total
+# row ("연결후금액", "연결장부가액", ...), and the single-segment statement of the
+# separate notes or the business section when the consolidated notes say nothing.
 PARSER_VERSION = 13
 PREVIOUS_PARSER_VERSION = 12
-DOC_PARSER_VERSION = 19
+DOC_PARSER_VERSION = 20
 
 # The saved slice of a document (slice_document): bumped only when the *places*
 # read change (segment_spans, biz_spans, the tagged tables), not the reading.

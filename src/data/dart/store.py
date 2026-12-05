@@ -51,7 +51,7 @@ import sqlite3
 #   the owners' profit read from the net income line). Only q_derived rows are computed
 #   again when an earlier quarter is stored; the stored rows are classified at once and
 #   an owners' value emptied by the old rule is put back (_add_q_derived).
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
