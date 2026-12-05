@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 
-from portfolio.assets_calc import mwr, week_pl
+from portfolio.assets_calc import mwr
 
 # The market cards, matched by ticker -- never by row number or display
 # name, which sorting and the language switch change (docs/ui.md 8.76, 8.78).
@@ -80,21 +80,11 @@ def format_change(card: dict) -> str:
     return f"{c:+.2f}%"
 
 
-def asset_figures(result: dict, today: str) -> dict | None:
-    """The headline figures from a Total Asset result, or None when it has
-    nothing to value (an empty ledger: the old figures must go, not stay).
-    week_pl is None with no earlier week to compare with; mwr_ytd None when
-    the flows allow no single rate -- both shown as "-"."""
-    s = (result or {}).get("summary") or {}
-    if not s:
-        return None
-    got = week_pl(result.get("weekly") or [], s["total_pl"], today)
-    return {
-        "date": s.get("date"), "since": s.get("since"),
-        "total": s["total"], "total_pl": s["total_pl"],
-        "week_pl": got[0] if got else None, "week_base": got[1] if got else None,
-        "twr_ytd": s.get("twr_ytd"), "kospi_ytd": s.get("kospi_ytd"), "mwr_ytd": s.get("mwr_ytd"),
-    }
+def change_digits(card: dict) -> int:
+    """The decimals format_change shows the change with: its color is
+    decided on the change rounded to them, so a "+0.0bp" is not colored
+    (docs/ui.md 8.73)."""
+    return 1 if card["mode"] == "bp" else 2
 
 
 def composition(result: dict) -> dict:
@@ -120,15 +110,32 @@ def composition(result: dict) -> dict:
     return {"kind": "donut", "parts": [(k, v, v / total) for k, v in values], "total": total, "date": last["date"]}
 
 
-def mwr_series(daily: list[dict], dates: list[str]) -> list[float | None]:
+def mwr_series(daily: list[dict], dates: list[str], prev: tuple | None = None) -> list[float | None]:
     """The cumulative MWR at each of `dates`, in percent (docs/ui.md 8.80):
     the XIRR growth G - 1 of the money put in up to that day, the figure the
     MWR (누적) cell shows for the last day (assets_calc.summary's mwr_cum).
-    None for a date with no daily row or no single rate."""
+    None for a date with no daily row or no single rate.
+
+    `prev` is (daily, dates, values) of an earlier call: a date whose daily
+    rows up to it are unchanged keeps its value, so the 60-second update,
+    which during the session moves only today's row, solves the last week
+    alone instead of every week (one XIRR per week, code review/gemini.md
+    2026-12-05 P1)."""
     pos = {r["date"]: i for i, r in enumerate(daily)}
+    known, same = {}, 0
+    if prev is not None:
+        old_daily, old_dates, old_values = prev
+        known = dict(zip(old_dates, old_values))
+        for a, b in zip(old_daily, daily):
+            if a != b:
+                break
+            same += 1
     out = []
     for d in dates:
         i = pos.get(d)
+        if i is not None and i < same and d in known:
+            out.append(known[d])
+            continue
         g = mwr(daily[:i + 1])[0] if i is not None else None
         out.append((g - 1.0) * 100 if g is not None and _finite(g) else None)
     return out

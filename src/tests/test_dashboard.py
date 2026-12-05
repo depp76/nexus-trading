@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication
 
 from tests.test_assets_trend_calc import FLOWS, FX, KOSPI, PRICES, TRADES
 from portfolio.assets_calc import build, week_pl
-from portfolio.dashboard_calc import asset_figures, composition, market_cards, perf_series
+from portfolio.dashboard_calc import composition, market_cards, perf_series
 
 app = QApplication.instance() or QApplication([])
 
@@ -65,14 +65,6 @@ class TestDashboardCalc(unittest.TestCase):
         # 8.85: on a Saturday the week is the new one, against the Friday just gone.
         self.assertEqual(week_pl(weekly, 510.0, "2026-01-17"), (7.0, "2026-01-16"))
 
-    def test_asset_figures(self):
-        figs = asset_figures(_result(), "2026-01-16")
-        s = _result()["summary"]
-        self.assertEqual((figs["total"], figs["total_pl"]), (s["total"], s["total_pl"]))
-        self.assertEqual((figs["week_pl"], figs["week_base"]), (404.0, "2026-01-09"))
-        self.assertEqual(figs["mwr_ytd"], s["mwr_ytd"])
-        self.assertIsNone(asset_figures({"summary": {}}, "2026-01-16"))              # empty ledger
-
     def test_composition_kinds(self):
         def res(**last):
             return {"daily": [dict({"date": "2026-01-16", "stocks": 0.0, "cash": 0.0, "cma": 0.0}, **last)]}
@@ -104,6 +96,47 @@ class TestDashboardCalc(unittest.TestCase):
         self.assertEqual(len(values), len(dates))
         self.assertAlmostEqual(values[-1], result["summary"]["mwr_cum"] * 100)
         self.assertEqual(mwr_series(result["daily"], ["1999-01-01"]), [None])
+
+    def test_mwr_series_solves_only_what_changed(self):
+        """code review/gemini.md 2026-12-05 P1: the 60-second update moves
+        today's row only; the weeks before it keep their values instead of
+        an XIRR per week on the UI thread."""
+        from portfolio import dashboard_calc
+        result = _result()
+        daily, dates = result["daily"], [w["date"] for w in result["weekly"]]
+        first = dashboard_calc.mwr_series(daily, dates)
+        live = [dict(r) for r in daily]
+        live[-1]["securities"] += 50.0                                        # a live tick on the last day
+        with patch.object(dashboard_calc, "mwr", wraps=dashboard_calc.mwr) as solve:
+            again = dashboard_calc.mwr_series(live, dates, prev=(daily, dates, first))
+        self.assertEqual(solve.call_count, 1)                                 # the last week alone
+        self.assertEqual(again[:-1], first[:-1])
+        self.assertEqual(again, dashboard_calc.mwr_series(live, dates))       # same as solving every week
+        early = [dict(r) for r in daily]
+        early[0]["flow"] += 1.0                                               # an old row changed: all again
+        with patch.object(dashboard_calc, "mwr", wraps=dashboard_calc.mwr) as solve:
+            dashboard_calc.mwr_series(early, dates, prev=(daily, dates, first))
+        self.assertEqual(solve.call_count, len(dates))
+
+    def test_colors_follow_the_shown_value(self):
+        """docs/ui.md 8.73 (code review/gemini.md 2026-12-05 P1): no profit /
+        loss color on a value shown as 0 -- "+0", "+0.0%"."""
+        from ui.asset_kpis import fill_asset_kpis
+        from ui.colors import LOSS, PROFIT
+        result = _result()
+        result["summary"].update(total_pl=0.2, stock_pl=-0.4, twr=0.0001, twr_ytd=-0.0004, mwr_cum=0.0006)
+        got = {}
+        fill_asset_kpis(lambda key, text, color=None, tooltip=None: got.__setitem__(key, (text, color)),
+                        result, "2026-01-16")
+        self.assertEqual(got["total_pl"], ("+0", None))
+        self.assertEqual(got["stock_pl"][1], None)
+        self.assertEqual(got["twr"], ("+0.0%", None))
+        self.assertEqual(got["twr_ytd"], ("-0.0%", None))
+        self.assertEqual(got["mwr_cum"], ("+0.1%", PROFIT))                   # rounds to 0.1%: colored
+        result["summary"].update(total_pl=-0.6)
+        fill_asset_kpis(lambda key, text, color=None, tooltip=None: got.__setitem__(key, (text, color)),
+                        result, "2026-01-16")
+        self.assertEqual(got["total_pl"], ("-1", LOSS))
 
     def test_axis_from_january_2025_by_month(self):
         # 8.80: ticks every month from 2025-01, the year on January.
@@ -301,6 +334,45 @@ class TestDashboardTab(unittest.TestCase):
             app.processEvents()
             tops = {c.mapTo(self.tab, c.rect().topLeft()).y() for c in self.tab._market_cards}
         self.assertEqual(len(tops), 2)
+
+    def test_a_flat_bp_change_is_not_colored(self):
+        # 8.73: "+0.0bp" has no color; "+0.1bp" has.
+        sub = self.tab._market_cards[4].cells["price"][1]                     # US 10Y
+        for change, colored in ((0.04, False), (0.06, True)):
+            self.tab.set_index_rows([{"ticker": "^TNX", "price": 4.25, "changes": {"1d": change},
+                                      "change_mode": "bp", "currency": "%"}])
+            self.assertEqual("color:" in sub.styleSheet(), colored, change)
+
+    def test_the_whole_ledger_cell_opens_the_ledger(self):
+        """code review/gemini.md 2026-12-05 P1: the caption of 원금 / 출금
+        opened Total Asset instead of the ledger; only the value did."""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QLabel
+        opened, tabs = [], []
+        self.tab.ledger_requested.connect(lambda: opened.append(1))
+        self.tab.open_tab_requested.connect(tabs.append)
+        for key in ("principal", "withdrawal"):
+            for label in self.tab._kpi.cell_widgets[key].findChildren(QLabel):
+                QTest.mouseClick(label, Qt.MouseButton.LeftButton)
+        self.assertEqual(len(opened), 6)                                      # caption, value, sub-label x 2
+        self.assertEqual(tabs, [])
+        QTest.mouseClick(self.tab._kpi.cells["total"][0], Qt.MouseButton.LeftButton)
+        self.assertEqual(len(opened), 6)                                      # any other cell: not the ledger
+
+    def test_failures_survive_a_language_switch(self):
+        from ui.dashboard_tab import DashboardTab
+        self.tab.set_index_rows(ROWS)
+        self.tab.set_asset_result(_result())
+        self.tab.set_market_failed("timeout")
+        self.tab.set_asset_failed("network")
+        again = DashboardTab()
+        again.import_state(self.tab.export_state())
+        self.assertIn("갱신 실패", again._market_status.text())
+        self.assertIn("계산 실패", again._asset_status.text())
+        fresh = DashboardTab()
+        fresh.import_state({"market_error": "timeout", "asset_error": "network"})       # failed before any value
+        self.assertIn("계산 실패", fresh._asset_status.text())
 
     def test_state_survives_a_language_switch(self):
         from ui.dashboard_tab import DashboardTab
