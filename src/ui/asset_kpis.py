@@ -11,7 +11,27 @@ from i18n import tr
 from portfolio.assets_calc import week_pl
 from ui.colors import LOSS, PROFIT
 from ui.common import KPI_AMOUNT, KPI_PCT, KPI_SIGNED, KPI_SIGNED_SMALL
-from ui.dialogs.assets_chart import fmt_amount as _fmt, fmt_pct as _pct
+
+
+
+def fmt_pct(v) -> str:
+    return "-" if v is None else f"{v * 100:+.1f}%"
+
+
+def fmt_amount(v: float | None, signed: bool = False, usd: bool = False) -> str:
+    """An amount in won or, when `usd`, in dollars ($12,345). Shared with
+    Total Asset's tables (it lived in the removed chart window's module until
+    2026-12-06, docs/ui.md 8.88)."""
+    if v is None:
+        return "-"
+    if usd:
+        whole = round(v)                       # a few hundred won short is $0, not -$0
+        sign = ("+" if whole > 0 else "-" if whole < 0 else "") if signed else ("-" if whole < 0 else "")
+        return f"{sign}${abs(whole):,.0f}"
+    return f"{v:+,.0f}" if signed else f"{v:,.0f}"
+
+
+_fmt, _pct = fmt_amount, fmt_pct
 
 # The whole wealth first (8.71) | each account (8.70) | each account's CMA.
 WEALTH_GROUPS = (

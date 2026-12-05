@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication
 
 from tests.test_assets_trend_calc import FLOWS, FX, KOSPI, PRICES, TRADES
 from portfolio.assets_calc import build, week_pl
-from portfolio.dashboard_calc import composition, market_cards, perf_series
+from portfolio.dashboard_calc import asset_series, composition, market_cards, perf_series
 
 app = QApplication.instance() or QApplication([])
 
@@ -86,6 +86,15 @@ class TestDashboardCalc(unittest.TestCase):
         self.assertEqual(series["kospi"][1], None)
         self.assertEqual(series["mwr"], [None, None])                        # no daily rows
         self.assertEqual(perf_series({"weekly": []})["dates"], [])
+
+    def test_asset_series_takes_the_weekly_amounts(self):
+        # docs/ui.md 8.88: Total Asset's chart window moved here.
+        s = asset_series({"weekly": [{"date": "2026-01-09", "securities": 2e8, "total": 3e8, "week_pl": 1e6},
+                                     {"date": "2026-01-16", "securities": float("nan"), "total": 3.1e8,
+                                      "week_pl": -5e5}]})
+        self.assertEqual(s, {"dates": ["2026-01-09", "2026-01-16"], "securities": [2e8, None],
+                             "total": [3e8, 3.1e8], "week_pl": [1e6, -5e5]})
+        self.assertEqual(asset_series(None)["dates"], [])
 
     def test_mwr_series_ends_at_the_mwr_cell(self):
         # 8.80: the line's last point is the MWR (누적) cell's value.
@@ -256,6 +265,30 @@ class TestDashboardTab(unittest.TestCase):
         chart.show_hover(None)
         self.assertFalse(box.get_visible())
 
+    def test_asset_chart_stacks_and_marks_the_week(self):
+        # docs/ui.md 8.88: securities + withdrawn as stacked areas in 100M won.
+        chart = self.tab._asset_chart
+        chart.show_data({"dates": ["2026-01-09", "2026-01-16"], "securities": [2e8, 2.5e8],
+                         "total": [3e8, 3.2e8], "week_pl": [1_000_000.0, None]})
+        ax = chart.fig.axes[0]
+        self.assertEqual(ax.get_legend_handles_labels()[1], ["증권 계좌", "출금 (다른 자산)"])
+        self.assertEqual(ax.yaxis.get_major_formatter()(3, 0), "3억")
+        chart.show_hover(1)
+        vline, dots, box = chart._hover
+        self.assertEqual([(k, d.get_ydata()[0]) for k, d in dots], [("securities", 2.5), ("total", 3.2)])
+        text = box.get_text()
+        for part in ("2026-01-16", "총자산  320,000,000", "증권 계좌  250,000,000", "출금  70,000,000", "주간 손익  -"):
+            self.assertIn(part, text)
+        chart.show_hover(None)
+        self.assertFalse(box.get_visible())
+
+    def test_asset_chart_follows_the_result(self):
+        self.tab.set_asset_result(_result())
+        drawn = self.tab._asset_chart.draw_count
+        self.assertEqual(self.tab._asset_chart._series, asset_series(_result()))
+        self.tab.set_asset_result(_result())                                          # same values
+        self.assertEqual(self.tab._asset_chart.draw_count, drawn)
+
     def test_nothing_moves_when_the_data_arrives(self):
         # docs/ui.md 8.79: cards, strips and charts keep their geometry through
         # the empty start, quotes, a result, failures, a long message and an
@@ -269,7 +302,8 @@ class TestDashboardTab(unittest.TestCase):
             QApplication.processEvents()
             boxes = [c.geometry() for c in tab._market_cards]
             boxes += [tab._kpi.geometry(), tab._perf.geometry(),
-                      tab._comp_chart.parentWidget().geometry(), tab._perf_chart.parentWidget().geometry()]
+                      tab._comp_chart.parentWidget().geometry(), tab._asset_chart.parentWidget().geometry(),
+                      tab._perf_chart.parentWidget().geometry()]
             return [b.getRect() for b in boxes]
         base = geometry()
         rows = [{"ticker": "^KS11", "price": 2612.35, "changes": {"1d": 0.83}},

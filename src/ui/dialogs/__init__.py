@@ -14,7 +14,6 @@ from ui.dialogs.signal_conditions import SignalConditionsDialog
 from ui.dialogs.cash_flow import CashFlowDialog
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
-from ui.dialogs.assets_chart import AssetsChartDialog
 
 __all__ = [
     "IndexMaDialog", "StockMaDialog",
@@ -23,5 +22,4 @@ __all__ = [
     "VariantPickerDialog", "TrendConditions", "TrendConditionsDialog", "StrategyTradesDialog",
     "AddTickerDialog",
     "KisSyncDialog", "SignalConditionsDialog", "CashFlowDialog", "CashCheckDialog", "CashLedgerDialog",
-    "AssetsChartDialog",
 ]

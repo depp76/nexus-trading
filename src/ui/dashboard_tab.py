@@ -1,8 +1,10 @@
 """ui/dashboard_tab.py — the Dashboard tab (docs/ui.md 8.76).
 
 The first tab: the markets' last move, the whole wealth in won and this
-year's performance against KOSPI on one read-only screen, with two charts --
-the invested money's make-up and the cumulative TWR against KOSPI. Every value
+year's performance against KOSPI on one read-only screen, with three charts --
+the invested money's make-up, the wealth's weekly amounts (securities and
+withdrawn, Total Asset's chart window until 2026-12-06, docs/ui.md 8.88) and
+the cumulative TWR against KOSPI. Every value
 comes from what another tab already computed (MainWindow wires the signals;
 tabs never reference each other):
 
@@ -32,9 +34,9 @@ from ui.common import (
 )
 from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, fill_asset_kpis
 from portfolio.dashboard_calc import (
-    change_digits, composition, format_change, format_price, market_cards, mwr_series, perf_series,
+    asset_series, change_digits, composition, format_change, format_price, market_cards, mwr_series, perf_series,
 )
-from ui.dashboard_charts import CompositionChart, PerfChart
+from ui.dashboard_charts import AssetChart, CompositionChart, PerfChart
 
 # The eight market cards in one row from this width, else two rows of four (8.78).
 MARKET_FOLD_WIDTH = 1500
@@ -151,7 +153,9 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._comp_chart = CompositionChart()
         self._mwr_cache = None            # (daily rows, weekly dates, mwr_series) of the last result
         self._perf_chart = PerfChart()
+        self._asset_chart = AssetChart()          # Total Asset's 그래프 window until 8.88
         for title, chart, stretch in ((tr("운용자산 구성", "Invested Money"), self._comp_chart, 2),
+                                      (tr("자산 추이", "Wealth"), self._asset_chart, 3),
                                       (tr("누적 수익률", "Cumulative return"),
                                        self._perf_chart, 3)):
             box = QFrame()
@@ -302,6 +306,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._asset_status.setToolTip("\n".join(t for t in (text, self._asset_error) if t))
         # Charts redraw only when their own data changed (a market update never reaches here).
         self._comp_chart.show_data(composition(self._result) if self._result is not None else None)
+        self._asset_chart.show_data(asset_series(self._result) if self._result is not None else None)
         self._perf_chart.show_data(self._perf_series() if self._result is not None else None)
 
     # ---language switch (main.switch_language) ---

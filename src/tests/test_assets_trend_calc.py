@@ -435,58 +435,10 @@ class TestTotalAssetsTab(unittest.TestCase):
         # No lasting footer line (2026-12-02); the message row (8.47) stays hidden until a message.
         self.assertEqual((tab._footer.text(), tab._footer.message.text()), ("", ""))
         self.assertTrue(tab._footer.isHidden())
-        self.assertIsNone(tab._chart_dlg)                                       # the chart opens on demand (8.53)
+        self.assertFalse(hasattr(tab, "_chart_btn"))                            # the charts are the Dashboard's (8.88)
         self.assertEqual(tab._pl_table.item(0, 0).text(), "전체")                  # total first, newest month next
         self.assertEqual(tab._stock_table.rowCount(), 3)
         self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first
-
-    def _chart(self, tab):
-        """Open the 그래프 window (8.53) and destroy it after the test: a shown
-        window left alive made a later Qt test end the test process."""
-        from PyQt6.QtWidgets import QApplication
-        tab.open_chart()
-        dlg = tab._chart_dlg
-
-        def dispose():
-            dlg.close()
-            dlg.deleteLater()
-            QApplication.processEvents()
-        self.addCleanup(dispose)
-        return dlg.chart
-
-    def test_chart_hover_marks_the_nearest_week(self):
-        import matplotlib.dates as mdates
-        from types import SimpleNamespace
-        tab, _col = self._tab()
-        chart = self._chart(tab)
-        ax1, ax2 = chart.fig.axes
-        near_first = mdates.date2num(__import__("datetime").date(2026, 1, 10))
-        chart._on_motion(SimpleNamespace(inaxes=ax2, xdata=near_first))
-        self.assertEqual(chart.hovered, 0)
-        self.assertTrue(all(m.get_visible() for m, _v in chart._hover["markers"]))
-        self.assertIn("2026-01-09", chart._hover["box"].get_text())
-        chart._on_motion(SimpleNamespace(inaxes=ax1, xdata=near_first + 6))
-        self.assertEqual(chart.hovered, 1)
-        chart._on_leave(None)
-        self.assertIsNone(chart.hovered)
-        self.assertFalse(chart._hover["box"].get_visible())
-
-    def test_chart_button_opens_one_window_that_follows_new_results(self):
-        # docs/ui.md 8.53: the chart alone in a modeless window, one of it.
-        tab, _col = self._tab()
-        chart = self._chart(tab)
-        dlg = tab._chart_dlg
-        self.assertTrue(dlg.isVisible())
-        self.assertFalse(dlg.isModal())
-        self.assertEqual(len(chart.fig.axes), 2)
-        tab._chart_btn.click()
-        self.assertIs(tab._chart_dlg, dlg)                                    # the same window, in front
-        chart.show_hover(1)
-        weekly = [dict(w) for w in tab._result["weekly"]]
-        weekly[-1]["total"] += 1_000_000
-        tab.show_result(dict(tab._result, weekly=weekly), auto=True)          # a 60 s update
-        self.assertEqual(chart.hovered, 1)                                     # the marker stays on its week
-        self.assertIn(f"{weekly[-1]['total']:,.0f}", chart.hover_text(1))
 
     def test_newest_week_is_scrolled_into_view(self):
         tab, col = self._tab()
@@ -496,14 +448,14 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(scroll.call_args.args[0].text(), "2026-01-16")
 
     def test_parts_always_shown_and_no_extra_buttons(self):
-        """User direction 2026-12-02: no 구성 / 새로고침 buttons; the 그래프 button came
-        back on 2026-12-03 and opens the chart window (docs/ui.md 8.53)."""
+        """User direction 2026-12-02: no 구성 / 새로고침 buttons; the 그래프 button
+        (8.53, 2026-12-03) went on 2026-12-06: the charts are the Dashboard's (8.88)."""
         from PyQt6.QtWidgets import QPushButton
         tab, col = self._tab()
         self.assertFalse(tab._table.isColumnHidden(col["stocks"]))
         # 마감 갱신 (8.59) exists but stays hidden while no closed week differs.
         self.assertEqual([b.text() for b in tab.findChildren(QPushButton) if not b.isHidden()],
-                         ["그래프", "구성 통화(KRW)", "입출금 장부"])
+                         ["구성 통화(KRW)", "입출금 장부"])
         self.assertTrue(tab._resnap_btn.isHidden())
         self.assertEqual(tab.export_state(), {"currency": "KRW", "cash_pending": [], "cash_summary": ""})
 
@@ -598,29 +550,6 @@ class TestTotalAssetsTab(unittest.TestCase):
         for key in ("stocks", "cash", "cma", "withdrawal", "principal"):       # 2026-01-09: no rate yet
             self.assertEqual(tab._table.item(1, COL[key]).text(), "-", key)
         self.assertEqual(tab._table.item(1, COL["total"]).text(), "30,000,000")
-
-    def test_chart_stays_in_krw(self):
-        """The currency button does not touch the chart (its hover box
-        included); the KPIs are the Dashboard's since 8.77, always in won."""
-        tab, _col = self._tab()
-        chart = self._chart(tab)
-
-        def snapshot():
-            ax1, ax2 = chart.fig.axes
-            lines = [(ln.get_label(), [float(v) for v in ln.get_ydata()]) for ln in ax2.get_lines()]
-            return lines, ax1.get_ylabel(), ax1.get_ylim(), ax2.get_legend_handles_labels()[1], chart.hover_text(1)
-        before = snapshot()
-        self.assertEqual(before[1], "억 원")
-        self.assertNotIn("$", before[4])
-        fig_axes = list(chart.fig.axes)
-        with __import__("unittest.mock").mock.patch.object(chart, "draw") as draw:
-            tab._currency_btn.click()
-        draw.assert_not_called()                                               # the chart is not even redrawn
-        self.assertEqual(tab._currency, "USD")
-        self.assertEqual(snapshot(), before)
-        self.assertEqual(list(chart.fig.axes), fig_axes)
-        tab.import_state({"currency": "KRW"})
-        self.assertEqual(snapshot(), before)
 
     def test_currency_survives_a_new_result_and_the_state_round_trip(self):
         tab, col = self._tab()

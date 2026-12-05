@@ -155,3 +155,19 @@ def perf_series(result: dict, mwr_values: list | None = None) -> dict:
     if mwr_values is None:
         mwr_values = mwr_series((result or {}).get("daily") or [], dates)
     return {"dates": dates, "twr": twr, "mwr": list(mwr_values), "kospi": kospi}
+
+
+def asset_series(result: dict) -> dict:
+    """Weekly amounts for the Dashboard's asset chart (docs/ui.md 8.88, the
+    Total Asset chart window's upper panel until 2026-12-06): the securities
+    accounts and the whole wealth (securities + withdrawn), in won, with the
+    week's P/L for the hover box. None where a value is not a number, so an
+    unchanged result compares equal and does not redraw."""
+    weekly = (result or {}).get("weekly") or []
+
+    def won(v):
+        return float(v) if _finite(v) else None
+    return {"dates": [w["date"] for w in weekly],
+            "securities": [won(w.get("securities")) for w in weekly],
+            "total": [won(w.get("total")) for w in weekly],
+            "week_pl": [won(w.get("week_pl")) for w in weekly]}
