@@ -1869,7 +1869,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   - 자산: 총자산 · 총 손익 · 이번 주 손익 · 출금 · 원금 | 주식 계좌 · 주식 손익 | CMA · CMA 이자
   - 성과: TWR 누적 · 연환산 · 올해 | MWR 연환산 · 올해 | KOSPI 올해
   - 칸 · 순서 · 툴팁 · 색은 Total Asset 띠 그대로(8.62, 8.70, 8.71) — `ui/asset_kpis.py`(`WEALTH_GROUPS` · `PERF_GROUPS` · `fill_asset_kpis`).
-    올해 칸 툴팁에는 올해 구간(올해 시작한 계좌면 실제 시작일부터). `dashboard_calc.asset_figures`는 상태 줄(평가 기준일)에만.
+    올해 칸 툴팁에는 올해 구간(올해 시작한 계좌면 실제 시작일부터). 상태 줄의 평가 기준일은 결과의 `summary.date`(`dashboard_calc.asset_figures`는 2026-12-05 삭제, 8.87).
 - **장부 입구**: Dashboard의 원금 · 출금 칸 클릭 → `ledger_requested` → `TradingRecordTab.open_cash_ledger`(창은 지금처럼 Total Asset이 띄움).
   Total Asset 하위 탭 줄 모서리에 **`입출금 장부` 버튼** — 모든 하위 탭에서 보인다(매매기준율 · 마감 갱신 · 그래프 · 구성 통화는 주간에서만,
   `_weekly_box`). 대조가 남긴 `입출금 (n)` 버튼도 이제 모든 하위 탭에서.
@@ -1983,3 +1983,16 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 
 - 위 영역 제목 "내 자산 (원) · 성과" → **"내 자산"** (English "My Assets").
 - 수익률 그래프 제목 "투자 시작 이후 수익률" → **"누적 수익률"** (English "Cumulative return").
+
+### 8.87 Dashboard: Gemini 리뷰 1차 묶음 (2026-12-05, 사용자 지시, `code review/gemini.md` 2장)
+
+- **누적 MWR 선의 재계산**(P1): 장중에는 실시간 시세로 오늘 행이 60초마다 바뀌어 캐시가 늘 빗나가, 주마다 XIRR을 UI 스레드에서 다시 풀었다
+  (실제 기록 94주 0.12초, 주 수 × 일 수로 커짐). `mwr_series(daily, dates, prev=)`: 그 주까지의 일별 행이 지난번과 같은 주는 값을 그대로 쓰고
+  바뀐 주만 푼다 — 보통 마지막 주 하나(실제 기록 0.004초). 지난 날짜의 기록이 바뀌면 그 뒤 주를 모두 다시 푼다. 결과는 전부 다시 푼 것과 같다.
+- **색은 보이는 값으로**(P1, 8.73 규칙): 손익 · 수익률 칸은 표시 자리로 반올림한 값이 0이 아니면만 색(금액은 원 단위, %는 0.1%p).
+  `+0` · `+0.0%`는 색 없음. 시장 카드도 표시 자리(`change_digits`: bp 1자리, 나머지 2자리)로 판정 — `+0.0bp`에 색이 칠해지던 것.
+- **원금 · 출금 칸 전체가 장부 입구**(P1): 칸 이름을 누르면 Total Asset 탭으로 가던 것. 칸의 모든 라벨이 `ledger_requested`(`KpiStrip.cell_widgets`).
+- **언어 전환 뒤에도 실패 표시**(P1): `export_state` / `import_state`가 시장 · 자산의 실패 사유도 옮긴다.
+- **정리**(P1): 상태 줄의 평가 기준일만 쓰던 `asset_figures`(이번 주 손익을 한 번 더 계산) 삭제.
+- 보류: 도넛 가운데 총액 · 바깥 라벨 겹침(운용자산 10억 이상 · 얇은 조각 둘이 붙을 때), 기간이 길어질 때의 월 눈금 간격. 3장(화면 구성 제안)은 사용자 결정 뒤.
+- 테스트 5개 추가(증분 MWR · 보이는 값의 색 · bp 색 · 칸 전체 클릭 · 실패 표시 전환), `asset_figures` 테스트 삭제.

@@ -31,7 +31,9 @@ from ui.common import (
     FOOTER_MESSAGE_MS, ThreadOwnerMixin, create_font,
 )
 from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, fill_asset_kpis
-from portfolio.dashboard_calc import asset_figures, composition, format_change, format_price, market_cards, mwr_series, perf_series
+from portfolio.dashboard_calc import (
+    change_digits, composition, format_change, format_price, market_cards, mwr_series, perf_series,
+)
 from ui.dashboard_charts import CompositionChart, PerfChart
 
 # The eight market cards in one row from this width, else two rows of four (8.78).
@@ -131,17 +133,23 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._kpi = self._asset_strip(WEALTH_GROUPS)
         self._perf = self._asset_strip(PERF_GROUPS)
         self.kpi_cells = {**self._kpi.cells, **self._perf.cells}
+        # The whole 원금 / 출금 cell opens the ledger, its caption too (code
+        # review/gemini.md 2026-12-05 P1): the click lands on whichever label
+        # is under the mouse, so every widget of the cell is watched.
+        self._ledger_widgets = set()
         for key in LEDGER_KEYS:
-            lbl = self._kpi.cells[key][0]
-            lbl.setToolTip(LEDGER_TIP)
-            lbl.installEventFilter(self)
+            cell = self._kpi.cell_widgets[key]
+            cell.setToolTip(LEDGER_TIP)
+            for w in (cell, *cell.findChildren(QLabel)):
+                w.installEventFilter(self)
+                self._ledger_widgets.add(w)
         for strip in (self._kpi, self._perf):
             root.addWidget(strip, 0, Qt.AlignmentFlag.AlignLeft)
 
         charts = QHBoxLayout()
         charts.setSpacing(TAB_SPACING)
         self._comp_chart = CompositionChart()
-        self._mwr_cache = None            # ((weekly dates, daily rows), mwr_series) of the last result
+        self._mwr_cache = None            # (daily rows, weekly dates, mwr_series) of the last result
         self._perf_chart = PerfChart()
         for title, chart, stretch in ((tr("운용자산 구성", "Invested Money"), self._comp_chart, 2),
                                       (tr("누적 수익률", "Cumulative return"),
@@ -195,7 +203,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
 
     def eventFilter(self, obj, event):  # noqa: N802 -- Qt override
         if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
-            if any(obj is self._kpi.cells[k][0] for k in LEDGER_KEYS):
+            if obj in self._ledger_widgets:
                 self.ledger_requested.emit()
                 return True
             if obj is self._kpi or obj is self._perf:
@@ -248,7 +256,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             change = card["change"]
             strip.set_value("price", format_price(card))
             sub.setText(format_change(card))
-            color = _color(round(change, 2)) if change is not None else None
+            color = _color(round(change, change_digits(card))) if change is not None else None
             sub.setStyleSheet(f"color:{color};" if color else "")
             sub.setToolTip({"bp": tr("1거래일 변화 (bp)", "One-session change (bp)"),
                             "abs": tr("1거래일 변화 (포인트 · 달러)", "One-session change (points / dollars)")}.get(
@@ -266,26 +274,26 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
 
     def _perf_series(self) -> dict:
         """perf_series for the current result. The weekly MWR is an XIRR per
-        week (about 0.1 s for two years), so it is computed again only when
-        the daily rows changed -- the 60-second refresh mostly sends the same."""
+        week (about 0.1 s for two years); a week whose daily rows are as last
+        time keeps its value, so the 60-second refresh, which during the
+        session moves only today's row, solves only the last week."""
         daily = self._result.get("daily") or []
         dates = [w["date"] for w in self._result.get("weekly") or []]
-        key = (dates, daily)
-        if self._mwr_cache is None or self._mwr_cache[0] != key:
-            self._mwr_cache = (key, mwr_series(daily, dates))
-        return perf_series(self._result, self._mwr_cache[1])
+        cache = self._mwr_cache
+        if cache is None or cache[0] != daily or cache[1] != dates:
+            self._mwr_cache = (daily, dates, mwr_series(daily, dates, prev=cache))
+        return perf_series(self._result, self._mwr_cache[2])
 
     def _render_assets(self) -> None:
-        today = _dt.date.today().isoformat()
-        figs = asset_figures(self._result, today) if self._result is not None else None
-        fill_asset_kpis(self._set_kpi, self._result, today)
+        fill_asset_kpis(self._set_kpi, self._result, _dt.date.today().isoformat())
+        valued = ((self._result or {}).get("summary") or {}).get("date")
         if self._result is None:
             text = tr("계산 대기 중", "Waiting for Total Asset")
-        elif figs is None:
+        elif not valued:
             text = tr(f"장부 비어 있음 · 수신 {self._result_at}", f"Empty ledger · received {self._result_at}")
         else:
-            text = tr(f"평가 기준일 {figs['date']} · 수신 {self._result_at}",
-                      f"Valued {figs['date']} · received {self._result_at}")
+            text = tr(f"평가 기준일 {valued} · 수신 {self._result_at}",
+                      f"Valued {valued} · received {self._result_at}")
         if self._asset_error and self._result is not None:
             text = tr(f"계산 실패 · 이전 값 ({text})", f"Failed · last values ({text})")
         elif self._asset_error:
@@ -298,14 +306,21 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
 
     # ---language switch (main.switch_language) ---
     def export_state(self) -> dict:
+        # The failures too (code review/gemini.md 2026-12-05 P1): a language
+        # switch must not hide that the last update failed.
         return {"rows": self._rows, "rows_at": self._rows_at, "result": self._result,
-                "result_at": self._result_at}
+                "result_at": self._result_at, "market_error": self._market_error,
+                "asset_error": self._asset_error}
 
     def import_state(self, state: dict) -> None:
         state = state or {}
         if state.get("rows") is not None:
             self._rows, self._rows_at = state["rows"], state.get("rows_at", "")
+        self._market_error = state.get("market_error", "")
+        if state.get("rows") is not None or self._market_error:
             self._render_market()
         if state.get("result") is not None:
             self._result, self._result_at = state["result"], state.get("result_at", "")
+        self._asset_error = state.get("asset_error", "")
+        if state.get("result") is not None or self._asset_error:
             self._render_assets()

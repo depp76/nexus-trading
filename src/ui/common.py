@@ -656,7 +656,8 @@ class KpiStrip(QFrame):
     large value and a faint sub-label per cell, equal stretch per cell.
     Shared by Trading History and Total Assets so both look the same.
     `cells[key]` is `(value QLabel | None, sub QLabel)`; a cell built with an
-    input widget has no value label."""
+    input widget has no value label. `cell_widgets[key]` is the whole cell
+    (caption, value and sub-label), for a click or tooltip on all of it."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -665,6 +666,7 @@ class KpiStrip(QFrame):
         self._layout.setContentsMargins(16, 8, 16, 8)
         self._layout.setSpacing(0)
         self.cells: dict = {}
+        self.cell_widgets: dict[str, QWidget] = {}
 
     def add(self, key: str, label: str, sub: str = "", widget: QWidget | None = None,
             primary: bool = True, sample: str = ""):
@@ -697,6 +699,7 @@ class KpiStrip(QFrame):
         self.cells[key] = (value_lbl, sub_lbl)
         cell_widget = QWidget()
         cell_widget.setLayout(box)
+        self.cell_widgets[key] = cell_widget
         self._layout.addWidget(cell_widget, 1)
 
     def add_divider(self):

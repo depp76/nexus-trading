@@ -45,6 +45,16 @@ def _color(v):
     return (PROFIT if v > 0 else LOSS) if v else None
 
 
+# docs/ui.md 8.73: the profit / loss color only when the value as shown is not
+# 0 -- an amount to the won, a rate to 0.1% -- so "+0" and "+0.0%" stay plain.
+def _amount_color(v):
+    return _color(round(v)) if v is not None else None
+
+
+def _pct_color(v):
+    return _color(round(v * 100, 1)) if v is not None else None
+
+
 def fill_asset_kpis(set_value, result: dict | None, today: str) -> None:
     """Fill every ALL_KEYS cell through `set_value(key, text, color=None,
     tooltip=None)` from a Total Asset result; "-" everywhere when it has
@@ -69,7 +79,7 @@ def fill_asset_kpis(set_value, result: dict | None, today: str) -> None:
     # 8.71: the lots held now, at their value minus their cost.
     stock_pl, cost = s["stock_pl"], s["stock_cost"]
     pct = f" ({stock_pl / cost * 100:+.1f}%)" if cost > 0 else ""
-    set_value("stock_pl", _fmt(stock_pl, signed=True), _color(stock_pl), tooltip=tr(
+    set_value("stock_pl", _fmt(stock_pl, signed=True), _amount_color(stock_pl), tooltip=tr(
         f"보유 종목 평가액 {s['stocks']:,.0f} − 매입 원가 {cost:,.0f}{pct}. 지금 주식 계좌 기준 "
         "(Trading History의 주식 손익과 같은 값), 판 종목의 손익은 총 손익에",
         f"Held lots at {s['stocks']:,.0f} − their cost {cost:,.0f}{pct}. The stock account as it "
@@ -80,7 +90,7 @@ def fill_asset_kpis(set_value, result: dict | None, today: str) -> None:
                                                 "The ledger's CMA balance; KIS 조회's check reports a gap to "
                                                 "the KIS balance") + cma_in)
     interest, rate = s["cma_interest"], s.get("cma_yield")
-    set_value("cma_interest", _fmt(interest, signed=True), _color(interest) if round(interest) else None,
+    set_value("cma_interest", _fmt(interest, signed=True), _amount_color(interest),
               tooltip=tr("CMA − 순이체: CMA의 성과", "CMA − net money in: what the CMA earned") + (tr(
                   f"\n연 수익률 약 {rate * 100:.2f}% (이자 ÷ 평균 잔고, 이체와 무관)",
                   f"\nAbout {rate * 100:.2f}% a year (interest ÷ average balance; moves do not change it)")
@@ -102,17 +112,17 @@ def fill_asset_kpis(set_value, result: dict | None, today: str) -> None:
                     f"\n= realized {part.get('realized', 0):+,.0f} + unrealized {part.get('unrealized', 0):+,.0f} "
                     f"+ dividends {part.get('dividend', 0):+,.0f} + deposit interest {part.get('interest', 0):+,.0f} "
                     f"+ CMA interest {part.get('cma_interest', 0):+,.0f} + other {part.get('other', 0):+,.0f}")
-    set_value("total_pl", _fmt(pl, signed=True), _color(pl), tooltip=tr(
+    set_value("total_pl", _fmt(pl, signed=True), _amount_color(pl), tooltip=tr(
         "총자산 − 원금 (출금한 수익 포함, 누적)", "Total − principal (withdrawn gains included, since the start)") + detail)
     got = week_pl((result or {}).get("weekly") or [], pl, today)
     if got is None:
         set_value("week_pl", "-", tooltip=tr("비교할 지난주 기록 없음", "No earlier week to compare with"))
     else:
         wpl, base = got
-        set_value("week_pl", _fmt(wpl, signed=True), _color(wpl), tooltip=tr(
+        set_value("week_pl", _fmt(wpl, signed=True), _amount_color(wpl), tooltip=tr(
             f"{base} 종가 대비 총 손익의 변화 (입출금 제외)", f"Change of the total P/L since the {base} close (flows excluded)"))
     twr = s.get("twr")
-    set_value("twr", _pct(twr), _color(twr), tooltip=tr(
+    set_value("twr", _pct(twr), _pct_color(twr), tooltip=tr(
         f"{s['since']}부터, 전체 운용 자산(주식 계좌 + CMA) 기준 시간가중수익률. 외부 입출금만 반영, "
         f"계좌 사이 이체는 무관 (같은 기간 KOSPI {_pct(s.get('kospi'))})",
         f"Since {s['since']}, time-weighted return of all the invested money (stock account + CMA); "
@@ -121,10 +131,10 @@ def fill_asset_kpis(set_value, result: dict | None, today: str) -> None:
     year = today[:4]
     start = s["since"] if (s.get("since") or "") > f"{year}-01-01" else f"{year}-01-01"
     span = tr(f"{start}부터 {s['date']}까지", f"From {start} to {s['date']}")
-    set_value("twr_annual", _pct(s.get("twr_annual")), _color(s.get("twr_annual")),
+    set_value("twr_annual", _pct(s.get("twr_annual")), _pct_color(s.get("twr_annual")),
               tooltip=tr(f"{s['since']}부터, 연환산", f"Since {s['since']}, annualised"))
-    set_value("twr_ytd", _pct(s.get("twr_ytd")), _color(s.get("twr_ytd")), tooltip=span)
-    set_value("kospi_ytd", _pct(s.get("kospi_ytd")), _color(s.get("kospi_ytd")),
+    set_value("twr_ytd", _pct(s.get("twr_ytd")), _pct_color(s.get("twr_ytd")), tooltip=span)
+    set_value("kospi_ytd", _pct(s.get("kospi_ytd")), _pct_color(s.get("kospi_ytd")),
               tooltip=tr(f"{span}, 계좌와 같은 시작 · 종료일의 KOSPI", f"{span}, KOSPI over the account's span"))
     # 8.62: the money-weighted return; "-" when the flows allow no single rate.
     mwr_tip = tr("금액가중수익률(XIRR): 전체 운용 자산(주식 계좌 + CMA)에 입금·출금한 날짜와 금액, 지금 평가액으로 계산. "
@@ -133,11 +143,11 @@ def fill_asset_kpis(set_value, result: dict | None, today: str) -> None:
                  "and amounts of each deposit and withdrawal and today's value; the return while more money was "
                  "in counts more. - when no single rate fits")
     v = s.get("mwr_cum")
-    set_value("mwr_cum", _pct(v), _color(v), tooltip=tr(
+    set_value("mwr_cum", _pct(v), _pct_color(v), tooltip=tr(
         f"{s['since']}부터 지금까지의 기간 수익률 (연환산 전). ", f"Since {s['since']}, the period return (not annualised). ")
         + mwr_tip)
     v = s.get("mwr_annual")
-    set_value("mwr_annual", _pct(v), _color(v), tooltip=tr(f"{s['since']}부터, 연환산. ", f"Since {s['since']}, annualised. ") + mwr_tip)
+    set_value("mwr_annual", _pct(v), _pct_color(v), tooltip=tr(f"{s['since']}부터, 연환산. ", f"Since {s['since']}, annualised. ") + mwr_tip)
     v = s.get("mwr_ytd")
-    set_value("mwr_ytd", _pct(v), _color(v), tooltip=tr("작년 마지막 평가액부터 올해 기간 수익률. ",
+    set_value("mwr_ytd", _pct(v), _pct_color(v), tooltip=tr("작년 마지막 평가액부터 올해 기간 수익률. ",
                                                         "This year's period return from last year's last value. ") + mwr_tip)
