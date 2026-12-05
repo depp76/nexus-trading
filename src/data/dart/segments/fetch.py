@@ -21,8 +21,9 @@ from data.dart.segments.xbrl import (
 from data.dart.segments.tables import (
     document_candidates, segment_regions,
 )
+from data.dart.segments.base import _SINGLE, _SPLIT
 from data.dart.segments.business import (
-    biz_candidates,
+    biz_candidates, biz_spans,
 )
 from data.dart.segments.tags import (
     tag_candidates,
@@ -129,6 +130,17 @@ def fetch_xbrl(client, rcept_no: str, reprt_code: str, fs_div: str, cache_dir: s
     return _from_json(_ends_in(data, period_end))
 
 
+def _single_elsewhere(doc: str) -> bool:
+    """The single-segment statement outside the consolidated notes, for a
+    document whose consolidated notes give nothing on segments: a group that
+    states it in its separate notes only (메디톡스, 슈피겐코리아) or in the
+    business section ("회사는 단일 사업부문으로", 풍원정밀) -- docs/ui.md 8.93."""
+    for region in segment_regions(doc, False):
+        if document_candidates(region)[1]:
+            return True
+    return any(_SINGLE.search(_SPLIT.sub("", docs._text(doc[a:b]))) for a, b in biz_spans(doc))
+
+
 def fetch_document(client, rcept_no: str, fs_div: str, cache_dir: str) \
         -> tuple[list[Candidate], bool, list[Candidate], list[Candidate]]:
     """Document candidates of a filing: the segment note's, the single-segment
@@ -161,6 +173,8 @@ def fetch_document(client, rcept_no: str, fs_div: str, cache_dir: str) \
             rc, rs = document_candidates(region)
             cands += rc
             single = single or rs
+        if not cands and not single:
+            single = _single_elsewhere(doc)
         data = {"cands": _to_json(cands), "single": single, "biz": _to_json(biz_candidates(doc)),
                 "tags": _to_json(tag_candidates(doc, fs_div))}
         _save(path, data)

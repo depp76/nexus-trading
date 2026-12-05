@@ -34,8 +34,12 @@ _ADJ_MEMBERS = ("EliminationOfIntersegmentAmountsMember", "MaterialReconcilingIt
 # a segment of its own ("기타"), not a subtotal (review_agy P0-1: KT, CJ).
 _OTHER_MEMBER = "AllOtherSegmentsMember"
 _OTHER_NAME = "기타"
+# The consolidated amount after eliminations also goes by "연결후금액", "연결조정후",
+# "연결장부가액", "공시재무제표", "연결기업", "부문계", "차감계", "전체"... (docs/ui.md
+# 8.93: read as a segment, each doubled the sum); a footnote mark "(주1)" may follow.
 _TOTAL = re.compile(r"^((합계|총계|소계|계|연결|연결계|총합계|연결합계|매출합계|부문합계|조정후금액|연결재무제표금액|"
-                    r"(기업)?전체총계)(\(\*?\d*\))?)+$")
+                    r"(기업)?전체총계|연결후금액|연결조정후(금액)?|조정후|연결장부가액|공시재무제표(금액)?|연결재무제표|"
+                    r"연결기업|부문계|차감계|계속(사업|영업)소계|전체)(\((\*|주)?\d*\))?)+$")
 _PERIOD = re.compile(r"^(3개월|6개월|9개월|12개월|누적|당기|전기|당분기|전분기|당반기|전반기|당기말|전기말|당분기말|전분기말|"
                      r"누적기간|제\d+(\(당\)|\(전\))?기.*|\d{4}년.*|\d{4}[.\-/]\d{1,2}([.\-/]\d{1,2})?\.?|\d{4}|"
                      r"FY\d{2,4}|\d{1,2}Q\d{2,4})$")
