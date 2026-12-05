@@ -248,7 +248,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   periodic reports and quarterly revenue / operating income / net income in `dart.db` (SQLite, WAL,
   repo root). `client.py` (key from `DART_API_KEY`, daily call counter `api_usage` stopping at 19,000,
   back-off, <= 5 calls/s, raw replies cached under `cache/dart/`), `corp.py`, `filings.py` (list.json ->
-  `filing`, fiscal year/quarter from the report name, corrections linked), `financials.py` (fin_raw ->
+  `filing`, fiscal year/quarter from the report name by the fiscal year it falls in -- `FiscalCalendar`, a changed fiscal
+  month keeps each report in its own year, `fiscal_period` places such a company's quarters; companies with annual
+  reports more than once a year (REITs) are `company.unsupported` and not collected, docs/ui.md 8.90 --, corrections linked), `financials.py` (fin_raw ->
   fin_std: CFS before OFS, IS before CIS, Q4 = annual - Q3 cumulative; financial-sector filers get no
   revenue, by user decision), `documents.py` (the income statement read from a report's document.xml for
   periods the API answers 013 -- financial filers before 2023 H2), `store.py` (schema incl. `fin_issue`,

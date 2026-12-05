@@ -12,12 +12,29 @@ that ends in the calendar year of p (p <= m) or the next one (p > m). The fiscal
 month is learnt from the company's annual reports ("사업보고서 (2025.03)" -> 3);
 12 until one is seen, and a company's filings are re-classified when it changes.
 
+A fiscal month that changed (code review/codex.md 2026-12-06 P0, 1): every
+report is classified by the fiscal year it falls in -- the one closed by the
+first annual report ending on or after it (`FiscalCalendar`) -- not by the
+company's current month, so a December annual and the next March annual are
+two fiscal years, never one report and its correction. The fiscal year
+between the two is short (3-9 months); its quarters count from its start.
+Fiscal-year labels are the calendar year the year ends in, made unique from
+the newest year back (an earlier year ending in the same calendar year takes
+the year before). Such a company's years are kept in `fiscal_period` (end
+month, length), which places its quarters on the calendar.
+
+A company whose annual reports come more than once a year (REITs closing
+every six or three months) does not fit fiscal years of four quarters: it is
+marked `company.unsupported` and nothing of it is collected (user decision
+2026-12-06, docs/ui.md 8.90).
+
 Corrections (plan 4-5): every report keeps its own row; within one
 (company, fiscal year, report code) all but the newest receipt number get
 ``superseded_by`` = the newest.
 """
 from __future__ import annotations
 
+import bisect
 import datetime as _dt
 import re
 
@@ -106,6 +123,89 @@ def fetch_filing_list(client, bgn: _dt.date, end: _dt.date, *, corp_cls: str | N
 KEEP_YEARS_BEFORE = 1
 
 
+UNSUPPORTED_SHORT_CYCLE = "short_fiscal_period"
+SHORT_YEARS_FOR_CYCLE = 2       # this many fiscal years under 12 months: annual reports come more than once a year
+
+
+def _month_idx(year: int, month: int) -> int:
+    return year * 12 + month - 1
+
+
+class FiscalCalendar:
+    """A company's fiscal years from the period ends of its annual reports
+    (month indices year * 12 + month - 1). Without any, reports are
+    classified with `fallback_month` as before (`classify`)."""
+
+    def __init__(self, ends, fallback_month: int | None = None):
+        self.ends = sorted(set(ends))
+        self.fallback_month = fallback_month or 12
+        gaps = [b - a for a, b in zip(self.ends, self.ends[1:])]
+        self.short_cycle = sum(g < 12 for g in gaps) >= SHORT_YEARS_FOR_CYCLE
+        self.irregular = len({e % 12 for e in self.ends}) > 1
+        self.labels, self.months, nxt = {}, {}, None
+        for i in range(len(self.ends) - 1, -1, -1):
+            e = self.ends[i]
+            self.labels[e] = e // 12 if nxt is None else min(e // 12, nxt - 1)
+            nxt = self.labels[e]
+            self.months[e] = min(e - self.ends[i - 1], 12) if i else 12
+
+    def year_of(self, p: int) -> tuple[int, int, int]:
+        """(fiscal-year label, end month index, length in months) of the
+        fiscal year that month `p` falls in."""
+        ends = self.ends
+        i = bisect.bisect_left(ends, p)
+        if i == len(ends):
+            k = -(-(p - ends[-1]) // 12)
+            return self.labels[ends[-1]] + k, ends[-1] + 12 * k, 12
+        e = ends[i]
+        if e - p < self.months[e]:
+            return self.labels[e], e, self.months[e]
+        k = (e - p) // 12                       # before the first known year, or a year with no annual stored
+        return self.labels[e] - k, e - 12 * k, 12
+
+    def year_period(self, fiscal_year: int) -> tuple[int, int]:
+        """(end month index, length in months) of fiscal year `fiscal_year`."""
+        for e, label in self.labels.items():
+            if label == fiscal_year:
+                return e, self.months[e]
+        later = [e for e in self.ends if self.labels[e] > fiscal_year]
+        e = later[0] if later else self.ends[-1]
+        return e - 12 * (self.labels[e] - fiscal_year), 12
+
+    def classify(self, kind: str, period_year: int, period_month: int):
+        """(fiscal_year, fiscal_q, reprt_code) of a report."""
+        if not self.ends:
+            return classify(kind, period_year, period_month, self.fallback_month)
+        p = _month_idx(period_year, period_month)
+        fy, end, months = self.year_of(p)
+        if kind == _KIND_ANNUAL:
+            q = 4
+        else:
+            # Quarters count from the year's start (a short year has fewer);
+            # a quarterly report ending on the year-end month is Q3 as before.
+            q = ((months - (end - p)) % 12) // 3 or 4
+            if q == 4:
+                q = 3
+            if kind == "반기보고서":
+                q = 2
+        return fy, q, REPRT_BY_Q[q]
+
+
+def annual_ends(conn, corp_code: str) -> set[int]:
+    """Period ends (month indices) of the company's stored annual reports."""
+    out = set()
+    for (name,) in conn.execute("SELECT report_nm FROM filing WHERE corp_code = ? AND reprt_code = ?",
+                                (corp_code, REPRT_ANNUAL)):
+        parsed = parse_report_name(name or "")
+        if parsed and parsed[0] == _KIND_ANNUAL:
+            out.add(_month_idx(parsed[1], parsed[2]))
+    return out
+
+
+def calendar_for(conn, corp_code: str, extra_ends=()) -> FiscalCalendar:
+    return FiscalCalendar(annual_ends(conn, corp_code) | set(extra_ends), _fiscal_month(conn, corp_code))
+
+
 def store_filings(conn, rows: list[dict], first_year: int) -> int:
     """Store the periodic reports among `rows` (list.json items) whose fiscal
     year is `first_year - KEEP_YEARS_BEFORE` or later, with their companies;
@@ -122,8 +222,8 @@ def store_filings(conn, rows: list[dict], first_year: int) -> int:
     periodic.sort(key=lambda x: str(x[0]["rcept_no"]))
 
     now = now_iso()
-    touched_fm = set()
-    for r, (kind, _py, pm, _tags) in periodic:
+    new_ends: dict[str, set] = {}
+    for r, (kind, py, pm, _tags) in periodic:
         market = MARKET_BY_CLS.get(r.get("corp_cls", ""))
         stock = (r.get("stock_code") or "").strip() or None
         conn.execute(
@@ -136,13 +236,23 @@ def store_filings(conn, rows: list[dict], first_year: int) -> int:
             cur = conn.execute("SELECT fiscal_month FROM company WHERE corp_code = ?", (r["corp_code"],)).fetchone()
             if cur[0] != pm:
                 conn.execute("UPDATE company SET fiscal_month = ? WHERE corp_code = ?", (pm, r["corp_code"]))
-                touched_fm.add(r["corp_code"])
+            new_ends.setdefault(r["corp_code"], set()).add(_month_idx(py, pm))
 
+    # A company is classified with every annual report known -- these rows'
+    # too -- and re-classified when one of them was not stored before.
+    calendars, touched = {}, set()
+    for corp, ends in new_ends.items():
+        known = annual_ends(conn, corp)
+        if not ends <= known:
+            touched.add(corp)
+        calendars[corp] = FiscalCalendar(known | ends, _fiscal_month(conn, corp))
     added = 0
     corps = set()
     for r, (kind, py, pm, tags) in periodic:
-        fm = _fiscal_month(conn, r["corp_code"])
-        fy, _q, reprt = classify(kind, py, pm, fm)
+        cal = calendars.get(r["corp_code"])
+        if cal is None:
+            cal = calendars[r["corp_code"]] = calendar_for(conn, r["corp_code"])
+        fy, _q, reprt = cal.classify(kind, py, pm)
         if fy < first_year - KEEP_YEARS_BEFORE:
             continue
         rcept_dt = _fmt_date(r.get("rcept_dt") or r["rcept_no"][:8])
@@ -155,31 +265,77 @@ def store_filings(conn, rows: list[dict], first_year: int) -> int:
             (r["rcept_no"], r["corp_code"], reprt, fy, rcept_dt, r.get("report_nm"), int(bool(tags))))
         added += cur.rowcount
         corps.add(r["corp_code"])
-    for corp in touched_fm:
+    for corp in touched:
         reclassify_company(conn, corp)
-    for corp in corps | touched_fm:
+    for corp in corps | touched:
         link_corrections(conn, corp)
     return added
 
 
 def reclassify_company(conn, corp_code: str) -> None:
-    """Recompute bsns_year / reprt_code of a company's filings after its fiscal
-    month changed. A filing whose period moved loses what was standardised
-    under the old period (fin_std, issues, segment rows, the fetch marks), so
-    the next run stores it again under the right fiscal year / quarter
-    (review_agy H4)."""
-    fm = _fiscal_month(conn, corp_code)
-    for row in conn.execute("SELECT rcept_no, report_nm, bsns_year, reprt_code FROM filing WHERE corp_code = ?",
-                            (corp_code,)).fetchall():
+    """Recompute bsns_year / reprt_code of a company's filings from its fiscal
+    calendar (after a new annual report or a fiscal month change). When any
+    filing's period moved, everything standardised for the company is dropped
+    (fin_std, issues, segment rows, the fetch marks) and stored again by the
+    next run -- Q4 and the quarter amounts are differences between periods,
+    so a moved period touches its neighbours too (review_agy H4, code
+    review/codex.md 2026-12-06 P0 1). The replies are cached: this costs
+    (almost) no calls. A company with annual reports more than once a year is
+    marked unsupported instead (`mark_unsupported`)."""
+    cal = calendar_for(conn, corp_code)
+    if cal.short_cycle:
+        mark_unsupported(conn, corp_code)
+        return
+    rows = conn.execute("SELECT rcept_no, report_nm, bsns_year, reprt_code FROM filing WHERE corp_code = ?",
+                        (corp_code,)).fetchall()
+    moved = False
+    for row in rows:
         parsed = parse_report_name(row["report_nm"] or "")
         if not parsed:
             continue
-        fy, _q, reprt = classify(parsed[0], parsed[1], parsed[2], fm)
-        if (fy, reprt) == (row["bsns_year"], row["reprt_code"]):
-            continue
-        r = row["rcept_no"]
-        conn.execute("UPDATE filing SET bsns_year = ?, reprt_code = ? WHERE rcept_no = ?", (fy, reprt, r))
-        _forget_receipt(conn, r)
+        fy, _q, reprt = cal.classify(parsed[0], parsed[1], parsed[2])
+        if (fy, reprt) != (row["bsns_year"], row["reprt_code"]):
+            conn.execute("UPDATE filing SET bsns_year = ?, reprt_code = ? WHERE rcept_no = ?",
+                         (fy, reprt, row["rcept_no"]))
+            moved = True
+    if moved:
+        _forget_company(conn, corp_code)
+    store_fiscal_periods(conn, corp_code, cal)
+
+
+def store_fiscal_periods(conn, corp_code: str, cal: FiscalCalendar) -> None:
+    """`fiscal_period` rows (end month index, months) for every fiscal year
+    of a company whose fiscal month changed; none for any other company
+    (its quarters are placed from company.fiscal_month)."""
+    conn.execute("DELETE FROM fiscal_period WHERE corp_code = ?", (corp_code,))
+    if not cal.irregular or cal.short_cycle:
+        return
+    years = conn.execute("SELECT MIN(bsns_year), MAX(bsns_year) FROM filing WHERE corp_code = ?",
+                         (corp_code,)).fetchone()
+    if years[0] is None:
+        return
+    conn.executemany("INSERT INTO fiscal_period(corp_code, fiscal_year, end_idx, months) VALUES (?, ?, ?, ?)",
+                     [(corp_code, fy, *cal.year_period(fy)) for fy in range(years[0], years[1] + 1)])
+
+
+def mark_unsupported(conn, corp_code: str, reason: str = UNSUPPORTED_SHORT_CYCLE) -> None:
+    """Stop collecting a company (its filings stay listed) and drop what was
+    stored for it: amounts read into four quarters of a fiscal year that is
+    not twelve months long are wrong (docs/ui.md 8.90)."""
+    conn.execute("UPDATE company SET unsupported = ? WHERE corp_code = ?", (reason, corp_code))
+    _forget_company(conn, corp_code)
+    conn.execute("DELETE FROM fiscal_period WHERE corp_code = ?", (corp_code,))
+
+
+def _forget_company(conn, corp_code: str) -> None:
+    """_forget_receipt for every receipt of a company, a table at a time (one
+    statement per table, not one per receipt: fin_std has no rcept_no index)."""
+    receipts = "(SELECT rcept_no FROM filing WHERE corp_code = ?)"
+    for table in ("fin_std", "fin_issue", "fin_unmapped", "segment_rev"):
+        conn.execute(f"DELETE FROM {table} WHERE corp_code = ?", (corp_code,))
+    conn.execute(f"DELETE FROM fin_fetch WHERE rcept_no IN {receipts} OR src_rcept_no IN {receipts}",
+                 (corp_code, corp_code))
+    conn.execute(f"DELETE FROM seg_fetch WHERE rcept_no IN {receipts}", (corp_code,))
 
 
 def _forget_receipt(conn, r: str) -> None:

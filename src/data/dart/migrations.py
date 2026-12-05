@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from data.dart import filings as fil
 from data.dart.filings import is_attachment_only
 from data.dart.financials import derive_q4
 from data.dart.segments.candidates import Candidate
@@ -45,6 +46,19 @@ def _add_segment_axis(conn: sqlite3.Connection) -> None:
                       for (rcept, level, source), items in groups.items()])
 
 
+def _fix_fiscal_calendars(conn: sqlite3.Connection) -> None:
+    """16 (2026-12-06, code review/codex.md P0 1): every company with annual
+    reports of more than one period-end month is classified again with its
+    fiscal calendar -- a changed fiscal month re-files its reports (and drops
+    what was stored, fetched again from the cached replies), annual reports
+    more than once a year mark it unsupported (docs/ui.md 8.90)."""
+    for (corp,) in conn.execute("SELECT DISTINCT corp_code FROM filing WHERE reprt_code = ?",
+                                (fil.REPRT_ANNUAL,)).fetchall():
+        if len({e % 12 for e in fil.annual_ends(conn, corp)}) > 1:
+            fil.reclassify_company(conn, corp)
+            fil.link_corrections(conn, corp)
+
+
 def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
     """Bring the DB to SCHEMA_VERSION: tables, column additions, data fixes, views."""
     _add_segment_level(conn)
@@ -62,6 +76,10 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
     _add_q_derived(conn)
     if "retry_after" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_fetch)")}:
         conn.execute("ALTER TABLE fin_fetch ADD COLUMN retry_after TEXT")
+    if "unsupported" not in {r[1] for r in conn.execute("PRAGMA table_info(company)")}:
+        conn.execute("ALTER TABLE company ADD COLUMN unsupported TEXT")
+    if old is not None and old < 16:
+        _fix_fiscal_calendars(conn)
     if old is not None and old < 12:
         # Every period's segments are read again (the stored rows stay shown until
         # then); the XBRL replies are cached, the documents are asked for again.

@@ -151,7 +151,8 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
             "SELECT COUNT(*), COALESCE(SUM(p.missing > 0), 0) FROM ("
             " SELECT f.corp_code, f.bsns_year, f.reprt_code,"
             " SUM(x.rcept_no IS NULL OR x.status = 'awaiting_correction') AS missing"
-            " FROM filing f LEFT JOIN fin_fetch x ON x.rcept_no = f.rcept_no WHERE f.bsns_year >= ?"
+            " FROM filing f LEFT JOIN company c ON c.corp_code = f.corp_code"
+            " LEFT JOIN fin_fetch x ON x.rcept_no = f.rcept_no WHERE f.bsns_year >= ? AND c.unsupported IS NULL"
             " GROUP BY f.corp_code, f.bsns_year, f.reprt_code) p", (first,)).fetchone()
         used = calls_today(conn, today.isoformat())
         return {
@@ -478,7 +479,8 @@ class _Job:
                "FROM filing f JOIN company c ON c.corp_code = f.corp_code "
                "LEFT JOIN fin_fetch x ON x.rcept_no = f.rcept_no "
                "WHERE (x.rcept_no IS NULL OR (x.status = 'awaiting_correction' "
-               "AND COALESCE(x.retry_after, '') <= ? AND f.rcept_dt >= ?)) AND f.bsns_year >= ?")
+               "AND COALESCE(x.retry_after, '') <= ? AND f.rcept_dt >= ?)) AND f.bsns_year >= ? "
+               "AND c.unsupported IS NULL")     # REIT-like fiscal cycles are not collected (8.90)
         args: list = [self.today.isoformat(), give_up, self.first_year]
         if since:
             sql += " AND f.rcept_dt >= ?"
@@ -741,7 +743,7 @@ class _Job:
             "SELECT f.corp_code, f.bsns_year, f.reprt_code, f.rcept_no, f.rcept_dt, f.report_nm, t.pos, c.stock_code "
             "FROM filing f JOIN company c ON c.corp_code = f.corp_code "
             "JOIN temp.seg_targets t ON t.stock_code = c.stock_code "
-            "WHERE f.bsns_year >= ? AND (f.reprt_code = '11011' OR f.bsns_year >= ?) "
+            "WHERE f.bsns_year >= ? AND (f.reprt_code = '11011' OR f.bsns_year >= ?) AND c.unsupported IS NULL "
             "ORDER BY f.rcept_no", (self.first_year, first_q_year)).fetchall()
         # One receipt per period: the newest that is not a correction of
         # attachments only. An "[첨부정정]" document carries the attachments,

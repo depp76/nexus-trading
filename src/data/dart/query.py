@@ -44,13 +44,20 @@ def _resolve_corp(conn, code: str) -> str | None:
     return row[0] if row else None
 
 
-def calendar_period(fiscal_year: int, fiscal_q: int, fiscal_month: int | None) -> tuple[str, int, int]:
+def calendar_period(fiscal_year: int, fiscal_q: int, fiscal_month: int | None,
+                    period: tuple[int, int] | None = None) -> tuple[str, int, int]:
     """(period end 'YYYY-MM', calendar year, calendar quarter) of a fiscal
     quarter (plan 4-7). Quarter 4 ends in the fiscal month of `fiscal_year`;
     each earlier quarter three months before. A quarter ending in a month that
     is not a calendar quarter end (a February year end) takes the calendar
-    quarter its last month falls in."""
-    idx = fiscal_year * 12 + (fiscal_month or 12) - 1 - 3 * (4 - fiscal_q)
+    quarter its last month falls in. `period` is the year's fiscal_period row
+    (end month index, months) for a company whose fiscal month changed: its
+    quarters count from the year's start (code review/codex.md 2026-12-06 P0 1)."""
+    if period is not None:
+        end, months = period
+        idx = end if fiscal_q == 4 else end - months + 3 * fiscal_q
+    else:
+        idx = fiscal_year * 12 + (fiscal_month or 12) - 1 - 3 * (4 - fiscal_q)
     year, month = idx // 12, idx % 12 + 1
     return f"{year:04d}-{month:02d}", year, (month - 1) // 3 + 1
 
@@ -152,6 +159,8 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
                 latest[(r["fiscal_year"], r["fiscal_q"], r["metric"])] = r
         fm_row = db.execute("SELECT fiscal_month FROM company WHERE corp_code = ?", (corp,)).fetchone()
         fiscal_month = fm_row[0] if fm_row else None
+        periods = {r[0]: (r[1], r[2]) for r in db.execute(
+            "SELECT fiscal_year, end_idx, months FROM fiscal_period WHERE corp_code = ?", (corp,))}
 
     for row in latest.values():
         row["lookahead"] = row["derived"] == 2      # a Q4 restated by a Q3 received after the annual report
@@ -171,7 +180,7 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
             continue
         prev_year, fs_changed, cur_changed = base((fy - 1, fq, metric), row)
         prev_q, _, _ = base((fy, fq - 1, metric) if fq > 1 else (fy - 1, 4, metric), row)
-        period_end, cal_year, cal_q = calendar_period(fy, fq, fiscal_month)
+        period_end, cal_year, cal_q = calendar_period(fy, fq, fiscal_month, periods.get(fy))
         row.update(corp_code=corp, yoy=_growth(row["value_q"], prev_year), qoq=_growth(row["value_q"], prev_q),
                    turn=_turn(metric, row["value_q"], prev_year), fs_div_changed=fs_changed,
                    currency_changed=cur_changed, period_end=period_end, cal_year=cal_year, cal_q=cal_q)
@@ -568,7 +577,7 @@ def company_financials(code: str, conn: sqlite3.Connection | None = None,
         corp = _resolve_corp(db, code)
         if corp is None:
             return None
-        comp = db.execute("SELECT corp_code, stock_code, corp_name, market, fiscal_month FROM company "
+        comp = db.execute("SELECT corp_code, stock_code, corp_name, market, fiscal_month, unsupported FROM company "
                           "WHERE corp_code = ?", (corp,)).fetchone()
         # Amounts and status of one and the same receipt per period (review_codex 2 P2).
         seg_status = {k: (v["status"], v["source"]) for k, v in segment_periods(corp, conn=db).items()}

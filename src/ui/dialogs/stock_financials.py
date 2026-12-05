@@ -231,6 +231,13 @@ class StockFinancialsTab(QWidget):
         if error:
             self._show_message(tr(f"재무 데이터를 읽지 못했습니다: {error}", f"Could not read financials: {error}"))
             return
+        if data and (data.get("company") or {}).get("unsupported"):
+            # Annual reports more than once a year (REITs): not collected (docs/ui.md 8.90).
+            self._show_message(tr("결산 주기가 12개월이 아닌 회사(6 · 3개월 결산 리츠 등)는\n"
+                                  "DART 재무 데이터를 지원하지 않습니다.",
+                                  "Companies whose fiscal year is not twelve months long\n"
+                                  "(REITs closing every six or three months) are not supported."))
+            return
         if not data or not data.get("rows"):
             self._show_message(tr("이 종목의 DART 재무 데이터가 아직 없습니다.\n"
                                   "앱이 백그라운드에서 수집합니다(상단 DART 상태 참고).",
