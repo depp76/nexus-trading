@@ -289,6 +289,46 @@ class TestDashboardTab(unittest.TestCase):
         self.tab.set_asset_result(_result())                                          # same values
         self.assertEqual(self.tab._asset_chart.draw_count, drawn)
 
+    def _weeks(self, first: str, n: int) -> list:
+        import datetime as dt
+        d0 = dt.date.fromisoformat(first)
+        dates = [(d0 + dt.timedelta(weeks=i)).isoformat() for i in range(n)]
+        return dates
+
+    def test_weekly_charts_show_two_years_and_scroll(self):
+        # docs/ui.md 8.89: 24 months in view, a scroll bar over a longer span,
+        # both weekly charts on the same months.
+        import datetime as dt
+        tab = self.tab
+        dates = self._weeks("2025-02-28", 140)                                 # to 2027-10
+        n = len(dates)
+        tab._asset_chart.show_data({"dates": dates, "securities": [1e8] * n, "total": [2e8] * n,
+                                    "week_pl": [0.0] * n})
+        tab._perf_chart.show_data({"dates": dates, "twr": [1.0] * n, "mwr": [1.0] * n, "kospi": [0.5] * n})
+        for chart in (tab._asset_chart, tab._perf_chart):
+            self.assertFalse(chart.scroll.isHidden())
+            self.assertEqual(chart.view_range(), (dt.date(2025, 11, 1), dt.date(2027, 11, 1)))   # newest months
+        tab._asset_chart.scroll.setValue(0)
+        for chart in (tab._asset_chart, tab._perf_chart):
+            self.assertEqual(chart.view_range(), (dt.date(2025, 1, 1), dt.date(2027, 1, 1)))
+        # A new result keeps a scrolled-back window; one at the newest months follows the data.
+        tab._perf_chart.show_data({"dates": dates, "twr": [2.0] * n, "mwr": [1.0] * n, "kospi": [0.5] * n})
+        self.assertEqual(tab._perf_chart.view_range()[0], dt.date(2025, 1, 1))
+        tab._perf_chart.scroll.setValue(tab._perf_chart.scroll.maximum())
+        more = self._weeks("2025-02-28", 150)
+        m = len(more)
+        tab._perf_chart.show_data({"dates": more, "twr": [1.0] * m, "mwr": [1.0] * m, "kospi": [0.5] * m})
+        self.assertEqual(tab._perf_chart.view_range()[1], dt.date(2028, 2, 1))       # last week 2028-01-06
+
+    def test_two_years_or_less_has_no_scroll_bar(self):
+        import datetime as dt
+        chart = self.tab._asset_chart
+        dates = self._weeks("2025-02-28", 95)                                  # to 2026-12
+        n = len(dates)
+        chart.show_data({"dates": dates, "securities": [1e8] * n, "total": [2e8] * n, "week_pl": [0.0] * n})
+        self.assertTrue(chart.scroll.isHidden())
+        self.assertEqual(chart.view_range(), (dt.date(2025, 1, 1), dt.date(2027, 1, 1)))
+
     def test_nothing_moves_when_the_data_arrives(self):
         # docs/ui.md 8.79: cards, strips and charts keep their geometry through
         # the empty start, quotes, a result, failures, a long message and an
