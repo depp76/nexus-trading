@@ -394,11 +394,13 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
         "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 3 AND value_ytd IS NOT NULL ORDER BY rcept_no",
         (corp_code, fiscal_year)).fetchall()
     for q in later:
-        annual = None
-        for r in bases:                 # the newest annual of the same kind received before this Q3
-            if (r["metric"], r["fs_div"], r["currency"]) == (q["metric"], q["fs_div"], q["currency"]) \
-                    and r["rcept_dt"] < q["rcept_dt"] and r["value_ytd"] is not None:
-                annual = r
+        # The annual version in force before this Q3, and only its own row of
+        # the metric: a metric an annual correction dropped is not brought back
+        # from the original (code review/codex.md 2026-12-06 P0 3).
+        version = _version(conn, corp_code, fiscal_year, 4, q["rcept_dt"], strict=True)
+        annual = next((r for r in bases if r["rcept_no"] == version
+                       and (r["metric"], r["fs_div"], r["currency"]) == (q["metric"], q["fs_div"], q["currency"])
+                       and r["value_ytd"] is not None), None)
         if annual is None:
             continue
         conn.execute(
@@ -409,14 +411,30 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
         record_issue(conn, q["rcept_no"], corp_code, fiscal_year, 4, "q4_uses_later_q3", q["metric"])
 
 
+def _version(conn, corp_code, fiscal_year, q, as_of_dt, strict=False):
+    """The quarter's statement version on `as_of_dt`: the newest receipt
+    received by then (before it, with `strict`) that stored the quarter's own
+    rows -- the rule query.get_financials and v_fin_version use. None when
+    there is none."""
+    op = "<" if strict else "<="
+    return conn.execute(
+        f"SELECT MAX(rcept_no) FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
+        f"AND COALESCE(derived, 0) <> 2 AND rcept_dt {op} ?", (corp_code, fiscal_year, q, as_of_dt)).fetchone()[0]
+
+
 def _ytd_row(conn, corp_code, fiscal_year, q, metric, fs_div, as_of_dt, currency="KRW"):
-    """The newest row of (quarter, metric) in the same statement kind and
-    reporting currency, received on or before `as_of_dt`; None when absent."""
+    """The (quarter, metric) row of the quarter's version on `as_of_dt`, in the
+    same statement kind and reporting currency; None when that version has no
+    such row. A metric a correction dropped is not taken from the original
+    (code review/codex.md 2026-12-06 P0 2): the amount subtracted is always
+    the one the query shows for that day."""
+    version = _version(conn, corp_code, fiscal_year, q, as_of_dt)
+    if version is None:
+        return None
     return conn.execute(
         "SELECT value_ytd, rcept_dt FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
-        "AND metric = ? AND fs_div = ? AND COALESCE(currency, 'KRW') = ? AND rcept_dt <= ? "
-        "ORDER BY rcept_no DESC LIMIT 1",
-        (corp_code, fiscal_year, q, metric, fs_div, currency or "KRW", as_of_dt)).fetchone()
+        "AND metric = ? AND fs_div = ? AND COALESCE(currency, 'KRW') = ? AND rcept_no = ?",
+        (corp_code, fiscal_year, q, metric, fs_div, currency or "KRW", version)).fetchone()
 
 
 def _ytd(conn, corp_code, fiscal_year, q, metric, fs_div, as_of_dt, currency="KRW"):
