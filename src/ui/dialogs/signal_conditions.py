@@ -1,9 +1,10 @@
 """ui/dialogs/signal_conditions.py — SignalConditionsDialog: the Trading
-Universe 신호 포착 panel's "신호 추가" form (docs/ui.md 8.9, user direction
-2026-11-19). The min/max grid of every range-filterable column that used to
-be the panel itself is now this pop-up: each filled row is one signal, which
-then shows as a check box in the 신호 포착 panel. Opened with the signals
-already added, so it also edits and removes them (empty a row to remove it).
+Universe 전략 신호 panel's "조건 추가" form (docs/ui.md 8.9 / 8.95, user direction
+2026-11-19; "신호 추가" of the 신호 포착 panel until 2026-12-06). The min/max
+grid of every range-filterable column that used to be the panel itself is now
+this pop-up: each filled row is one condition, which then shows as a check box
+in the panel's 조건 part. Opened with the conditions already added, so it also
+edits and removes them (empty a row to remove it).
 """
 from __future__ import annotations
 
@@ -42,14 +43,14 @@ class SignalConditionsDialog(QDialog):
 
     def __init__(self, conditions: dict | None = None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(tr("신호 추가", "Add Signal"))
+        self.setWindowTitle(tr("조건 추가", "Add Condition"))
         conditions = conditions or {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(6)
-        hint = QLabel(tr("값을 넣은 조건이 신호로 추가됩니다. 빈 칸은 제한 없음, 두 칸을 모두 비우면 삭제.",
-                         "Each condition with a value becomes a signal. Blank = no limit; "
+        hint = QLabel(tr("값을 넣은 행이 조건으로 추가됩니다. 빈 칸은 제한 없음, 두 칸을 모두 비우면 삭제.",
+                         "Each row with a value becomes a condition. Blank = no limit; "
                          "empty both fields to remove it."))
         hint.setObjectName("muted")
         hint.setWordWrap(True)

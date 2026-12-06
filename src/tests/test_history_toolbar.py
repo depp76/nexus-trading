@@ -179,7 +179,7 @@ class TestHistoryToolbar(unittest.TestCase):
             self.addCleanup(t.close)
         app.processEvents()
         top = lambda w, t: w.mapTo(t, w.rect().topLeft()).y()  # noqa: E731
-        self.assertEqual(top(self.tab._add_trade_btn, self.tab), top(u.filters_btn, u))
+        self.assertEqual(top(self.tab._add_trade_btn, self.tab), top(u.signal_btn, u))
 
     def test_stock_history_uses_open_lots_or_closed_trades(self):
         tab = self.tab

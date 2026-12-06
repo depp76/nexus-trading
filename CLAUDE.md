@@ -42,13 +42,13 @@ ten were discarded, and the 2025 hold-out had not been opened as of that record.
 2026-11-13 the Strategy tab's end date defaults to today and a run past `DEV_END` passes
 `allow_holdout=True` and is labelled as including the hold-out (spec 9-23); running one
 counts as opening it. The scoring mode also feeds the
-Trading Universe tab's "전략 신호" button (was "Trend Score", C1 only; since 2026-11-16 a menu picks any
+Trading Universe tab's "전략 신호" button (was "Trend Score", C1 only; since 2026-11-16 a menu -- since 2026-12-06 the radios of its panel, which also holds the range conditions -- picks any
 variant A0-C3 and `signal_provider.pick_signals` lists its buy candidates / exit signals with the backtest's own
 signal code, spec 9-29; both it and the MA chart's "전략 점검" check-box menu (`ui/strategy_check_section.py`,
 `signal_provider.check_stock` per stock, `StrategyCheckThread`) go through `src/strategy/signal_api.py`), which pins the Top 10 / Bottom 10 to the top
 of its table (`SignalPicksThread`; Top rows, then Bottom rows, then the rest in the default
-order, with a `Top n (score)` / `Bottom n (score)` tag in the identity cell; the checkable
-button unpins on the second click; decisions in spec 9-4). Validation reruns use saved dataset
+order, with a `Top n (score)` / `Bottom n (score)` tag in the identity cell; the panel's
+"선택 안 함" unpins; decisions in spec 9-4). Validation reruns use saved dataset
 snapshots and the headless runner (`python -m strategy.trend_following.run`), not the UI.
 
 The repo is a git repository (branch `master`). Commit or branch as usual; the old
@@ -149,12 +149,12 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `table_items.py` `ColSpec`/`NumericItem`,
   `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `index_valuation.py` (pure: the index rows' tPBR/fPBR as
   their market's Universe rows' total cap / total book, docs/ui.md 8.36), `universe_table.py` `StockTable`,
-  `filter_popups.py` `SignalScanPopup` (the 신호 포착 panel; the unused column `FilterPopup` was removed on 2026-12-03), `table_headers.py` `GroupedHeaderView`,
+  `filter_popups.py` `SignalPanel` (the 전략 신호 panel since 2026-12-06, docs/ui.md 8.95: strategy radios that pin a variant's lists + the range conditions that filter; it replaced the 신호 포착 button's `SignalScanPopup` and the 전략 신호 `QMenu`; the unused column `FilterPopup` was removed on 2026-12-03), `table_headers.py` `GroupedHeaderView`,
   `heat_legend.py` `HeatLegend` (the old `widgets.py` re-export of these was removed on 2026-11-26), `delegates.py`
   (every custom-painted table cell: `CellDelegate` base + the Universe/History delegates),
   `ma_chart.py` (`StockMaLauncherMixin`, the MA-chart dialog launcher; `UniverseTab` is its
   only user now),
-  `universe_views.py` (Trading Universe filter state and the 신호 포착 range conditions (the saved views
+  `universe_views.py` (Trading Universe filter state and the 전략 신호 panel's range conditions (the saved views
   and quick picks were removed on 2026-11-19; signals are saved in `custom_settings.json` `signals`), pure: `matches()` drives both the
   table's row hiding and the per-signal counts; docs/ui.md 8.9),
   `colors.py` / `theme.py` (the dark "Soft Slate" theme since 2026-11-14, docs/ui.md 8.16:
@@ -440,7 +440,7 @@ not fixtures. Trading History principal/deposit/withdrawal live in `QSettings`
   `src/strategy/registry.py` (`STRATEGIES`: its Strategy tab page and its signal module); the
   signal module exposes a `PROVIDER` implementing `strategy.signal_api.SignalProvider` (variants,
   title, markets, needs_universe, labels, load, pick, check, templates), which puts it in the Universe
-  "전략 신호" menu and the MA chart "전략 점검" menu. Screens never import a strategy package for
+  "전략 신호" panel and the MA chart "전략 점검" menu. Screens never import a strategy package for
   current signals; shared price structures and loaders live in `src/strategy/common/`
   (`prices.py` `PriceBook`, `inputs.py` `load_daily_inputs`), which imports no strategy package.
 - `roadmap.md` is the running log of what was done and why (current-state summary, open long-term

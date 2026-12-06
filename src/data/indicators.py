@@ -169,7 +169,7 @@ def _fill_ma_ratios(changes, closes, current_price):
 # 2026-12-06): on the latest *settled* session t against the session before, p,
 #   pattern   = H[t] > H[p] and C[t] < C[p] and V[t] > V[p]
 #   low break = pattern and C[t] < L[p]
-# A filter condition of the 신호 포착 panel only: the 3-year study found no
+# A filter condition of the 전략 신호 panel's 조건 part only: the 3-year study found no
 # lower return after it, so it is shown as a pattern, not as a sell warning.
 REVERSAL_NONE, REVERSAL_PATTERN, REVERSAL_LOW_BREAK = 0, 1, 2
 # A session's daily bar is final this long after the close (exchange time).

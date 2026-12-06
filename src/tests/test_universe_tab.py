@@ -190,7 +190,7 @@ class TestStatusFilterButton(unittest.TestCase):
 
     def test_every_toolbar_button_has_one_fixed_width(self):
         tab = self.tab
-        btns = [*tab._market_buttons.values(), tab.tg_filter_btn, tab.filters_btn,
+        btns = [*tab._market_buttons.values(), tab.tg_filter_btn,
                 tab.add_ticker_btn, tab.signal_btn]
         widths = {b.width() for b in btns}
         self.assertEqual(len(widths), 1)
@@ -201,8 +201,9 @@ class TestStatusFilterButton(unittest.TestCase):
             tab.tg_filter_btn.click()
             self.assertGreaterEqual(tab.tg_filter_btn.width(), tab.tg_filter_btn.sizeHint().width())
         tab._ranges = {"tper": [0, 12]}
-        tab._update_filters_button()
-        self.assertEqual(tab.filters_btn.width(), widths.pop())    # "필터 (1)" keeps the size
+        tab._update_signal_button()
+        self.assertEqual(tab.signal_btn.text(), "전략 신호 (1)")
+        self.assertEqual(tab.signal_btn.width(), widths.pop())     # "전략 신호 (1)" keeps the size
 
     def test_filter_hides_rows_of_other_statuses(self):
         from ui.universe_table import StockTable
@@ -428,7 +429,8 @@ class TestSignalButton(unittest.TestCase):
         self.assertTrue(worker.started)
         self.assertEqual([d["ticker"] for d in worker.items], ["005930", "035720"])
         self.assertEqual(worker.n_top, 10)
-        self.assertFalse(tab.signal_btn.isEnabled())
+        self.assertTrue(tab._signal_running)                     # the panel's radios wait (8.95)
+        self.assertTrue(tab.signal_btn.isEnabled())              # the conditions stay usable
         self.assertIn(worker, tab.collect_threads_to_stop())
         self.assertIs(tab._signal_thread, worker)
 
@@ -461,7 +463,7 @@ class TestSignalButton(unittest.TestCase):
         self.assertTrue(any("계산할 KOSPI/KOSDAQ 종목이 없습니다" in s for s in statuses), statuses)   # 전략 신호: ...
         self.assertIn("계산할 KOSPI/KOSDAQ 종목이 없습니다", tab.footer_lbl.text())
         self.assertEqual(_FakeScoreThread.instances, [])
-        self.assertTrue(tab.signal_btn.isEnabled())
+        self.assertFalse(tab._signal_running)
 
     def _score_tab(self):
         tab = self._tab()
@@ -498,7 +500,7 @@ class TestSignalButton(unittest.TestCase):
         with patch("ui.universe_tab.QMessageBox.warning") as warn:
             worker.finished.emit(rec, "")
         warn.assert_not_called()
-        self.assertTrue(tab.signal_btn.isEnabled())
+        self.assertFalse(tab._signal_running)
         self.assertTrue(tab.signal_btn.isChecked())
         # Top rows in rank order, then Bottom rows, then the rest in cap order.
         self.assertEqual([d["ticker"] for d in tab.all_data], top + bottom + ["AAA", "BBB", "THIN"])
@@ -538,7 +540,7 @@ class TestSignalButton(unittest.TestCase):
         with patch("ui.universe_tab.QMessageBox.warning") as warn:
             worker.finished.emit(None, "boom")
         warn.assert_called_once()
-        self.assertTrue(tab.signal_btn.isEnabled())
+        self.assertFalse(tab._signal_running)
         self.assertFalse(tab.signal_btn.isChecked())
         self.assertEqual([d["ticker"] for d in tab.all_data], before)
         self.assertEqual(tab._signal_order, {})
@@ -577,8 +579,9 @@ class TestSignalButton(unittest.TestCase):
 
 
 class TestStrategySignalMenu(unittest.TestCase):
-    """2026-11-16: "전략 신호" is a menu of check boxes -- "선택 안 함" and one
-    per strategy row, exactly one ticked."""
+    """"전략 신호" (2026-11-16; one panel with the conditions since 2026-12-06,
+    docs/ui.md 8.95): the panel's 전략 part is "선택 안 함" and one radio per
+    strategy row, exactly one checked."""
 
     def setUp(self):
         p = patch("ui.universe_tab.atomic_save_json")
@@ -594,23 +597,36 @@ class TestStrategySignalMenu(unittest.TestCase):
         return tab
 
     @staticmethod
-    def _ticked(tab):
-        return ["none"] * tab._signal_none_check.isChecked() + [v for v, cb in tab._signal_checks.items() if cb.isChecked()]
+    def _panel(tab):
+        tab._open_signal_panel()
+        return tab._signal_popup
 
-    def test_menu_has_none_and_every_variant_as_check_boxes(self):
-        from PyQt6.QtWidgets import QCheckBox
+    @staticmethod
+    def _ticked(tab):
+        return tab._signal_popup.checked_strategy() or "none"
+
+    def test_panel_has_none_and_every_variant_as_radios(self):
+        from PyQt6.QtWidgets import QRadioButton
         from strategy.trend_following import VARIANTS
         tab = self._tab()
         self.assertEqual(tab.signal_btn.text(), "전략 신호")
-        self.assertIs(tab.signal_btn.menu(), tab._signal_menu)
-        self.assertEqual(list(tab._signal_checks), list(VARIANTS))
-        self.assertTrue(all(isinstance(cb, QCheckBox) for cb in tab._signal_checks.values()))
-        self.assertEqual(tab._signal_none_check.text(), "선택 안 함")
-        self.assertEqual(self._ticked(tab), ["none"])                    # nothing pinned at start
+        self.assertIsNone(tab.signal_btn.menu())                         # a panel, not a menu (8.95)
+        panel = self._panel(tab)
+        self.assertEqual(list(panel.strategy_radios), list(VARIANTS))
+        self.assertTrue(all(isinstance(r, QRadioButton) for r in panel.strategy_radios.values()))
+        self.assertEqual(panel.none_radio.text(), "선택 안 함")
+        self.assertEqual(self._ticked(tab), "none")                       # nothing pinned at start
         with patch("ui.universe_tab.SignalPicksThread", _FakeScoreThread):
-            tab._signal_checks["A2"].click()
+            panel.strategy_radios["A2"].click()
+        self.assertFalse(panel.isVisible())                              # a pick closes the panel
         self.assertEqual(_FakeScoreThread.instances[-1].variant_id, "A2")
-        self.assertEqual(self._ticked(tab), ["A2"])
+        self.assertEqual(self._ticked(tab), "A2")
+        # While A2 computes the radios wait; reopened, the panel shows A2 and still takes conditions.
+        panel = self._panel(tab)
+        self.assertEqual(self._ticked(tab), "A2")
+        self.assertFalse(panel.strategy_radios["B"].isEnabled())
+        self.assertTrue(panel.add_btn.isEnabled())
+        panel.close()
 
     def test_exit_lists_are_tagged_and_none_unpins(self):
         from strategy.signal_api import SignalName, SignalPicks
@@ -629,21 +645,52 @@ class TestStrategySignalMenu(unittest.TestCase):
         self.assertIn("오늘 진입 신호 1/1", statuses[-1])
         self.assertIn("시장 조건(L1) 꺼짐", statuses[-1])
         self.assertTrue(tab.signal_btn.isChecked())
-        self.assertEqual(self._ticked(tab), ["A1"])
+        self.assertEqual(tab.signal_btn.text(), "전략 신호 (1)")
+        self.assertIn("전략: A1", tab.signal_btn.toolTip())
+        panel = self._panel(tab)
+        self.assertEqual(self._ticked(tab), "A1")
         self.assertIs(tab._signal_cache.get("A1"), picks)                # shared with the MA chart
-        tab._signal_none_check.click()                                    # 선택 안 함
+        panel.none_radio.click()                                          # 선택 안 함
         self.assertEqual(tab._signal_order, {})
         self.assertFalse(tab.signal_btn.isChecked())
-        self.assertEqual(self._ticked(tab), ["none"])
+        self.assertEqual(tab.signal_btn.text(), "전략 신호")
+        self.assertEqual(self._ticked(tab), "none")
         self.assertFalse(any("signal_tag" in d for d in tab.all_data))
 
     def test_a_failed_run_falls_back_to_none(self):
         tab = self._tab()
+        panel = self._panel(tab)
         with patch("ui.universe_tab.SignalPicksThread", _FakeScoreThread):
-            tab._signal_checks["B"].click()
+            panel.strategy_radios["B"].click()
         with patch("ui.universe_tab.QMessageBox.warning"):
             _FakeScoreThread.instances[-1].finished.emit(None, "boom")
-        self.assertEqual(self._ticked(tab), ["none"])
+        self.assertEqual(self._ticked(tab), "none")
+        self.assertTrue(panel.strategy_radios["B"].isEnabled())
+
+    def test_pinned_strategy_and_conditions_together(self):
+        """Both parts at once: the pin orders the rows, the ticked conditions
+        hide the rest, and the button counts both (8.95)."""
+        tab = self._tab()
+        tab._on_ranges_applied({"cap": [100, None]})
+        self.assertEqual(tab.signal_btn.text(), "전략 신호 (1)")
+        self.assertTrue(tab.signal_btn.isChecked())
+        tab._on_signals_finished(self._picks_a1(), "")
+        self.assertEqual(tab.signal_btn.text(), "전략 신호 (2)")
+        tip = tab.signal_btn.toolTip().splitlines()
+        self.assertTrue(tip[0].startswith("전략: A1"), tip)
+        self.assertTrue(tip[1].startswith("조건: ") and "100" in tip[1], tip)
+        tab._clear_signals()
+        self.assertEqual(tab.signal_btn.text(), "전략 신호 (1)")
+        self.assertTrue(tab.signal_btn.isChecked())                       # the condition is still on
+
+    @staticmethod
+    def _picks_a1():
+        from strategy.signal_api import SignalName, SignalPicks
+        import datetime as dt
+        return SignalPicks("A1", dt.date(2026, 11, 13),
+                           [SignalName("005930", "S", "KOSPI", 1.0, 0.1, "RS +10.0%p")], [],
+                           regime_on=True, uses_regime=True, n_universe=2, n_liquid=2,
+                           n_top_candidates=1, n_bottom_candidates=0)
 
 
 class TestNasdaqDisplayName(unittest.TestCase):

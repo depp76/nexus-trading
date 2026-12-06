@@ -283,18 +283,20 @@ class TestButtonOrderAndSizing(unittest.TestCase):
         return [layout.itemAt(i).widget().text() for i in range(layout.count())
                 if layout.itemAt(i).widget() is not None]
 
-    def test_universe_signal_buttons_are_one_group(self):
-        # 신호 포착 then 전략 신호, next to each other before the stretch (docs/ui.md 8.64).
+    def test_universe_signal_button_ends_the_toolbar(self):
+        # 전략 신호 (strategies and conditions in one panel since 8.95; 신호 포착 sat
+        # before it until then, 8.64) right after the status filter, then the stretch.
         from ui.universe_tab import UniverseTab
         with patch("ui.universe_tab.safe_load_json", side_effect=lambda _p, default=None: default):
             tab = UniverseTab()
         bar = tab.layout().itemAt(0).layout()
         items = [bar.itemAt(i) for i in range(bar.count())]
         widgets = [it.widget() for it in items]
-        i = widgets.index(tab.filters_btn)
-        self.assertIs(widgets[i + 1], tab.signal_btn)
-        self.assertIsNotNone(items[i + 2].spacerItem())                  # the stretch comes after the group
-        self.assertEqual(i + 3, bar.count())                              # nothing at the right end
+        i = widgets.index(tab.signal_btn)
+        self.assertEqual([w for w in widgets[:i] if w is not None][-1], tab.tg_filter_btn)
+        self.assertFalse(hasattr(tab, "filters_btn"))                     # no separate 신호 포착 button
+        self.assertIsNotNone(items[i + 1].spacerItem())                  # the stretch comes after it
+        self.assertEqual(i + 2, bar.count())                              # nothing at the right end
 
     def test_make_button_is_never_an_implicit_default(self):
         self.assertFalse(make_button("저장", "primary").autoDefault())
@@ -371,7 +373,7 @@ class TestButtonOrderAndSizing(unittest.TestCase):
         # 종목 추가 right of the search box; 전략 신호 then the primary at the right end (2026-11-16)
         self.assertLess(x(tab.search_input), x(tab.add_ticker_btn))
         self.assertLess(x(tab.add_ticker_btn), x(next(iter(tab._market_buttons.values()))))
-        self.assertLess(x(tab.filters_btn), x(tab.signal_btn))
+        self.assertLess(x(tab.tg_filter_btn), x(tab.signal_btn))
         self.assertEqual(tab.signal_btn.text(), "전략 신호")
         tab.hide()
 

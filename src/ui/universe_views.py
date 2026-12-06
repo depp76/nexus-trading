@@ -1,5 +1,5 @@
 """ui/universe_views.py — Trading Universe filter state and the range
-conditions of the 신호 포착 panel (docs/ui.md 2.6 / 8.9). Pure logic, no Qt:
+conditions of the 전략 신호 panel (docs/ui.md 2.6 / 8.9 / 8.95). Pure logic, no Qt:
 StockTable turns each table row into a plain dict (`row_values`) and the
 table's row filtering goes through `matches()` here.
 
