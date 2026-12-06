@@ -106,17 +106,17 @@ class TestTableFiltering(_TabCase):
         self.assertIsNone(vals["C"]["range52w"])              # no 52W range yet -> no value
         tab._on_ranges_applied({"range52w": [85, None]})
         self.assertEqual(self._visible(tab), ["A"])
-        self.assertEqual(tab.filters_btn.text(), "신호 포착 (1)")
-        self.assertTrue(tab.filters_btn.isChecked())
+        self.assertEqual(tab.signal_btn.text(), "전략 신호 (1)")
+        self.assertTrue(tab.signal_btn.isChecked())
         tab._on_ranges_applied({})
         self.assertEqual(self._visible(tab), ["A", "B", "C"])
-        self.assertEqual(tab.filters_btn.text(), "신호 포착")
+        self.assertEqual(tab.signal_btn.text(), "전략 신호")
 
     def test_tper_filter(self):
         tab = self._tab([_stock("A", per=8.0), _stock("B", per=25.0), _stock("C")])
         tab._on_ranges_applied({"tper": [0, 12]})
         self.assertEqual(self._visible(tab), ["A"])
-        self.assertTrue(tab.filters_btn.toolTip().startswith("tPER 0–12"))
+        self.assertTrue(tab.signal_btn.toolTip().startswith("조건: tPER 0–12"))
 
 
 class _FakeConditionsDialog:
@@ -135,12 +135,13 @@ class _FakeConditionsDialog:
 
 
 class TestSignalScan(_TabCase):
-    """신호 포착 (docs/ui.md 8.9, 2026-11-19): the panel lists the added signals
-    as check boxes; "신호 추가" opens the condition form as a pop-up dialog."""
+    """The 전략 신호 panel's 조건 part (docs/ui.md 8.9, 2026-11-19; the 신호 포착
+    panel until 8.95): the added signals as check boxes; "추가" opens the
+    condition form as a pop-up dialog."""
 
     def _popup(self, tab):
-        tab._open_range_filters()
-        return tab._range_popup
+        tab._open_signal_panel()
+        return tab._signal_popup
 
     @staticmethod
     def _toggle(cb, checked):
@@ -151,11 +152,11 @@ class TestSignalScan(_TabCase):
         _FakeConditionsDialog.result = result
         with patch("ui.universe_tab.SignalConditionsDialog", _FakeConditionsDialog):
             tab._open_signal_conditions()
-        return tab._range_popup
+        return tab._signal_popup
 
     def test_empty_panel_and_button_name(self):
         tab = self._tab([_stock("A")])
-        self.assertEqual(tab.filters_btn.text(), "신호 포착")
+        self.assertEqual(tab.signal_btn.text(), "전략 신호")
         popup = self._popup(tab)
         self.assertEqual(popup._checks, {})
         self.assertFalse(popup._empty.isHidden())
@@ -169,7 +170,7 @@ class TestSignalScan(_TabCase):
                          _stock("C", per=25.0, price=99, low=50, high=100)])
         popup = self._add(tab, {"tper": [None, 12], "range52w": [90, None]})
         self.assertEqual(self._visible(tab), ["A"])
-        self.assertEqual(tab.filters_btn.text(), "신호 포착 (2)")
+        self.assertEqual(tab.signal_btn.text(), "전략 신호 (2)")
         self.assertEqual([cb.text() for cb in popup._checks.values()],
                          ["tPER ≤ 12  (2)", "52주 위치 ≥ 90  (2)"])
         self.assertTrue(all(cb.isChecked() for cb in popup._checks.values()))
@@ -177,7 +178,7 @@ class TestSignalScan(_TabCase):
         self._toggle(popup._checks["tper"], False)                  # applied at once, panel open
         self.assertEqual(self._visible(tab), ["A", "C"])
         self.assertEqual(tab._ranges_off, {"tper": [None, 12.0]})
-        self.assertIn("꺼짐: tPER", tab.filters_btn.toolTip())
+        self.assertIn("꺼짐: tPER", tab.signal_btn.toolTip())
         self._toggle(popup._checks["tper"], True)
         self.assertEqual(self._visible(tab), ["A"])
         popup.close()
@@ -195,10 +196,10 @@ class TestSignalScan(_TabCase):
     def test_cancel_changes_nothing(self):
         tab = self._tab([_stock("A")])
         tab._on_ranges_applied({"cap": [100, None]})
-        tab._range_popup = None
+        tab._signal_popup = None
         self._add(tab, None)
         self.assertEqual(tab._ranges, {"cap": [100.0, None]})
-        self.assertIsNone(tab._range_popup)
+        self.assertIsNone(tab._signal_popup)
 
     def test_remove_signals_one_by_one(self):
         tab = self._tab([_stock("A", per=8.0)])
@@ -220,7 +221,7 @@ class TestSignalScan(_TabCase):
                    side_effect=lambda path, default=None: settings if path == CUSTOM_SETTINGS_FILE else default):
             other = UniverseTab()
         self.assertEqual((other._ranges, other._ranges_off), ({"cap": [100.0, None]}, {"tper": [0.0, 12.0]}))
-        self.assertEqual(other.filters_btn.text(), "신호 포착 (1)")
+        self.assertEqual(other.signal_btn.text(), "전략 신호 (1)")
 
     def test_off_signals_survive_the_language_switch_state(self):
         tab = self._tab([_stock("A", per=8.0)])

@@ -1,5 +1,5 @@
 """ui/universe_views.py — Trading Universe filter state and the range
-conditions of the 신호 포착 panel (docs/ui.md 2.6 / 8.9). Pure logic, no Qt:
+conditions of the 전략 신호 panel (docs/ui.md 2.6 / 8.9 / 8.95). Pure logic, no Qt:
 StockTable turns each table row into a plain dict (`row_values`) and the
 table's row filtering goes through `matches()` here.
 
@@ -28,6 +28,9 @@ class RangeField:
     unit: str         # shown next to the inputs
     scale: float      # typed value * scale = the cell's stored value
     pct_only: bool    # change columns: rows not in % (yields in bp, VIX/WTI levels) never match
+    # A pattern instead of a column range: (value, label) choices, stored as
+    # [value, None] -- "this level or stronger" (docs/ui.md 8.94).
+    choices: tuple = ()
 
 
 # The numeric columns that take a range filter, in table order.
@@ -46,6 +49,12 @@ RANGE_FIELDS = (
     RangeField("d20", "20D", "%", 1.0, True),
     RangeField("d60", "60D", "%", 1.0, True),
     RangeField("d120", "120D", "%", 1.0, True),
+    # Livermore's one-day reversal on the latest settled session (data.indicators.reversal_pattern):
+    # 1 = the pattern, 2 = with the close below the previous low. A pattern, not a sell
+    # signal (code review/codex.md 2026-12-06: no lower return after it in 3 years).
+    RangeField("reversal", tr("리버모어 반전", "Livermore reversal"), "", 1.0, True,
+               choices=((1, tr("반전 패턴", "Reversal pattern")),
+                        (2, tr("전일 저가 이탈까지", "Close below the previous low")))),
 )
 FIELD_BY_KEY = {f.key: f for f in RANGE_FIELDS}
 # Range keys that were renamed: a filter with the old key is moved to the new one
@@ -188,7 +197,10 @@ def describe_ranges(ranges: dict) -> str:
         if not bounds:
             continue
         lo, hi = (list(bounds) + [None, None])[:2]
-        if lo is not None and hi is not None:
+        if f.choices:
+            label = next((text for value, text in f.choices if lo is not None and value == lo), None)
+            parts.append(f"{f.label} · {label}" if label else f.label)
+        elif lo is not None and hi is not None:
             parts.append(f"{f.label} {lo:g}–{hi:g}")
         elif lo is not None:
             parts.append(f"{f.label} ≥ {lo:g}")

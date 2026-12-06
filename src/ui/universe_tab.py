@@ -32,7 +32,7 @@ from collections import Counter
 from datetime import datetime
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QMessageBox, QMenu, QCheckBox, QWidgetAction,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QMessageBox,
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 
@@ -51,7 +51,7 @@ from strategy import signal_api
 from ui.universe_table import StockTable
 from ui.index_valuation import apply_index_pbr
 from ui.heat_legend import HeatLegend
-from ui.filter_popups import SignalScanPopup
+from ui.filter_popups import SignalPanel
 from ui.universe_views import (
     MARKETS, count_matches, market_display, describe_ranges, market_list, migrate_market_keys,
     normalize as normalize_view,
@@ -120,8 +120,10 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._full_started_at = None      # when the last full refresh started (the retry spacing)
         self._status_filter_idx = 0      # index into _STATUS_FILTER_STATES
         self._add_market = "KOSPI"       # last market picked in the Add Ticker dialog
-        self._ranges = {}                # 신호 포착 panel, ticked conditions: column key -> [lo, hi] (docs/ui.md 8.9)
+        self._ranges = {}                # 전략 신호 panel, ticked conditions: column key -> [lo, hi] (docs/ui.md 8.9, 8.95)
         self._ranges_off = {}            # its unticked conditions: kept bounds that do not filter
+        self._signal_popup = None        # the 전략 신호 panel last opened (SignalPanel)
+        self._signal_running = False     # a strategy run is computing: the panel's radios are disabled
         # ticker -> (group 0=Top/1=Bottom, rank, tag, tooltip) of the pinned
         # "전략 신호" run; empty = default order (see _sort_all_data).
         self._signal_order = {}
@@ -146,7 +148,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._markets = self._saved_markets()
         self._sync_market_buttons()
         self._restore_signals()
-        self._update_filters_button()
+        self._update_signal_button()
 
         # Try to load cached universe data to make startup instant, but always refresh to latest afterwards.
         cached = safe_load_json(paths.UNIVERSE_CACHE_FILE, default=None)
@@ -179,7 +181,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
     def _build_filter_bar(self, bar: QHBoxLayout) -> None:
         """The toolbar: search and 종목 추가, market toggles, status filter,
-        then the signal group (신호 포착 · 전략 신호), then the stretch."""
+        then 전략 신호 (strategies and conditions in one panel), then the stretch."""
         self.search_input = SearchLineEdit()     # counts the IME syllable being composed
         self.search_input.setPlaceholderText(tr("종목명 또는 코드 검색", "Search name or ticker"))
         self.search_input.setMinimumWidth(180)
@@ -205,12 +207,10 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.tg_filter_btn.clicked.connect(self._on_status_filter_clicked)
         bar.addWidget(self.tg_filter_btn)
 
-        # 신호 포착: numeric range conditions, each a check box (docs/ui.md 2.6 / 8.9).
+        # 전략 신호: the strategy lists and the range conditions in one panel
+        # (user direction 2026-12-06, docs/ui.md 8.95; 신호 포착 was its own
+        # button beside it until then, 8.64).
         bar.addSpacing(self._GROUP_GAP)
-        self.filters_btn = make_button(tr("신호 포착", "Signal Scan"), checkable=True, on_click=self._open_range_filters)
-        bar.addWidget(self.filters_btn)
-        # 전략 신호 beside it, one signal group (user direction 2026-12-04, docs/ui.md 8.64;
-        # it sat alone at the right end since the refresh button went, 2026-12-02).
         self._build_signal_button(bar)
 
         bar.addStretch()
@@ -238,19 +238,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         bar.addSpacing(self._GROUP_GAP)   # markets | status filter
 
     def _build_signal_button(self, bar: QHBoxLayout) -> None:
-        """전략 신호, right after 신호 포착 (docs/ui.md 8.64)."""
-        # "전략 신호" (user direction 2026-11-16; was "추세 점수", the C1 row
-        # only): pick a strategy variant from the menu and its Top / Bottom
-        # lists are pinned to the top of the table (universe_signals.py).
-        # Checked while a run is pinned; "선택 안 함" in the menu unpins.
-        self.signal_btn = make_button(tr("전략 신호", "Signals"), checkable=True)
-        self.signal_btn.setToolTip(tr(
-            "고른 매매전략의 매수 후보(상위)와 매도·회피 신호(하위)를 최대 10개씩 표 맨 위에 고정합니다 "
-            "(KOSPI/KOSDAQ, 연구용 신호).",
-            "Pins the picked strategy's buy candidates (top) and sell / avoid signals (bottom), "
-            "up to ten each, to the top of the table (KOSPI/KOSDAQ; research signals)."))
-        self._signal_menu = self._build_signal_menu()
-        self.signal_btn.setMenu(self._signal_menu)
+        """전략 신호 (docs/ui.md 8.95): opens SignalPanel -- a strategy variant
+        whose Top / Bottom lists are pinned to the top of the table (user
+        direction 2026-11-16; was "추세 점수", the C1 row only) and the range
+        conditions that filter it (8.9). Checked while either is on."""
+        self.signal_btn = make_button(tr("전략 신호", "Signals"), checkable=True, on_click=self._open_signal_panel)
         bar.addWidget(self.signal_btn)
         # No refresh button (user direction 2026-12-02): the 60 s tick refreshes.
 
@@ -319,7 +311,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         direction 2026-11-16): the widest label any of them can show, so no
         label change resizes a button. This tab's labels are registered at
         the bottom of this module."""
-        fix_toolbar_widths([*self._market_buttons.values(), self.tg_filter_btn, self.filters_btn,
+        fix_toolbar_widths([*self._market_buttons.values(), self.tg_filter_btn,
                             self.add_ticker_btn, self.signal_btn])
 
     # ---Markets (docs/ui.md 2.1) ---
@@ -732,9 +724,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             text = self.search_input.search_text()
         self.table.apply_col_filters(text, status=self._status_filter, market=self.selected_markets(),
                                      ranges=self._ranges)
-        self._update_filters_button()
+        self._update_signal_button()
 
-    # ---Filter state and the 신호 포착 range conditions (docs/ui.md 2.6 / 8.9) ---
+    # ---Filter state and the 전략 신호 panel's range conditions (docs/ui.md 2.6 / 8.9 / 8.95) ---
     def current_view_state(self) -> dict:
         return normalize_view({"market": self.selected_markets(), "status": self._status_filter,
                                "search": self.search_input.text(), "ranges": self._ranges})
@@ -783,28 +775,44 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         else:
             self._last_picks = picks               # kept for a later re-pin (review_agy L4)
 
-    def _update_filters_button(self):
-        n = len(self._ranges)
-        self.filters_btn.setText(tr(f"신호 포착 ({n})", f"Signal Scan ({n})") if n else tr("신호 포착", "Signal Scan"))
-        self.filters_btn.setChecked(bool(n))
-        summary = describe_ranges(self._ranges)
-        off = describe_ranges(self._ranges_off)
+    def _update_signal_button(self):
+        """전략 신호's text, check state and tooltip (docs/ui.md 8.95): n counts
+        what is on -- the pinned strategy (one) and the ticked conditions."""
+        pinned = self._signal_variant if self._signal_order else None
+        n = len(self._ranges) + (1 if pinned else 0)
+        self.signal_btn.setText(tr(f"전략 신호 ({n})", f"Signals ({n})") if n else tr("전략 신호", "Signals"))
+        self.signal_btn.setChecked(bool(n))
+        lines = []
+        if pinned:
+            lines.append(tr(f"전략: {pinned} {signal_api.title(pinned)}", f"Strategy: {pinned} {signal_api.title(pinned)}"))
+        on, off = describe_ranges(self._ranges), describe_ranges(self._ranges_off)
+        if on:
+            lines.append(tr(f"조건: {on}", f"Conditions: {on}"))
         if off:
-            summary = (summary + "\n" if summary else "") + tr(f"꺼짐: {off}", f"Off: {off}")
-        self.filters_btn.setToolTip(
-            summary or
-            tr("추가한 신호(범위 조건)를 체크 박스로 켜고 끕니다",
-               "Switch the added signals (range conditions) on and off"))
+            lines.append(tr(f"꺼짐: {off}", f"Off: {off}"))
+        self.signal_btn.setToolTip("\n".join(lines) or tr(
+            "전략: 고른 매매전략의 매수 후보와 매도·회피 신호를 최대 10개씩 표 맨 위에 고정합니다 (KOSPI/KOSDAQ, 연구용 신호).\n"
+            "조건: 추가한 범위 조건을 체크 박스로 켜고 끕니다 (켠 조건을 모두 만족하는 종목만 표시).",
+            "Strategy: pins the picked strategy's buy candidates and sell / avoid signals, up to ten each, "
+            "to the top of the table (KOSPI/KOSDAQ; research signals).\n"
+            "Conditions: switch the added range conditions on and off (rows meeting every ticked one show)."))
 
-    def _open_range_filters(self):
-        """The 신호 포착 panel: the added signals as check boxes (docs/ui.md 8.9)."""
-        self._update_filters_button()          # undo the click's own toggle
-        popup = SignalScanPopup(self._ranges, self._ranges_off, self._signal_counts())
+    def _signal_shown_variant(self):
+        """The variant the panel's radios show: the pinned or running one, else None."""
+        return self._signal_variant if (self._signal_order or self._signal_running) else None
+
+    def _open_signal_panel(self):
+        """The 전략 신호 panel (docs/ui.md 8.95): strategies, then the added conditions."""
+        self._update_signal_button()           # undo the click's own toggle
+        popup = SignalPanel(self._ranges, self._ranges_off, self._signal_counts(),
+                            variants=[(vid, f"{vid}  {signal_api.title(vid)}") for vid in signal_api.variants()],
+                            current=self._signal_shown_variant(), busy=self._signal_running)
         popup.changed.connect(self._on_ranges_applied)
         popup.add_requested.connect(self._open_signal_conditions)
-        popup.move(self.filters_btn.mapToGlobal(self.filters_btn.rect().bottomLeft()))
+        popup.strategy_picked.connect(self._on_signal_check)
+        popup.move(self.signal_btn.mapToGlobal(self.signal_btn.rect().bottomLeft()))
         popup.show()
-        self._range_popup = popup              # keep a reference while it is open
+        self._signal_popup = popup             # keep a reference while it is open
 
     def _signal_counts(self) -> dict:
         """field key -> rows that signal alone would show, within the markets that are on."""
@@ -814,7 +822,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 for k, b in {**self._ranges_off, **self._ranges}.items()}
 
     def _open_signal_conditions(self):
-        """"신호 추가": the condition form as a pop-up dialog. New or edited
+        """"조건 추가": the condition form as a pop-up dialog. New or edited
         signals come back ticked, untouched unticked ones stay unticked, an
         emptied row is removed; the panel reopens to show the check boxes."""
         dlg = SignalConditionsDialog({**self._ranges_off, **self._ranges}, self)
@@ -824,7 +832,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         on = {k: b for k, b in new.items() if self._ranges_off.get(k) != b}
         off = {k: b for k, b in new.items() if k not in on}
         self._on_ranges_applied(on, off)
-        self._open_range_filters()
+        self._open_signal_panel()
 
     def _restore_signals(self):
         saved = self.custom_settings.get("signals")
@@ -834,7 +842,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                                 if k not in self._ranges}
 
     def _on_ranges_applied(self, ranges: dict, off: dict | None = None):
-        """The 신호 포착 signals: `ranges` filter (ticked), `off` are kept
+        """The 전략 신호 panel's conditions: `ranges` filter (ticked), `off` are kept
         bounds (unticked). Both are saved in custom_settings.json."""
         self._ranges = normalize_view({"ranges": ranges})["ranges"]
         self._ranges_off = {k: b for k, b in normalize_view({"ranges": off or {}})["ranges"].items()
@@ -884,50 +892,30 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     # ---"전략 신호": a registered strategy's current lists (strategy.signal_api) ---
     SIGNAL_TOP_N = 10
 
-    def _build_signal_menu(self) -> QMenu:
-        """A check box per strategy row (user direction 2026-11-16: "체크박스로
-        선택"), with "선택 안 함" first; exactly one is checked. Ticking a
-        strategy runs it and pins its lists, ticking "선택 안 함" unpins. The
-        row titles are the Strategy tab's variant titles."""
-        menu = QMenu(self)
-        panel = QWidget()
-        col = QVBoxLayout(panel)
-        col.setContentsMargins(12, 8, 16, 8)
-        col.setSpacing(6)
-        self._signal_none_check = QCheckBox(tr("선택 안 함", "None"))
-        self._signal_none_check.setChecked(True)
-        self._signal_none_check.clicked.connect(lambda _c: self._on_signal_check(None))
-        col.addWidget(self._signal_none_check)
-        self._signal_checks = {}
-        for vid in signal_api.variants():      # every registered strategy (strategy/signal_api.py)
-            cb = QCheckBox(f"{vid}  {signal_api.title(vid)}")
-            cb.clicked.connect(lambda _c, v=vid: self._on_signal_check(v))
-            col.addWidget(cb)
-            self._signal_checks[vid] = cb
-        action = QWidgetAction(menu)
-        action.setDefaultWidget(panel)
-        menu.addAction(action)
-        return menu
+    def _sync_signal_radios(self, vid):
+        """Show `vid` (None = "선택 안 함") on the panel's radios, if one was opened."""
+        popup = getattr(self, "_signal_popup", None)
+        if popup is not None:
+            popup.set_strategy(vid, self._signal_running)
 
-    def _sync_signal_checks(self, vid):
-        """Tick `vid` (None = "선택 안 함") and untick the rest."""
-        self._signal_none_check.setChecked(vid is None)
-        for v, cb in self._signal_checks.items():
-            cb.setChecked(v == vid)
+    def _set_signal_running(self, running: bool) -> None:
+        """A strategy run is computing: the panel's radios are disabled until
+        it ends (the conditions stay usable; the button no longer is disabled)."""
+        self._signal_running = running
+        self._sync_signal_radios(self._signal_shown_variant())
 
     def _on_signal_check(self, vid):
-        """A box was ticked: run that strategy (replacing a pinned one), or unpin."""
-        self._signal_menu.close()
+        """A radio was picked on the panel: run that strategy (replacing a pinned one), or unpin."""
         if vid is None:
             if self._signal_order:
                 self._clear_signals()
-            self._sync_signal_checks(None)
+            self._sync_signal_radios(None)
             return
         if vid == self._signal_variant and self._signal_order:
-            self._sync_signal_checks(vid)        # already pinned: ticking it again keeps it
+            self._sync_signal_radios(vid)        # already pinned: ticking it again keeps it
             return
         self._signal_variant = vid
-        self._sync_signal_checks(vid)
+        self._sync_signal_radios(vid)
         if self._signal_order:
             self._signal_order = {}
             self._apply_signal_order()
@@ -954,11 +942,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if self._signal_order:
             self._clear_signals()
             return
-        self.signal_btn.setChecked(False)   # checked means "pinned"
+        self._update_signal_button()        # nothing pinned while it computes
         vid = self._signal_variant
         items = self._signal_items(vid)
         if not items:
-            self._sync_signal_checks(None)
+            self._sync_signal_radios(None)
             ms = "/".join(signal_api.markets(vid))
             self.status_text_changed.emit(tr(f"전략 신호: 계산할 {ms} 종목이 없습니다 -- 유니버스 시세를 받은 뒤 다시 시도하세요",
                                              f"Signals: no {ms} rows to compute -- try again once the universe has loaded"))
@@ -967,7 +955,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if cached is not None:                  # today's run (here or from an MA chart's "계산")
             self._on_signals_finished(cached, "")
             return
-        self.signal_btn.setEnabled(False)
+        self._set_signal_running(True)
         self.status_text_changed.emit(tr(f"{vid} 전략 신호 계산 중 ({len(items)}종목)...",
                                          f"Computing {vid} signals ({len(items)} names)..."))
         thread = self._track_thread(SignalPicksThread(items, vid, n_top=self.SIGNAL_TOP_N),
@@ -986,19 +974,19 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         (SignalCache.generation; review_codex.md 2026-11-18 #3)."""
         if getattr(self, "_signal_thread", None) is not None and stale_sender(self, "_signal_thread"):
             return      # a run replaced by a newer one (review_agy H6); a refresh is the generation check's
-        self.signal_btn.setEnabled(True)
+        self._set_signal_running(False)
         if generation is None:
             generation = getattr(self.sender(), "cache_generation", None)
         if picks is not None and not self._signal_cache.is_current(generation):
-            self.signal_btn.setChecked(False)
-            self._sync_signal_checks(None)
+            self._update_signal_button()
+            self._sync_signal_radios(None)
             self.status_text_changed.emit(tr(
                 f"{picks.variant_id} 전략 신호: 계산 중에 유니버스가 새로 고쳐져 결과를 버렸습니다 -- 다시 누르세요",
                 f"{picks.variant_id} signals: the universe was refreshed while computing; result dropped -- press again"))
             return
         if picks is None:
-            self.signal_btn.setChecked(False)
-            self._sync_signal_checks(None)
+            self._update_signal_button()
+            self._sync_signal_radios(None)
             if error != CANCELLED_MESSAGE:
                 QMessageBox.warning(self, _TITLE, tr(f"전략 신호 계산 실패:\n{error}", f"Signals failed:\n{error}"))
             self.status_text_changed.emit(tr(f"전략 신호: {error}", f"Signals: {error}"))
@@ -1017,8 +1005,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if self._signal_cache.get(vid) is not picks:
             self._signal_cache.put(picks)
         self._signal_variant = vid
-        self._sync_signal_checks(vid)
-        self.signal_btn.setChecked(True)
+        self._sync_signal_radios(vid)
+        self._update_signal_button()
         self._apply_signal_order()
         self.status_text_changed.emit(self._signal_status(picks))
 
@@ -1050,17 +1038,17 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if not self._signal_order:
             return
         self._signal_order = {}
-        self.signal_btn.setChecked(False)
+        self._update_signal_button()
         self._sort_all_data()      # strips the signal_tag tags, default data order
         self._reload_table()       # re-applies the user's sort
         self.filter_table()
-        self._sync_signal_checks(None)
+        self._sync_signal_radios(None)
         self.status_text_changed.emit(tr("전략 신호 순서 해제 (열 정렬).", "Signals order cleared (column sort)."))
 
     def _clear_signals(self):
         self._signal_order = {}
-        self._sync_signal_checks(None)
-        self.signal_btn.setChecked(False)
+        self._sync_signal_radios(None)
+        self._update_signal_button()
         self._apply_signal_order()
         self.status_text_changed.emit(tr("전략 신호 순서 해제, 기본 순서로 복원.",
                                          "Signals order cleared; default order restored."))
@@ -1326,10 +1314,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
 
 # Every label this tab's toolbar buttons can show (the shared toolbar width,
-# ui.common.toolbar_button_width): market toggles, the status cycle, "신호 포착 (n)".
+# ui.common.toolbar_button_width): market toggles, the status cycle, "전략 신호 (n)".
 register_toolbar_labels(
     *(UniverseTab._MARKET_BUTTON_TEXT.get(m, label).replace("&", "&&") for m, label in MARKETS.items()),
     *(label for _, label in UniverseTab._STATUS_FILTER_STATES),
-    tr("신호 포착", "Signal Scan"), tr("신호 포착 (99)", "Signal Scan (99)"),
-    tr("종목 추가", "Add Ticker"), tr("전략 신호", "Signals"),
+    tr("종목 추가", "Add Ticker"), tr("전략 신호", "Signals"), tr("전략 신호 (99)", "Signals (99)"),
 )

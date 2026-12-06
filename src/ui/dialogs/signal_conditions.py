@@ -1,14 +1,15 @@
 """ui/dialogs/signal_conditions.py — SignalConditionsDialog: the Trading
-Universe 신호 포착 panel's "신호 추가" form (docs/ui.md 8.9, user direction
-2026-11-19). The min/max grid of every range-filterable column that used to
-be the panel itself is now this pop-up: each filled row is one signal, which
-then shows as a check box in the 신호 포착 panel. Opened with the signals
-already added, so it also edits and removes them (empty a row to remove it).
+Universe 전략 신호 panel's "조건 추가" form (docs/ui.md 8.9 / 8.95, user direction
+2026-11-19; "신호 추가" of the 신호 포착 panel until 2026-12-06). The min/max
+grid of every range-filterable column that used to be the panel itself is now
+this pop-up: each filled row is one condition, which then shows as a check box
+in the panel's 조건 part. Opened with the conditions already added, so it also
+edits and removes them (empty a row to remove it).
 """
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QDialog, QGridLayout, QLabel, QLineEdit, QVBoxLayout
+from PyQt6.QtWidgets import QComboBox, QDialog, QGridLayout, QLabel, QLineEdit, QVBoxLayout
 
 from i18n import tr
 from ui.common import _set_field_error, button_row, make_button
@@ -42,14 +43,14 @@ class SignalConditionsDialog(QDialog):
 
     def __init__(self, conditions: dict | None = None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(tr("신호 추가", "Add Signal"))
+        self.setWindowTitle(tr("조건 추가", "Add Condition"))
         conditions = conditions or {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(6)
-        hint = QLabel(tr("값을 넣은 조건이 신호로 추가됩니다. 빈 칸은 제한 없음, 두 칸을 모두 비우면 삭제.",
-                         "Each condition with a value becomes a signal. Blank = no limit; "
+        hint = QLabel(tr("값을 넣은 행이 조건으로 추가됩니다. 빈 칸은 제한 없음, 두 칸을 모두 비우면 삭제.",
+                         "Each row with a value becomes a condition. Blank = no limit; "
                          "empty both fields to remove it."))
         hint.setObjectName("muted")
         hint.setWordWrap(True)
@@ -59,8 +60,20 @@ class SignalConditionsDialog(QDialog):
         grid.setHorizontalSpacing(6)
         grid.setVerticalSpacing(4)
         self._edits = {}
+        self._choices = {}
         for r, f in enumerate(RANGE_FIELDS):
             lo, hi = (list(conditions.get(f.key) or []) + [None, None])[:2]
+            if f.choices:
+                # A pattern (docs/ui.md 8.94): pick a level instead of typing bounds.
+                combo = QComboBox()
+                combo.addItem(tr("사용 안 함", "Off"), None)
+                for value, text in f.choices:
+                    combo.addItem(text, value)
+                combo.setCurrentIndex(max(0, combo.findData(int(lo))) if lo is not None else 0)
+                grid.addWidget(QLabel(f.label), r, 0)
+                grid.addWidget(combo, r, 1, 1, 4)
+                self._choices[f.key] = combo
+                continue
             unit = QLabel(f.unit)
             unit.setObjectName("faint")
             lo_e, hi_e = QLineEdit(), QLineEdit()
@@ -95,6 +108,10 @@ class SignalConditionsDialog(QDialog):
                 lo, hi = hi, lo
             if lo is not None or hi is not None:
                 out[key] = [lo, hi]
+        for key, combo in self._choices.items():
+            value = combo.currentData()
+            if value is not None:
+                out[key] = [float(value), None]
         return out, ok
 
     def conditions(self) -> dict:

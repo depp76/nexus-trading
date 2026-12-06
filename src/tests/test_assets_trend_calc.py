@@ -765,7 +765,7 @@ class TestSharedToolbarWidth(unittest.TestCase):
         h = TradingHistoryTab()
         h._settings_save_timer.stop()
         a = TradingRecordTab()
-        buttons = [*u._market_buttons.values(), u.tg_filter_btn, u.filters_btn, u.add_ticker_btn,
+        buttons = [*u._market_buttons.values(), u.tg_filter_btn, u.add_ticker_btn,
                    u.signal_btn,
                    h._group_btn, h._stale_btn, h._fetch_dep_btn,
                    h._add_trade_btn,

@@ -22,7 +22,7 @@ class FilterableHeader(QHeaderView):
     # The per-column dropdown filter (FILTER_COLS, filter_requested) was removed
     # on 2026-12-03 (code review gemini.md #11): no column had one since Market
     # moved to the toolbar, and the saved views it was kept for went on 2026-11-19.
-    # The header still marks the columns with an active 신호 포착 range (8.9).
+    # The header still marks the columns with an active range condition (8.9, 8.95).
 
     def __init__(self, orientation, parent=None):
         super().__init__(orientation, parent)
