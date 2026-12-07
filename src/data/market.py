@@ -98,7 +98,7 @@ def _build_kr_stock_res(code, name, market, marcap):
         if mc_nv > 0:
             marcap = mc_nv
 
-    naver_prices = fetch_naver_realtime_prices([code])
+    naver_prices = fetch_naver_realtime_prices([code], nxt=True)      # a Universe row: live display (8.97)
     current_price = _kr_price_with_fallback(code, naver_prices)
     changes = fetch_historical_changes(code, current_price)
     _, per_vals = _fetch_naver_per_single(code)
@@ -230,7 +230,7 @@ def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
         all_codes = [r['Code'] for r in results_list]
         _bg_exe = ThreadPoolExecutor(max_workers=3)
         try:
-            _f_prices = _bg_exe.submit(fetch_naver_realtime_prices, all_codes)
+            _f_prices = _bg_exe.submit(fetch_naver_realtime_prices, all_codes, nxt=True)   # Universe rows (8.97)
             _f_per    = _bg_exe.submit(fetch_naver_per_batch, all_codes)
             _f_fbps   = _bg_exe.submit(fetch_naver_forward_bps_batch, all_codes)
             naver_prices = _f_prices.result()

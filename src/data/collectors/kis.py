@@ -343,15 +343,16 @@ def _kis_headers(tr_id: str) -> dict:
     }
 
 
-def fetch_kis_stock_info(code: str):
+def fetch_kis_stock_info(code: str, market_div: str = "J"):
     """Fetches current price, name, market cap via KIS inquire-price (FHKST01010100).
+    `market_div`: "J" KRX, "NX" NXT (price 0 for a stock NXT does not trade).
 
     Confirmed against live output (2026-09-13): this TR does not return a Korean
     stock name field, so `name` is always "" here. Not an issue for current
     callers (the app already has ticker->name from get_stock_listing()).
     """
     r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100",
-                 {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code}, timeout=5)
+                 {"FID_COND_MRKT_DIV_CODE": market_div, "FID_INPUT_ISCD": code}, timeout=5)
     r.raise_for_status()
     d = r.json()
     if d.get("rt_cd") != "0":
@@ -909,7 +910,7 @@ def _kis_ws_close(ws, websocket, approval_key, tickers: list) -> None:
         logger.debug("[fetch_kis_realtime_prices] ws.close() failed", exc_info=True)
 
 
-def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT) -> dict:
+def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT, nxt: bool = False) -> dict:
     """Opens a short-lived KIS WebSocket session, subscribes to real-time trade ticks
     (H0STCNT0) for each KR ticker, and collects the first tick price seen per ticker
     within `timeout` seconds. Tickers with no tick in that window (e.g. no trades yet,
@@ -918,6 +919,11 @@ def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT) -
     Meant for small ticker sets (open/recently-closed positions), not bulk watchlists.
     Fewer than _KIS_WS_MIN_TICKERS tickers, or a closed market, skip the WebSocket
     entirely and go straight to REST.
+
+    `nxt` (Trading History's live display, docs/ui.md 8.97): outside the KRX
+    session the REST quote is NXT's ("NX": its pre- / after-market price), the
+    KRX one for a stock NXT does not trade -- the rule Naver's quotes follow
+    (naver._naver_quote_price). In the KRX session nothing changes.
     """
     prices: dict = {}
     if not tickers:
@@ -927,7 +933,7 @@ def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT) -
     # Bypass the WebSocket connection and immediately use REST fallback to avoid timeout delays.
     if not is_krx_market_open():
         logger.debug("[fetch_kis_realtime_prices] KRX is closed; bypassing WebSocket and using REST fallback")
-        return _kis_rest_price_fallback(tickers, {})
+        return _kis_rest_price_fallback(tickers, {}, nxt=nxt)
 
     if len(tickers) < _KIS_WS_MIN_TICKERS:
         logger.debug("[fetch_kis_realtime_prices] %d ticker(s): REST is cheaper than a WebSocket session", len(tickers))
@@ -957,14 +963,16 @@ def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT) -
     return prices
 
 
-def _kis_rest_price_fallback(tickers: list, existing: dict) -> dict:
+def _kis_rest_price_fallback(tickers: list, existing: dict, nxt: bool = False) -> dict:
     out = {}
     if not tickers:
         return out
 
     def _fetch_one(code):
         try:
-            info = fetch_kis_stock_info(code)
+            info = fetch_kis_stock_info(code, "NX") if nxt else None
+            if info is None or not info.get("price"):        # not traded on NXT: 0
+                info = fetch_kis_stock_info(code)
             # `is not None` (not a truthy check on price): a halted or not-yet-traded
             # ticker can legitimately report price 0, and that's still a real answer —
             # `if info.get("price")` would silently drop it as if the fetch had failed.

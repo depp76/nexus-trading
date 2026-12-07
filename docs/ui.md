@@ -2140,3 +2140,21 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - 함께 검토하고 하지 않은 것: 연결/별도 · 통화가 바뀐 해와 상장 첫해의 4분기 공백(약 900행)을 다음 해 3분기 보고서의 전년 비교값으로 채우는 안. 이미 4분기를 아는
   해로 검증하니 다음 해 사업보고서로 재작성 여부를 확인해도 약 3%가 수십 % 틀려(현대위아 2024년 4분기 매출 1.71조 → 2.01조) 빈칸으로 둔다.
 - 테스트 4개(`test_dart.py`: 저장 안 함 · 기준선 · 실제 급증은 저장 · 저장된 행 정리).
+
+### 8.97 NXT(넥스트레이드) 가격: 실시간 표시만 반영 (2026-12-07, 사용자 결정)
+
+국내 가격은 모두 KRX 가격이었다(네이버 `closePrice`, KIS `"J"` · `H0STCNT0`). NXT 프리마켓(08:00~08:50)과 애프터마켓(15:30~20:00)에는
+화면 가격이 KRX 종가 · 시간외 단일가에 머물렀다. NXT에서 체결된 매매는 전부터 KIS 체결 조회(`EXCG_ID_DVSN_CD: "ALL"`)로 들어왔다.
+
+- **반영하는 곳(실시간 표시)**: Trading Universe(60초 갱신, 전체 갱신, 종목 추가)와 Trading History 보유 종목 현재가. History의 평가액 · 평가 손익 ·
+  주식 계좌 KPI는 `curr_price × 수량`이라 함께 NXT 가격을 따른다.
+- **반영하지 않는 곳**: Total Asset의 오늘 평가(`_overlay_live`)와 그 결과를 받는 대시보드, 일봉 · 지표 · 차트 · 백테스트(KRX 일봉). 장 마감 후에는
+  History 평가 손익과 Total Asset · 대시보드 숫자가 NXT와 KRX 가격 차이만큼 다를 수 있다.
+- **규칙**: KRX 정규장에는 KRX 가격. 그 밖에는 NXT 가격, NXT에서 거래하지 않는 종목은 KRX 가격.
+  - 네이버(`fetch_naver_realtime_prices(nxt=True)`): `overMarketPriceInfo.tradingSessionType`이 `PRE_MARKET` · `AFTER_MARKET`이고 `overPrice`가 있으면
+    그 값. NXT 미거래 종목은 `overMarketPriceInfo`가 없다.
+  - KIS(`fetch_kis_realtime_prices(nxt=True)`, History의 실시간 스레드): KRX 정규장 밖에서는 웹소켓 없이 현재가 조회를 `"NX"`로 묻고,
+    0(NXT 미거래)이면 `"J"`. 정규장에는 전과 같다. 통합 시세(`"UN"` · `H0UNCNT0`)는 KRX 시간외 단일가와 NXT 중 최근 체결이라 네이버 NXT 가격과
+    어긋나 쓰지 않는다(2026-12-07 16:23 실측: 한화생명 KRX 270,000 · NXT 270,500, 통합 270,000). 같은 시각 두 경로의 6종목 값은 일치했다.
+- 등락률은 그대로 계산된다(`_current_session_index`: 오늘 봉이 있으면 그 봉, 없으면 새 세션). 평일 08:00 전에는 전날 NXT 마감가를 오늘 세션 가격으로 본다.
+- 테스트: `test_nxt_prices.py` 9개, `test_kis_realtime.py` 1개 추가.

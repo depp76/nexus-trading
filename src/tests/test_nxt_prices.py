@@ -1,0 +1,73 @@
+"""NXT (Nextrade) prices in the live displays (docs/ui.md 8.97): Naver's polling
+reply carries the KRX price (closePrice) and, for a stock NXT trades, NXT's
+(overMarketPriceInfo.overPrice); the latter is taken only with nxt=True and only
+in NXT's pre- / after-market. Reply shapes as captured on 2026-12-07 16:13."""
+import unittest
+from unittest import mock
+
+from data.collectors import naver
+from data.collectors.naver import _naver_quote_price, fetch_naver_realtime_prices
+
+
+def _item(code="005930", close="186,900", session="AFTER_MARKET", over="187,000"):
+    item = {"itemCode": code, "closePrice": close, "marketSessionType": "afterMarket"}
+    if session is not None:
+        item["overMarketPriceInfo"] = {"tradingSessionType": session, "overMarketStatus": "OPEN",
+                                       "overPrice": over}
+    return item
+
+
+class TestNaverQuotePrice(unittest.TestCase):
+    def test_krx_price_without_nxt(self):
+        self.assertEqual(_naver_quote_price(_item(), nxt=False), 186900.0)
+
+    def test_nxt_price_in_after_and_pre_market(self):
+        self.assertEqual(_naver_quote_price(_item(), nxt=True), 187000.0)
+        self.assertEqual(_naver_quote_price(_item(session="PRE_MARKET", over="188,500"), nxt=True), 188500.0)
+
+    def test_krx_price_in_the_regular_session(self):
+        self.assertEqual(_naver_quote_price(_item(session="REGULAR_MARKET"), nxt=True), 186900.0)
+
+    def test_stock_not_traded_on_nxt_keeps_the_krx_price(self):
+        self.assertEqual(_naver_quote_price(_item(code="092070", close="10,380", session=None), nxt=True), 10380.0)
+        self.assertEqual(_naver_quote_price(_item(over=""), nxt=True), 186900.0)        # no NXT trade yet
+
+    def test_unreadable_price_is_skipped(self):
+        self.assertIsNone(_naver_quote_price(_item(close="-", session=None), nxt=True))
+
+
+class TestFetchNaverRealtimePrices(unittest.TestCase):
+    def _fetch(self, nxt):
+        reply = mock.Mock(status_code=200)
+        reply.json.return_value = {"datas": [_item(), _item(code="092070", close="10,380", session=None)]}
+        with mock.patch.object(naver._NAVER_SESSION, "get", return_value=reply):
+            return fetch_naver_realtime_prices(["005930", "092070"], nxt=nxt)
+
+    def test_default_is_krx(self):
+        self.assertEqual(self._fetch(False), {"005930": 186900.0, "092070": 10380.0})
+
+    def test_nxt_for_the_live_displays(self):
+        self.assertEqual(self._fetch(True), {"005930": 187000.0, "092070": 10380.0})
+
+
+class TestCallersAskForNxt(unittest.TestCase):
+    """Universe and Trading History ask for NXT; Total Asset's valuation stays KRX."""
+
+    def test_total_asset_overlay_stays_krx(self):
+        import inspect
+        from threads import account_threads
+        src = inspect.getsource(account_threads)
+        self.assertIn("fetch_naver_realtime_prices(unique_codes, nxt=True)", src)     # History positions
+        self.assertIn("live.update(fetch_naver_realtime_prices(kr) if kr else {})", src)   # Total Asset: KRX
+
+    def test_universe_and_realtime_thread_ask_for_nxt(self):
+        import inspect
+        from data import market
+        from threads import realtime, universe_threads
+        self.assertIn("fetch_naver_realtime_prices(kr_tickers, nxt=True)", inspect.getsource(universe_threads))
+        self.assertEqual(inspect.getsource(market).count("nxt=True"), 2)
+        self.assertIn("fetch_kis_realtime_prices(self.kr_tickers, nxt=True)", inspect.getsource(realtime))
+
+
+if __name__ == "__main__":
+    unittest.main()

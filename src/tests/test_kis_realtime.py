@@ -66,8 +66,23 @@ class TestKisRealtimePriceFallback(unittest.TestCase):
         mock_fallback.return_value = {"005930": 70000.0}
         result = fetch_kis_realtime_prices(["005930"])
         mock_open.assert_called_once()
-        mock_fallback.assert_called_once_with(["005930"], {})
+        mock_fallback.assert_called_once_with(["005930"], {}, nxt=False)
         self.assertEqual(result, {"005930": 70000.0})
+
+    @patch("data.collectors.kis.is_krx_market_open", return_value=False)
+    @patch("data.collectors.kis.fetch_kis_stock_info")
+    def test_closed_market_with_nxt_asks_nxt_first_then_krx(self, mock_info, _open):
+        """docs/ui.md 8.97: NXT's price outside the KRX session; "NX" answers 0 for a
+        stock NXT does not trade, which then gets its KRX price."""
+        def info(code, market_div="J"):
+            if market_div == "NX":
+                return {"price": 70500 if code == "005930" else 0}
+            return {"price": 70000 if code == "005930" else 2025}
+        mock_info.side_effect = info
+        self.assertEqual(fetch_kis_realtime_prices(["005930", "466690"], nxt=True),
+                         {"005930": 70500.0, "466690": 2025.0})
+        self.assertEqual(fetch_kis_realtime_prices(["005930", "466690"]),
+                         {"005930": 70000.0, "466690": 2025.0})
 
     @patch("data.collectors.kis.is_krx_market_open", return_value=True)
     @patch("data.collectors.kis._get_kis_approval_key")
@@ -81,7 +96,7 @@ class TestKisRealtimePriceFallback(unittest.TestCase):
 
     @patch("data.collectors.kis.fetch_kis_stock_info")
     def test_rest_fallback_worker(self, mock_info):
-        mock_info.side_effect = lambda code: {"price": 75000} if code == "005930" else None
+        mock_info.side_effect = lambda code, market_div="J": {"price": 75000} if code == "005930" else None
         res = _kis_rest_price_fallback(["005930", "000660"], {})
         self.assertEqual(res, {"005930": 75000.0})
 

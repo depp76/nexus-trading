@@ -75,8 +75,30 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
     return pl.DataFrame()
 
 
-def fetch_naver_realtime_prices(tickers: list) -> dict:
-    """Batch-fetch real-time prices for Korean stocks using Naver mobile polling API."""
+# Naver's overMarketPriceInfo.tradingSessionType values in which the NXT price is the
+# newest one (docs/ui.md 8.97): NXT's pre-market (08:00-08:50) and after-market
+# (15:30-20:00). In the regular session the KRX price is used.
+_NXT_SESSIONS = ("PRE_MARKET", "AFTER_MARKET")
+
+
+def _naver_quote_price(item: dict, nxt: bool) -> float | None:
+    """The price of one polling item: closePrice (KRX), or with `nxt` the NXT
+    price (overMarketPriceInfo.overPrice) while NXT's pre- / after-market
+    is the newest trading. A stock not traded on NXT has no overMarketPriceInfo."""
+    price = item.get("closePrice", "0")
+    over = item.get("overMarketPriceInfo") if nxt else None
+    if isinstance(over, dict) and over.get("tradingSessionType") in _NXT_SESSIONS and over.get("overPrice"):
+        price = over["overPrice"]
+    try:
+        return float(str(price).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def fetch_naver_realtime_prices(tickers: list, nxt: bool = False) -> dict:
+    """Batch-fetch real-time prices for Korean stocks using Naver mobile polling API.
+    KRX prices; `nxt=True` (the live displays of Trading Universe and Trading
+    History, docs/ui.md 8.97) takes the NXT price in NXT's pre- / after-market."""
     if not tickers:
         return {}
     chunk_size = 50
@@ -91,12 +113,9 @@ def fetch_naver_realtime_prices(tickers: list) -> dict:
             if r.status_code == 200:
                 data = r.json()
                 for item in data.get('datas', []):
-                    code = item.get('itemCode', '')
-                    price_str = str(item.get('closePrice', '0')).replace(',', '')
-                    try:
-                        chunk_result[code] = float(price_str)
-                    except ValueError:
-                        pass
+                    price = _naver_quote_price(item, nxt)
+                    if price is not None:
+                        chunk_result[item.get('itemCode', '')] = price
         except PAYLOAD_ERRORS:
             logger.debug("Naver realtime prices fetch error", exc_info=True)
         return chunk_result
