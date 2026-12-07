@@ -51,7 +51,9 @@ import sqlite3
 #   the owners' profit read from the net income line). Only q_derived rows are computed
 #   again when an earlier quarter is stored; the stored rows are classified at once and
 #   an owners' value emptied by the old rule is put back (_add_q_derived).
-SCHEMA_VERSION = 17
+# 18 (2026-12-07, docs/ui.md 8.96): receipts whose amounts are a unit off (financials.unit_suspect)
+#   lose their fin_std rows and get a unit_suspect issue; the quarters computed from them again.
+SCHEMA_VERSION = 18
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -206,7 +208,7 @@ CREATE TABLE IF NOT EXISTS fin_issue (
   corp_code TEXT NOT NULL,
   fiscal_year INTEGER, fiscal_q INTEGER,
   kind TEXT NOT NULL,                -- revenue_na / owners_from_net_income / fs_div_change / from_document /
-                                     -- no_data / q4_uses_later_q3
+                                     -- no_data / q4_uses_later_q3 / unit_suspect
   detail TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (rcept_no, kind, detail)
 );
