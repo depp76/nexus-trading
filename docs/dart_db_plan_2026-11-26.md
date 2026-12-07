@@ -153,7 +153,7 @@ CREATE TABLE sync_run (
 3. **4-7 달력 분기**: `v_fin_latest`·`v_fin_growth`와 `query.get_financials`에 `period_end`(분기 말 'YYYY-MM')·`cal_year`·`cal_q`를 더했다(`query.calendar_period`). 결산월을 모르는 회사는 12월로 본다.
 4. **12월 외 결산 API 연도**: 실데이터 확인(3월·6월 결산 5개사, 121개 기간) 결과 DART의 `bsns_year`는 **보고서 기간 말의 연도**다(2027-03 결산 연도의 '분기보고서 (2026.06)' → 2026). 보고서 이름에서 바로 쓰고(`sync.api_years`), 이름이 없을 때만 결산 연도·전년을 시도한다.
 5. **증감표**: `query.growth_table` / `format_growth_table`, CLI `--show 005930 [--as-of 2025-11-10] [--quarters 12]`.
-6. **점검 목록**: 표 `fin_issue(rcept_no, corp_code, fiscal_year, fiscal_q, kind, detail)` — `revenue_na`, `owners_from_net_income`, `fs_div_change`(4-4 경고도 여기 기록), `from_document`, `no_data`, `q4_uses_later_q3`. `query.issues` / `format_issues`, CLI `--issues [--limit N]`(미매핑 목록 포함).
+6. **점검 목록**: 표 `fin_issue(rcept_no, corp_code, fiscal_year, fiscal_q, kind, detail)` — `revenue_na`, `owners_from_net_income`, `fs_div_change`(4-4 경고도 여기 기록), `from_document`, `no_data`, `q4_uses_later_q3`, `unit_suspect`(금액 단위 오류로 저장 안 함, docs/ui.md 8.96). `query.issues` / `format_issues`, CLI `--issues [--limit N]`(미매핑 목록 포함).
 7. **다른 실행 반영**: 앱 상태 표시는 할 일이 없을 때(30분 확인 포함) dart.db의 가장 최근 실행(앱·CLI·스케줄러)을 보여 주고 툴팁에 실행 주체를 적는다. 잠금 때문에 건너뛰면 5분 뒤 다시 확인한다(docs/ui.md 8.33).
 - 스키마 3: 2는 `no_data` 기간을, 3은 미매핑 기간을 다시 처리하게 한다(재무 응답은 캐시에서 읽어 호출 없음).
 

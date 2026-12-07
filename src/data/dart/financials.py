@@ -22,6 +22,8 @@ One fetch per (company, fiscal year, report code):
   three-month value that is a subtraction carries ``q_derived = 1`` as well,
   and only those rows are computed again when an earlier quarter is stored.
 - 4-6 amounts are in the reported currency's unit; ``currency`` is kept in fin_raw.
+- A reply whose amounts are a unit off (``unit_suspect``: 10^4 times the company's other
+  receipts, or above 1경) is kept in fin_raw only, with a ``unit_suspect`` issue (docs/ui.md 8.96).
 """
 from __future__ import annotations
 
@@ -224,6 +226,13 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
     conn.execute("DELETE FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND rcept_no = ?",
                  (corp_code, fiscal_year, Q_BY_REPRT[reprt_code], src))
     currency = next((str(r["currency"]).strip() for r in rows if (r.get("currency") or "").strip()), "KRW")
+    q = Q_BY_REPRT[reprt_code]
+    extra = (account_map or {}).get(corp_code, {})
+    found = [find_metric(rows, m, extra.get(m, ())) for m in METRICS]
+    scale = max((abs(v) for r in found if r is not None
+                 for v in (parse_amount(r.get("thstrm_amount")), parse_amount(r.get("thstrm_add_amount")))
+                 if v is not None), default=None)
+    suspect = unit_suspect(scale, currency, receipt_scales(conn, corp_code, exclude=src))
 
     conn.executemany(
         "INSERT OR REPLACE INTO fin_raw(rcept_no, fs_div, sj_div, account_id, account_nm, ord, thstrm_amount, "
@@ -233,13 +242,18 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
           parse_amount(r.get("frmtrm_amount")), parse_amount(r.get("frmtrm_add_amount")), r.get("currency"))
          for r in rows if raw and r.get("sj_div") in ("IS", "CIS", "BS", "CF", "SCE")])
 
-    q = Q_BY_REPRT[reprt_code]
-    extra = (account_map or {}).get(corp_code, {})
     missing = []
-    _warn_fs_div_change(conn, corp_code, fiscal_year, q, fs_div, src)
+    if suspect:
+        # The reply's amounts are off by a unit (docs/ui.md 8.96): nothing is stored for
+        # the receipt, so the period shows the version before it, or nothing.
+        record_issue(conn, src, corp_code, fiscal_year, q, "unit_suspect", suspect)
+        logger.warning("DART %s %s Q%s (%s): amounts look unit-shifted, not stored: %s",
+                       corp_code, fiscal_year, q, src, suspect)
+    else:
+        _warn_fs_div_change(conn, corp_code, fiscal_year, q, fs_div, src)
     financial = is_financial(rows) if financial is None else financial
     nci = has_nci_line(rows) if nci is None else nci
-    for metric in METRICS:
+    for metric in () if suspect else METRICS:
         row = find_metric(rows, metric, extra.get(metric, ()))
         derived = 0
         if row is None and metric == "revenue" and financial:
@@ -440,6 +454,74 @@ def _ytd_row(conn, corp_code, fiscal_year, q, metric, fs_div, as_of_dt, currency
 def _ytd(conn, corp_code, fiscal_year, q, metric, fs_div, as_of_dt, currency="KRW"):
     row = _ytd_row(conn, corp_code, fiscal_year, q, metric, fs_div, as_of_dt, currency)
     return row[0] if row else None
+
+
+# Unit check (docs/ui.md 8.96): a few filers typed amounts in won into the
+# statement in a unit a million times too big (소노스퀘어 2024 Q3 revenue 100경).
+# A receipt is not stored when its largest reported amount is this many times
+# the median scale of the company's other receipts -- the errors are 10^6, a
+# real jump (a licence fee at a biotech) stays far below -- or, for a company
+# with no other receipt to compare with, above the KRW ceiling (1경; 삼성전자's
+# revenue, the largest amount stored, was 500조 for 2026 Q1-Q3).
+UNIT_SUSPECT_RATIO = 1e4
+KRW_CEILING = 1e16
+
+
+def receipt_scales(conn, corp_code: str, exclude: str | None = None) -> dict:
+    """receipt -> its largest reported amount (|value|) among the company's
+    stored statement rows; computed values (a subtraction, a cumulative from
+    the quarter before, a restated Q4) are left out, so one bad receipt does
+    not make its neighbours look big too."""
+    return {r[0]: r[1] for r in conn.execute(
+        # two-argument MAX is NULL when either is: each side defaults to 0 (a Q4 has no reported value_q)
+        "SELECT rcept_no, NULLIF(MAX(COALESCE(MAX(CASE WHEN fiscal_q < 4 AND COALESCE(q_derived, 0) = 0 "
+        "THEN ABS(value_q) END), 0), COALESCE(MAX(CASE WHEN COALESCE(ytd_derived, 0) = 0 "
+        "THEN ABS(value_ytd) END), 0)), 0) FROM fin_std "
+        "WHERE corp_code = ? AND COALESCE(derived, 0) <> 2 AND rcept_no <> ? GROUP BY rcept_no",
+        (corp_code, exclude or "")) if r[1] is not None}
+
+
+def unit_suspect(scale: float | None, currency: str | None, others: dict) -> str | None:
+    """Why a receipt whose largest amount is `scale` looks unit-shifted, or None.
+    `others`: receipt_scales of the company's other receipts."""
+    if scale is None:
+        return None
+    if (currency or "KRW") == "KRW" and scale > KRW_CEILING:
+        return f"largest amount {scale:.3g} above {KRW_CEILING:.0e}"
+    ref = sorted(v for v in others.values() if v > 0)
+    if ref:
+        median = ref[len(ref) // 2]
+        if scale > median * UNIT_SUSPECT_RATIO:
+            return f"largest amount {scale:.3g} vs median {median:.3g} of {len(ref)} other receipts"
+    return None
+
+
+def drop_unit_suspects(conn) -> list[tuple]:
+    """Remove the stored rows of every receipt unit_suspect flags against the
+    company's other receipts (schema 18 data fix) and compute the quarters
+    that depended on them again; returns (corp, year, q, receipt, why)."""
+    dropped = []
+    corps = [r[0] for r in conn.execute("SELECT DISTINCT corp_code FROM fin_std")]
+    for corp in corps:
+        scales = receipt_scales(conn, corp)
+        for rcept, scale in scales.items():
+            cur = conn.execute("SELECT COALESCE(MAX(currency), 'KRW') FROM fin_std WHERE rcept_no = ? AND corp_code = ?",
+                               (rcept, corp)).fetchone()[0]
+            why = unit_suspect(scale, cur, {k: v for k, v in scales.items() if k != rcept})
+            if why:
+                for fy, q in conn.execute("SELECT DISTINCT fiscal_year, fiscal_q FROM fin_std WHERE corp_code = ? "
+                                          "AND rcept_no = ? AND COALESCE(derived, 0) <> 2", (corp, rcept)).fetchall():
+                    dropped.append((corp, fy, q, rcept, why))
+        for _corp, fy, q, rcept, why in [d for d in dropped if d[0] == corp]:
+            conn.execute("DELETE FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND rcept_no = ?",
+                         (corp, fy, q, rcept))
+            conn.execute("DELETE FROM fin_issue WHERE rcept_no = ? AND kind <> 'unit_suspect'", (rcept,))
+            conn.execute("DELETE FROM fin_unmapped WHERE rcept_no = ?", (rcept,))
+            record_issue(conn, rcept, corp, fy, q, "unit_suspect", why)
+        for fy in sorted({d[1] for d in dropped if d[0] == corp}):
+            _recompute_derived_following(conn, corp, fy, 1)
+            derive_q4(conn, corp, fy)
+    return dropped
 
 
 def _warn_fs_div_change(conn, corp_code, fiscal_year, q, fs_div, rcept_no) -> None:

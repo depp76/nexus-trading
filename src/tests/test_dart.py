@@ -217,6 +217,64 @@ class TestFinancials(_TmpMixin, unittest.TestCase):
         q4 = [r for r in query.get_financials(SAMSUNG, conn=conn) if r["fiscal_q"] == 4 and r["metric"] == "revenue"]
         self.assertEqual(q4[0]["value_q"], 40.0)
 
+    # ---- unit check (docs/ui.md 8.96) ----
+    def _small_year(self, conn):
+        fin.store_period(conn, SMALL, 2024, "11013", "OFS", _is_rows("100", "10", "8", "8", "20240515000001"))
+        fin.store_period(conn, SMALL, 2024, "11012", "OFS",
+                         _is_rows("120", "12", "9", "9", "20240814000002",
+                                  add={"rev": "220", "op": "22", "ni": "17", "own": "17"}))
+
+    def _rows(self, conn, q):
+        return conn.execute("SELECT metric FROM fin_std WHERE corp_code = ? AND fiscal_q = ?", (SMALL, q)).fetchall()
+
+    def test_unit_shifted_reply_is_not_stored(self):
+        conn = self._conn()
+        self._small_year(conn)
+        fin.store_period(conn, SMALL, 2024, "11014", "OFS",      # Q3 typed a million times too big
+                         _is_rows("130000000", "-5000000", "-3000000", "-3000000", "20241114000003",
+                                  add={"rev": "350000000", "op": "17000000", "ni": "14000000", "own": "14000000"}))
+        self.assertEqual(self._rows(conn, 3), [])
+        self.assertEqual([tuple(r) for r in conn.execute("SELECT fiscal_q, kind FROM fin_issue")], [(3, "unit_suspect")])
+        self.assertTrue(conn.execute("SELECT COUNT(*) FROM fin_raw WHERE rcept_no = '20241114000003'").fetchone()[0])
+        fin.store_period(conn, SMALL, 2024, "11011", "OFS", _is_rows("480", "30", "20", "20", "20250310000004"))
+        q4 = [r for r in query.get_financials(SMALL, conn=conn) if r["fiscal_q"] == 4 and r["metric"] == "revenue"][0]
+        self.assertEqual((q4["value_q"], q4["value_ytd"]), (None, 480.0))      # no Q3 to subtract
+
+    def test_amount_above_the_krw_ceiling_is_not_stored_without_history(self):
+        conn = self._conn()
+        fin.store_period(conn, SMALL, 2024, "11013", "OFS",
+                         _is_rows("20000000000000000", "1", "1", "1", "20240515000001"))
+        self.assertEqual(self._rows(conn, 1), [])
+        self.assertIn("unit_suspect", [r[0] for r in conn.execute("SELECT kind FROM fin_issue")])
+
+    def test_a_large_real_jump_is_stored(self):
+        conn = self._conn()
+        self._small_year(conn)
+        fin.store_period(conn, SMALL, 2024, "11014", "OFS",      # a licence fee: 1,000 times the usual
+                         _is_rows("100000", "90000", "80000", "80000", "20241114000003",
+                                  add={"rev": "100220", "op": "90022", "ni": "80017", "own": "80017"}))
+        self.assertEqual(len(self._rows(conn, 3)), 4)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM fin_issue").fetchone()[0], 0)
+
+    def test_stored_unit_shifted_receipt_is_dropped_and_dependants_recomputed(self):
+        conn = self._conn()
+        fin.store_period(conn, SMALL, 2024, "11011", "OFS", _is_rows("400", "40", "30", "30", "20250310000009"))
+        fin.store_period(conn, SMALL, 2024, "11014", "OFS",
+                         _is_rows("130", "-5", "-3", "-3", "20241114000003",
+                                  add={"rev": "350", "op": "17", "ni": "14", "own": "14"}))
+        self._small_year(conn)
+        # What an older collector stored for a shifted H1: the cumulative only, so Q3's
+        # cumulative and the H1 three months rest on it.
+        conn.execute("UPDATE fin_std SET value_q = value_q * 1e6, value_ytd = value_ytd * 1e6 "
+                     "WHERE corp_code = ? AND fiscal_q = 2", (SMALL,))
+        dropped = fin.drop_unit_suspects(conn)
+        self.assertEqual([d[:4] for d in dropped], [(SMALL, 2024, 2, "20240814000002")])
+        self.assertEqual(self._rows(conn, 2), [])
+        self.assertEqual([tuple(r) for r in conn.execute("SELECT fiscal_q, kind FROM fin_issue")], [(2, "unit_suspect")])
+        q3 = {r["metric"]: r for r in query.get_financials(SMALL, conn=conn) if r["fiscal_q"] == 3}
+        self.assertEqual(q3["revenue"]["value_q"], 130.0)                    # reported, kept
+        self.assertEqual(fin.drop_unit_suspects(conn), [])                  # nothing left to drop
+
     def test_is_then_cis_and_names_without_tags(self):
         rows = [_fin_row("CIS", "-표준계정코드 미사용-", "영업수익", 1, "77"),
                 _fin_row("IS", "ifrs-full_ProfitLoss", "당기순이익", 3, "5"),

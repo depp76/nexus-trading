@@ -18,7 +18,7 @@ import sqlite3
 
 from data.dart import filings as fil
 from data.dart.filings import is_attachment_only
-from data.dart.financials import derive_q4
+from data.dart.financials import derive_q4, drop_unit_suspects
 from data.dart.segments.candidates import Candidate
 from data.dart.store import (
     _SCHEMA, _VIEWS, SCHEMA_VERSION, _add_q_derived, _add_segment_level, _stored_version, set_state,
@@ -118,6 +118,10 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
         conn.execute(
             "DELETE FROM seg_fetch WHERE status <> 'na' AND rcept_no NOT IN "
             "(SELECT rcept_no FROM segment_rev WHERE level = 'product' AND source = 'biz_product')")
+    if old is not None and old < 18:
+        # 18 (2026-12-07, docs/ui.md 8.96): amounts typed a unit off (소노스퀘어 2024 Q3
+        # revenue 100경) are taken out; the quarters derived from them are computed again.
+        drop_unit_suspects(conn)
     if old is not None and old < 8:
         # A correction marked done although the numbers stored for it came from an
         # older receipt (closed after the 7-day wait before schema 8) is asked
