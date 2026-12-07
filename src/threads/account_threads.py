@@ -117,17 +117,17 @@ class PositionPriceFetchThread(QThread):
         return name_to_info
 
     def _fetch_kr_prices(self, name_to_info: dict) -> dict:
-        """Step 2: real-time KRX prices via Naver, keyed by code ({} on failure)."""
+        """Step 2: real-time prices via Naver (KRX, NXT in its pre- / after-market), keyed by code ({} on failure)."""
         from data_fetcher import fetch_naver_realtime_prices
 
-        # ---Fetch real-time prices via Naver (KRX) ---
+        # ---Fetch real-time prices via Naver (KRX / NXT) ---
         unique_codes = list({v["code"] for v in name_to_info.values()})
         price_map: dict = {}
         if unique_codes:
             self.status_message.emit(tr(f"국내 시세 받는 중... (Naver, {len(unique_codes)}종목)",
                                          f"Fetching KR quotes... (Naver, {len(unique_codes)} tickers)"))
             try:
-                price_map = fetch_naver_realtime_prices(unique_codes)
+                price_map = fetch_naver_realtime_prices(unique_codes, nxt=True)   # NXT pre/after (8.97)
             except Exception as e:
                 # boundary: each step of this thread runs even when an earlier one failed.
                 logger.warning("[PositionPriceFetch] Naver price error: %s", e, exc_info=True)

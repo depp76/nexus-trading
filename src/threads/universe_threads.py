@@ -298,7 +298,7 @@ class UniverseLightweightFetchThread(QThread):
             if kr_tickers:
                 self.status_message.emit(tr(f"국내 시세 받는 중... (Naver, {len(kr_tickers)}종목)",
                                              f"Fetching KR quotes... (Naver, {len(kr_tickers)} tickers)"))
-                prices_dict.update(fetch_naver_realtime_prices(kr_tickers))
+                prices_dict.update(fetch_naver_realtime_prices(kr_tickers, nxt=True))   # NXT pre/after (8.97)
             if kr_index_tickers:
                 prices_dict.update(fetch_naver_realtime_index_prices(kr_index_tickers))
             if us_yf_tickers:
