@@ -3,11 +3,17 @@ docs/ui.md 8.34): DART quarterly results and revenue by segment of one KOSPI /
 KOSDAQ stock, laid out as the approved mockup
 (docs/ui_mockups/dart_financials_mockup.html):
 
-    [기준 2026 3분기보고서 · 접수 … · 연결] [기간 …] [단위 억원]   [분기|연간]   DART 11-26 19:42
+    기준 2026 3분기보고서 · 접수 … · 연결
     [매출] [영업이익 (이익률)] [지배주주순이익] [최근 4분기 합계 매출]
-    [실적: 분기 | 연간 -- revenue · margin chart | results table
-           ── 사업부별: 제품별 | 부문별 -- revenue by line chart | segment table, notes ]   (same periods)
-    footnotes
+    [실적  단위 억원                                    분기 | 연간
+           revenue · margin chart | results table
+           ── 사업부별: 제품별 | 부문별 -- revenue by line chart | segment table ]   (same periods)
+
+Since 2026-12-07 (docs/ui.md 8.98) the top line is the basis only (no period,
+unit or DART time) and there are no footnotes under the card: the unit is on
+both charts' y axes and beside the 실적 title, the marks († ‡ ⓡ) are explained
+by tooltips. Both charts keep their legend in a band above the plot area, so it
+never covers a bar.
 
 The data is read once, off the UI thread (threads.dart_threads), the first
 time the tab is shown. Numbers come from ui.dart_financials_model. Colors
@@ -15,13 +21,13 @@ follow the app rule: blue (PROFIT) up / profit, red (LOSS) down / loss.
 """
 from __future__ import annotations
 
-import datetime as _dt
 import logging
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 from matplotlib.ticker import FuncFormatter
+from matplotlib.transforms import blended_transform_factory
 from PyQt6.QtCore import QItemSelectionModel, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -114,28 +120,136 @@ class _PinnedScroll:
 # the segment charts also stay one above the other; the tables get one width for
 # the item names and for every period column.
 YEARS_SHOWN = 5                     # fiscal years in both views, the newest included (8.83)
-CHART_H = 280                       # both charts
-TABLE_H = 262                       # both tables (their scroll bar under them)
+CHART_H = 300                       # both charts
+TABLE_H = 282                       # both tables (their scroll bar under them)
 NAME_W = 132                        # the tables' frozen item-name column
 PERIOD_W = 104                      # every period column
-_MARGINS = (104, 60, 84, 10)        # chart plot area: left, right, bottom (two tick lines), top, in pixels
+# Chart plot area: left, right, bottom (two tick lines), top (the legend band), in
+# logical pixels -- _pin_margins scales them by the screen's device pixel ratio.
+# (Until 2026-12-07 they were device pixels, so on a 150-175 % display the y-axis
+# labels with the unit fell off the canvas; docs/ui.md 8.98.)
+_MARGINS = (88, 66, 50, 44)
+_LABEL_INSET = 4                    # a y-axis label's outer edge from the figure's edge
+LEGEND_ROWS = 2                     # what the band above the plot area holds
+LEGEND_MAX_COLS = 6
+LEGEND_NAME_CHARS = (14, 11, 8, 6)  # names are cut in the legend (whole in the table): tried in this order
+HOVER_MAX_ITEMS = 10                # segments listed in the hover box
+
+
+def _px_scale(fig) -> float:
+    """Device pixels per logical pixel of the figure's canvas."""
+    return float(getattr(fig.canvas, "device_pixel_ratio", 1) or 1)
 
 
 def _pin_margins(fig) -> None:
-    """The plot area at fixed pixel margins for the figure's current size."""
+    """The plot area at fixed (logical) pixel margins for the figure's current size."""
     w, h = fig.get_size_inches() * fig.dpi
-    left, right, bottom, top = _MARGINS
+    left, right, bottom, top = (m * _px_scale(fig) for m in _MARGINS)
     fig.subplots_adjust(left=min(left / w, 0.4), right=max(1 - right / w, 0.6),
                         bottom=min(bottom / h, 0.4), top=max(1 - top / h, 0.6))
 
 
-def _fixed_canvas(fig) -> FigureCanvas:
+def _pin_ylabel(ax, side: str = "left") -> None:
+    """The y-axis label (it carries the unit) at a fixed distance from the
+    figure's edge, wherever the tick labels end: matplotlib puts it outside
+    the widest tick label, which pushed it off the canvas."""
+    fig = ax.figure
+    w = fig.get_size_inches()[0] * fig.dpi
+    inset = _LABEL_INSET * _px_scale(fig) / w
+    # A vertical label is aligned before it is turned ("anchor" rotation): its
+    # "top" is the left edge on the canvas, its "bottom" the right edge.
+    ax.yaxis.label.set_verticalalignment("top" if side == "left" else "bottom")
+    ax.yaxis.set_label_coords(inset if side == "left" else 1 - inset, 0.5,
+                              transform=blended_transform_factory(fig.transFigure, ax.transAxes))
+
+
+def chart_series(segs, limit: int = len(SEGMENT_COLORS)) -> list:
+    """The segment chart's bar series, [(name, values, color)]: the first
+    ``limit`` lines (they come ordered by the newest period's revenue) each in
+    its own color and, when there are more, the rest summed into one gray
+    "외 n개" series. A holding company lists forty subsidiaries: forty bars per
+    period are thinner than a pixel and the eight colors would repeat
+    (docs/ui.md 8.98). The table still lists every line."""
+    segs = list(segs)
+    out = [(s["name"], list(s["values"]), SEGMENT_COLORS[i % len(SEGMENT_COLORS)])
+           for i, s in enumerate(segs[:limit])]
+    rest = segs[limit:]
+    if rest:
+        sums = []
+        for vals in zip(*(s["values"] for s in rest)):
+            have = [v for v in vals if v is not None]
+            sums.append(sum(have) if have else None)
+        out.append((tr(f"외 {len(rest)}개", f"{len(rest)} others"), sums, TEXT_EMPTY))
+    return out
+
+
+def segment_color(i: int) -> str:
+    """Line ``i``'s color in the chart and the table: its own, or the gray of
+    the summed rest (chart_series)."""
+    return SEGMENT_COLORS[i] if i < len(SEGMENT_COLORS) else TEXT_EMPTY
+
+
+def _cut(name: str, chars: int) -> str:
+    return name if len(name) <= chars else name[:chars - 1] + "…"
+
+
+def legend_entries(entries, capacity: int, chars: int = LEGEND_NAME_CHARS[0]) -> list:
+    """What a legend with room for ``capacity`` entries lists: the (label,
+    color) pairs with the labels cut to ``chars`` and -- when not all fit --
+    the first ones and a last ("외 n개", None) entry for the rest."""
+    cut = [(_cut(name, chars), color) for name, color in entries]
+    if len(cut) <= capacity:
+        return cut
+    keep = max(capacity - 1, 0)
+    rest = len(cut) - keep
+    return [*cut[:keep], (tr(f"외 {rest}개", f"+{rest} more"), None)]
+
+
+def _legend_above(ax, entries):
+    """The legend in the band above the plot area (never over the bars),
+    left-aligned with it and at most LEGEND_ROWS rows: as many columns as
+    fit the figure's width; when the names are too long for all the entries,
+    they are cut shorter, and only then are the last entries summed up as
+    "외 n개". ``entries``: [(label, color)]."""
+    old = ax.get_legend()
+    if old is not None:
+        old.remove()
+    entries = list(entries)
+    if not entries:
+        return None
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    avail = fig.bbox.x1 - ax.get_window_extent(renderer).x0 - 4 * _px_scale(fig)
+    need = -(-len(entries) // LEGEND_ROWS)                  # columns that show every entry
+    top = max(min(len(entries), LEGEND_MAX_COLS), 1)
+    tries = [(n, LEGEND_NAME_CHARS[0]) for n in range(top, min(need, top) - 1, -1)]
+    tries += [(min(need, top), chars) for chars in LEGEND_NAME_CHARS[1:]]
+    tries += [(n, LEGEND_NAME_CHARS[-1]) for n in range(min(need, top) - 1, 0, -1)]
+    leg = None
+    for k, (ncols, chars) in enumerate(tries):
+        handles = [Patch(color=color, label=label) if color is not None
+                   else Patch(facecolor="none", edgecolor="none", label=label)
+                   for label, color in legend_entries(entries, ncols * LEGEND_ROWS, chars)]
+        leg = ax.legend(handles=handles, loc="lower left", bbox_to_anchor=(0, 1), ncols=ncols,
+                        fontsize=FONT_CAPTION, frameon=False, borderaxespad=0.25, borderpad=0.1,
+                        labelspacing=0.3, columnspacing=1.2, handlelength=1.4, handletextpad=0.5)
+        if leg.get_window_extent(renderer).width <= avail or k == len(tries) - 1:
+            break
+        leg.remove()
+    return leg
+
+
+def _fixed_canvas(fig, relayout=None) -> FigureCanvas:
+    """A chart canvas of fixed height; ``relayout`` re-places what depends on
+    the canvas width (the legend, the axis labels) after a resize."""
     canvas = FigureCanvas(fig)
     canvas.setStyleSheet("border: none;")
     canvas.setFixedHeight(CHART_H)
 
     def on_resize(_event):
         _pin_margins(fig)
+        if relayout is not None:
+            relayout()
         canvas.draw_idle()
     canvas.mpl_connect("resize_event", on_resize)
     return canvas
@@ -266,16 +380,6 @@ class StockFinancialsTab(QWidget):
         col.addLayout(self._build_kpis())
 
         col.addWidget(self._build_results_card())
-        foot = QLabel(tr("† 4분기 = 사업보고서 연간값 − 3분기 누적(계산값). ⓡ 정정보고서 반영. "
-                         "‡ 사업보고서 이후 정정된 3분기로 계산한 값. YoY = 전년 동기 대비, QoQ = 직전 분기 대비. "
-                         "출처: OpenDART 정기공시.",
-                         "† Q4 = annual report total − Q3 cumulative (derived). ⓡ corrected report. "
-                         "‡ derived from a Q3 corrected after the annual report. YoY = vs the same quarter a year "
-                         "earlier, QoQ = vs the previous quarter. Source: OpenDART periodic reports."))
-        foot.setObjectName("faint")
-        foot.setWordWrap(True)
-        foot.setFont(create_font(FONT_CAPTION, style_name="Semilight"))
-        col.addWidget(foot)
         col.addStretch(1)
         self._scroll.setWidget(page)
         self._refresh_mode()
@@ -291,6 +395,13 @@ class StockFinancialsTab(QWidget):
         head = QHBoxLayout()
         head.setSpacing(10)
         head.addWidget(self._table_title)
+        # The amounts' unit (KPI cards, both tables, both charts): it was a chip
+        # of the top bar until 2026-12-07 (docs/ui.md 8.98).
+        _div, unit_ko, unit_en = fm.unit_of(fm.basis_report(self._quarters).get("currency"))
+        self.unit_label = QLabel(tr(f"단위 {unit_ko}", f"Unit {unit_en}"))
+        self.unit_label.setObjectName("muted")
+        self.unit_label.setFont(create_font(FONT_CAPTION, style_name="Semilight"))
+        head.addWidget(self.unit_label)
         self._chart_title = QLabel()             # empty unless the chart leaves periods out
         self._chart_title.setObjectName("muted")
         self._chart_title.setFont(create_font(FONT_CAPTION, style_name="Semilight"))
@@ -303,7 +414,7 @@ class StockFinancialsTab(QWidget):
         body = QHBoxLayout()
         body.setSpacing(12)
         self._fig = Figure(figsize=(6.4, 2.8), linewidth=0)
-        self._canvas = _fixed_canvas(self._fig)
+        self._canvas = _fixed_canvas(self._fig, self._layout_results_chart)
         self._canvas.mpl_connect("motion_notify_event", self._on_chart_motion)
         self._canvas.mpl_connect("figure_leave_event", lambda _e: self._hover(None))
         body.addWidget(self._canvas, 5)
@@ -341,28 +452,20 @@ class StockFinancialsTab(QWidget):
         return lbl
 
     def _build_bar(self) -> QHBoxLayout:
+        """The top line: the basis report only (user direction 2026-12-07,
+        docs/ui.md 8.98). The period, the unit and the DART collection time
+        that stood beside it are gone -- the period is the charts' x axis, the
+        unit is beside the 실적 title and on the y axes."""
         b = fm.basis_report(self._quarters)
-        _div, unit_ko, unit_en = fm.unit_of(b.get("currency"))
         kind = {"CFS": tr("연결", "consolidated"), "OFS": tr("별도", "separate")}.get(b.get("fs_div"), "")
         report = {1: tr("1분기보고서", "Q1 report"), 2: tr("반기보고서", "half-year report"),
                   3: tr("3분기보고서", "Q3 report"), 4: tr("사업보고서", "annual report")}[b["fiscal_q"]]
         row = QHBoxLayout()
         row.setSpacing(14)
-        row.addWidget(self._chip(tr(f"기준 {b['fiscal_year']} {report} · 접수 {b['rcept_dt']} · {kind}",
-                                    f"Basis {b['fiscal_year']} {report} · received {b['rcept_dt']} · {kind}")))
-        fy0, fq0 = b["first"]
-        row.addWidget(self._chip(tr(f"기간 {fy0} {fq0}Q ~ {b['fiscal_year']} {b['fiscal_q']}Q",
-                                    f"Period {fy0} Q{fq0} – {b['fiscal_year']} Q{b['fiscal_q']}")))
-        row.addWidget(self._chip(tr(f"단위 {unit_ko}", f"Unit {unit_en}")))
+        self.basis_label = self._chip(tr(f"기준 {b['fiscal_year']} {report} · 접수 {b['rcept_dt']} · {kind}",
+                                         f"Basis {b['fiscal_year']} {report} · received {b['rcept_dt']} · {kind}"))
+        row.addWidget(self.basis_label)
         row.addStretch(1)
-        last = self._data.get("last_run")
-        try:
-            when = _dt.datetime.fromisoformat(last).strftime("%m-%d %H:%M") if last else "-"
-        except ValueError:
-            when = "-"
-        sync = self._chip(f"DART {when}")
-        sync.setObjectName("faint")
-        row.addWidget(sync)
         return row
 
     def _build_mode_buttons(self) -> list:
@@ -489,14 +592,24 @@ class StockFinancialsTab(QWidget):
             ax2.axhline(0, color=ACCENT, linewidth=0.8, linestyle=(0, (2, 3)), alpha=0.5)
             ax2.set_ylabel(tr("영업이익률 (%)", "Operating margin (%)"), color=ACCENT)
             ax2.tick_params(axis="y", colors=ACCENT)
-        ax.legend(handles=[Patch(color=BAR_COLOR, label=tr("매출", "Revenue")),
-                           Patch(color=LOSS, label=tr("영업적자", "Operating loss"))],
-                  loc="upper left", fontsize=FONT_CAPTION, frameon=False)
         ax.set_xlim(-0.6, max(len(rows) - 0.4, 0.6))      # the segment chart uses the same range
         self._build_chart_marker(ax, ax2 if margins else None, rows, div)
-        _pin_margins(fig)
-        self._results_ax = ax
+        self._results_ax, self._results_ax2 = ax, (ax2 if margins else None)
+        self._layout_results_chart()
         self._canvas.draw_idle()
+
+    def _layout_results_chart(self) -> None:
+        """Margins, the y labels (the unit) and the legend above the plot area,
+        for the canvas's current size; again after every resize."""
+        ax = getattr(self, "_results_ax", None)
+        if ax is None or ax.figure is not self._fig or ax not in self._fig.axes:
+            return
+        _pin_margins(self._fig)
+        _pin_ylabel(ax, "left")
+        if self._results_ax2 is not None:
+            _pin_ylabel(self._results_ax2, "right")
+        self.results_legend = _legend_above(ax, [(tr("매출", "Revenue"), BAR_COLOR),
+                                                 (tr("영업적자", "Operating loss"), LOSS)])
 
     # ---- marker (hover) on the results chart ---------------------------------------
 
@@ -587,6 +700,16 @@ class StockFinancialsTab(QWidget):
             t.setHorizontalHeaderLabels([
                 self._period_label(r) + ("†" if r.get("derived") else "") + ("‡" if r.get("lookahead") else "")
                 for r in periods])
+            for j, r in enumerate(periods):
+                tips = []
+                if r.get("derived"):
+                    tips.append(tr("† 4분기 = 사업보고서 연간값 − 3분기 누적(계산값)",
+                                   "† Q4 = annual report total − Q3 cumulative (derived)"))
+                if r.get("lookahead"):
+                    tips.append(tr("‡ 사업보고서 이후 정정된 3분기로 계산한 값",
+                                   "‡ derived from a Q3 corrected after the annual report"))
+                if tips:
+                    t.horizontalHeaderItem(j).setToolTip("\n".join(tips))
             t.setRowCount(len(items))
             vh = t.verticalHeader()
             for i, name in enumerate(items):
@@ -613,7 +736,10 @@ class StockFinancialsTab(QWidget):
                 for i, (text, color, align) in enumerate(cells):
                     item = QTableWidgetItem(text)
                     if i == 7 and text:
-                        item.setToolTip(text)            # the notes may be wider than the fixed column
+                        # The notes may be wider than the fixed column; ⓡ is explained here
+                        # since the footnotes went (docs/ui.md 8.98).
+                        item.setToolTip(text + (tr("\nⓡ 정정보고서 반영", "\nⓡ corrected report")
+                                                if r.get("corrected") else ""))
                     item.setTextAlignment(int(align or (Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)))
                     if color:
                         item.setForeground(QColor(color))
@@ -688,7 +814,7 @@ class StockFinancialsTab(QWidget):
         body = QHBoxLayout()
         body.setSpacing(12)
         self._seg_fig = Figure(figsize=(6.4, 2.8), linewidth=0)
-        self._seg_canvas = _fixed_canvas(self._seg_fig)
+        self._seg_canvas = _fixed_canvas(self._seg_fig, self._layout_segment_chart)
         self._seg_canvas.mpl_connect("motion_notify_event", self._on_seg_motion)
         self._seg_canvas.mpl_connect("figure_leave_event", lambda _e: self._hover(None))
         body.addWidget(self._seg_canvas, 5)
@@ -735,18 +861,20 @@ class StockFinancialsTab(QWidget):
         cols, segs = sv["columns"], sv["segments"]
         div, unit_ko, unit_en = fm.unit_of(sv["currency"])
         xs = list(range(len(cols)))
-        n = max(len(segs), 1)
+        series = chart_series(segs)               # at most one bar per color, the rest summed
+        self.segment_series = series
+        n = max(len(series), 1)
         group_w = 0.8
         bar_w = group_w / n
-        for i, s in enumerate(segs):
-            color = SEGMENT_COLORS[i % len(SEGMENT_COLORS)]
+        for i, (_name, values, color) in enumerate(series):
             offset = -group_w / 2 + bar_w * (i + 0.5)
-            for x, c, v in zip(xs, cols, s["values"]):
+            for x, c, v in zip(xs, cols, values):
                 if v is None:
                     continue
                 partial = c["partial"]
-                ax.bar(x + offset, v / div, width=bar_w * 0.92, color=color, edgecolor=SURFACE if not partial
-                       else color, linewidth=0.6, alpha=0.45 if partial else 1.0,
+                # No edge on a solid bar: a SURFACE-colored outline swallowed thin bars whole.
+                ax.bar(x + offset, v / div, width=bar_w * 0.92, color=color, edgecolor=color if partial else None,
+                       linewidth=0.6 if partial else 0, alpha=0.45 if partial else 1.0,
                        hatch="///" if partial else None)
         ax.axhline(0, color=LINE, linewidth=0.8)
         if sv.get("mode") == "q":
@@ -762,9 +890,6 @@ class StockFinancialsTab(QWidget):
         if self.segment_no_data:
             ax.text(0.5, 0.5, tr("이 보기에는 자료가 없습니다", "No data in this view"), transform=ax.transAxes,
                     ha="center", va="center", color=TEXT_EMPTY, fontsize=FONT_BODY)
-        ax.legend(handles=[Patch(color=SEGMENT_COLORS[i % len(SEGMENT_COLORS)], label=s["name"])
-                           for i, s in enumerate(segs)],
-                  loc="upper left", fontsize=FONT_CAPTION, frameon=False, ncols=min(len(segs), 3) or 1)
         # Hover marker, as on the results chart.
         self._seg_marker_sv, self._seg_marker_div, self._seg_marker_idx = sv, div, None
         self._seg_marker_ax = ax
@@ -773,8 +898,18 @@ class StockFinancialsTab(QWidget):
             "", xy=(0, 1), xycoords=("data", "axes fraction"), xytext=(10, -8), textcoords="offset points",
             ha="left", va="top", multialignment="left", fontsize=FONT_CAPTION, color=TEXT, visible=False, zorder=10,
             bbox=dict(boxstyle="round,pad=0.4", facecolor=SURFACE, edgecolor=LINE, alpha=0.95))
-        _pin_margins(fig)                         # the results chart's plot area, pixel for pixel
+        self._layout_segment_chart()              # the results chart's plot area, pixel for pixel
         self._seg_canvas.draw_idle()
+
+    def _layout_segment_chart(self) -> None:
+        """As _layout_results_chart: margins, the unit label, the legend in the
+        band above the plot area (it lay over the bars until 2026-12-07)."""
+        sv, ax = getattr(self, "_seg_marker_sv", None), getattr(self, "_seg_marker_ax", None)
+        if sv is None or ax is None or ax not in self._seg_fig.axes:
+            return
+        _pin_margins(self._seg_fig)
+        _pin_ylabel(ax, "left")
+        self.segment_legend = _legend_above(ax, [(name, color) for name, _v, color in self.segment_series])
 
     def _on_seg_motion(self, event) -> None:
         sv = getattr(self, "_seg_marker_sv", None)
@@ -811,6 +946,9 @@ class StockFinancialsTab(QWidget):
             lines.append(f"{s['name']} {self._amt(v, div)}" + (f"  {extra}" if extra else ""))
         if len(lines) == 1:
             lines.append(tr("사업부 자료 없음", "no segment data"))
+        elif len(lines) - 1 > HOVER_MAX_ITEMS:        # a box of forty lines would leave the chart
+            rest = len(lines) - 1 - HOVER_MAX_ITEMS
+            lines = [*lines[:HOVER_MAX_ITEMS + 1], tr(f"외 {rest}개", f"+{rest} more")]
         self._seg_marker_band.set_x(idx - 0.45)
         self._seg_marker_band.set_visible(True)
         box = self._seg_marker_box
@@ -844,7 +982,7 @@ class StockFinancialsTab(QWidget):
                 head = QTableWidgetItem(s["name"])
                 head.setToolTip(s["name"])
                 head.setTextAlignment(int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
-                head.setForeground(QColor(SEGMENT_COLORS[i % len(SEGMENT_COLORS)]))
+                head.setForeground(QColor(segment_color(i)))
                 t.setVerticalHeaderItem(i, head)
                 for j, (v, g, sh) in enumerate(zip(s["values"], s["yoy"], s["shares"])):
                     text = "—" if v is None else f"{v / div:,.0f}"

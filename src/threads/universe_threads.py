@@ -283,7 +283,7 @@ class UniverseLightweightFetchThread(QThread):
 
     def run(self):
         from data_fetcher import (
-            fetch_naver_realtime_prices,
+            fetch_naver_realtime_quotes,
             fetch_naver_realtime_index_prices,
             fetch_us_realtime_prices,
             fetch_historical_changes,
@@ -295,10 +295,12 @@ class UniverseLightweightFetchThread(QThread):
             kr_tickers, kr_index_tickers, us_yf_tickers = _quote_sources(self.current_data)
 
             prices_dict = {}
+            kr_quotes = {}       # {code: NaverQuote}: the shown price, the KRX price, the quote's day
             if kr_tickers:
                 self.status_message.emit(tr(f"국내 시세 받는 중... (Naver, {len(kr_tickers)}종목)",
                                              f"Fetching KR quotes... (Naver, {len(kr_tickers)} tickers)"))
-                prices_dict.update(fetch_naver_realtime_prices(kr_tickers, nxt=True))   # NXT pre/after (8.97)
+                kr_quotes = fetch_naver_realtime_quotes(kr_tickers, nxt=True)   # NXT pre/after (8.97)
+                prices_dict.update({code: q.price for code, q in kr_quotes.items()})
             if kr_index_tickers:
                 prices_dict.update(fetch_naver_realtime_index_prices(kr_index_tickers))
             if us_yf_tickers:
@@ -316,7 +318,13 @@ class UniverseLightweightFetchThread(QThread):
                 if _apply_quote(item, new_price):
                     try:
                         chg_mode = item.get("change_mode", "pct")
-                        chg = fetch_historical_changes(ticker, new_price, mode=chg_mode)
+                        # The price and its changes follow the shown quote (NXT's in its
+                        # sessions); the MA divergences stay on the KRX price (docs/ui.md 8.97).
+                        quote = kr_quotes.get(ticker)
+                        chg = fetch_historical_changes(
+                            ticker, new_price, mode=chg_mode,
+                            krx_price=quote.krx_price if quote else None,
+                            quote_date=quote.traded_on if quote else None)
                         item["changes"] = chg
                         if item.get("is_index", False):
                             item["usd_price"] = new_price

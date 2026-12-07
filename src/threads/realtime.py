@@ -32,9 +32,10 @@ class RealtimePriceThread(QThread):
     def _fetch_kr(self) -> dict:
         self.status_message.emit(tr(f"국내 시세 받는 중... (KIS, {len(self.kr_tickers)}종목)",
                                     f"Fetching KR quotes... (KIS, {len(self.kr_tickers)} tickers)"))
-        from data_fetcher import fetch_kis_realtime_prices
+        from data_fetcher import fetch_kis_realtime_prices, is_krx_session_open
         # NXT's pre- / after-market price outside the KRX session: a live display (docs/ui.md 8.97).
-        return fetch_kis_realtime_prices(self.kr_tickers, nxt=True)
+        # The session check knows the KRX holidays, so a weekday holiday is "outside" too.
+        return fetch_kis_realtime_prices(self.kr_tickers, nxt=True, krx_open=is_krx_session_open())
 
     def _fetch_us(self) -> dict:
         """US quotes converted to KRW."""

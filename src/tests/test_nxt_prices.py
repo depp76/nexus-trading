@@ -64,9 +64,13 @@ class TestCallersAskForNxt(unittest.TestCase):
         import inspect
         from data import market
         from threads import realtime, universe_threads
-        self.assertIn("fetch_naver_realtime_prices(kr_tickers, nxt=True)", inspect.getsource(universe_threads))
+        # Since the codex review of 2026-12-07 the Universe asks for the whole quote (the
+        # NXT price with the KRX price beside it) and the realtime thread passes the
+        # holiday-aware session check; both still ask for NXT (test_review_2026_12_07_codex).
+        self.assertIn("fetch_naver_realtime_quotes(kr_tickers, nxt=True)", inspect.getsource(universe_threads))
         self.assertEqual(inspect.getsource(market).count("nxt=True"), 2)
-        self.assertIn("fetch_kis_realtime_prices(self.kr_tickers, nxt=True)", inspect.getsource(realtime))
+        self.assertIn("fetch_kis_realtime_prices(self.kr_tickers, nxt=True, krx_open=is_krx_session_open())",
+                      inspect.getsource(realtime))
 
 
 if __name__ == "__main__":

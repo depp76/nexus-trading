@@ -53,6 +53,12 @@ KIS_ERRORS = (*PAYLOAD_ERRORS, OSError, RuntimeError)
 def is_krx_market_open() -> bool:
     """Check if the Korean stock market (KRX) is currently open for regular trading.
     Regular trading hours: Monday through Friday, 09:00 - 15:30 KST.
+
+    Weekday and time only: a weekday holiday reads as open here. The KRX
+    calendar (the KIS holiday API and its cache) lives a layer above this
+    module, in data.krx_calendar -- ``krx_calendar.is_krx_session_open()`` is
+    this check plus the calendar, and what a caller that must tell a holiday
+    from a session passes to fetch_kis_realtime_prices(krx_open=...).
     """
     now_kst = datetime.now(_KST)
     if now_kst.weekday() >= 5:  # Saturday (5) or Sunday (6)
@@ -910,7 +916,8 @@ def _kis_ws_close(ws, websocket, approval_key, tickers: list) -> None:
         logger.debug("[fetch_kis_realtime_prices] ws.close() failed", exc_info=True)
 
 
-def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT, nxt: bool = False) -> dict:
+def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT, nxt: bool = False,
+                              krx_open: bool | None = None) -> dict:
     """Opens a short-lived KIS WebSocket session, subscribes to real-time trade ticks
     (H0STCNT0) for each KR ticker, and collects the first tick price seen per ticker
     within `timeout` seconds. Tickers with no tick in that window (e.g. no trades yet,
@@ -924,6 +931,13 @@ def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT, n
     session the REST quote is NXT's ("NX": its pre- / after-market price), the
     KRX one for a stock NXT does not trade -- the rule Naver's quotes follow
     (naver._naver_quote_price). In the KRX session nothing changes.
+
+    `krx_open`: whether the KRX session is open now, from a caller that knows
+    the holidays (krx_calendar.is_krx_session_open()); None asks
+    is_krx_market_open(), which knows weekdays and hours only. On a weekday
+    holiday that rule said "open" from 09:00 to 15:30, so the NXT lookup was
+    skipped and the previous day's KRX close shown where the evening before
+    showed NXT's (code review/codex.md 2026-12-07 P1 3).
     """
     prices: dict = {}
     if not tickers:
@@ -931,7 +945,9 @@ def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT, n
 
     # Outside regular KRX market hours (e.g. weekends, nights), no ticks are generated.
     # Bypass the WebSocket connection and immediately use REST fallback to avoid timeout delays.
-    if not is_krx_market_open():
+    if krx_open is None:
+        krx_open = is_krx_market_open()
+    if not krx_open:
         logger.debug("[fetch_kis_realtime_prices] KRX is closed; bypassing WebSocket and using REST fallback")
         return _kis_rest_price_fallback(tickers, {}, nxt=nxt)
 
@@ -969,8 +985,15 @@ def _kis_rest_price_fallback(tickers: list, existing: dict, nxt: bool = False) -
         return out
 
     def _fetch_one(code):
+        info = None
+        if nxt:
+            # Its own try: a failed NXT lookup (a timeout, an unreadable reply) must
+            # not cost the stock its KRX quote (code review/codex.md 2026-12-07 P1 4).
+            try:
+                info = fetch_kis_stock_info(code, "NX")
+            except KIS_ERRORS:
+                logger.debug("[fetch_kis_realtime_prices] NXT quote failed for %s, asking KRX", code, exc_info=True)
         try:
-            info = fetch_kis_stock_info(code, "NX") if nxt else None
             if info is None or not info.get("price"):        # not traded on NXT: 0
                 info = fetch_kis_stock_info(code)
             # `is not None` (not a truthy check on price): a halted or not-yet-traded
