@@ -1,5 +1,6 @@
 """data/collectors/naver.py — Naver Finance scraping and API fetchers."""
 import json
+import math
 import re
 import io
 import time
@@ -7,6 +8,7 @@ import ast
 import threading
 from datetime import datetime, date as _date
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import NamedTuple
 import pandas as pd
 import polars as pl
 import requests
@@ -81,24 +83,65 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
 _NXT_SESSIONS = ("PRE_MARKET", "AFTER_MARKET")
 
 
-def _naver_quote_price(item: dict, nxt: bool) -> float | None:
-    """The price of one polling item: closePrice (KRX), or with `nxt` the NXT
-    price (overMarketPriceInfo.overPrice) while NXT's pre- / after-market
-    is the newest trading. A stock not traded on NXT has no overMarketPriceInfo."""
-    price = item.get("closePrice", "0")
-    over = item.get("overMarketPriceInfo") if nxt else None
-    if isinstance(over, dict) and over.get("tradingSessionType") in _NXT_SESSIONS and over.get("overPrice"):
-        price = over["overPrice"]
+class NaverQuote(NamedTuple):
+    """One stock's polling quote. `price`: what a live display shows (NXT's in
+    its pre- / after-market when asked for, else KRX's). `krx_price`: the KRX
+    price (closePrice), which KRX-based figures keep using while `price` is
+    NXT's -- the MA divergences, the book value behind the index PBR (docs/ui.md
+    8.97). `traded_on`: the day `price` was traded (localTradedAt), None when
+    the reply does not say; it tells a new session from the last daily bar's
+    without comparing prices (indicators._current_session_index)."""
+    price: float
+    krx_price: float | None
+    traded_on: _date | None
+
+
+def _naver_number(value) -> float | None:
+    """A Naver price string ("186,900") as a float, None when unreadable."""
     try:
-        return float(str(price).replace(",", ""))
+        return float(str(value).replace(",", ""))
     except ValueError:
         return None
 
 
-def fetch_naver_realtime_prices(tickers: list, nxt: bool = False) -> dict:
-    """Batch-fetch real-time prices for Korean stocks using Naver mobile polling API.
-    KRX prices; `nxt=True` (the live displays of Trading Universe and Trading
-    History, docs/ui.md 8.97) takes the NXT price in NXT's pre- / after-market."""
+def _naver_traded_on(source: dict) -> _date | None:
+    """The day of a quote's localTradedAt ("2026-12-07T16:42:13.857+09:00")."""
+    try:
+        return _date.fromisoformat(str(source.get("localTradedAt") or "")[:10])
+    except ValueError:
+        return None
+
+
+def _naver_quote(item: dict, nxt: bool) -> NaverQuote | None:
+    """The quote of one polling item: closePrice (KRX), or with `nxt` the NXT
+    price (overMarketPriceInfo.overPrice) while NXT's pre- / after-market
+    is the newest trading. A stock not traded on NXT has no overMarketPriceInfo.
+    Only a finite positive NXT price is taken: "-", "0", "NaN" or a negative
+    number there (no NXT trade yet, a broken field) leaves the same reply's KRX
+    price, instead of dropping the stock or showing 0 (code review/codex.md
+    2026-12-07 P1 1). None when the KRX price is unreadable too."""
+    krx = _naver_number(item.get("closePrice", "0"))
+    over = item.get("overMarketPriceInfo") if nxt else None
+    if isinstance(over, dict) and over.get("tradingSessionType") in _NXT_SESSIONS:
+        nxt_price = _naver_number(over.get("overPrice"))
+        if nxt_price is not None and math.isfinite(nxt_price) and nxt_price > 0:
+            return NaverQuote(nxt_price, krx, _naver_traded_on(over))
+    if krx is None:
+        return None
+    return NaverQuote(krx, krx, _naver_traded_on(item))
+
+
+def _naver_quote_price(item: dict, nxt: bool) -> float | None:
+    """The display price of one polling item (see _naver_quote), None when unreadable."""
+    quote = _naver_quote(item, nxt)
+    return None if quote is None else quote.price
+
+
+def fetch_naver_realtime_quotes(tickers: list, nxt: bool = False) -> dict:
+    """Batch-fetch real-time quotes for Korean stocks using Naver mobile polling API:
+    {code: NaverQuote}. `nxt=True` (the live displays of Trading Universe and
+    Trading History, docs/ui.md 8.97) takes the NXT price in NXT's pre- /
+    after-market as the quote's `price`; `krx_price` is the KRX price either way."""
     if not tickers:
         return {}
     chunk_size = 50
@@ -113,9 +156,9 @@ def fetch_naver_realtime_prices(tickers: list, nxt: bool = False) -> dict:
             if r.status_code == 200:
                 data = r.json()
                 for item in data.get('datas', []):
-                    price = _naver_quote_price(item, nxt)
-                    if price is not None:
-                        chunk_result[item.get('itemCode', '')] = price
+                    quote = _naver_quote(item, nxt)
+                    if quote is not None:
+                        chunk_result[item.get('itemCode', '')] = quote
         except PAYLOAD_ERRORS:
             logger.debug("Naver realtime prices fetch error", exc_info=True)
         return chunk_result
@@ -125,6 +168,12 @@ def fetch_naver_realtime_prices(tickers: list, nxt: bool = False) -> dict:
         for chunk_result in exe.map(_fetch_chunk, chunks):
             results.update(chunk_result)
     return results
+
+
+def fetch_naver_realtime_prices(tickers: list, nxt: bool = False) -> dict:
+    """{code: price} of fetch_naver_realtime_quotes: KRX prices; `nxt=True` (the
+    live displays, docs/ui.md 8.97) takes the NXT price in NXT's pre- / after-market."""
+    return {code: quote.price for code, quote in fetch_naver_realtime_quotes(tickers, nxt=nxt).items()}
 
 
 def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:

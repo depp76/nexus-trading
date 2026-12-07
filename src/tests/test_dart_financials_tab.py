@@ -503,6 +503,133 @@ class TestTab(unittest.TestCase):
         labels = [w.text() for w in t._seg_canvas.parentWidget().findChildren(QLabel)]
         self.assertFalse([x for x in labels if "누적 차이" in x or "검산" in x])
 
+    def test_top_line_is_the_basis_only_and_no_footnotes(self):
+        """User direction 2026-12-07 (docs/ui.md 8.98): the top line shows the
+        basis report alone -- no period, unit or DART time chip -- and nothing
+        stands under the card; the unit moved beside the 실적 title and the
+        marks are explained by tooltips."""
+        t = self._tab()
+        page = t._scroll.widget()
+        self.assertEqual(t.basis_label.text(), "기준 2025 3분기보고서 · 접수 2025-11-14 · 연결")
+        bar = page.layout().itemAt(0).layout()
+        widgets = [bar.itemAt(i).widget() for i in range(bar.count()) if bar.itemAt(i).widget() is not None]
+        self.assertEqual(widgets, [t.basis_label])
+        texts = [w.text() for w in page.findChildren(QLabel)]
+        for gone in ("기간 ", "DART ", "†", "‡", "OpenDART"):
+            self.assertFalse([x for x in texts if gone in x], gone)
+        self.assertEqual([x for x in texts if x.startswith("단위")], ["단위 억원"])
+        self.assertEqual(t.unit_label.text(), "단위 억원")
+        self.assertIs(t.unit_label.parentWidget(), t._table_title.parentWidget())
+        # The card is the last widget of the page (only the stretch follows).
+        col = page.layout()
+        last = [col.itemAt(i).widget() for i in range(col.count()) if col.itemAt(i).widget() is not None][-1]
+        self.assertIs(last, t._canvas.parentWidget())
+        tb = t._table
+        self.assertIn("3분기 누적", tb.horizontalHeaderItem(3).toolTip())      # 2024 4Q†
+        self.assertEqual(tb.horizontalHeaderItem(6).toolTip(), "")
+        self.assertIn("정정보고서", tb.item(7, 5).toolTip())                   # ⓡ
+
+    def test_legends_sit_above_the_plot_area_and_the_unit_is_on_the_axis(self):
+        """8.98: the legend lay over the bars (SK스퀘어) and the y label with
+        the unit fell off the canvas; both charts keep the legend in the band
+        above the plot area and the label a fixed distance inside the edge."""
+        t = self._tab()
+        t.resize(1180, 900)
+        t.show()
+        self.addCleanup(t.close)
+        QApplication.processEvents()
+        for canvas, ax, legend in ((t._canvas, t._results_ax, t.results_legend),
+                                   (t._seg_canvas, t._seg_marker_ax, t.segment_legend)):
+            canvas.draw()
+            r = canvas.get_renderer()
+            fig_box, ax_box = canvas.figure.bbox, ax.get_window_extent(r)
+            box = legend.get_window_extent(r)
+            self.assertIs(ax.get_legend(), legend)
+            self.assertGreaterEqual(box.y0, ax_box.y1)                # above the plot area, not over a bar
+            self.assertLessEqual(box.y1, fig_box.y1)
+            self.assertGreaterEqual(box.x0, ax_box.x0 - 1)
+            self.assertLessEqual(box.x1, fig_box.x1)
+            self.assertEqual(ax.get_ylabel(), "매출 (억원)")
+            label = ax.yaxis.label.get_window_extent(r)
+            self.assertGreaterEqual(label.x0, 0)                      # whole label on the canvas
+            ticks = [x.get_window_extent(r) for x in ax.get_yticklabels() if x.get_text()]
+            self.assertLessEqual(label.x1, min(b.x0 for b in ticks))  # and clear of the tick labels
+        self.assertEqual([x.get_text() for x in t.segment_legend.get_texts()], ["DX 부문", "DS 부문"])
+        # A resize re-places them (the legend is fitted to the canvas width).
+        before = t.segment_legend
+        t.resize(900, 900)
+        QApplication.processEvents()
+        t._seg_canvas.draw()
+        self.assertIsNot(t.segment_legend, before)
+        self.assertIs(t._seg_marker_ax.get_legend(), t.segment_legend)
+
+    def test_margins_are_logical_pixels(self):
+        """8.98: the plot margins were device pixels, so a 175 % display left
+        the y labels 60 logical pixels and cut the unit off."""
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+        from ui.dialogs import stock_financials as sf
+        fig = Figure(figsize=(6, 3), dpi=100)
+        FigureCanvasAgg(fig)
+        sf._pin_margins(fig)
+        self.assertAlmostEqual(fig.subplotpars.left, sf._MARGINS[0] / 600)
+        with patch.object(sf, "_px_scale", return_value=2.0):       # twice the device pixels per logical pixel
+            fig.set_dpi(200)
+            sf._pin_margins(fig)
+        self.assertAlmostEqual(fig.subplotpars.left, sf._MARGINS[0] / 600)
+        self.assertAlmostEqual(1 - fig.subplotpars.top, sf._MARGINS[3] / 300)
+
+    def test_many_lines_are_summed_into_one_series_and_the_legend_is_cut(self):
+        """8.98: a holding company's forty lines -- eight bars in their own
+        color and the rest as one gray series; the legend never lists more
+        than its band holds."""
+        from ui.colors import SERIES_PALETTE
+        from ui.dialogs.stock_financials import chart_series, legend_entries, segment_color
+        from ui.theme import TEXT_EMPTY
+        segs = [{"name": f"S{i}", "values": [float(i), None, 1.0]} for i in range(11)]
+        series = chart_series(segs)
+        self.assertEqual([n for n, _v, _c in series], [*[f"S{i}" for i in range(8)], "외 3개"])
+        self.assertEqual(series[-1][1], [8.0 + 9.0 + 10.0, None, 3.0])
+        self.assertEqual([c for _n, _v, c in series], [*SERIES_PALETTE, TEXT_EMPTY])
+        self.assertEqual(len(chart_series(segs[:8])), 8)                     # nothing summed
+        self.assertEqual((segment_color(7), segment_color(8)), (SERIES_PALETTE[7], TEXT_EMPTY))
+        entries = [("아주 긴 이름의 사업부문 이름입니다", "c0"), ("B", "c1"), ("C", "c2"), ("D", "c3")]
+        self.assertEqual(legend_entries(entries, 4, 8), [("아주 긴 이름…", "c0"), ("B", "c1"), ("C", "c2"), ("D", "c3")])
+        self.assertEqual(legend_entries(entries, 3, 8), [("아주 긴 이름…", "c0"), ("B", "c1"), ("외 2개", None)])
+
+    def test_a_long_segment_list_is_drawn_as_eight_bars_and_the_rest(self):
+        conn = connect(self.db)
+        items = [(f"아주 긴 이름의 제품 품목 {i:02d}번", float(60 - i)) for i in range(12)]
+        c = seg.Candidate("biz_product", items)
+        seg.store_segments(conn, SAMSUNG, 2024, 4, "20250310000001", "2025-03-10", c, "ytd", 10.0, "ok",
+                           "biz_product", level="product")
+        conn.commit()
+        conn.close()
+        t = self._tab()
+        t.resize(1180, 900)
+        t.show()
+        self.addCleanup(t.close)
+        QApplication.processEvents()
+        t.set_mode("y")
+        t._seg_canvas.draw()
+        self.assertEqual(len(t.segment_data["segments"]), 12)
+        self.assertEqual(len(t.segment_series), 9)
+        self.assertEqual(t.segment_series[-1][0], "외 4개")
+        self.assertEqual(t.segment_table.rowCount(), 13)                      # the table lists every line
+        r = t._seg_canvas.get_renderer()
+        box, ax_box = t.segment_legend.get_window_extent(r), t._seg_marker_ax.get_window_extent(r)
+        self.assertGreaterEqual(box.y0, ax_box.y1)
+        self.assertLessEqual(box.x1, t._seg_fig.bbox.x1)
+        self.assertLessEqual(len(t.segment_legend.get_texts()), 9)
+        # The hover box names at most ten lines and counts the rest.
+        class _Ev:
+            def __init__(self, ax, x):
+                self.inaxes, self.xdata = ax, x
+        t._on_seg_motion(_Ev(t._seg_marker_ax, 0.0))
+        lines = t._seg_marker_box.get_text().split("\n")
+        self.assertEqual(len(lines), 12)
+        self.assertEqual(lines[-1], "외 2개")
+
     def test_quarter_tick_labels(self):
         # 8.82: a series that starts mid-year still names its first year.
         from ui.dialogs.stock_financials import quarter_tick_labels

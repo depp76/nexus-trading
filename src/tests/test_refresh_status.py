@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication
 
+from data.collectors.naver import NaverQuote
 from threads.universe_threads import UniverseLightweightFetchThread
 from ui.common import refresh_state
 
@@ -30,18 +31,19 @@ def _run(thread):
 
 class TestLightweightFailure(unittest.TestCase):
     def test_no_quotes_is_a_failure(self):
-        with patch("data_fetcher.fetch_naver_realtime_prices", return_value={}):
+        with patch("data_fetcher.fetch_naver_realtime_quotes", return_value={}):
             failures, finished = _run(UniverseLightweightFetchThread(_KR))
         self.assertEqual(failures, ["시세를 받지 못함 (Naver/Yahoo)"])
         self.assertEqual(len(finished), 1)   # finished_all still fires (table keeps its data)
 
     def test_exception_is_a_failure(self):
-        with patch("data_fetcher.fetch_naver_realtime_prices", side_effect=ConnectionError("timed out")):
+        with patch("data_fetcher.fetch_naver_realtime_quotes", side_effect=ConnectionError("timed out")):
             failures, _ = _run(UniverseLightweightFetchThread(_KR))
         self.assertEqual(failures, ["timed out"])
 
     def test_quotes_received_is_not_a_failure(self):
-        with patch("data_fetcher.fetch_naver_realtime_prices", return_value={"005930": 100.0}):
+        with patch("data_fetcher.fetch_naver_realtime_quotes",
+                   return_value={"005930": NaverQuote(100.0, 100.0, None)}):
             failures, finished = _run(UniverseLightweightFetchThread(_KR))
         self.assertEqual(failures, [])
         self.assertEqual(len(finished), 1)

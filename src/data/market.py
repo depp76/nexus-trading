@@ -35,7 +35,7 @@ from data.history import get_historical_data
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import (
     _fast_kr_history,
-    fetch_naver_realtime_prices,
+    fetch_naver_realtime_quotes,
     fetch_naver_per_batch,
     fetch_naver_forward_bps_batch,
     fetch_naver_us_bps_batch,
@@ -98,9 +98,10 @@ def _build_kr_stock_res(code, name, market, marcap):
         if mc_nv > 0:
             marcap = mc_nv
 
-    naver_prices = fetch_naver_realtime_prices([code], nxt=True)      # a Universe row: live display (8.97)
-    current_price = _kr_price_with_fallback(code, naver_prices)
-    changes = fetch_historical_changes(code, current_price)
+    quote = fetch_naver_realtime_quotes([code], nxt=True).get(code)   # a Universe row: live display (8.97)
+    current_price = _kr_price_with_fallback(code, {code: quote.price} if quote else {})
+    krx_price, quote_date = _krx_basis(quote, current_price)
+    changes = fetch_historical_changes(code, current_price, krx_price=krx_price, quote_date=quote_date)
     _, per_vals = _fetch_naver_per_single(code)
     row = {
         "ticker": code,
@@ -112,7 +113,8 @@ def _build_kr_stock_res(code, name, market, marcap):
         "changes": changes,
         **_kr_per_fields(per_vals, current_price),
     }
-    row.update(pbr_fields(row, per_vals.get("bps"), fetch_naver_forward_bps_batch([code]).get(code)))
+    row.update(pbr_fields(row, per_vals.get("bps"), fetch_naver_forward_bps_batch([code]).get(code),
+                          book_price=krx_price))
     return row
 
 
@@ -147,9 +149,23 @@ def _kr_price_with_fallback(ticker, naver_prices):
     return current_price
 
 
-def _fetch_kr_rows(results_list, naver_prices, progress_callback):
+def _krx_basis(quote, current_price):
+    """(KRX price, quote day) of a Naver quote for the figures that stay on KRX
+    while the shown price is NXT's (docs/ui.md 8.97); the shown price and no day
+    when there is no quote (the price then came from the daily history)."""
+    if quote is None:
+        return current_price, None
+    krx = quote.krx_price
+    return (krx if krx and krx > 0 else current_price), quote.traded_on
+
+
+def _fetch_kr_rows(results_list, naver_quotes, progress_callback):
     """Price + historical changes for every listing row on a 20-worker pool:
-    {ticker: (name, marcap, price, changes)}, reporting (done, total) as rows finish."""
+    {ticker: (name, marcap, price, changes, krx_price)}, reporting (done, total) as
+    rows finish. `naver_quotes`: {code: NaverQuote}; the price is the quote's
+    display price (NXT's in its sessions), `krx_price` what the MA divergences
+    and the book value are computed with (docs/ui.md 8.97)."""
+    naver_prices = {code: q.price for code, q in naver_quotes.items()}
     total = len(results_list)
     done_count = 0
     _lock = threading.Lock()
@@ -161,21 +177,22 @@ def _fetch_kr_rows(results_list, naver_prices, progress_callback):
         marcap = item['Marcap']
 
         current_price = _kr_price_with_fallback(ticker, naver_prices)
+        krx_price, quote_date = _krx_basis(naver_quotes.get(ticker), current_price)
 
-        changes = fetch_historical_changes(ticker, current_price)
+        changes = fetch_historical_changes(ticker, current_price, krx_price=krx_price, quote_date=quote_date)
         with _lock:
             done_count += 1
             count = done_count
         if progress_callback:
             progress_callback(min(count, total), total)
-        return ticker, str(name), marcap, current_price, changes
+        return ticker, str(name), marcap, current_price, changes, krx_price
 
     hist_data: dict = {}
     with ThreadPoolExecutor(max_workers=20) as exe:
         futures = [exe.submit(_process_one, item) for item in results_list]
         for f in as_completed(futures):
-            t, n, mc, cp, ch = f.result()
-            hist_data[t] = (n, mc, cp, ch)
+            t, n, mc, cp, ch, krx = f.result()
+            hist_data[t] = (n, mc, cp, ch, krx)
     return hist_data
 
 
@@ -197,13 +214,15 @@ def _kr_per_fields(vals, price) -> dict:
 
 def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_code=None):
     """Universe rows in listing order; rows without fetched data are dropped.
-    `fbps_by_code`: consensus BPS by code (fetch_naver_forward_bps_batch) for fPBR."""
+    `fbps_by_code`: consensus BPS by code (fetch_naver_forward_bps_batch) for fPBR.
+    A `hist_data` value may end with the KRX price (_fetch_kr_rows): the book
+    value is computed with it, on the market cap's basis (docs/ui.md 8.97)."""
     results = []
     for item in results_list:
         ticker = item['Code']
         if ticker not in hist_data:
             continue
-        name, marcap, current_price, changes = hist_data[ticker]
+        name, marcap, current_price, changes, *rest = hist_data[ticker]
         row = {
             "ticker": ticker,
             "name": name,
@@ -215,7 +234,7 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_c
             **_kr_per_fields(per_by_code.get(ticker), current_price),
         }
         row.update(pbr_fields(row, (per_by_code.get(ticker) or {}).get("bps"),
-                              (fbps_by_code or {}).get(ticker)))
+                              (fbps_by_code or {}).get(ticker), book_price=rest[0] if rest else None))
         results.append(row)
     return results
 
@@ -230,11 +249,11 @@ def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
         all_codes = [r['Code'] for r in results_list]
         _bg_exe = ThreadPoolExecutor(max_workers=3)
         try:
-            _f_prices = _bg_exe.submit(fetch_naver_realtime_prices, all_codes, nxt=True)   # Universe rows (8.97)
+            _f_prices = _bg_exe.submit(fetch_naver_realtime_quotes, all_codes, nxt=True)   # Universe rows (8.97)
             _f_per    = _bg_exe.submit(fetch_naver_per_batch, all_codes)
             _f_fbps   = _bg_exe.submit(fetch_naver_forward_bps_batch, all_codes)
-            naver_prices = _f_prices.result()
-            hist_data = _fetch_kr_rows(results_list, naver_prices, progress_callback)
+            naver_quotes = _f_prices.result()
+            hist_data = _fetch_kr_rows(results_list, naver_quotes, progress_callback)
             per_by_code = _f_per.result()
             fbps_by_code = _f_fbps.result()
         finally:

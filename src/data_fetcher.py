@@ -29,6 +29,7 @@ from data.indicators import fetch_historical_changes
 
 from data.collectors.naver import (
     fetch_naver_realtime_prices,
+    fetch_naver_realtime_quotes,
     fetch_naver_realtime_index_prices,
     _fetch_naver_info,
 )
@@ -40,6 +41,7 @@ from data.collectors.yahoo import (
 )
 
 from data.dividend_schedule import get_dividend_schedule
+from data.krx_calendar import is_krx_session_open
 from data.collectors.kis import (
     fetch_account_balance,
     fetch_cma_balance,

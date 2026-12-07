@@ -82,7 +82,7 @@ def add_chart_mas(df: pl.DataFrame, windows=CHART_MA_WINDOWS) -> pl.DataFrame:
     ])
 
 
-def _current_session_index(last_date, last_close, current_price, n, now) -> int:
+def _current_session_index(last_date, last_close, current_price, n, now, quote_date=None) -> int:
     """Index, in a length-`n` array of closes, of the session `current_price`
     belongs to -- so that "N sessions ago" is `closes[index - N]` in
     fetch_historical_changes (review_agy.md 2.3).
@@ -94,9 +94,21 @@ def _current_session_index(last_date, last_close, current_price, n, now) -> int:
     current session is a new one past the end of the array (index n), so 1d
     compares against the last bar rather than the one before it. The old fixed
     `n - 1 - N` offset was one session short whenever the source had no bar for
-    today yet, which turned every 1d figure into a two-session change."""
+    today yet, which turned every 1d figure into a two-session change.
+
+    `quote_date` (the day the quote was traded, when its source says: Naver's
+    localTradedAt) settles it without the price comparison: a quote traded
+    after the last bar's day is a new session even at an unchanged price -- NXT's
+    pre-market trades before any KRX bar of the day exists, and a price equal to
+    the previous close read as the previous session, so 1d showed that session's
+    change instead of 0 % (code review/codex.md 2026-12-07 P1 2) -- and a quote
+    of the last bar's own day belongs to that bar (NXT's after-market close seen
+    before 08:00 the next morning). Without it (Yahoo, indices, KIS) the price
+    rule below decides, as before."""
     if last_date >= now.date() or now.weekday() >= 5:
         return n - 1
+    if quote_date is not None:
+        return n if quote_date > last_date else n - 1
     if last_close > 0 and math.isclose(current_price, last_close, rel_tol=1e-6):
         return n - 1
     return n
@@ -228,10 +240,18 @@ def reversal_pattern(df, ticker: str, now: datetime | None = None) -> dict | Non
             "high": h, "close": c, "volume": v, "prev_high": hp, "prev_low": lp, "prev_close": cp, "prev_volume": vp}
 
 
-def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct'):
+def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', krx_price=None, quote_date=None):
     """Calculates historical changes (single-pass numpy, no redundant I/O).
 
     mode: 'pct' | 'bp' | 'abs'
+
+    `krx_price` (docs/ui.md 8.97): the KRX price of a KR stock whose
+    `current_price` may be NXT's. The figures that describe the shown price --
+    the period changes and the distance from the 52-week high / low -- use
+    `current_price`; the indicators of the KRX daily-bar series -- the MA20 /
+    MA60 divergence -- use `krx_price`, so they agree with the charts, the
+    filters and the strategies whatever NXT trades at. None: one price for both.
+    `quote_date`: the day `current_price` was traded, see _current_session_index.
     """
     changes = {k: 0.0 for k in _CHANGE_KEYS}
     changes.update({
@@ -266,11 +286,11 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct'):
             return changes
 
         last_date = hist.get_column("Date").cast(pl.Date)[-1]
-        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, today)
+        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, today, quote_date)
         _fill_period_changes(changes, closes, current_i, current_price, mode)
 
         if mode == 'pct':
-            _fill_ma_ratios(changes, closes, current_price)
+            _fill_ma_ratios(changes, closes, krx_price if krx_price and krx_price > 0 else current_price)
 
     except Exception:
         # boundary: contract is the zero-filled changes dict on any failure (history fetch + numeric work for one ticker).

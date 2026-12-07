@@ -228,7 +228,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   (`get_investor_flows`: per-stock daily foreigner/institution/retail net shares from the
   Naver frgn page, cached per ticker under `cache/investor_flows/`), `rates.py`
   (`get_cd91_series`: ECOS with `ECOS_API_KEY`, else `cd91.csv`, else empty), `krx_calendar.py`
-  (`get_krx_sessions`: open days from the KIS holiday API, cached in `cache/krx_calendar.json`),
+  (`get_krx_sessions`: open days from the KIS holiday API, cached in `cache/krx_calendar.json`; `is_krx_session_open`: `kis.is_krx_market_open` plus the holidays, docs/ui.md 8.97),
   `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window) and
   `price_crosscheck.py` (report-only KIS vs Naver comparison, `python -m data.price_crosscheck`)
   -> `listing.py`
@@ -297,7 +297,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so UI and thread code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (45 as of 2026-12-04; trimmed from 79 on
+  lists only the names callers outside `data/` use (47 as of 2026-12-07; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
