@@ -98,6 +98,17 @@ class TestDailyValues(unittest.TestCase):
         self.assertIsNone(s["twr_annual"])
         self.assertIsNone(s["twr_usd_annual"])
 
+    def test_missing_is_the_held_lots_valued_at_cost(self):
+        # code review/codex.md: a US holding without a rate is valued at cost and listed;
+        # a sold-out ticker without prices is not held on the last day and is not.
+        trades = [{"ticker": "QQQM", "market": "US", "buy_date": "2026-01-05", "buy_price": 1400.0, "qty": 1.0,
+                   "buy_amount": 1400.0, "sell_date": "", "sell_qty": 0.0, "sell_amount": 0.0},
+                  {"ticker": "GONE", "market": "KOSPI", "buy_date": "2026-01-05", "buy_price": 50.0, "qty": 1.0,
+                   "buy_amount": 50.0, "sell_date": "2026-01-07", "sell_qty": 1.0, "sell_amount": 55.0}]
+        out = build({"flows": FLOWS, "trades": trades, "kospi": KOSPI, "fx": {},
+                     "prices": {"QQQM": {"2026-01-05": 1.0, "2026-01-16": 1.1}, "GONE": {}}}, "2026-01-16")
+        self.assertEqual(out["missing"], ["QQQM"])
+
     def test_build_from_thread_inputs(self):
         out = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
                     "2026-01-16")
@@ -380,6 +391,25 @@ class TestWeeklySnapshots(unittest.TestCase):
         self.assertEqual(reconcile_snapshots(weekly, moved, "2026-01-16")[1], moved)
         tiny = {"2026-W02": dict(snapshot_of(first), total=first["total"] + 0.2)}   # under a won
         self.assertEqual(reconcile_snapshots(weekly, tiny, "2026-01-16")[1], {})
+
+    def test_a_lagging_series_waits_a_week_past_the_close(self):
+        """docs/ui.md 8.99: AAA's series stops on Tuesday 01-06 while KOSPI goes
+        on to Friday 01-09. Its value carries the Tuesday close, so the week
+        is not saved before LAG_GRACE_DAYS past its closing Monday (01-12), and
+        is then (a halted stock never catches up)."""
+        from portfolio.assets_calc import reconcile_snapshots
+        prices = dict(PRICES, AAA={"2026-01-06": 100.0})
+        weekly = build({"flows": FLOWS, "trades": TRADES, "prices": prices, "kospi": KOSPI, "fx": FX},
+                       "2026-01-16")["weekly"]
+        self.assertEqual(weekly[0]["lagging"], ["AAA"])
+        self.assertFalse(weekly[0]["stale"])
+        self.assertEqual(reconcile_snapshots(weekly[:1], {}, "2026-01-12"), ([], {}))
+        self.assertEqual(reconcile_snapshots(weekly[:1], {}, "2026-01-18"), ([], {}))
+        self.assertEqual([n["week"] for n in reconcile_snapshots(weekly[:1], {}, "2026-01-19")[0]], ["2026-W02"])
+        # The full series lags nowhere.
+        full = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                     "2026-01-16")["weekly"]
+        self.assertEqual([w["lagging"] for w in full], [[], []])
 
     def test_store_round_trip(self):
         import trade_db
