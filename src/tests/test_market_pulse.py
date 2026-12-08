@@ -118,3 +118,77 @@ def test_hy_oas_once_a_day_and_a_failure_retried_later(monkeypatch):
     assert HY(today="20261208", now=mp._HY_RETRY_S + 1)["bp"] == 355.0
     assert HY(today="20261208", now=10 * mp._HY_RETRY_S)["bp"] == 355.0
     assert len(calls) == 2                                                      # once a day after a success
+
+
+# ---8.114: program trading and the KOSPI 200 futures' flows ---
+FUTURES = mp.fetch_futures_flows
+FUT_INTEGRATION = {"dealTrendInfo": {"bizdate": "20261208", "personalValue": "+363",
+                                     "foreignValue": "-6,238", "institutionalValue": "+5,940"},
+                   "programTrendInfo": None, "upDownStockInfo": None}
+FUT_PAST = {"20261207": ("-1,533", "+3,219", "-1,682"), "20261204": ("+2,066", "+13,504", "-15,721"),
+            "20261203": ("0", "+100", "-100"), "20261202": ("+10", "-20", "+5")}
+
+
+def test_program_trading_from_the_same_reply(monkeypatch):
+    calls = []
+    body = {**INTEGRATION, "programTrendInfo": {"bizdate": "20261208", "indexDifferenceReal": "-413",
+                                                "indexBiDifferenceReal": "-1,514", "indexTotalReal": "-1,928"}}
+    monkeypatch.setattr(mp, "_get", _fake(calls, integration=body))
+    p = FETCH("KOSPI", today="20261208")
+    assert (p["program"], p["program_arb"], p["program_nonarb"]) == (-1928, -413, -1514)
+    assert len(calls) == 6                              # no call more for it
+    monkeypatch.setattr(mp, "_get", _fake([], integration=INTEGRATION))
+    mp.reset()
+    assert FETCH("KOSPI", today="20261208")["program"] is None
+
+
+def _fake_futures(calls, integration=FUT_INTEGRATION):
+    def get(url):
+        calls.append(url)
+        assert f"/{mp.FUTURES}/" in url
+        if url.endswith("/integration"):
+            return integration
+        if "/price?" in url:
+            return PRICE
+        day = url.rsplit("=", 1)[1]
+        personal, foreign, inst = FUT_PAST[day]
+        return {"bizdate": day, "personalValue": personal, "foreignValue": foreign, "institutionalValue": inst}
+    return get
+
+
+def test_futures_flows_and_five_sessions(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mp, "_get", _fake_futures(calls))
+    f = FUTURES(today="20261208")
+    assert f["bizdate"] == "2026-12-08"
+    assert (f["foreign"], f["institutional"], f["personal"]) == (-6238, 5940, 363)
+    assert f["foreign_5d"] == -6238 + 3219 + 13504 + 100 - 20
+    assert f["institutional_5d"] == 5940 - 1682 - 15721 - 100 + 5
+    assert f["personal_5d"] == 363 - 1533 + 2066 + 0 + 10
+    assert len(calls) == 6
+    calls.clear()
+    FUTURES(today="20261208")
+    assert calls == [f"{mp._BASE}/FUT/integration"]
+
+
+def test_futures_nothing_usable(monkeypatch):
+    def down(url):
+        raise requests.ConnectionError("down")
+    monkeypatch.setattr(mp, "_get", down)
+    assert FUTURES(today="20261208") is None
+    monkeypatch.setattr(mp, "_get", _fake_futures([], integration={"dealTrendInfo": None}))
+    assert FUTURES(today="20261208") is None
+
+
+def test_attach_puts_the_futures_on_the_kospi_pulse_and_keeps_them(monkeypatch):
+    rows = [{"ticker": "^KS11", "is_index": True}, {"ticker": "^KQ11", "is_index": True}]
+    monkeypatch.setattr(mp, "fetch_market_pulse", lambda m: {"market": m})
+    monkeypatch.setattr(mp, "fetch_futures_flows", lambda: {"foreign": -6238})
+    monkeypatch.setattr(mp, "get_hy_oas", lambda: None)
+    assert mp.attach_market_pulse(rows)
+    assert rows[0]["pulse"]["futures"] == {"foreign": -6238}
+    assert "futures" not in rows[1]["pulse"]
+    # The futures failing alone keep their last value on the new pulse.
+    monkeypatch.setattr(mp, "fetch_futures_flows", lambda: None)
+    assert mp.attach_market_pulse(rows)
+    assert rows[0]["pulse"] == {"market": "KOSPI", "futures": {"foreign": -6238}}

@@ -38,22 +38,27 @@ from ui.common import (
 )
 from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, fill_asset_kpis
 from portfolio.dashboard_calc import (
-    MACRO_TICKERS, asset_series, breadth_sign, breadth_tip, change_digits, composition, equal_weight_tip,
-    foreign_tip, format_breadth, format_change, format_eok, format_price, hy_oas_tip, market_cards,
-    mwr_series, pbr_tip, perf_series, pulse,
+    MACRO_TICKERS, US_TICKERS, asset_series, breadth_sign, breadth_tip, change_digits, composition,
+    equal_weight_tip, foreign_tip, format_breadth, format_change, format_eok, format_price, futures,
+    futures_tip, hy_oas_tip, market_cards, mwr_series, pbr_tip, perf_series, program_tip, pulse,
 )
 from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfChart
 
 _KPI_PRICE = "00,000.00"
 _KPI_CHANGE = "-$00.00"           # the widest change a market cell reserves (8.79)
 _KPI_PAIR = "-00,000 · -0,000"    # a KOSPI · KOSDAQ pair cell (8.108)
-# The market strips' groups, divided like the asset strips (8.100, 8.108):
-# Korea with its breadth and foreign flows, then the US with SOX; the second
-# strip has the dollar and rates, then volatility and oil. Both strips are
-# four cells and three since 8.110, so with one cell width their columns and
-# dividers line up.
+# The market strips' groups, divided like the asset strips (8.100, 8.108).
+# Three strips since 8.114: Korea (the indices and the breadth, then the
+# flows: foreign, institutional, futures, program), the US with SOX, and the
+# dollar and rates, then volatility and oil. All cells have one width (8.110).
 _MARKET_GROUPS = {"^KS11": 0, "^KQ11": 0, "^GSPC": 1, "^IXIC": 1, "^SOX": 1,
                   "KRW=X": 2, "DX-Y.NYB": 2, "^TNX": 2, "KR3YT": 2, "^VIX": 3, "VKOSPI": 3, "CL=F": 3}
+_KR_TICKERS = ("^KS11", "^KQ11")
+# The Korea strip's flow cells after its divider (8.108, 8.114): key, caption.
+_FLOW_CELLS = (("foreign", tr("외국인 억 KS · KQ", "Foreign KRW 100M KS · KQ")),
+               ("institutional", tr("기관 억 KS · KQ", "Institutions KRW 100M KS · KQ")),
+               ("futures", tr("K200 선물 억 외 · 기", "K200 futures KRW 100M F · I")),
+               ("program", tr("프로그램 억 KS · KQ", "Program KRW 100M KS · KQ")))
 
 
 def _equal_cells(*strips: KpiStrip, width: int | None = None) -> int:
@@ -131,36 +136,40 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._market_status = _status_label()
         head.addWidget(self._market_status, 1)
         root.addLayout(head)
-        # Two strips like the asset ones (8.108; one of eight since 8.100):
-        # the equity markets with the KOSPI · KOSDAQ breadth and foreign
-        # flows, then the dollar, rates, volatility and oil. Each index's
-        # change sits right of its level, so a strip is as tall as the asset ones.
+        # Three strips like the asset ones (8.114; two since 8.108, one of
+        # eight since 8.100): Korea with the KOSPI · KOSDAQ breadth and the
+        # flows, the US, then the dollar, rates, volatility and oil. Each
+        # index's change sits right of its level, so a strip is as tall as the asset ones.
         cards = market_cards([])
-        self._market, self._macro = KpiStrip(), KpiStrip()
-        for strip, wanted in ((self._market, False), (self._macro, True)):
-            group_cards = [c for c in cards if (c["ticker"] in MACRO_TICKERS) == wanted]
-            for i, (g, group) in enumerate(groupby(group_cards, key=lambda c: _MARKET_GROUPS.get(c["ticker"], 3))):
+        self._market, self._us, self._macro = KpiStrip(), KpiStrip(), KpiStrip()
+        self._market_strips = (self._market, self._us, self._macro)
+        for strip, tickers in zip(self._market_strips, (_KR_TICKERS, US_TICKERS, MACRO_TICKERS)):
+            group_cards = [c for c in cards if c["ticker"] in tickers]
+            for i, (_g, group) in enumerate(groupby(group_cards, key=lambda c: _MARKET_GROUPS.get(c["ticker"], 3))):
                 if i:
                     strip.add_divider()
                 for card in group:
                     strip.add(card["ticker"], card["label"], sample=_KPI_PRICE, inline_sub=_KPI_CHANGE)
-                if g == 0:
-                    # Built like the index cells (an empty inline sub-label), so the strip keeps their height.
-                    strip.add("breadth", tr("상승 비율 KS · KQ", "Advancers KS · KQ"), sample=_KPI_PAIR,
-                              inline_sub=" ")
-                    strip.add("foreign", tr("외국인 억 KS · KQ", "Foreign KRW 100M KS · KQ"), sample=_KPI_PAIR,
-                              inline_sub=" ")
-                    # Their two colored numbers are rich text, whose line is a few pixels
-                    # taller than a plain figure's: held to the index figures' height.
-                    plain = strip.cells[group_cards[0]["ticker"]][0].sizeHint().height()
-                    for key in ("breadth", "foreign"):
-                        strip.cells[key][0].setFixedHeight(plain)
+            if strip is self._market:
+                # Built like the index cells (an empty inline sub-label), so the strip keeps their height.
+                strip.add("breadth", tr("상승 비율 KS · KQ", "Advancers KS · KQ"), sample=_KPI_PAIR,
+                          inline_sub=" ")
+                strip.add_divider()
+                for key, label in _FLOW_CELLS:
+                    strip.add(key, label, sample=_KPI_PAIR, inline_sub=" ")
+                # Their two colored numbers are rich text, whose line is a few pixels
+                # taller than a plain figure's: held to the index figures' height.
+                plain = strip.cells[group_cards[0]["ticker"]][0].sizeHint().height()
+                for key in ("breadth", *(k for k, _label in _FLOW_CELLS)):
+                    strip.cells[key][0].setFixedHeight(plain)
+            if strip is self._us:
+                strip.layout().addStretch(1)     # its three cells at the left of a full-width frame (8.114)
             strip.setCursor(Qt.CursorShape.PointingHandCursor)
             strip.setToolTip(tr("Trading Universe에서 보기", "Open in Trading Universe"))
             strip.installEventFilter(self)
             root.addWidget(strip, 0, Qt.AlignmentFlag.AlignLeft)
         self._market_keys = [c["ticker"] for c in cards]
-        self._market_cells = {**self._market.cells, **self._macro.cells}
+        self._market_cells = {k: v for s in self._market_strips for k, v in s.cells.items()}
 
         # The asset KPIs, Total Asset's strip until 8.77: the wealth and each
         # account, then the rates -- two strips at their own width.
@@ -189,17 +198,18 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         # 8.108): the narrower side's cells widen to make up the difference.
         # Until 8.110 the strips were stretched to one width, which spread the
         # cells of the strip with fewer of them apart.
-        market_w = _equal_cells(self._market, self._macro)
+        market_w = _equal_cells(*self._market_strips)
         asset_w = _equal_cells(self._kpi, self._perf)
         gap = self._kpi.sizeHint().width() - self._market.sizeHint().width()
         if gap > 0:
             n = len(self._market.cell_widgets)
-            _equal_cells(self._market, self._macro, width=market_w + -(-gap // n))
+            _equal_cells(*self._market_strips, width=market_w + -(-gap // n))
         elif gap < 0:
             n = len(self._kpi.cell_widgets)
             _equal_cells(self._kpi, self._perf, width=asset_w + -(gap // n))
-        width = max(s.sizeHint().width() for s in (self._market, self._macro, self._kpi))
-        for strip in (self._market, self._macro, self._kpi):
+        width = max(s.sizeHint().width() for s in (*self._market_strips, self._kpi))
+        # The US strip's three cells sit at the left of a frame as wide as the others (8.114).
+        for strip in (*self._market_strips, self._kpi):
             strip.setMinimumWidth(width)
 
         charts = QHBoxLayout()
@@ -247,7 +257,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         return self._market_cells[self._market_keys[i]]
 
     def _strip_of(self, key: str) -> KpiStrip:
-        return self._market if key in self._market.cells else self._macro
+        return next(s for s in self._market_strips if key in s.cells)
 
     def showEvent(self, event):  # noqa: N802 -- Qt override
         super().showEvent(event)
@@ -262,7 +272,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             if obj is self._kpi or obj is self._perf:
                 self.open_tab_requested.emit("assets")
                 return True
-            if obj is self._market or obj is self._macro:
+            if obj in self._market_strips:
                 self.open_tab_requested.emit("universe")
                 return True
         return super().eventFilter(obj, event)
@@ -327,9 +337,9 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._market_status.setToolTip("\n".join(t for t in (text, self._market_error) if t))
 
     def _render_pulse(self, rows: list) -> None:
-        """The KOSPI · KOSDAQ breadth and foreign flows (8.108), each number
-        in its own color, the details in the tooltip; the US 10Y cell's
-        tooltip gets the HY spread."""
+        """The KOSPI · KOSDAQ breadth and the flows (8.108, 8.114: foreign,
+        institutional, futures, program), each number in its own color, the
+        details in the tooltip; the US 10Y cell's tooltip gets the HY spread."""
         p = pulse(rows)
         ks, kq = p["KOSPI"], p["KOSDAQ"]
 
@@ -346,23 +356,34 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
                                    tr("오른 종목 ÷ (상승 + 보합 + 하락), 우선주 포함 (Naver)",
                                       "Rising ÷ (up + flat + down) issues, preferred included (Naver)"),
                                    ks and "KOSPI " + breadth_tip(ks), kq and "KOSDAQ " + breadth_tip(kq)) if t))
-        fk = (ks or {}).get("foreign"), (kq or {}).get("foreign")
-        self._market.set_value("foreign", colored(format_eok(fk[0]), sign(fk[0])) + sep
-                               + colored(format_eok(fk[1]), sign(fk[1])),
-                               tooltip="\n".join(t for t in (
-                                   tr("외국인 현물 순매수 (억원, 장중 잠정치; Naver)",
-                                      "Foreign net buying (KRW 100M, provisional in the session; Naver)"),
-                                   ks and "KOSPI " + foreign_tip(ks), kq and "KOSDAQ " + foreign_tip(kq),
-                                   # The institutions beside them (8.110): foreigners alone or with them.
-                                   (ks or kq) and tr("기관", "Institutions"),
-                                   ks and "KOSPI " + foreign_tip(ks, "institutional"),
-                                   kq and "KOSDAQ " + foreign_tip(kq, "institutional")) if t))
+        def pair(key: str, a, b, tips) -> None:
+            self._market.set_value(key, colored(format_eok(a), sign(a)) + sep + colored(format_eok(b), sign(b)),
+                                   tooltip="\n".join(t for t in tips if t))
+        # The spot flows by investor (8.108; institutions their own cell since 8.114, the tooltip's
+        # second block in 8.110), the KOSPI 200 futures' and the program trading (8.114).
+        for key, head in (("foreign", tr("외국인 현물 순매수 (억원, 장중 잠정치; Naver)",
+                                         "Foreign net buying (KRW 100M, provisional in the session; Naver)")),
+                          ("institutional", tr("기관 현물 순매수 (억원, 장중 잠정치; Naver)",
+                                               "Institutional net buying (KRW 100M, provisional in the session; Naver)"))):
+            pair(key, (ks or {}).get(key), (kq or {}).get(key),
+                 (head, ks and "KOSPI " + foreign_tip(ks, key), kq and "KOSDAQ " + foreign_tip(kq, key)))
+        fut = futures(ks)
+        pair("futures", (fut or {}).get("foreign"), (fut or {}).get("institutional"),
+             (tr("KOSPI 200 선물 최근월물 순매수: 외국인 · 기관 (억원, 장중 잠정치; Naver)",
+                 "KOSPI 200 front-month futures net buying: foreign · institutions "
+                 "(KRW 100M, provisional in the session; Naver)"),
+              futures_tip(fut),
+              fut and tr("만기 주에는 롤오버 매매가 섞인다", "Rollover trades are mixed in on expiry weeks")))
+        pair("program", (ks or {}).get("program"), (kq or {}).get("program"),
+             (tr("프로그램 매매 순매수 합계 (억원, 장중 잠정치; Naver)",
+                 "Program trading net buying, total (KRW 100M, provisional in the session; Naver)"),
+              ks and "KOSPI " + program_tip(ks), kq and "KOSDAQ " + program_tip(kq)))
         tnx_value, _sub = self._macro.cells["^TNX"]
         tnx_value.setToolTip(hy_oas_tip(rows))
         # The index PBRs and the S&P 500 equal-weight gap (8.110).
         for ticker in ("^KS11", "^KQ11"):
             self._market.cells[ticker][0].setToolTip(pbr_tip(rows, ticker))
-        self._market.cells["^GSPC"][0].setToolTip(equal_weight_tip(rows))
+        self._us.cells["^GSPC"][0].setToolTip(equal_weight_tip(rows))
 
     def _perf_series(self) -> dict:
         """perf_series for the current result. The weekly MWR is an XIRR per

@@ -406,23 +406,25 @@ class TestDashboardTab(unittest.TestCase):
         self.assertEqual(start.call_count, 1)
 
     def test_market_strip_has_the_wealth_strips_frame(self):
-        # 8.100 / 8.108: two strips, each as wide and as tall as the wealth strip.
+        # 8.100 / 8.108 / 8.114: three strips, each as wide and as tall as the wealth strip.
         self.tab.resize(1600, 700)
         self.tab.show()
         self.addCleanup(self.tab.close)
         self.tab.set_index_rows(ROWS)
         app.processEvents()
         kpi = self.tab._kpi.geometry()
-        for strip in (self.tab._market, self.tab._macro):
+        for strip in (self.tab._market, self.tab._us, self.tab._macro):
             g = strip.geometry()
             self.assertEqual((g.x(), g.width(), g.height()), (kpi.x(), kpi.width(), kpi.height()))
         self.assertEqual(list(self.tab._market.cells),
-                         ["^KS11", "^KQ11", "breadth", "foreign", "^GSPC", "^IXIC", "^SOX"])
+                         ["^KS11", "^KQ11", "breadth", "foreign", "institutional", "futures", "program"])
+        self.assertEqual(list(self.tab._us.cells), ["^GSPC", "^IXIC", "^SOX"])
         self.assertEqual(list(self.tab._macro.cells), ["KRW=X", "DX-Y.NYB", "^TNX", "KR3YT", "^VIX", "VKOSPI", "CL=F"])
         # 8.110: one cell width over both market strips, so their columns line up.
-        widths = {w.width() for s in (self.tab._market, self.tab._macro) for w in s.cell_widgets.values()}
+        widths = {w.width() for s in (self.tab._market, self.tab._us, self.tab._macro)
+                  for w in s.cell_widgets.values()}
         self.assertEqual(len(widths), 1)
-        for a, b in zip(self.tab._market.cell_widgets.values(), self.tab._macro.cell_widgets.values()):
+        for a, b in zip(self.tab._us.cell_widgets.values(), self.tab._macro.cell_widgets.values()):
             self.assertEqual(a.mapTo(self.tab, a.rect().topLeft()).x(), b.mapTo(self.tab, b.rect().topLeft()).x())
         widths = {w.width() for s in (self.tab._kpi, self.tab._perf) for w in s.cell_widgets.values()}
         self.assertEqual(len(widths), 1)

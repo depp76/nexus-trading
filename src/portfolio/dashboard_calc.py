@@ -21,7 +21,9 @@ from portfolio.assets_calc import mwr
 # USD/KRW and dollars for WTI. Two rows since 8.108: the equity markets
 # (with the KOSPI / KOSDAQ breadth and foreign flows, PULSE_CARDS, between
 # Korea and the US), then the dollar, rates, volatility and oil. 8.110 added the
-# dollar index (DXY) and the Korean 3-year yield to the second row.
+# dollar index (DXY) and the Korean 3-year yield to the second row. Three rows
+# since 8.114: Korea with its breadth and the flows (foreign, institutional,
+# futures, program), the US, then the dollar, rates, volatility and oil.
 MARKET_INDICES = (
     ("KOSPI", "^KS11"),
     ("KOSDAQ", "^KQ11"),
@@ -39,7 +41,9 @@ MARKET_INDICES = (
 MACRO_TICKERS = ("KRW=X", "DX-Y.NYB", "^TNX", "KR3YT", "^VIX", "VKOSPI", "CL=F")     # the second row
 # The S&P 500 equal-weight index: not a card, its gap to the S&P 500 is that card's tooltip (8.110).
 EQUAL_WEIGHT_TICKER = "^SPXEW"
-PULSE_CARDS = ("breadth", "foreign")                             # data.market_pulse, on ^KS11 / ^KQ11
+# data.market_pulse's cells, on ^KS11 / ^KQ11 (8.108; 기관 · 선물 · 프로그램 since 8.114).
+PULSE_CARDS = ("breadth", "foreign", "institutional", "futures", "program")
+US_TICKERS = ("^GSPC", "^IXIC", "^SOX")                          # the US row (8.114)
 _PULSE_TICKERS = (("KOSPI", "^KS11"), ("KOSDAQ", "^KQ11"))
 # The unit of a ticker whose row does not say (a row from an older cache).
 _DEFAULT_MODE = {"^TNX": "bp", "KR3YT": "bp", "^VIX": "abs", "VKOSPI": "abs", "CL=F": "abs", "KRW=X": "abs"}
@@ -101,6 +105,31 @@ def breadth_tip(p: dict | None) -> str:
               f" (상한 {p.get('upper') or 0} · 하한 {p.get('lower') or 0})",
               f"Up {p.get('rise', 0):,} · flat {p.get('steady', 0):,} · down {p.get('fall', 0):,}"
               f" (limit up {p.get('upper') or 0} · limit down {p.get('lower') or 0})")
+
+
+def futures(p: dict | None) -> dict | None:
+    """The KOSPI 200 futures' flows data.market_pulse put on the KOSPI pulse (8.114)."""
+    return (p or {}).get("futures") or None
+
+
+def futures_tip(f: dict | None) -> str:
+    """The futures' foreign / institutional / retail lines: that session and
+    the five-session sum, 억원 (8.114)."""
+    if not f:
+        return ""
+    return "\n".join(f"{label} {foreign_tip(f, key)}" for key, label in (
+        ("foreign", tr("외국인", "Foreign")), ("institutional", tr("기관", "Institutions")),
+        ("personal", tr("개인", "Retail"))))
+
+
+def program_tip(p: dict | None) -> str:
+    """One market's program trading: arbitrage, non-arbitrage and total, 억원 (8.114)."""
+    if not p:
+        return ""
+    return tr(f"{p.get('bizdate') or '-'} 차익 {format_eok(p.get('program_arb'))}억 · "
+              f"비차익 {format_eok(p.get('program_nonarb'))}억 · 합계 {format_eok(p.get('program'))}억",
+              f"{p.get('bizdate') or '-'} arbitrage KRW {format_eok(p.get('program_arb'))}e8 · "
+              f"non-arbitrage {format_eok(p.get('program_nonarb'))}e8 · total {format_eok(p.get('program'))}e8")
 
 
 def foreign_tip(p: dict | None, group: str = "foreign") -> str:
