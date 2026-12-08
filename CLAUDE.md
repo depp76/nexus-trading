@@ -168,7 +168,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger` (the Total Assets chart window `assets_chart` was removed on 2026-12-06: its chart is the Dashboard's `AssetChart`, docs/ui.md 8.88); import from `ui.dialogs`;
   `StockMaDialog` is split into mixins over shared dialog state since 2026-11-15: `stock_ma_plot`
   (panels, slots, margins, end labels, toggles), `stock_ma_hover` (crosshair/hover), `stock_ma_view`
-  (pan/zoom/period/autofit), plus `stock_ma_side` (right panel), `stock_ma_consts`, `stock_ma_helpers`;
+  (pan/zoom/period/autofit), plus `stock_ma_axis` (the monthly date axis, docs/ui.md 8.120), `stock_ma_side` (right panel), `stock_ma_consts`, `stock_ma_helpers`;
   for a KOSPI/KOSDAQ stock the dialog has `차트 | 기업 정보` tabs -- `stock_financials.py` `StockFinancialsTab`,
   DART results and segments, numbers from the Qt-free `ui/dart_financials_model.py`; docs/ui.md 8.34),
   `history_table.py` (cell factories, `fill_table_rows`, `SectionTable` + the column
