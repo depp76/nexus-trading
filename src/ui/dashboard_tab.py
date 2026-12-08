@@ -38,9 +38,9 @@ from ui.common import (
 )
 from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, fill_asset_kpis
 from portfolio.dashboard_calc import (
-    MACRO_TICKERS, asset_series, breadth_sign, breadth_tip, change_digits, composition, foreign_tip,
-    format_breadth, format_change, format_eok, format_price, hy_oas_tip, market_cards, mwr_series,
-    perf_series, pulse,
+    MACRO_TICKERS, asset_series, breadth_sign, breadth_tip, change_digits, composition, equal_weight_tip,
+    foreign_tip, format_breadth, format_change, format_eok, format_price, hy_oas_tip, market_cards,
+    mwr_series, pbr_tip, perf_series, pulse,
 )
 from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfChart
 
@@ -49,9 +49,24 @@ _KPI_CHANGE = "-$00.00"           # the widest change a market cell reserves (8.
 _KPI_PAIR = "-00,000 · -0,000"    # a KOSPI · KOSDAQ pair cell (8.108)
 # The market strips' groups, divided like the asset strips (8.100, 8.108):
 # Korea with its breadth and foreign flows, then the US with SOX; the second
-# strip has the dollar, then rates, volatility and oil.
+# strip has the dollar and rates, then volatility and oil. Both strips are
+# four cells and three since 8.110, so with one cell width their columns and
+# dividers line up.
 _MARKET_GROUPS = {"^KS11": 0, "^KQ11": 0, "^GSPC": 1, "^IXIC": 1, "^SOX": 1,
-                  "KRW=X": 2, "^TNX": 3, "^VIX": 3, "VKOSPI": 3, "CL=F": 3}
+                  "KRW=X": 2, "DX-Y.NYB": 2, "^TNX": 2, "KR3YT": 2, "^VIX": 3, "VKOSPI": 3, "CL=F": 3}
+
+
+def _equal_cells(*strips: KpiStrip, width: int | None = None) -> int:
+    """Give every cell of `strips` one width (docs/ui.md 8.110), the widest
+    one's unless `width` is given: the cells start at even steps instead of
+    each taking its own content's width plus a share of the strip's slack.
+    Returns the width."""
+    cells = [c for s in strips for c in s.cell_widgets.values()]
+    if width is None:
+        width = max(c.sizeHint().width() for c in cells)
+    for c in cells:
+        c.setFixedWidth(width)
+    return width
 
 
 def _color(v):
@@ -169,7 +184,20 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
                 self._ledger_widgets.add(w)
         for strip in (self._kpi, self._perf):
             root.addWidget(strip, 0, Qt.AlignmentFlag.AlignLeft)
-        # The market strips and the wealth strip one width (8.100, 8.108).
+        # One cell width per section, the market cells and the asset cells
+        # (8.110), and the market strips as wide as the wealth strip (8.100,
+        # 8.108): the narrower side's cells widen to make up the difference.
+        # Until 8.110 the strips were stretched to one width, which spread the
+        # cells of the strip with fewer of them apart.
+        market_w = _equal_cells(self._market, self._macro)
+        asset_w = _equal_cells(self._kpi, self._perf)
+        gap = self._kpi.sizeHint().width() - self._market.sizeHint().width()
+        if gap > 0:
+            n = len(self._market.cell_widgets)
+            _equal_cells(self._market, self._macro, width=market_w + -(-gap // n))
+        elif gap < 0:
+            n = len(self._kpi.cell_widgets)
+            _equal_cells(self._kpi, self._perf, width=asset_w + -(gap // n))
         width = max(s.sizeHint().width() for s in (self._market, self._macro, self._kpi))
         for strip in (self._market, self._macro, self._kpi):
             strip.setMinimumWidth(width)
@@ -324,9 +352,17 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
                                tooltip="\n".join(t for t in (
                                    tr("외국인 현물 순매수 (억원, 장중 잠정치; Naver)",
                                       "Foreign net buying (KRW 100M, provisional in the session; Naver)"),
-                                   ks and "KOSPI " + foreign_tip(ks), kq and "KOSDAQ " + foreign_tip(kq)) if t))
+                                   ks and "KOSPI " + foreign_tip(ks), kq and "KOSDAQ " + foreign_tip(kq),
+                                   # The institutions beside them (8.110): foreigners alone or with them.
+                                   (ks or kq) and tr("기관", "Institutions"),
+                                   ks and "KOSPI " + foreign_tip(ks, "institutional"),
+                                   kq and "KOSDAQ " + foreign_tip(kq, "institutional")) if t))
         tnx_value, _sub = self._macro.cells["^TNX"]
         tnx_value.setToolTip(hy_oas_tip(rows))
+        # The index PBRs and the S&P 500 equal-weight gap (8.110).
+        for ticker in ("^KS11", "^KQ11"):
+            self._market.cells[ticker][0].setToolTip(pbr_tip(rows, ticker))
+        self._market.cells["^GSPC"][0].setToolTip(equal_weight_tip(rows))
 
     def _perf_series(self) -> dict:
         """perf_series for the current result. The weekly MWR is an XIRR per

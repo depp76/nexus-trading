@@ -237,7 +237,7 @@ def _quote_sources(rows: list) -> tuple[list, list, list]:
         if item.get("is_index", False):
             if ticker in ("^KS11", "KS11", "KOSPI", "^KQ11", "KQ11", "KOSDAQ"):
                 kr_index_tickers.append(ticker)
-            elif ticker.startswith("^") or ticker in ("CL=F", "KRW=X"):
+            elif ticker.startswith("^") or ticker in ("CL=F", "KRW=X", "DX-Y.NYB"):
                 us_yf_tickers.append(ticker)
         elif item.get("market") in ("KOSPI", "KOSDAQ"):
             kr_tickers.append(ticker)

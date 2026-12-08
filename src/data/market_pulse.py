@@ -4,7 +4,7 @@ Dashboard's market strip (docs/ui.md 8.108).
 One Naver call per market a refresh: ``m.stock.naver.com/api/index/<M>/integration``
 carries the day's up / steady / down counts (``upDownStockInfo``) and the
 investor groups' net buying (``dealTrendInfo``, 억원, provisional in the
-session). The five-session sum adds the four sessions before it from
+session; the foreign and, since 8.110, the institutional figure). The five-session sums add the four sessions before it from
 ``/api/index/<M>/trend?bizdate=`` -- a past session never changes, so each is
 asked once a process; the session dates come from ``/price`` once a day.
 
@@ -39,7 +39,9 @@ FLOW_SESSIONS = 5
 _BASE = "https://m.stock.naver.com/api/index"
 
 _LOCK = threading.Lock()
-_PAST_FOREIGN: dict[tuple[str, str], int] = {}      # (market, YYYYMMDD) -> 억원, past sessions only
+# (market, YYYYMMDD) -> {"foreign", "institutional"} in 억원, past sessions only.
+_PAST_FLOWS: dict[tuple[str, str], dict] = {}
+FLOW_GROUPS = (("foreign", "foreignValue"), ("institutional", "institutionalValue"))
 _DATES: dict[str, tuple[str, list[str]]] = {}        # market -> (asked on, [YYYYMMDD newest first])
 
 _FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2"
@@ -78,22 +80,26 @@ def _session_dates(market: str, today: str) -> list[str]:
     return dates
 
 
-def _past_foreign(market: str, bizdate: str) -> int | None:
+def _past_flows(market: str, bizdate: str) -> dict:
+    """{"foreign", "institutional"} (억원, None when missing) of a past session,
+    asked once a process when both came back."""
     with _LOCK:
-        if (market, bizdate) in _PAST_FOREIGN:
-            return _PAST_FOREIGN[(market, bizdate)]
-    value = _int((_get(f"{_BASE}/{market}/trend?bizdate={bizdate}") or {}).get("foreignValue"))
-    if value is not None:
+        if (market, bizdate) in _PAST_FLOWS:
+            return _PAST_FLOWS[(market, bizdate)]
+    body = _get(f"{_BASE}/{market}/trend?bizdate={bizdate}") or {}
+    flows = {key: _int(body.get(field)) for key, field in FLOW_GROUPS}
+    if None not in flows.values():
         with _LOCK:
-            _PAST_FOREIGN[(market, bizdate)] = value
-    return value
+            _PAST_FLOWS[(market, bizdate)] = flows
+    return flows
 
 
 def fetch_market_pulse(market: str, today: str | None = None) -> dict | None:
     """{"rise", "steady", "fall", "upper", "lower", "ratio" (0-1), "bizdate"
     (YYYY-MM-DD), "foreign" (억원, that session), "foreign_5d" (억원, the five
-    sessions to it; None when one of them did not come back)} of one market;
-    None when Naver gave nothing usable."""
+    sessions to it; None when one of them did not come back), "institutional"
+    and "institutional_5d" alike (docs/ui.md 8.110)} of one market; None when
+    Naver gave nothing usable."""
     today = today or _dt.date.today().strftime("%Y%m%d")
     try:
         body = _get(f"{_BASE}/{market}/integration") or {}
@@ -107,17 +113,21 @@ def fetch_market_pulse(market: str, today: str | None = None) -> dict | None:
     total = counts["rise"] + counts["steady"] + counts["fall"]
     deal = body.get("dealTrendInfo") or {}
     bizdate = str(deal.get("bizdate") or "")
-    foreign = _int(deal.get("foreignValue"))
+    today_flows = {key: _int(deal.get(field)) for key, field in FLOW_GROUPS}
     out = {**counts, "ratio": counts["rise"] / total if total else None,
-           "bizdate": f"{bizdate[:4]}-{bizdate[4:6]}-{bizdate[6:]}" if len(bizdate) == 8 else None,
-           "foreign": foreign, "foreign_5d": None}
-    if foreign is None or len(bizdate) != 8:
+           "bizdate": f"{bizdate[:4]}-{bizdate[4:6]}-{bizdate[6:]}" if len(bizdate) == 8 else None}
+    for key, _field in FLOW_GROUPS:
+        out[key], out[f"{key}_5d"] = today_flows[key], None
+    if all(v is None for v in today_flows.values()) or len(bizdate) != 8:
         return out
     try:
         before = [d for d in _session_dates(market, today) if d < bizdate][:FLOW_SESSIONS - 1]
-        past = [_past_foreign(market, d) for d in before]
-        if len(before) == FLOW_SESSIONS - 1 and None not in past:
-            out["foreign_5d"] = foreign + sum(past)
+        past = [_past_flows(market, d) for d in before]
+        if len(before) == FLOW_SESSIONS - 1:
+            for key, _field in FLOW_GROUPS:
+                values = [today_flows[key], *(f[key] for f in past)]
+                if None not in values:
+                    out[f"{key}_5d"] = sum(values)
     except PAYLOAD_ERRORS as e:
         logger.info("[market_pulse] %s past flows failed: %s", market, e)
     return out
@@ -193,6 +203,6 @@ def attach_market_pulse(rows: list) -> bool:
 def reset() -> None:
     """Forget the cached sessions (tests)."""
     with _LOCK:
-        _PAST_FOREIGN.clear()
+        _PAST_FLOWS.clear()
         _DATES.clear()
         _HY.clear()
