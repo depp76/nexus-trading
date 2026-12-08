@@ -84,6 +84,20 @@ class TestDailyValues(unittest.TestCase):
         self.assertAlmostEqual(s["twr_ytd"], s["twr"])                          # no earlier year
         self.assertAlmostEqual(s["kospi"], 109 / 100 - 1)
 
+    def test_an_overflowing_annual_rate_is_none(self):
+        # 100 -> 800 in one day: 8 ** 365 overflows a float (code review/codex.md P0).
+        flows = [{"id": 1, "date": "2026-01-05", "kind": "deposit", "amount": 100.0, "source": "manual"}]
+        trades = [{"ticker": "AAA", "market": "KOSPI", "buy_date": "2026-01-05", "buy_price": 100.0, "qty": 1.0,
+                   "buy_amount": 100.0, "sell_date": "", "sell_qty": 0.0, "sell_amount": 0.0}]
+        out = build({"flows": flows, "trades": trades, "kospi": {"2026-01-05": 100.0, "2026-01-06": 101.0},
+                     "prices": {"AAA": {"2026-01-05": 100.0, "2026-01-06": 800.0}},
+                     "fx": {"2026-01-02": 1400.0}}, "2026-01-06")
+        s = out["summary"]
+        self.assertAlmostEqual(s["total"], 800.0)
+        self.assertAlmostEqual(s["twr"], 7.0)
+        self.assertIsNone(s["twr_annual"])
+        self.assertIsNone(s["twr_usd_annual"])
+
     def test_build_from_thread_inputs(self):
         out = build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
                     "2026-01-16")
