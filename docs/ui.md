@@ -2528,3 +2528,14 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
 - **연결**: `DashboardTab.ma_chart_requested(ticker)` → `MainWindow._open_index_chart` → `UniverseTab.open_ma_chart(ticker)`(Universe의 행에서 이름 · 시장 · 변화 단위를 찾아
   `_on_ma_chart_requested`). 탭끼리 직접 참조하지 않는다(8.76). Universe에 아직 그 행이 없으면(첫 시세 전) 대시보드 제목 줄에 "시세를 아직 받지 못해 차트를 열 수 없습니다".
 - 테스트: `test_dashboard.py` `test_an_index_cell_opens_its_ma_chart`, `TestMainWindowWiring`(Universe 경로 · 행 없을 때 안내).
+
+### 8.120 이평 차트 x축에 매월 (2026-12-08, 사용자 지시)
+
+- **요청**: MA 차트 x축에 매월이 표시되도록. 전에는 `AutoDateLocator`(눈금 4~9개)라 1년 보기도 두세 달 간격이었다.
+- **변경** (`ui/dialogs/stock_ma_axis.py` `install_month_axis`, `StockMaDialog`의 모든 패널):
+  - 매월 1일에 눈금. 라벨은 첫 라벨과 1월이 `yy.mm`(26.01), 나머지는 `mm`(02, 03 …).
+  - 라벨이 축 폭에 다 들어가면 매월, 안 들어가면 2 · 3 · 6 · 12개월마다 라벨(1월부터 세어 이동해도 같은 달)이고 사이 달은 라벨 없는 작은 눈금(minor).
+    폭은 그리는 때마다 차트 글꼴로 잰다(`TextPath`) — 확대 · 이동 · 창 크기 변경에 따라 바뀐다.
+  - 보이는 구간이 75일보다 짧으면(1개월 보기) 월초가 한두 개라 예전처럼 일 단위(`mm.dd`).
+  - 1400px 창 기준 실측: 1년 매월, 3년 2개월마다, 10년 6개월마다(+매월 눈금).
+- 테스트: `test_stock_ma_axis.py`.

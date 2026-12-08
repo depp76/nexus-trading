@@ -29,6 +29,7 @@ from ui.dialogs.stock_ma_consts import (
     _CHANNEL_KEYS, _CHANNEL_COLOR, _LINE_TOGGLE, _PRICE_TOGGLES,
     _SLOT_RATIOS, _TICK_PT, _INDEX_COLOR,
 )
+from ui.dialogs.stock_ma_axis import install_month_axis
 from ui.dialogs.stock_ma_helpers import _make_bars, _compact
 from ui.colors import PROFIT, LOSS, MA_RAMP, MA_DIV_LONG_COLOR, MA_DIV_NEUTRAL_PCT
 from ui.theme import ACCENT, TEXT, TEXT_MUTED, TEXT_FAINT, LINE, INK_ON_LIGHT
@@ -84,8 +85,8 @@ class _PlotMixin:
                 ax.spines[spine].set_visible(False)
             for spine in ("left", "bottom"):
                 ax.spines[spine].set_color(LINE)
-            ax.xaxis.set_major_formatter(mdates.DateFormatter("%y.%m"))
-            ax.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=4, maxticks=9))
+            ax.tick_params(axis="x", which="minor", length=2, colors=TEXT_MUTED)
+            install_month_axis(ax, _TICK_PT)        # every month on the date axis (8.120)
             self._crosshairs.append(ax.axvline(self._x[-1], color=ACCENT, linewidth=1, linestyle=(0, (3, 3)),
                                                visible=False, zorder=6))
 
