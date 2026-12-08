@@ -499,7 +499,8 @@ class AssetTrendThread(QThread):
         us = [t for t in held if not is_kr_code(t)]
         live = {}
         try:
-            live.update(get_kr_prices(kr) if kr else {})
+            # The combined KRX + NXT price, as the daily bars are since 2026-09-14 (docs/ui.md 8.107).
+            live.update(get_kr_prices(kr, nxt=True) if kr else {})
             for sym, q in (yf_quote_batch(us, timeout=10) if us else {}).items():
                 if isinstance(q, dict) and q.get("regularMarketPrice"):
                     live[sym] = float(q["regularMarketPrice"])

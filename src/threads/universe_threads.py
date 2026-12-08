@@ -318,12 +318,11 @@ class UniverseLightweightFetchThread(QThread):
                 if _apply_quote(item, new_price):
                     try:
                         chg_mode = item.get("change_mode", "pct")
-                        # The price and its changes follow the shown quote (NXT's in its
-                        # sessions); the MA divergences stay on the KRX price (docs/ui.md 8.97).
+                        # Every change follows the shown quote (NXT's in its sessions; the
+                        # MA divergences too since docs/ui.md 8.107).
                         quote = kr_quotes.get(ticker)
                         chg = fetch_historical_changes(
                             ticker, new_price, mode=chg_mode,
-                            krx_price=quote.krx_price if quote else None,
                             quote_date=quote.traded_on if quote else None)
                         item["changes"] = chg
                         if item.get("is_index", False):

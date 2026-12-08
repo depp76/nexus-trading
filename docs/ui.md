@@ -2332,3 +2332,18 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **영향**: 전략 개발 구간(2021-2024)과 2025 홀드아웃은 KRX 종가 그대로(영향 없음). 2026-09-14 이후를 포함하는 실행, Total Asset의 그 뒤 평가, 지표 · 차트는 통합 종가.
   실시간 값 중 KRX 가격을 쓰는 것(8.97: Total Asset 오늘 값, MA 괴리율의 `krx_price`)은 정규장 밖에서 다음 날 일봉(통합)과 어긋날 수 있다 — 바꿀지는 별도 결정.
 - 테스트: `test_kr_history_fallback.py`가 `UN` 요청을 확인. `test_kis_rate.py`의 여러 스레드 간격 테스트는 실제 깨어난 시각 대신 고정 시계에서 배정된 대기를 검사한다(부하 시 가끔 실패하던 것).
+
+### 8.107 Total Asset 오늘 값 · MA 이격도도 통합 가격으로 (2026-12-08, 사용자 결정)
+
+- **배경**: 일봉이 2026-09-14부터 KRX + NXT 통합 종가다(8.106). 그런데 8.97은 Total Asset의 오늘 값과 MA20 · MA60 이격도를 KRX 가격으로 두었다
+  (그때 일봉이 KRX라고 보았기 때문). 그래서 저녁(15:30~20:00 이후)에는
+  - Total Asset · 대시보드가 KRX 가격으로 오늘 값을 냈다가 다음 날 같은 날이 통합 종가로 다시 계산돼 어제 값이 바뀌었고,
+  - Trading History(이미 NXT 가격)와 Total Asset의 같은 종목 평가액이 달랐고,
+  - 이격도의 분자(KRX 현재가)와 분모(통합 일봉 평균)의 기준이 달랐다.
+- **바뀐 것**
+  - Total Asset `_overlay_live`: `get_kr_prices(kr, nxt=True)` — 정규장에는 KRX 가격 그대로, 그 밖에는 NXT 가격. NXT 20:00 마감가는 그날 통합 일봉 종가와 같다
+    (Naver 응답의 `overMarketPriceInfo`가 마감 뒤에도 남는다). 대시보드는 Total Asset 결과를 받으므로 함께 바뀐다.
+  - MA20 · MA60 이격도: 화면 가격으로(`fetch_historical_changes`의 `krx_price` 인자 삭제). 전체 갱신 · 종목 추가 · 60초 갱신 모두.
+- **그대로 둔 것**: 지수 PBR의 가중치인 종목 장부가액(`book_price` = KRX 가격, KRX 시가총액에 맞춘 값 — 차이가 미미). 전략 · 백테스트는 일봉만 쓴다.
+- **남는 차이**: KIS 잔고 화면의 평가액이 장 마감 뒤 KRX 종가 기준이면 저녁에 한투 앱과 조금 다를 수 있다(History는 전부터 같은 상태).
+- 테스트: `test_review_2026_12_07_codex.py`(이격도가 화면 가격을 따름), `test_nxt_prices.py`(Total Asset도 NXT 요청).

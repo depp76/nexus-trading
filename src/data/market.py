@@ -101,7 +101,7 @@ def _build_kr_stock_res(code, name, market, marcap):
     quote = get_kr_quotes([code], nxt=True).get(code)   # a Universe row: live display (8.97, 8.102)
     current_price = _kr_price_with_fallback(code, {code: quote.price} if quote else {})
     krx_price, quote_date = _krx_basis(quote, current_price)
-    changes = fetch_historical_changes(code, current_price, krx_price=krx_price, quote_date=quote_date)
+    changes = fetch_historical_changes(code, current_price, quote_date=quote_date)
     _, per_vals = _fetch_naver_per_single(code)
     row = {
         "ticker": code,
@@ -150,8 +150,9 @@ def _kr_price_with_fallback(ticker, naver_prices):
 
 
 def _krx_basis(quote, current_price):
-    """(KRX price, quote day) of a Naver quote for the figures that stay on KRX
-    while the shown price is NXT's (docs/ui.md 8.97); the shown price and no day
+    """(KRX price, quote day) of a quote: the KRX price is what the book value
+    behind the index PBR is computed with (docs/ui.md 8.97; the MA divergences
+    follow the shown price since 8.107); the shown price and no day
     when there is no quote (the price then came from the daily history)."""
     if quote is None:
         return current_price, None
@@ -163,8 +164,8 @@ def _fetch_kr_rows(results_list, naver_quotes, progress_callback):
     """Price + historical changes for every listing row on a 20-worker pool:
     {ticker: (name, marcap, price, changes, krx_price)}, reporting (done, total) as
     rows finish. `naver_quotes`: {code: data.quotes.Quote}; the price is the quote's
-    display price (NXT's in its sessions), `krx_price` what the MA divergences
-    and the book value are computed with (docs/ui.md 8.97)."""
+    display price (NXT's in its sessions), `krx_price` what the book value is
+    computed with (docs/ui.md 8.97, 8.107)."""
     naver_prices = {code: q.price for code, q in naver_quotes.items()}
     total = len(results_list)
     done_count = 0
@@ -179,7 +180,7 @@ def _fetch_kr_rows(results_list, naver_quotes, progress_callback):
         current_price = _kr_price_with_fallback(ticker, naver_prices)
         krx_price, quote_date = _krx_basis(naver_quotes.get(ticker), current_price)
 
-        changes = fetch_historical_changes(ticker, current_price, krx_price=krx_price, quote_date=quote_date)
+        changes = fetch_historical_changes(ticker, current_price, quote_date=quote_date)
         with _lock:
             done_count += 1
             count = done_count
