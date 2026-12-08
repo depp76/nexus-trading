@@ -2371,3 +2371,4 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   필요해지면 DXY · `HG=F` 같은 Yahoo 대체 시리즈로 검토한다. 각 값의 관측일 표시는 8.100의 머리줄 갱신 시각 하나 원칙에 따라 늦는 FRED 값에만 둔다.
 - 테스트: `test_market_pulse.py`(비율 · 5일 합계 · 캐시 · 실패 · FRED 파싱 · 재시도), `test_dashboard.py`(카드 순서, 두 줄 폭 · 높이, 색 · 툴팁).
   conftest가 모든 테스트에서 Naver · FRED 호출을 막는다.
+- **고침(2026-12-08)**: 대시보드에 상승 비율 · 외국인이 늘 "-"였다. 값은 Universe 지수 행에 실렸지만 `UniverseTab.index_rows()`가 시세 · 등락 다섯 키만 복사해 `pulse` · `hy_oas`가 대시보드에 닿지 않았고, 60초 갱신도 `_LW_FIELDS`에 없어 새 값을 옮기지 않았다. 둘 다 추가. `test_universe_tab.py`가 Universe → Dashboard 연결과 60초 갱신을 함께 검사한다(대시보드 테스트는 행을 직접 넣어 못 잡았다).
