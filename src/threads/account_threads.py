@@ -439,6 +439,11 @@ class AssetTrendThread(QThread):
     finished = pyqtSignal(object, str)
 
     def run(self):
+        from data_fetcher import kis_history_fallback
+        with kis_history_fallback():              # KIS's daily bars when Naver gives none (8.104)
+            self._run()
+
+    def _run(self):
         import trade_db
         from data_fetcher import get_usd_krw_base_history, get_usd_krw_history
         try:

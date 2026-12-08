@@ -359,8 +359,9 @@ class TestCancelThread(unittest.TestCase):
     def test_the_two_fetch_loops_check_the_request(self):
         import inspect
         from threads.account_threads import AssetTrendThread, KisCashThread
-        for cls in (AssetTrendThread, KisCashThread):
-            self.assertIn("isInterruptionRequested", inspect.getsource(cls.run), cls.__name__)
+        # AssetTrendThread's loop is in _run since 8.104 (run opens the KIS fallback context).
+        for fn in (AssetTrendThread._run, KisCashThread.run):
+            self.assertIn("isInterruptionRequested", inspect.getsource(fn), fn.__qualname__)
 
 
 # ---KIS ---
@@ -440,7 +441,9 @@ class TestKisBoundary(unittest.TestCase):
                     self.assertEqual(flows.fetch_investor_trend("005930"), [])
 
     def test_raw_prices_reissue_a_refused_token(self):
+        # Since 8.104 the page goes through kis._kis_get, which reissues the token.
         from data import raw_prices
+        from data.collectors import kis
         refused, fine = MagicMock(), MagicMock()
         refused.status_code, fine.status_code = 200, 200
         refused.json.return_value = {"rt_cd": "1", "msg_cd": "EGW00123", "msg1": "expired"}
@@ -451,9 +454,9 @@ class TestKisBoundary(unittest.TestCase):
         def get(url, headers, params, timeout):
             sent.append(headers["authorization"])
             return refused if headers["authorization"] == "Bearer old" else fine
-        with patch.object(raw_prices, "_kis_headers", side_effect=lambda _tr: {"authorization": f"Bearer {next(tokens)}"}), \
-                patch.object(raw_prices, "_drop_kis_token") as drop, \
-                patch.object(raw_prices._KIS_SESSION, "get", side_effect=get), \
+        with patch.object(kis, "_kis_headers", side_effect=lambda _tr: {"authorization": f"Bearer {next(tokens)}"}), \
+                patch.object(kis, "_drop_kis_token") as drop, \
+                patch.object(kis._KIS_SESSION, "get", side_effect=get), \
                 patch.object(raw_prices.time, "sleep") as sleep:
             body = raw_prices._get_page("005930", dt.date(2024, 1, 2), dt.date(2024, 1, 5))
         self.assertEqual(body["rt_cd"], "0")

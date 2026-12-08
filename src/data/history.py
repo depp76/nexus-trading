@@ -3,7 +3,15 @@
 Lowest fetch layer above the collectors: routes KR codes/indices to Naver, bond
 yields to their cached pandas series, and everything else to yfinance ->
 yahooquery -> FinanceDataReader. Does not import data.market or
-data.collectors.yahoo, so indicators/yahoo can import it without a cycle."""
+data.collectors.yahoo, so indicators/yahoo can import it without a cycle.
+
+A KR code Naver gives nothing for is asked of KIS (``kr_daily_history``,
+docs/ui.md 8.104) only inside ``kis_history_fallback()`` -- the MA chart and
+Total Asset. The Universe refresh and the strategy datasets read hundreds of
+codes, which would turn a Naver block into thousands of KIS calls; they go on
+to the old yfinance/FDR path. KR indices fall back to Yahoo's ^KS11 / ^KQ11."""
+import contextlib
+import contextvars
 import logging
 from datetime import datetime
 import pandas as pd
@@ -20,13 +28,45 @@ from data.cache import (
     yf_bulk_get,
 )
 from data.frames import _to_polars
+from data.collectors.kis import KIS_ERRORS, kis_error_text
 from data.collectors.naver import _fast_kr_history, _get_kr3y_df
+from data.raw_prices import get_kis_daily_history
 
 logger = logging.getLogger(__name__)
 
 # Per-(ticker, start) locks for the single-flight path in get_historical_data,
 # keyed the same as _HIST_CACHE.
 _HIST_KEY_LOCKS = KeyedLocks()
+
+_KIS_FALLBACK = contextvars.ContextVar("kis_history_fallback", default=False)
+
+
+@contextlib.contextmanager
+def kis_history_fallback():
+    """Inside it, a KR code's daily history Naver gives nothing for is asked
+    of KIS (docs/ui.md 8.104). A QThread's run() opens it for its own thread;
+    a pool worker it starts does not inherit it."""
+    token = _KIS_FALLBACK.set(True)
+    try:
+        yield
+    finally:
+        _KIS_FALLBACK.reset(token)
+
+
+def kr_daily_history(code: str, start: str) -> pl.DataFrame:
+    """A KR code's daily bars: Naver's chart API, then KIS's adjusted daily
+    bars inside kis_history_fallback(); an empty frame when neither answers."""
+    df = _fast_kr_history(code, start)
+    if not df.is_empty() or not _KIS_FALLBACK.get():
+        return df
+    try:
+        df = get_kis_daily_history(code, start)
+    except KIS_ERRORS as e:
+        logger.warning("[history] Naver gave nothing and KIS failed for %s: %s", code, kis_error_text(e))
+        return pl.DataFrame()
+    if not df.is_empty():
+        logger.warning("[history] %s daily bars from KIS (Naver gave nothing)", code)
+    return df
 
 
 def _cached_entry(cache_key):
@@ -116,7 +156,7 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
                 return df
 
         if is_kr_code(ticker):
-            df = _fast_kr_history(ticker, start)
+            df = kr_daily_history(ticker, start)
             if not df.is_empty():
                 return df
 

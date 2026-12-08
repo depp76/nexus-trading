@@ -8,6 +8,13 @@ same fetch with the switch off, the independent source ``data.price_crosscheck``
 against Naver. Neither is used by the app's own data paths, they touch no cache, and they never
 return a row after ``max_date`` (default: the end of the development window, 2024-12-31), so
 the holdout year cannot enter through them.
+
+``get_kis_daily_history`` (docs/ui.md 8.104) is the one app path: the split-adjusted daily bars
+up to today in Naver's frame shape, the fallback of ``data.history`` when Naver's chart API gives
+nothing -- for the MA chart and Total Asset only (``history.kis_history_fallback``), never the
+strategy datasets, so the hold-out guard above is not involved.
+Every page goes through ``collectors.kis._kis_get``: paced with every other KIS call, the token
+and the per-second limit retried there (docs/ui.md 8.101).
 """
 import logging
 import time
@@ -15,8 +22,7 @@ from datetime import date, datetime, timedelta
 
 import polars as pl
 
-from data.cache import _KIS_SESSION
-from data.collectors.kis import KIS_ERRORS, _KIS_BASE_URL, _drop_kis_token, _kis_headers, _token_rejected
+from data.collectors.kis import KIS_ERRORS, _kis_get
 
 logger = logging.getLogger(__name__)
 
@@ -53,21 +59,14 @@ def rows_to_frame(rows: list[dict]) -> pl.DataFrame:
 
 def _get_page(ticker: str, start: date, cursor: date, attempts: int = 4, adjusted: bool = False) -> dict:
     """One KIS page; HTTP errors (KIS answers 500 or a rt_cd error under bursts) are retried with a growing pause.
-    A reply refusing the access token drops the cached one first, so the retry is made with a new token
-    (as collectors.kis._kis_get does; review 2026-12-02)."""
+    A refused token is reissued and retried in _kis_get (review 2026-12-02), which also paces the call."""
     params = {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": ticker,
               "FID_INPUT_DATE_1": start.strftime("%Y%m%d"), "FID_INPUT_DATE_2": cursor.strftime("%Y%m%d"),
               "FID_PERIOD_DIV_CODE": "D", "FID_ORG_ADJ_PRC": "0" if adjusted else "1"}
     for k in range(attempts):
         try:
-            headers = _kis_headers("FHKST03010100")
-            r = _KIS_SESSION.get(
-                f"{_KIS_BASE_URL}/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
-                headers=headers, params=params, timeout=10)
-            if _token_rejected(r):
-                _drop_kis_token(str(headers.get("authorization", "")).removeprefix("Bearer "))
-                if k < attempts - 1:
-                    continue                    # at once, with the token the next _kis_headers issues
+            r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice", "FHKST03010100",
+                         params, timeout=10)
             r.raise_for_status()
             body = r.json()
             if body.get("rt_cd") == "0":
@@ -95,13 +94,13 @@ def get_adjusted_daily_prices(ticker: str, start: date, end: date | None = None,
 
 
 def _get_daily_prices(ticker: str, start: date, end: date | None, max_date: date, pause: float,
-                      adjusted: bool) -> pl.DataFrame:
+                      adjusted: bool, attempts: int = 4) -> pl.DataFrame:
     """Pages backwards through KIS, 100 sessions per call."""
     stop = min(end or max_date, max_date)
     cursor = stop
     rows: dict[date, dict] = {}
     while cursor >= start:
-        body = _get_page(ticker, start, cursor, adjusted=adjusted)
+        body = _get_page(ticker, start, cursor, attempts=attempts, adjusted=adjusted)
         page = parse_kis_daily_rows(body.get("output2", []), max_date)
         if not page:
             break
@@ -112,6 +111,20 @@ def _get_daily_prices(ticker: str, start: date, end: date | None, max_date: date
         if oldest <= start or oldest >= cursor + timedelta(days=1):
             break
         cursor = oldest - timedelta(days=1)
-        time.sleep(pause)
+        if pause:
+            time.sleep(pause)
     logger.info("%s daily prices %s: %d rows", "adjusted" if adjusted else "raw", ticker, len(rows))
     return rows_to_frame([rows[d] for d in sorted(rows)])
+
+
+def get_kis_daily_history(ticker: str, start: str) -> pl.DataFrame:
+    """Split-adjusted daily bars of a KRX code from `start` (YYYY-MM-DD) to
+    today, shaped like naver._fast_kr_history's frame (Date, Open, High, Low,
+    Close, Volume as floats): data.history's fallback when Naver gives nothing
+    (docs/ui.md 8.104). Today's bar is the session so far. Raises a KIS_ERRORS
+    member when a page fails."""
+    first = date.fromisoformat(start)
+    df = _get_daily_prices(ticker, first, None, date.today(), pause=0.0, adjusted=True, attempts=2)
+    if df.is_empty():
+        return pl.DataFrame()
+    return df.select("Date", *(pl.col(c).cast(pl.Float64) for c in ("Open", "High", "Low", "Close", "Volume")))
