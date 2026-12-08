@@ -357,8 +357,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         if not auto:
             missing = result.get("missing") or []
             self.status_message.emit(tr("총자산 계산 완료", "Total assets ready") + (tr(
-                f" · 시세 없는 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",
-                f" · {len(missing)} tickers without prices valued at cost ({', '.join(missing)})") if missing else ""))
+                f" · 시세 · 환율 없는 보유 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",
+                f" · {len(missing)} held tickers without a price or FX rate valued at cost ({', '.join(missing)})") if missing else ""))
 
     # ---closed weeks (docs/ui.md 8.59) ---
     def _save_new_snapshots(self, result: dict) -> bool:

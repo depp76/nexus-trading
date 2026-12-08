@@ -64,6 +64,11 @@ class Series:
         i = bisect.bisect_right(self.dates, date) - 1
         return self._values[i] if i >= 0 else None
 
+    def date_at(self, date: str) -> str | None:
+        """The date of the value `at` gives (the last one on or before `date`)."""
+        i = bisect.bisect_right(self.dates, date) - 1
+        return self.dates[i] if i >= 0 else None
+
     def __bool__(self):
         return bool(self.dates)
 
@@ -134,6 +139,35 @@ def _series_close(t: dict, day: str, prices: dict, fx: Series, us_tickers: set[s
     """`_close` without its buy-price fallback: None when the series has no value."""
     close, ok = _close(t, day, prices, fx, us_tickers)
     return close if ok else None
+
+
+def fallback_tickers(trades: list[dict], prices: dict, fx: Series, us_tickers: set[str], day: str) -> list[str]:
+    """The tickers of the lots held on `day` that are valued at their buy
+    price there (`_close`: no price series, or a US close without a USD/KRW
+    rate) -- the build's "missing" (code review/codex.md, 2026-12-08: it was
+    every traded ticker with an empty series, sold ones included and a US
+    holding without a rate left out)."""
+    return sorted({t.get("ticker") or "" for t in trades
+                   if _held_qty(t, day) and not _close(t, day, prices, fx, us_tickers)[1]})
+
+
+def lagging_tickers(trades: list[dict], prices: dict, us_tickers: set[str], kr_sessions: Series,
+                    us_sessions: Series, day: str) -> list[str]:
+    """The tickers of the lots held on `day` whose close there comes from an
+    earlier session than their market's last one on or before `day` (KOSPI's
+    dates for a KR lot, the US series' dates for a US one): a series that
+    stopped early -- a failed fetch, or a halted stock (docs/ui.md 8.99)."""
+    out = set()
+    for t in trades:
+        ticker = t.get("ticker") or ""
+        series = prices.get(ticker)
+        if not series or not _held_qty(t, day):
+            continue
+        used = series.date_at(day)
+        market = (us_sessions if ticker in us_tickers else kr_sessions).date_at(day)
+        if used and market and used < market:
+            out.add(ticker)
+    return sorted(out)
 
 
 def _cost(t: dict, qty: float) -> float:
@@ -560,6 +594,13 @@ def week_closed(date: str, today: str) -> bool:
     return _dt.date.fromisoformat(today) > friday + _dt.timedelta(days=2)
 
 
+# A closed week whose last day has a lagging price series (lagging_tickers)
+# waits this many days past its closing Monday for the series to catch up,
+# then is saved as it is: a failed fetch recovers by then, a halted stock
+# never does and must not hold every later week back (docs/ui.md 8.99).
+LAG_GRACE_DAYS = 7
+
+
 def snapshot_of(row: dict) -> dict:
     """The snapshot of a weekly row: its week, date and SNAPSHOT_KEYS."""
     return {"week": week_key(row["date"]), "date": row["date"], **{k: float(row[k]) for k in SNAPSHOT_KEYS}}
@@ -578,7 +619,9 @@ def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
     Returns (new, diffs): `new` are snapshots of closed weeks that have none
     yet -- not taken while a lot of the week's last day was valued at its buy
     price (`stale`, no price series) or USD/KRW fell back to Yahoo for every
-    day, so a bad day is not frozen; `diffs` maps the week of every closed
+    day, so a bad day is not frozen, nor within LAG_GRACE_DAYS of the close
+    while a lot's series stopped before its market's last session
+    (`lagging`, 8.99); `diffs` maps the week of every closed
     row whose total or principal now differs from its snapshot to that
     snapshot. The open week is never in either."""
     new, diffs = [], {}
@@ -588,7 +631,10 @@ def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
         key = week_key(row["date"])
         snap = saved.get(key)
         if snap is None:
-            if not row.get("stale") and fx_source != "yahoo":
+            year, week = week_of(row["date"])
+            waiting = (row.get("lagging") and _dt.date.fromisoformat(today)
+                       <= _dt.date.fromisocalendar(year, week, 5) + _dt.timedelta(days=2 + LAG_GRACE_DAYS))
+            if not row.get("stale") and not waiting and fx_source != "yahoo":
                 new.append(snapshot_of(row))
         elif snapshot_differs(snap, row):
             diffs[key] = snap
@@ -599,8 +645,8 @@ def build(inputs: dict, today: str) -> dict:
     """Everything the tab shows, from AssetTrendThread's result (its
     "splits": orig_key -> KIS-settled buy factor, docs/ui.md 8.58; "snapshots":
     week -> its saved snapshot, 8.59): {"daily", "weekly", "snapshot_new",
-    "snapshot_diffs" (reconcile_snapshots), "summary", "missing", "fx_source"} (missing = held tickers
-    without a price series, valued at their buy price; fx_source = where
+    "snapshot_diffs" (reconcile_snapshots), "summary", "missing", "fx_source"} (missing = the tickers
+    held on the last day and valued at their buy price there, `fallback_tickers`; fx_source = where
     USD/KRW came from, passed through)."""
     flows, trades = inputs.get("flows", []), inputs.get("trades", [])
     prices = {t: Series(p) for t, p in inputs.get("prices", {}).items()}
@@ -614,6 +660,9 @@ def build(inputs: dict, today: str) -> dict:
     days = valuation_days(flows, trades, calendar_days, today)
     daily = chain_twr(daily_values(flows, trades, prices, fx, days, us))
     weekly = weekly_rows(daily, kospi)
+    us_sessions = Series({d: 1.0 for t in us if t in prices for d in prices[t].dates})
+    for row in weekly:
+        row["lagging"] = lagging_tickers(trades, prices, us, kospi, us_sessions, row["date"])
     snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, inputs.get("snapshots") or {}, today,
                                                        inputs.get("fx_source", "base"))
     return {"daily": daily, "weekly": weekly,
@@ -621,7 +670,7 @@ def build(inputs: dict, today: str) -> dict:
             "snapshots": dict(inputs.get("snapshots") or {}), "today": today,
             "summary": summary(daily, kospi, today[:4]),
             "breakdown": pl_breakdown(flows, trades, prices, fx, us, today),
-            "missing": sorted(t for t, s in prices.items() if not s),
+            "missing": fallback_tickers(trades, prices, fx, us, daily[-1]["date"]) if daily else [],
             "fx_source": inputs.get("fx_source", "base")}
 
 
