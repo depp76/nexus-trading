@@ -889,14 +889,14 @@ class TestLivePriceOverlay(unittest.TestCase):
         prices = {"005930": {"2026-01-09": 100.0}, "QQQM": {"2026-01-09": 200.0}}
         kospi = {"2026-01-09": 3000.0}
         t = AssetTrendThread()
-        with patch("data_fetcher.fetch_naver_realtime_prices", return_value={"005930": 105.0}), \
+        with patch("data_fetcher.get_kr_prices", return_value={"005930": 105.0}), \
                 patch("data_fetcher.yf_quote_batch", return_value={"QQQM": {"regularMarketPrice": 210.0}}), \
-                patch("data_fetcher.fetch_naver_realtime_index_prices", return_value={"KOSPI": 3050.0}):
+                patch("data_fetcher.get_kr_index_prices", return_value={"KOSPI": 3050.0}):
             t._overlay_live(trades, prices, kospi, "2026-01-12")
         self.assertEqual(prices["005930"]["2026-01-12"], 105.0)
         self.assertEqual(prices["QQQM"]["2026-01-12"], 210.0)
         self.assertEqual(kospi["2026-01-12"], 3050.0)
-        with patch("data_fetcher.fetch_naver_realtime_prices", side_effect=RuntimeError("x")):
+        with patch("data_fetcher.get_kr_prices", side_effect=RuntimeError("x")):
             t._overlay_live(trades, prices, kospi, "2026-01-13")
         self.assertNotIn("2026-01-13", prices["005930"])
 

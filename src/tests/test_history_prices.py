@@ -117,7 +117,7 @@ class TestPriceResultsFollowTheRecord(_TabCase):
         got = []
         t.prices_ready.connect(lambda res, rid: got.append((len(res), rid)))
         with patch("data_fetcher._get_listing_with_norm", side_effect=RuntimeError("offline")), \
-             patch("data_fetcher.fetch_naver_realtime_prices", return_value={}):
+             patch("data_fetcher.get_kr_prices", return_value={}):
             t.run()
         self.assertEqual(got, [(1, 7)])
 
@@ -170,7 +170,7 @@ class TestRealtimePartialFailure(unittest.TestCase):
         failures, fetched = [], []
         t.failed.connect(failures.append)
         t.prices_fetched.connect(lambda p, complete: fetched.append((p, complete)))
-        with patch("data_fetcher.fetch_kis_realtime_prices", **kr), \
+        with patch("data_fetcher.get_kr_prices", **kr), \
              patch("data_fetcher.fetch_us_realtime_prices", **us), \
              patch("data_fetcher.get_usd_krw_rate", return_value=1400.0):
             t.run()
@@ -189,7 +189,7 @@ class TestRealtimePartialFailure(unittest.TestCase):
 
     def test_kr_empty_us_ok(self):
         failures, fetched = self._run({"return_value": {}}, {"return_value": {"AAPL": 2.0}})
-        self.assertEqual(failures, ["국내 시세를 받지 못함 (KIS)"])
+        self.assertEqual(failures, ["국내 시세를 받지 못함 (Naver/KIS)"])
         self.assertEqual(fetched, [({"AAPL": 2800.0}, False)])
 
     def test_both_ok_and_a_missing_name_is_not_a_failure(self):
@@ -198,7 +198,7 @@ class TestRealtimePartialFailure(unittest.TestCase):
         failures, fetched = [], []
         t.failed.connect(failures.append)
         t.prices_fetched.connect(lambda p, complete: fetched.append(complete))
-        with patch("data_fetcher.fetch_kis_realtime_prices", return_value={"005930": 1.0}), \
+        with patch("data_fetcher.get_kr_prices", return_value={"005930": 1.0}), \
              patch("data_fetcher.fetch_us_realtime_prices", return_value={"AAPL": 1.0}), \
              patch("data_fetcher.get_usd_krw_rate", return_value=1400.0):
             t.run()

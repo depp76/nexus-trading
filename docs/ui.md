@@ -2247,3 +2247,26 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   - 토큰 거부(EGW00121/EGW00123) 시 한 번 재발급 후 재시도는 그대로.
 - 영향: 보유 20종목의 NXT 시간 REST 보충이 최대 약 4초(40건). 60초 갱신 안에 들어간다.
 - 테스트: `test_kis_rate.py` 4개(여러 스레드 간격, 초과 시 재전송, 재전송 횟수 한도, 토큰 재시도 유지). 테스트에서는 간격을 끈다(conftest).
+
+### 8.102 실시간 시세: 공급자 교체 지점 · Naver가 막히면 KIS · History도 같은 경로 (2026-12-08, 사용자 지시)
+
+- **배경**: KIS 호출의 대부분이 Trading History의 60초 현재가(웹소켓 + 종목별 현재가 조회, 정규장 밖에는 종목마다 `NX` · `J`)였고(8.101),
+  나머지 화면은 Naver였다. 같은 History 안에서도 첫 시세는 Naver, 60초 갱신은 KIS였다. 반대로 Naver 시세 API가 막히거나 형식이 바뀌면
+  모든 현재가가 `-`가 되고, 실패는 debug 로그뿐이라 화면에 아무 표시가 없었다.
+- **`data/quotes.py`** (collector와 `krx_calendar` 위, `market.py` 아래): 현재가의 유일한 입구.
+  - `get_kr_quotes(codes, nxt)` → `{code: Quote(price, krx_price, traded_on, source)}`, `get_kr_prices`, `get_kr_index_prices`.
+    부르는 쪽(Universe 전체 · 종목 추가 · 가벼운 갱신, History 첫 시세 · 60초 갱신, Total Asset 오늘 값 · KOSPI)은 공급자 이름을 모른다.
+  - 공급자 순서: Naver 실시간 조회 → KIS 관심종목 시세(`intstock-multprice`, 한 번에 30종목, `J` · `NX`) / KIS 업종 지수(`0001` KOSPI, `1001` KOSDAQ).
+    KIS의 NXT 가격은 KRX 정규장 밖에서만(`is_krx_session_open`, 8.97). NXT 미거래 종목은 `NX`가 0이라 KRX 가격, `NX` 호출 실패도 KRX 가격(2026-12-07 리뷰 P1 4 유지).
+    KIS 응답에는 체결일이 없어 `traded_on`은 None(지표 계산은 가격 비교로 판단, 기존 규칙).
+  - **실패**: 예외 또는 요청했는데 한 종목도 안 온 응답. 일부 종목만 빠진 것(거래정지)은 실패가 아니다 — 매분 KIS를 부르지 않도록.
+    실패하면 같은 호출 안에서 다음 공급자로. 3번 연속 실패한 공급자는 10분 동안 건너뛰고(그 타임아웃도 아낌), 그 뒤 첫 호출에서 다시 시도해 한 번 성공하면 복귀.
+  - **표시**: `provider_status()` → 머리줄 갱신 점이 경고색, 툴팁 `실시간 시세: Naver 실패 → KIS 사용 중 (14:05부터)`(`ui.common.fallback_text`, 상태 `fallback`).
+    진짜 실패(`failed`)가 있으면 그쪽이 먼저. 60초 타이머마다 다시 읽는다.
+- **History 60초 갱신**(`RealtimePriceThread`)도 `get_kr_prices(nxt=True)` — 첫 시세와 같은 경로. 상태 문구에서 공급자 이름을 뺐고, 실패 문구는 `(Naver/KIS)`.
+- **삭제**: KIS 웹소켓(`H0STCNT0` 구독, 접속키 발급 `/oauth2/Approval`), `fetch_kis_realtime_prices`, `_kis_rest_price_fallback`, `fetch_kis_stock_info`,
+  `requirements.txt`의 `websocket-client`. `data_fetcher`는 `fetch_naver_realtime_*` · `fetch_kis_realtime_prices` 대신 `get_kr_*` · `provider_status`(47개 유지).
+- **실측**(2026-12-08 14:57): Naver 정상 시 4종목 · 두 지수 모두 Naver. Naver 연결을 막자 같은 호출에서 KIS로 넘어가 같은 가격(삼성전자 185,900 vs Naver 186,000 — 몇 초 차이), 상태 두 줄.
+- **평소 KIS 호출**: History 현재가가 Naver로 옮겨 0건. 남는 것은 계좌 조회(8.103).
+- 테스트: `test_quotes.py` 10개(순서, 같은 호출 안 대체, 일부 누락, 3번 실패 후 건너뛰기와 복귀, 모두 실패, 정규장 밖 NXT, 지수 별칭, 머리줄 문구 · 점),
+  `test_kis_realtime.py`(복수종목 30개씩, NXT 0 → KRX, 오류 응답, 지수), 2026-12-07 리뷰 테스트를 새 경로로 옮김.

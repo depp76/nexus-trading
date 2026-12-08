@@ -30,12 +30,13 @@ class RealtimePriceThread(QThread):
         self.us_tickers = us_tickers
 
     def _fetch_kr(self) -> dict:
-        self.status_message.emit(tr(f"국내 시세 받는 중... (KIS, {len(self.kr_tickers)}종목)",
-                                    f"Fetching KR quotes... (KIS, {len(self.kr_tickers)} tickers)"))
-        from data_fetcher import fetch_kis_realtime_prices, is_krx_session_open
-        # NXT's pre- / after-market price outside the KRX session: a live display (docs/ui.md 8.97).
-        # The session check knows the KRX holidays, so a weekday holiday is "outside" too.
-        return fetch_kis_realtime_prices(self.kr_tickers, nxt=True, krx_open=is_krx_session_open())
+        self.status_message.emit(tr(f"국내 시세 받는 중... ({len(self.kr_tickers)}종목)",
+                                    f"Fetching KR quotes... ({len(self.kr_tickers)} tickers)"))
+        from data_fetcher import get_kr_prices
+        # NXT's pre- / after-market price: a live display (docs/ui.md 8.97). The same
+        # provider chain as the first prices (Naver, then KIS; 8.102), so History's
+        # two price threads no longer show one source's price, then the other's.
+        return get_kr_prices(self.kr_tickers, nxt=True)
 
     def _fetch_us(self) -> dict:
         """US quotes converted to KRW."""
@@ -49,10 +50,10 @@ class RealtimePriceThread(QThread):
         prices = {}
         raised = []          # exception texts, shown as they are
         empty = []           # markets that answered with no quote
-        # KR and US are fetched independently: a KIS failure used to skip the
+        # KR and US are fetched independently: a KR failure used to skip the
         # Yahoo call altogether (review_agy M7).
         for tickers, fetch, empty_msg in (
-                (self.kr_tickers, self._fetch_kr, tr("국내 시세를 받지 못함 (KIS)", "no KR quotes received (KIS)")),
+                (self.kr_tickers, self._fetch_kr, tr("국내 시세를 받지 못함 (Naver/KIS)", "no KR quotes received (Naver/KIS)")),
                 (self.us_tickers, self._fetch_us, tr("미국 시세를 받지 못함 (Yahoo)", "no US quotes received (Yahoo)"))):
             if not tickers:
                 continue
@@ -69,7 +70,7 @@ class RealtimePriceThread(QThread):
         if raised:
             error = "; ".join(raised)
         elif empty and not prices:
-            error = tr("시세를 받지 못함 (KIS/Yahoo)", "no quotes received (KIS/Yahoo)")
+            error = tr("시세를 받지 못함 (Naver/KIS/Yahoo)", "no quotes received (Naver/KIS/Yahoo)")
         else:
             error = "; ".join(empty)
         if error:

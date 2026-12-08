@@ -31,18 +31,18 @@ def _run(thread):
 
 class TestLightweightFailure(unittest.TestCase):
     def test_no_quotes_is_a_failure(self):
-        with patch("data_fetcher.fetch_naver_realtime_quotes", return_value={}):
+        with patch("data_fetcher.get_kr_quotes", return_value={}):
             failures, finished = _run(UniverseLightweightFetchThread(_KR))
-        self.assertEqual(failures, ["시세를 받지 못함 (Naver/Yahoo)"])
+        self.assertEqual(failures, ["시세를 받지 못함 (Naver/KIS/Yahoo)"])
         self.assertEqual(len(finished), 1)   # finished_all still fires (table keeps its data)
 
     def test_exception_is_a_failure(self):
-        with patch("data_fetcher.fetch_naver_realtime_quotes", side_effect=ConnectionError("timed out")):
+        with patch("data_fetcher.get_kr_quotes", side_effect=ConnectionError("timed out")):
             failures, _ = _run(UniverseLightweightFetchThread(_KR))
         self.assertEqual(failures, ["timed out"])
 
     def test_quotes_received_is_not_a_failure(self):
-        with patch("data_fetcher.fetch_naver_realtime_quotes",
+        with patch("data_fetcher.get_kr_quotes",
                    return_value={"005930": NaverQuote(100.0, 100.0, None)}):
             failures, finished = _run(UniverseLightweightFetchThread(_KR))
         self.assertEqual(failures, [])
@@ -136,13 +136,13 @@ class TestRealtimePriceFailure(unittest.TestCase):
         failures, fetched = [], []
         t.failed.connect(failures.append)
         t.prices_fetched.connect(lambda prices, complete: fetched.append(prices))
-        with patch("data_fetcher.fetch_kis_realtime_prices", **patches):
+        with patch("data_fetcher.get_kr_prices", **patches):
             t.run()
         return failures, fetched
 
     def test_no_quotes(self):
         failures, fetched = self._run(return_value={})
-        self.assertEqual(failures, ["시세를 받지 못함 (KIS/Yahoo)"])
+        self.assertEqual(failures, ["시세를 받지 못함 (Naver/KIS/Yahoo)"])
         self.assertEqual(fetched, [{}])
 
     def test_exception_no_longer_kills_the_thread_silently(self):

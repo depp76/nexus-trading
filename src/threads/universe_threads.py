@@ -283,8 +283,8 @@ class UniverseLightweightFetchThread(QThread):
 
     def run(self):
         from data_fetcher import (
-            fetch_naver_realtime_quotes,
-            fetch_naver_realtime_index_prices,
+            get_kr_quotes,
+            get_kr_index_prices,
             fetch_us_realtime_prices,
             fetch_historical_changes,
             refresh_row_per,
@@ -295,19 +295,19 @@ class UniverseLightweightFetchThread(QThread):
             kr_tickers, kr_index_tickers, us_yf_tickers = _quote_sources(self.current_data)
 
             prices_dict = {}
-            kr_quotes = {}       # {code: NaverQuote}: the shown price, the KRX price, the quote's day
+            kr_quotes = {}       # {code: Quote}: the shown price, the KRX price, the quote's day
             if kr_tickers:
-                self.status_message.emit(tr(f"국내 시세 받는 중... (Naver, {len(kr_tickers)}종목)",
-                                             f"Fetching KR quotes... (Naver, {len(kr_tickers)} tickers)"))
-                kr_quotes = fetch_naver_realtime_quotes(kr_tickers, nxt=True)   # NXT pre/after (8.97)
+                self.status_message.emit(tr(f"국내 시세 받는 중... ({len(kr_tickers)}종목)",
+                                             f"Fetching KR quotes... ({len(kr_tickers)} tickers)"))
+                kr_quotes = get_kr_quotes(kr_tickers, nxt=True)   # NXT pre/after (8.97); Naver, then KIS (8.102)
                 prices_dict.update({code: q.price for code, q in kr_quotes.items()})
             if kr_index_tickers:
-                prices_dict.update(fetch_naver_realtime_index_prices(kr_index_tickers))
+                prices_dict.update(get_kr_index_prices(kr_index_tickers))
             if us_yf_tickers:
                 self.status_message.emit(tr("Yahoo Finance 응답 기다리는 중...", "Waiting for Yahoo Finance response..."))
                 prices_dict.update(fetch_us_realtime_prices(us_yf_tickers))
             if (kr_tickers or kr_index_tickers or us_yf_tickers) and not prices_dict:
-                error = tr("시세를 받지 못함 (Naver/Yahoo)", "no quotes received (Naver/Yahoo)")
+                error = tr("시세를 받지 못함 (Naver/KIS/Yahoo)", "no quotes received (Naver/KIS/Yahoo)")
 
             for item in self.current_data:
                 ticker = item.get("ticker", "")

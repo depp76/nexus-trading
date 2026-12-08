@@ -231,7 +231,11 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   (`get_krx_sessions`: open days from the KIS holiday API, cached in `cache/krx_calendar.json`; `is_krx_session_open`: `kis.is_krx_market_open` plus the holidays, docs/ui.md 8.97),
   `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window) and
   `price_crosscheck.py` (report-only KIS vs Naver comparison, `python -m data.price_crosscheck`)
-  -> `listing.py`
+  -> `quotes.py` (since 2026-12-08, docs/ui.md 8.102: the one entry point for live KR quotes --
+  `get_kr_quotes` / `get_kr_prices` / `get_kr_index_prices` through a provider chain, Naver then KIS's
+  multi-stock / index quotes, a provider put aside after three failures in a row for ten minutes;
+  `provider_status()` feeds the header dot. Callers never name a collector for "the price now"; KIS's
+  WebSocket tick feed was removed the same day) -> `listing.py`
   (`get_stock_listing`, day-scoped single-flight cache; `kr_markets_of`, a KR code's market from the listings then the Universe's saved list, docs/ui.md 8.55), `history.py` (`get_historical_data`
   routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR; `get_valuation_history`, the closes
   Total Assets and the split test value holdings with -- a Yahoo ticker's split-adjusted but not dividend-adjusted Close,

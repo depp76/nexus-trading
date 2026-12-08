@@ -1,10 +1,13 @@
-"""data/collectors/kis.py — Korea Investment & Securities (KIS) REST/WebSocket
-client for quotes, daily OHLCV, account balance, investor trend, and real-time prices.
+"""data/collectors/kis.py — Korea Investment & Securities (KIS) REST client:
+the account (balance, CMA, executions, trade costs, rights), the KSD dividend
+schedule, the KRX holidays, and the quotes and investor trend that data.quotes /
+fetch_investor_trend fall back to when Naver fails (docs/ui.md 8.102, 8.103).
 
-Replaces data/collectors/kiwoom.py. Real (live) trading environment only.
+Replaces data/collectors/kiwoom.py. Real (live) trading environment only. The
+WebSocket tick feed (H0STCNT0) was removed on 2026-12-08 (8.102): the live
+displays take Naver's quotes, so KIS is called for the account, not every minute.
 """
 import os
-import json
 import re
 import threading
 import time
@@ -20,27 +23,21 @@ from data.collectors.naver import _fetch_investor_trend_naver, _fetch_index_inve
 logger = logging.getLogger(__name__)
 
 _KIS_BASE_URL = "https://openapi.koreainvestment.com:9443"
-_KIS_WS_URL = "ws://ops.koreainvestment.com:21000"
 
 _KIS_KEYS_CACHE: dict = {}
 _KIS_TOKEN_CACHE: dict = {"token": None, "expires": 0}
-_KIS_APPROVAL_CACHE: dict = {"approval_key": None, "expires": 0}
 _KIS_TOKEN_LOCK = threading.Lock()
-_KIS_APPROVAL_LOCK = threading.Lock()
-# _get_kis_keys runs under either lock above (token and approval key), so the
-# key cache needs its own: two threads could otherwise see "appkey" cached
-# before "appsecret" was stored (review_agy M4).
+# _get_kis_keys has its own lock: two threads could otherwise see "appkey"
+# cached before "appsecret" was stored (review_agy M4).
 _KIS_KEYS_LOCK = threading.Lock()
 
 _KIS_TOKEN_CACHE_PATH = KIS_TOKEN_CACHE_FILE
 
-# Proactively reissue the access token / approval_key this long before their actual
-# expiry, rather than waiting until they're about to lapse. Since _get_kis_token()
-# and _get_kis_approval_key() are called on every REST/WS call (e.g. the 60s
-# real-time price loop), any call inside this window naturally triggers a refresh —
-# no separate scheduler needed.
+# Proactively reissue the access token this long before its actual expiry,
+# rather than waiting until it is about to lapse. _get_kis_token() is called on
+# every REST call, so any call inside this window renews it -- no separate
+# scheduler needed.
 _KIS_TOKEN_REFRESH_MARGIN_SEC = 6 * 3600
-_KIS_APPROVAL_ASSUMED_LIFETIME_SEC = 24 * 3600
 
 _KST = timezone(timedelta(hours=9))
 
@@ -122,13 +119,13 @@ def _get_kis_account():
 
 
 def _kis_oauth_post(path: str, json_payload: dict, max_attempts: int = 3):
-    """POST to a KIS OAuth endpoint (token/approval-key issuance) with a short
+    """POST to a KIS OAuth endpoint (token issuance) with a short
     retry for transient network errors, mirroring naver._fast_kr_history's
     retry pattern (roadmap 2026-09-18, review.md 3-3).
 
     Only smooths over connection errors/timeouts and real HTTP error statuses.
     KIS returns issuance failures (bad keys, rate-limited) as HTTP 200 with an
-    error payload, which _get_kis_token()/_get_kis_approval_key() still raise
+    error payload, which _get_kis_token() still raises
     on immediately after this returns -- retrying those instantly would just
     fail again given KIS's ~once/minute-per-appkey issuance limit.
     """
@@ -208,30 +205,6 @@ def _get_kis_token():
         _KIS_TOKEN_CACHE["expires"] = expires
         _save_kis_token_cache({"token": token, "expires": expires})
         return token, appkey, appsecret
-
-
-def _get_kis_approval_key():
-    """Returns a cached or newly-fetched approval_key for WebSocket subscriptions
-    (valid ~24h; separate from the REST access token)."""
-    with _KIS_APPROVAL_LOCK:
-        now = time.time()
-        if _KIS_APPROVAL_CACHE["approval_key"] and now < _KIS_APPROVAL_CACHE["expires"]:
-            return _KIS_APPROVAL_CACHE["approval_key"]
-
-        appkey, appsecret = _get_kis_keys()
-        res = _kis_oauth_post(
-            "/oauth2/Approval",
-            {"grant_type": "client_credentials", "appkey": appkey, "secretkey": appsecret},
-        )
-        data = res.json()
-        approval_key = data.get("approval_key")
-        if not approval_key:
-            raise ValueError(f"Failed to issue KIS approval_key: {data}")
-        _KIS_APPROVAL_CACHE["approval_key"] = approval_key
-        _KIS_APPROVAL_CACHE["expires"] = now + max(
-            _KIS_APPROVAL_ASSUMED_LIFETIME_SEC - _KIS_TOKEN_REFRESH_MARGIN_SEC, 60
-        )
-        return approval_key
 
 
 # KIS reply codes for a token the server no longer accepts (EGW00121 invalid,
@@ -396,36 +369,84 @@ def _kis_headers(tr_id: str) -> dict:
     }
 
 
-def fetch_kis_stock_info(code: str, market_div: str = "J"):
-    """Fetches current price, name, market cap via KIS inquire-price (FHKST01010100).
-    `market_div`: "J" KRX, "NX" NXT (price 0 for a stock NXT does not trade).
+# KIS 관심종목(멀티종목) 시세 (intstock-multprice, FHKST11300006): up to 30
+# stocks a call, each with its own market code -- "J" KRX, "NX" NXT (0 for a
+# stock NXT does not trade; checked against the live API on 2026-12-08). The
+# fallback of data.quotes when Naver's quotes fail (docs/ui.md 8.102).
+_MULTI_QUOTE_MAX = 30
 
-    Confirmed against live output (2026-09-13): this TR does not return a Korean
-    stock name field, so `name` is always "" here. Not an issue for current
-    callers (the app already has ticker->name from get_stock_listing()).
-    """
-    r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100",
-                 {"FID_COND_MRKT_DIV_CODE": market_div, "FID_INPUT_ISCD": code}, timeout=5)
+
+def _multi_quote_batch(codes: list, market_div: str) -> dict:
+    """{code: price} of one intstock-multprice call (at most _MULTI_QUOTE_MAX
+    codes); a price of 0 (no trade on that market) is left out. Raises a
+    KIS_ERRORS member on failure."""
+    params = {}
+    for i, code in enumerate(codes, 1):
+        params[f"FID_COND_MRKT_DIV_CODE_{i}"] = market_div
+        params[f"FID_INPUT_ISCD_{i}"] = code
+    r = _kis_get("/uapi/domestic-stock/v1/quotations/intstock-multprice", "FHKST11300006", params, timeout=10)
     r.raise_for_status()
     d = r.json()
     if d.get("rt_cd") != "0":
-        return None
-    out = d.get("output", {})
-    price = int(out.get("stck_prpr", "0") or "0")
-    market_cap = 0
-    try:
-        # hts_avls is in 100M KRW units.
-        market_cap = int(float(out.get("hts_avls", "0") or "0") * 100_000_000)
-    except (ValueError, TypeError):
-        pass
-    return {
-        "name": out.get("hts_kor_isnm", ""),
-        "price": price,
-        "market_cap": market_cap,
-        "open": int(out.get("stck_oprc", "0") or "0"),
-        "high": int(out.get("stck_hgpr", "0") or "0"),
-        "low": int(out.get("stck_lwpr", "0") or "0"),
-    }
+        raise RuntimeError(f"[intstock-multprice] KIS API error: {d.get('msg1', d)}")
+    out = {}
+    for row in d.get("output") or []:
+        price = _to_float_or_none(row.get("inter2_prpr"))
+        code = str(row.get("inter_shrn_iscd", "")).strip()
+        if code and price is not None and price > 0:
+            out[code] = price
+    return out
+
+
+def fetch_kis_multi_quotes(codes: list, nxt: bool = False) -> dict:
+    """{code: (price, krx_price)} for KR stocks, _MULTI_QUOTE_MAX a call.
+    `nxt` (the live displays outside the KRX session, docs/ui.md 8.97): the
+    price is NXT's where NXT trades the stock, the KRX one otherwise;
+    krx_price is always KRX's. A failed NXT call leaves the KRX prices
+    (code review/codex.md 2026-12-07 P1 4). Raises a KIS_ERRORS member when
+    the KRX call fails."""
+    codes = list(dict.fromkeys(c for c in codes if c))
+    out: dict = {}
+    for start in range(0, len(codes), _MULTI_QUOTE_MAX):
+        chunk = codes[start:start + _MULTI_QUOTE_MAX]
+        krx = _multi_quote_batch(chunk, "J")
+        nx = {}
+        if nxt:
+            try:
+                nx = _multi_quote_batch(chunk, "NX")
+            except KIS_ERRORS as e:
+                logger.info("[intstock-multprice] NXT quotes failed, keeping KRX's: %s", kis_error_text(e))
+        for code in chunk:
+            k = krx.get(code)
+            p = nx.get(code) or k
+            if p is not None:
+                out[code] = (p, k)
+    return out
+
+
+# KIS 업종 현재지수 (inquire-index-price, FHPUP02100000) codes.
+_KIS_INDEX_CODES = {"KOSPI": "0001", "KOSDAQ": "1001"}
+
+
+def fetch_kis_index_prices(names=("KOSPI", "KOSDAQ")) -> dict:
+    """{name: level} of KOSPI / KOSDAQ now (the fallback of data.quotes'
+    index quotes, docs/ui.md 8.102); an unreadable one is left out. Raises a
+    KIS_ERRORS member on failure."""
+    out = {}
+    for name in names:
+        code = _KIS_INDEX_CODES.get(name)
+        if code is None:
+            continue
+        r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-index-price", "FHPUP02100000",
+                     {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": code}, timeout=10)
+        r.raise_for_status()
+        d = r.json()
+        if d.get("rt_cd") != "0":
+            raise RuntimeError(f"[inquire-index-price] KIS API error: {d.get('msg1', d)}")
+        level = _to_float_or_none((d.get("output") or {}).get("bstp_nmix_prpr"))
+        if level is not None and level > 0:
+            out[name] = level
+    return out
 
 
 def fetch_kis_holiday_page(base_date: str) -> list:
@@ -870,204 +891,3 @@ def fetch_investor_trend(ticker: str, days: int = 60) -> list:
         return _fetch_investor_trend_naver(ticker, days)
 
     return rows
-
-
-# Hybrid realtime path: the WebSocket session is opened fresh on every 60 s
-# refresh (connect, subscribe, wait for ticks, unsubscribe, close), which only
-# pays off once there are enough tickers to amortise it. Below this count a
-# handful of REST quotes (parallel, ~0.3 s) beats a handshake plus up to
-# _KIS_WS_TIMEOUT s of waiting for a tick that a thin stock may never print.
-_KIS_WS_MIN_TICKERS = 4
-_KIS_WS_TIMEOUT = 3.0
-
-
-def _kis_ws_message(approval_key, code: str, tr_type: str) -> str:
-    """H0STCNT0 subscribe ("1") / unsubscribe ("2") request for one ticker."""
-    return json.dumps({
-        "header": {"approval_key": approval_key, "custtype": "P", "tr_type": tr_type, "content-type": "utf-8"},
-        "body": {"input": {"tr_id": "H0STCNT0", "tr_key": code}},
-    })
-
-
-def _kis_ws_answer_control(ws, websocket, frame: str) -> None:
-    """JSON control frame -- echo PINGPONG to keep the connection alive."""
-    try:
-        msg = json.loads(frame)
-        if msg.get("header", {}).get("tr_id") == "PINGPONG":
-            ws.send(frame)
-    except (ValueError, AttributeError, websocket.WebSocketException, OSError):
-        # AttributeError: a control frame that decodes to a non-dict.
-        logger.debug("[fetch_kis_realtime_prices] ignoring unparseable control frame", exc_info=True)
-
-
-def _kis_ws_tick_fields(frame):
-    """Fields of a pipe-delimited real-time data frame, or None when it is not a
-    usable H0STCNT0 frame.
-
-    Frame: "0|H0STCNT0|<count>|field^field^...". Field order per KIS docs: [0]=stock
-    code, [2]=current price (execution price). Only the first record's fields are read
-    here (data_count>1 frames are rare for a single subscribed ticker); confirmed
-    against a live capture before relying on this."""
-    parts = frame.split("|")
-    if len(parts) < 4 or parts[1] != "H0STCNT0":
-        return None
-    fields = parts[3].split("^")
-    if len(fields) < 3:
-        return None
-    return fields
-
-
-def _kis_ws_collect_ticks(ws, websocket, approval_key, tickers: list, timeout: float, prices: dict) -> None:
-    """Subscribes every ticker and records into `prices` the first tick price seen per
-    ticker until all have one, the socket fails, or `timeout` seconds pass."""
-    for code in tickers:
-        ws.send(_kis_ws_message(approval_key, code, "1"))
-
-    deadline = time.time() + timeout
-    pending = set(tickers)
-    while pending and time.time() < deadline:
-        ws.settimeout(max(0.1, deadline - time.time()))
-        try:
-            frame = ws.recv()
-        except (websocket.WebSocketException, OSError):
-            break
-
-        if not isinstance(frame, str):
-            continue          # a binary frame is never an H0STCNT0 tick (review_agy M4)
-        if frame.startswith("{"):
-            _kis_ws_answer_control(ws, websocket, frame)
-            continue
-
-        fields = _kis_ws_tick_fields(frame)
-        if fields is None:
-            continue
-        code = fields[0]
-        if code in pending:
-            try:
-                prices[code] = float(fields[2])
-                pending.discard(code)
-            except (ValueError, IndexError):
-                continue
-
-
-def _kis_ws_close(ws, websocket, approval_key, tickers: list) -> None:
-    """Unsubscribes every ticker and closes the socket, logging (not raising) failures."""
-    try:
-        for code in tickers:
-            ws.send(_kis_ws_message(approval_key, code, "2"))
-    except (websocket.WebSocketException, OSError):
-        logger.debug("[fetch_kis_realtime_prices] unsubscribe failed (connection likely gone)", exc_info=True)
-    try:
-        ws.close()
-    except (websocket.WebSocketException, OSError):
-        logger.debug("[fetch_kis_realtime_prices] ws.close() failed", exc_info=True)
-
-
-def fetch_kis_realtime_prices(tickers: list, timeout: float = _KIS_WS_TIMEOUT, nxt: bool = False,
-                              krx_open: bool | None = None) -> dict:
-    """Opens a short-lived KIS WebSocket session, subscribes to real-time trade ticks
-    (H0STCNT0) for each KR ticker, and collects the first tick price seen per ticker
-    within `timeout` seconds. Tickers with no tick in that window (e.g. no trades yet,
-    or market closed) fall back to a per-ticker REST quote via fetch_kis_stock_info.
-
-    Meant for small ticker sets (open/recently-closed positions), not bulk watchlists.
-    Fewer than _KIS_WS_MIN_TICKERS tickers, or a closed market, skip the WebSocket
-    entirely and go straight to REST.
-
-    `nxt` (Trading History's live display, docs/ui.md 8.97): outside the KRX
-    session the REST quote is NXT's ("NX": its pre- / after-market price), the
-    KRX one for a stock NXT does not trade -- the rule Naver's quotes follow
-    (naver._naver_quote_price). In the KRX session nothing changes.
-
-    `krx_open`: whether the KRX session is open now, from a caller that knows
-    the holidays (krx_calendar.is_krx_session_open()); None asks
-    is_krx_market_open(), which knows weekdays and hours only. On a weekday
-    holiday that rule said "open" from 09:00 to 15:30, so the NXT lookup was
-    skipped and the previous day's KRX close shown where the evening before
-    showed NXT's (code review/codex.md 2026-12-07 P1 3).
-    """
-    prices: dict = {}
-    if not tickers:
-        return prices
-
-    # Outside regular KRX market hours (e.g. weekends, nights), no ticks are generated.
-    # Bypass the WebSocket connection and immediately use REST fallback to avoid timeout delays.
-    if krx_open is None:
-        krx_open = is_krx_market_open()
-    if not krx_open:
-        logger.debug("[fetch_kis_realtime_prices] KRX is closed; bypassing WebSocket and using REST fallback")
-        return _kis_rest_price_fallback(tickers, {}, nxt=nxt)
-
-    if len(tickers) < _KIS_WS_MIN_TICKERS:
-        logger.debug("[fetch_kis_realtime_prices] %d ticker(s): REST is cheaper than a WebSocket session", len(tickers))
-        return _kis_rest_price_fallback(tickers, {})
-
-    try:
-        import websocket  # websocket-client
-    except ImportError:
-        logger.warning("[fetch_kis_realtime_prices] websocket-client not installed, using REST fallback for all tickers")
-        return _kis_rest_price_fallback(tickers, {})
-
-    try:
-        approval_key = _get_kis_approval_key()
-        ws = websocket.create_connection(_KIS_WS_URL, timeout=timeout)
-    except (*KIS_ERRORS, websocket.WebSocketException):
-        logger.warning("[fetch_kis_realtime_prices] WebSocket connect failed, using REST fallback", exc_info=True)
-        return _kis_rest_price_fallback(tickers, {})
-
-    try:
-        _kis_ws_collect_ticks(ws, websocket, approval_key, tickers, timeout, prices)
-    finally:
-        _kis_ws_close(ws, websocket, approval_key, tickers)
-
-    missing = [t for t in tickers if t not in prices]
-    if missing:
-        prices.update(_kis_rest_price_fallback(missing, prices))
-    return prices
-
-
-def _kis_rest_price_fallback(tickers: list, existing: dict, nxt: bool = False) -> dict:
-    out = {}
-    if not tickers:
-        return out
-
-    def _fetch_one(code):
-        info = None
-        if nxt:
-            # Its own try: a failed NXT lookup (a timeout, an unreadable reply) must
-            # not cost the stock its KRX quote (code review/codex.md 2026-12-07 P1 4).
-            try:
-                info = fetch_kis_stock_info(code, "NX")
-            except KIS_ERRORS:
-                logger.debug("[fetch_kis_realtime_prices] NXT quote failed for %s, asking KRX", code, exc_info=True)
-        try:
-            if info is None or not info.get("price"):        # not traded on NXT: 0
-                info = fetch_kis_stock_info(code)
-            # `is not None` (not a truthy check on price): a halted or not-yet-traded
-            # ticker can legitimately report price 0, and that's still a real answer —
-            # `if info.get("price")` would silently drop it as if the fetch had failed.
-            if info is not None:
-                return code, float(info.get("price", 0))
-        except KIS_ERRORS:
-            logger.debug("[fetch_kis_realtime_prices] REST fallback failed for %s", code, exc_info=True)
-        return code, None
-
-    if len(tickers) == 1:
-        c, p = _fetch_one(tickers[0])
-        if p is not None:
-            out[c] = p
-        return out
-
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    max_workers = min(len(tickers), 5)
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {executor.submit(_fetch_one, code): code for code in tickers}
-        for future in as_completed(futures):
-            try:
-                c, p = future.result()
-                if p is not None:
-                    out[c] = p
-            except Exception:
-                # boundary: one worker must not lose the other prices; _fetch_one catches fetch errors itself, so only bugs land here.
-                logger.warning("[fetch_kis_realtime_prices] REST fallback worker for %s raised", futures[future], exc_info=True)
-    return out

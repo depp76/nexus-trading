@@ -186,7 +186,7 @@ class TestPerFollowsPrice(unittest.TestCase):
         # The thread reads whole Naver quotes since 2026-12-07 (docs/ui.md 8.97): price, KRX price, day.
         from data.collectors.naver import NaverQuote
         quotes = {code: NaverQuote(price, price, None) for code, price in (kr or {}).items()}
-        with patch("data_fetcher.fetch_naver_realtime_quotes", return_value=quotes),              patch("data_fetcher.fetch_us_realtime_prices", return_value=us or {}),              patch("data_fetcher.fetch_historical_changes", return_value={}):
+        with patch("data_fetcher.get_kr_quotes", return_value=quotes),              patch("data_fetcher.fetch_us_realtime_prices", return_value=us or {}),              patch("data_fetcher.fetch_historical_changes", return_value={}):
             thread.run()
         return {r["ticker"]: r for r in done[0]}
 
