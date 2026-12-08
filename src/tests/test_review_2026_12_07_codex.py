@@ -131,28 +131,33 @@ class TestFinding3KrxHoliday(unittest.TestCase):
         self.addCleanup(p.stop)
 
     @staticmethod
-    def _info(code, market_div="J"):
-        return {"price": 70500 if market_div == "NX" else 70000}
+    def _batch(codes, market_div):
+        return {c: 70500.0 if market_div == "NX" else 70000.0 for c in codes}
 
     def test_hours_rule_alone_calls_the_holiday_open(self):
         self.assertTrue(kis.is_krx_market_open())
 
+    # Since 8.102 the KIS quotes are data.quotes' fallback: Naver answers nothing here.
     def test_holiday_noon_takes_the_nxt_price(self):
+        from data import quotes
         from threads.realtime import RealtimePriceThread
-        with mock.patch.object(krx_calendar, "get_krx_sessions", return_value=[]) as sessions, \
-                mock.patch("data.collectors.kis.fetch_kis_stock_info", side_effect=self._info):
+        quotes.reset()
+        with mock.patch.object(krx_calendar, "get_krx_sessions", return_value=[]) as sessions,                 mock.patch("data.collectors.naver.fetch_naver_realtime_quotes", return_value={}),                 mock.patch("data.collectors.kis._multi_quote_batch", side_effect=self._batch):
             self.assertFalse(krx_calendar.is_krx_session_open())
             got = RealtimePriceThread(["005930"], [])._fetch_kr()
             krx_calendar.is_krx_session_open()
+        quotes.reset()
         self.assertEqual(got, {"005930": 70500.0})
         sessions.assert_called_once_with(self.NOON.date(), self.NOON.date())     # one lookup a day
 
     def test_trading_day_noon_keeps_the_krx_path(self):
+        from data import quotes
         from threads.realtime import RealtimePriceThread
-        with mock.patch.object(krx_calendar, "get_krx_sessions", return_value=[self.NOON.date()]), \
-                mock.patch("data.collectors.kis.fetch_kis_stock_info", side_effect=self._info):
+        quotes.reset()
+        with mock.patch.object(krx_calendar, "get_krx_sessions", return_value=[self.NOON.date()]),                 mock.patch("data.collectors.naver.fetch_naver_realtime_quotes", return_value={}),                 mock.patch("data.collectors.kis._multi_quote_batch", side_effect=self._batch):
             self.assertTrue(krx_calendar.is_krx_session_open())
             self.assertEqual(RealtimePriceThread(["005930"], [])._fetch_kr(), {"005930": 70000.0})
+        quotes.reset()
 
     def test_no_calendar_answer_keeps_the_weekday_rule_and_is_retried_later(self):
         with mock.patch.object(krx_calendar, "get_krx_sessions", side_effect=RuntimeError("no answer")) as sessions:
@@ -172,29 +177,30 @@ class TestFinding3KrxHoliday(unittest.TestCase):
 
 
 class TestFinding4NxtRequestFails(unittest.TestCase):
-    """kis.py: a failed NXT lookup still gets the stock its KRX quote."""
+    """kis.py: a failed NXT lookup still gets the stock its KRX quote (since
+    8.102 in fetch_kis_multi_quotes, data.quotes' KIS fallback)."""
+
+    @staticmethod
+    def _batch(nx_error):
+        def batch(codes, market_div):
+            if market_div == "NX":
+                raise nx_error
+            return {c: 100.0 for c in codes}
+        return batch
 
     def test_nx_timeout_falls_back_to_the_krx_quote(self):
-        def info(code, market_div="J"):
-            if market_div == "NX":
-                raise requests.Timeout("NX timed out")
-            return {"price": 100}
-        with mock.patch("data.collectors.kis.fetch_kis_stock_info", side_effect=info):
-            self.assertEqual(kis._kis_rest_price_fallback(["005930"], {}, nxt=True), {"005930": 100.0})
-            self.assertEqual(kis._kis_rest_price_fallback(["005930", "000660"], {}, nxt=True),
-                             {"005930": 100.0, "000660": 100.0})
+        with mock.patch("data.collectors.kis._multi_quote_batch", side_effect=self._batch(requests.Timeout("NX"))):
+            self.assertEqual(kis.fetch_kis_multi_quotes(["005930", "000660"], nxt=True),
+                             {"005930": (100.0, 100.0), "000660": (100.0, 100.0)})
 
     def test_unparseable_nx_reply_falls_back_too(self):
-        def info(code, market_div="J"):
-            if market_div == "NX":
-                raise ValueError("invalid literal for int()")
-            return {"price": 100}
-        with mock.patch("data.collectors.kis.fetch_kis_stock_info", side_effect=info):
-            self.assertEqual(kis._kis_rest_price_fallback(["005930"], {}, nxt=True), {"005930": 100.0})
+        with mock.patch("data.collectors.kis._multi_quote_batch", side_effect=self._batch(ValueError("bad"))):
+            self.assertEqual(kis.fetch_kis_multi_quotes(["005930"], nxt=True), {"005930": (100.0, 100.0)})
 
-    def test_both_failing_still_gives_nothing(self):
-        with mock.patch("data.collectors.kis.fetch_kis_stock_info", side_effect=requests.Timeout("down")):
-            self.assertEqual(kis._kis_rest_price_fallback(["005930"], {}, nxt=True), {})
+    def test_both_failing_raises(self):
+        with mock.patch("data.collectors.kis._multi_quote_batch", side_effect=requests.Timeout("down")):
+            with self.assertRaises(requests.Timeout):
+                kis.fetch_kis_multi_quotes(["005930"], nxt=True)
 
 
 class _UniverseBuild(unittest.TestCase):

@@ -35,7 +35,6 @@ from data.history import get_historical_data
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import (
     _fast_kr_history,
-    fetch_naver_realtime_quotes,
     fetch_naver_per_batch,
     fetch_naver_forward_bps_batch,
     fetch_naver_us_bps_batch,
@@ -45,6 +44,7 @@ from data.collectors.naver import (
     _get_kr3y_df,
 )
 from data.collectors.yahoo import fetch_us_market_data, quote_current_year_eps
+from data.quotes import get_kr_index_prices, get_kr_quotes
 from data.collectors.krx import (
     _get_vkospi_pdf,
     _get_jp10y_df,
@@ -98,7 +98,7 @@ def _build_kr_stock_res(code, name, market, marcap):
         if mc_nv > 0:
             marcap = mc_nv
 
-    quote = fetch_naver_realtime_quotes([code], nxt=True).get(code)   # a Universe row: live display (8.97)
+    quote = get_kr_quotes([code], nxt=True).get(code)   # a Universe row: live display (8.97, 8.102)
     current_price = _kr_price_with_fallback(code, {code: quote.price} if quote else {})
     krx_price, quote_date = _krx_basis(quote, current_price)
     changes = fetch_historical_changes(code, current_price, krx_price=krx_price, quote_date=quote_date)
@@ -162,7 +162,7 @@ def _krx_basis(quote, current_price):
 def _fetch_kr_rows(results_list, naver_quotes, progress_callback):
     """Price + historical changes for every listing row on a 20-worker pool:
     {ticker: (name, marcap, price, changes, krx_price)}, reporting (done, total) as
-    rows finish. `naver_quotes`: {code: NaverQuote}; the price is the quote's
+    rows finish. `naver_quotes`: {code: data.quotes.Quote}; the price is the quote's
     display price (NXT's in its sessions), `krx_price` what the MA divergences
     and the book value are computed with (docs/ui.md 8.97)."""
     naver_prices = {code: q.price for code, q in naver_quotes.items()}
@@ -249,7 +249,7 @@ def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
         all_codes = [r['Code'] for r in results_list]
         _bg_exe = ThreadPoolExecutor(max_workers=3)
         try:
-            _f_prices = _bg_exe.submit(fetch_naver_realtime_quotes, all_codes, nxt=True)   # Universe rows (8.97)
+            _f_prices = _bg_exe.submit(get_kr_quotes, all_codes, nxt=True)   # Universe rows (8.97, 8.102)
             _f_per    = _bg_exe.submit(fetch_naver_per_batch, all_codes)
             _f_fbps   = _bg_exe.submit(fetch_naver_forward_bps_batch, all_codes)
             naver_quotes = _f_prices.result()
@@ -739,8 +739,7 @@ def fetch_indice_as_stock(label_ticker):
         # For domestic indices, attempt to get exact real-time quote from polling API
         if label in ("KOSPI", "KOSDAQ") or fdr_ticker in ("^KS11", "^KQ11"):
             try:
-                from data.collectors.naver import fetch_naver_realtime_index_prices
-                rt_dict = fetch_naver_realtime_index_prices([label])
+                rt_dict = get_kr_index_prices([label])
                 rt_val = rt_dict.get(fdr_ticker) or rt_dict.get(label)
                 if rt_val is not None and rt_val > 0:
                     current_price = float(rt_val)

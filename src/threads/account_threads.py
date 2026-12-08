@@ -118,16 +118,16 @@ class PositionPriceFetchThread(QThread):
 
     def _fetch_kr_prices(self, name_to_info: dict) -> dict:
         """Step 2: real-time prices via Naver (KRX, NXT in its pre- / after-market), keyed by code ({} on failure)."""
-        from data_fetcher import fetch_naver_realtime_prices
+        from data_fetcher import get_kr_prices
 
         # ---Fetch real-time prices via Naver (KRX / NXT) ---
         unique_codes = list({v["code"] for v in name_to_info.values()})
         price_map: dict = {}
         if unique_codes:
-            self.status_message.emit(tr(f"국내 시세 받는 중... (Naver, {len(unique_codes)}종목)",
-                                         f"Fetching KR quotes... (Naver, {len(unique_codes)} tickers)"))
+            self.status_message.emit(tr(f"국내 시세 받는 중... ({len(unique_codes)}종목)",
+                                         f"Fetching KR quotes... ({len(unique_codes)} tickers)"))
             try:
-                price_map = fetch_naver_realtime_prices(unique_codes, nxt=True)   # NXT pre/after (8.97)
+                price_map = get_kr_prices(unique_codes, nxt=True)   # NXT pre/after (8.97); Naver, then KIS (8.102)
             except Exception as e:
                 # boundary: each step of this thread runs even when an earlier one failed.
                 logger.warning("[PositionPriceFetch] Naver price error: %s", e, exc_info=True)
@@ -484,18 +484,18 @@ class AssetTrendThread(QThread):
         """Write today's live price over today's close (in place); a quote
         that does not come back leaves the history's value."""
         from data_fetcher import (
-            fetch_naver_realtime_index_prices, fetch_naver_realtime_prices, is_kr_code, yf_quote_batch,
+            get_kr_index_prices, get_kr_prices, is_kr_code, yf_quote_batch,
         )
         held = sorted(self.held_tickers(trades, today))
         kr = [t for t in held if is_kr_code(t)]
         us = [t for t in held if not is_kr_code(t)]
         live = {}
         try:
-            live.update(fetch_naver_realtime_prices(kr) if kr else {})
+            live.update(get_kr_prices(kr) if kr else {})
             for sym, q in (yf_quote_batch(us, timeout=10) if us else {}).items():
                 if isinstance(q, dict) and q.get("regularMarketPrice"):
                     live[sym] = float(q["regularMarketPrice"])
-            k = fetch_naver_realtime_index_prices(("KOSPI",)).get("KOSPI")
+            k = get_kr_index_prices(("KOSPI",)).get("KOSPI")
         except Exception:
             # boundary: live prices are a refinement; yf_quote_batch raises arbitrary types.
             logger.warning("Live prices for Total Assets failed", exc_info=True)

@@ -288,15 +288,6 @@ class TestKisCollector(unittest.TestCase):
         self.assertEqual(r.status_code, 401)
         self.assertEqual(get.call_count, 2)
 
-    def test_binary_ws_frame_is_skipped(self):
-        import websocket
-        frames = iter([b"\x00\x01", "0|H0STCNT0|001|005930^093000^70100"])
-        ws = MagicMock()
-        ws.recv.side_effect = lambda: next(frames)
-        prices = {}
-        kis._kis_ws_collect_ticks(ws, websocket, "key", ["005930"], 1.0, prices)
-        self.assertEqual(prices, {"005930": 70100.0})
-
 
 # ── review_agy M7: realtime thread and reload ───────────────────────────────
 class TestRealtime(_TabMixin, unittest.TestCase):
@@ -307,7 +298,7 @@ class TestRealtime(_TabMixin, unittest.TestCase):
         failures, fetched = [], []
         t.failed.connect(failures.append)
         t.prices_fetched.connect(lambda p, complete: fetched.append((p, complete)))
-        with patch("data_fetcher.fetch_kis_realtime_prices", side_effect=OSError("KIS down")), \
+        with patch("data_fetcher.get_kr_prices", side_effect=OSError("KIS down")), \
                 patch("data_fetcher.fetch_us_realtime_prices", return_value={"AAPL": 2.0}), \
                 patch("data_fetcher.get_usd_krw_rate", return_value=1400.0):
             t.run()

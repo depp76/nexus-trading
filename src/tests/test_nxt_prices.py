@@ -57,8 +57,8 @@ class TestCallersAskForNxt(unittest.TestCase):
         import inspect
         from threads import account_threads
         src = inspect.getsource(account_threads)
-        self.assertIn("fetch_naver_realtime_prices(unique_codes, nxt=True)", src)     # History positions
-        self.assertIn("live.update(fetch_naver_realtime_prices(kr) if kr else {})", src)   # Total Asset: KRX
+        self.assertIn("get_kr_prices(unique_codes, nxt=True)", src)     # History positions
+        self.assertIn("live.update(get_kr_prices(kr) if kr else {})", src)   # Total Asset: KRX
 
     def test_universe_and_realtime_thread_ask_for_nxt(self):
         import inspect
@@ -67,10 +67,10 @@ class TestCallersAskForNxt(unittest.TestCase):
         # Since the codex review of 2026-12-07 the Universe asks for the whole quote (the
         # NXT price with the KRX price beside it) and the realtime thread passes the
         # holiday-aware session check; both still ask for NXT (test_review_2026_12_07_codex).
-        self.assertIn("fetch_naver_realtime_quotes(kr_tickers, nxt=True)", inspect.getsource(universe_threads))
+        # Since 8.102 all of them go through data.quotes (Naver, then KIS).
+        self.assertIn("get_kr_quotes(kr_tickers, nxt=True)", inspect.getsource(universe_threads))
         self.assertEqual(inspect.getsource(market).count("nxt=True"), 2)
-        self.assertIn("fetch_kis_realtime_prices(self.kr_tickers, nxt=True, krx_open=is_krx_session_open())",
-                      inspect.getsource(realtime))
+        self.assertIn("get_kr_prices(self.kr_tickers, nxt=True)", inspect.getsource(realtime))
 
 
 if __name__ == "__main__":

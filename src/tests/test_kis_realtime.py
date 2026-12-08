@@ -1,10 +1,10 @@
-"""tests/test_kis_realtime.py — KRX trading-hours guard and the KIS realtime price
-path (WebSocket bypass outside market hours, REST fallback worker)."""
+"""tests/test_kis_realtime.py — KRX trading-hours guard and the KIS quotes that
+data.quotes falls back to (docs/ui.md 8.102; the WebSocket path was removed)."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from datetime import datetime
 
-from data.collectors.kis import is_krx_market_open, fetch_kis_realtime_prices, _kis_rest_price_fallback, _KST
+from data.collectors.kis import _KST, fetch_kis_index_prices, fetch_kis_multi_quotes, is_krx_market_open
 
 
 class TestKrxMarketHours(unittest.TestCase):
@@ -53,52 +53,62 @@ class TestKrxMarketHours(unittest.TestCase):
             self.assertFalse(is_krx_market_open())
 
 
-class TestKisRealtimePriceFallback(unittest.TestCase):
-    """Test KIS realtime price fetching and market-hours guard."""
+def _reply(body):
+    r = MagicMock()
+    r.json.return_value = body
+    return r
 
-    def test_empty_tickers_returns_empty_dict(self):
-        result = fetch_kis_realtime_prices([])
-        self.assertEqual(result, {})
 
-    @patch("data.collectors.kis.is_krx_market_open", return_value=False)
-    @patch("data.collectors.kis._kis_rest_price_fallback")
-    def test_closed_market_bypasses_websocket(self, mock_fallback, mock_open):
-        mock_fallback.return_value = {"005930": 70000.0}
-        result = fetch_kis_realtime_prices(["005930"])
-        mock_open.assert_called_once()
-        mock_fallback.assert_called_once_with(["005930"], {}, nxt=False)
-        self.assertEqual(result, {"005930": 70000.0})
+def _multi(params_by_div):
+    """A fake _kis_get for intstock-multprice: {div: {code: price}}."""
+    calls = []
 
-    @patch("data.collectors.kis.is_krx_market_open", return_value=False)
-    @patch("data.collectors.kis.fetch_kis_stock_info")
-    def test_closed_market_with_nxt_asks_nxt_first_then_krx(self, mock_info, _open):
-        """docs/ui.md 8.97: NXT's price outside the KRX session; "NX" answers 0 for a
-        stock NXT does not trade, which then gets its KRX price."""
-        def info(code, market_div="J"):
-            if market_div == "NX":
-                return {"price": 70500 if code == "005930" else 0}
-            return {"price": 70000 if code == "005930" else 2025}
-        mock_info.side_effect = info
-        self.assertEqual(fetch_kis_realtime_prices(["005930", "466690"], nxt=True),
-                         {"005930": 70500.0, "466690": 2025.0})
-        self.assertEqual(fetch_kis_realtime_prices(["005930", "466690"]),
-                         {"005930": 70000.0, "466690": 2025.0})
+    def get(path, tr_id, params, timeout, tr_cont=""):
+        n = sum(1 for k in params if k.startswith("FID_INPUT_ISCD_"))
+        div = params["FID_COND_MRKT_DIV_CODE_1"]
+        calls.append((div, n))
+        rows = [{"inter_shrn_iscd": params[f"FID_INPUT_ISCD_{i}"],
+                 "inter2_prpr": str(params_by_div[div].get(params[f"FID_INPUT_ISCD_{i}"], 0))}
+                for i in range(1, n + 1)]
+        return _reply({"rt_cd": "0", "output": rows})
+    return get, calls
 
-    @patch("data.collectors.kis.is_krx_market_open", return_value=True)
-    @patch("data.collectors.kis._get_kis_approval_key")
-    @patch("data.collectors.kis._kis_rest_price_fallback")
-    def test_few_tickers_skip_the_websocket_during_market_hours(self, mock_fallback, mock_key, _open):
-        mock_fallback.return_value = {"005930": 70000.0, "000660": 200000.0}
-        result = fetch_kis_realtime_prices(["005930", "000660"])
-        mock_key.assert_not_called()          # no WebSocket handshake attempted
-        mock_fallback.assert_called_once_with(["005930", "000660"], {})
-        self.assertEqual(result, {"005930": 70000.0, "000660": 200000.0})
 
-    @patch("data.collectors.kis.fetch_kis_stock_info")
-    def test_rest_fallback_worker(self, mock_info):
-        mock_info.side_effect = lambda code, market_div="J": {"price": 75000} if code == "005930" else None
-        res = _kis_rest_price_fallback(["005930", "000660"], {})
-        self.assertEqual(res, {"005930": 75000.0})
+class TestKisMultiQuotes(unittest.TestCase):
+
+    def test_krx_prices_in_one_call(self):
+        get, calls = _multi({"J": {"005930": 185900, "000660": 1252000}})
+        with patch("data.collectors.kis._kis_get", side_effect=get):
+            got = fetch_kis_multi_quotes(["005930", "000660"])
+        self.assertEqual(got, {"005930": (185900.0, 185900.0), "000660": (1252000.0, 1252000.0)})
+        self.assertEqual(calls, [("J", 2)])
+
+    def test_nxt_price_where_nxt_trades_else_krx(self):
+        # 069500 (an ETF) has no NXT trading: NX answers 0 and the KRX price stands.
+        get, calls = _multi({"J": {"005930": 185900, "069500": 82845}, "NX": {"005930": 185800}})
+        with patch("data.collectors.kis._kis_get", side_effect=get):
+            got = fetch_kis_multi_quotes(["005930", "069500"], nxt=True)
+        self.assertEqual(got, {"005930": (185800.0, 185900.0), "069500": (82845.0, 82845.0)})
+        self.assertEqual(sorted(calls), [("J", 2), ("NX", 2)])
+
+    def test_thirty_codes_a_call(self):
+        codes = [f"{i:06d}" for i in range(65)]
+        get, calls = _multi({"J": {c: 100 for c in codes}})
+        with patch("data.collectors.kis._kis_get", side_effect=get):
+            self.assertEqual(len(fetch_kis_multi_quotes(codes)), 65)
+        self.assertEqual([n for _d, n in calls], [30, 30, 5])
+
+    def test_an_error_reply_raises(self):
+        with patch("data.collectors.kis._kis_get", return_value=_reply({"rt_cd": "1", "msg1": "x"})):
+            with self.assertRaises(RuntimeError):
+                fetch_kis_multi_quotes(["005930"])
+
+    def test_index_levels(self):
+        def get(path, tr_id, params, timeout, tr_cont=""):
+            level = {"0001": "5301.39", "1001": "723.36"}[params["FID_INPUT_ISCD"]]
+            return _reply({"rt_cd": "0", "output": {"bstp_nmix_prpr": level}})
+        with patch("data.collectors.kis._kis_get", side_effect=get):
+            self.assertEqual(fetch_kis_index_prices(), {"KOSPI": 5301.39, "KOSDAQ": 723.36})
 
 
 if __name__ == "__main__":

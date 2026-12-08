@@ -27,12 +27,10 @@ from data.frames import _to_polars
 
 from data.indicators import fetch_historical_changes
 
-from data.collectors.naver import (
-    fetch_naver_realtime_prices,
-    fetch_naver_realtime_quotes,
-    fetch_naver_realtime_index_prices,
-    _fetch_naver_info,
-)
+from data.collectors.naver import _fetch_naver_info
+
+# Live KR quotes through the provider chain (Naver, then KIS; docs/ui.md 8.102).
+from data.quotes import get_kr_index_prices, get_kr_prices, get_kr_quotes, provider_status
 
 from data.collectors.yahoo import (
     yf_quote_batch,
@@ -52,7 +50,6 @@ from data.collectors.kis import (
     fetch_kis_executions,
     fetch_kis_trade_costs,
     fetch_investor_trend,
-    fetch_kis_realtime_prices,
 )
 
 from data.listing import _get_listing_with_norm, kr_markets_of

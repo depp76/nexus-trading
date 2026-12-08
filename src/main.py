@@ -30,6 +30,7 @@ from ui.common import (
     cancel_thread,
     retire_when_idle,
     refresh_state,
+    fallback_text,
     RefreshFailures,
     ProgressLabel,
     EqualWidthTabBar,
@@ -93,7 +94,7 @@ from ui.strategy_tab import StrategyTab
 # MainWindow built next uses the fresh modules (docs/ui.md 8.20).
 _UI_NAMES = {
     "ui.common": ("create_font", "apply_matplotlib_font", "FONT_FAMILY_CSS", "FONT_TITLE", "FONT_HEADING",
-                  "FONT_BODY", "cancel_thread", "retire_when_idle", "refresh_state", "RefreshFailures",
+                  "FONT_BODY", "cancel_thread", "retire_when_idle", "refresh_state", "fallback_text", "RefreshFailures",
                   "ProgressLabel", "EqualWidthTabBar"),
     "ui.language_switch": ("LanguageSwitch",),
     "ui.theme": ("app_qss", "app_palette", "apply_matplotlib_theme", "TEXT_EMPTY"),
@@ -574,11 +575,14 @@ class MainWindow(QMainWindow):
         self._set_failure("Trading History", None)
 
 
-    _REFRESH_DOT_COLOR = {"off": TEXT_EMPTY, "waiting": TEXT_EMPTY, "failed": DANGER, "late": WARN, "ok": OK}
+    _REFRESH_DOT_COLOR = {"off": TEXT_EMPTY, "waiting": TEXT_EMPTY, "failed": DANGER, "late": WARN,
+                          "fallback": WARN, "ok": OK}
 
     def _update_refresh_indicator(self):
+        # A quote feed on its fallback provider (Naver failed, KIS answers; docs/ui.md 8.102).
+        from data_fetcher import provider_status
         kind, tip = refresh_state(self.auto_refresh_cb.isChecked(), self._last_sync_at, self._failures.active(),
-                                  datetime.now(), self.AUTO_REFRESH_MS)
+                                  datetime.now(), self.AUTO_REFRESH_MS, fallback_text(provider_status()))
         self._refresh_dot.setStyleSheet(f"color: {self._REFRESH_DOT_COLOR[kind]};")
         self._refresh_dot.setToolTip(tip)
 
@@ -588,6 +592,7 @@ class MainWindow(QMainWindow):
         self.trading_record_tab.auto_update_tick()
         # Unattended KIS execution import (rate-limited inside; docs/ui.md 8.28).
         self.trading_history_tab.auto_kis_sync_tick()
+        self._update_refresh_indicator()          # a quote provider may have switched (8.102)
 
     def _on_thread_status_message(self, msg: str):
         """Show a short-lived result message in the shown tab's footer row

@@ -246,12 +246,14 @@ def remember_splitter(splitter, key: str, default_sizes: list[int]) -> None:
 # ---------------------------------------------------------------------------
 # Header refresh status (docs/ui.md 1.10 / 8.4 / 8.7)
 # ---------------------------------------------------------------------------
-def refresh_state(enabled: bool, last_sync, last_failure, now, interval_ms: int) -> tuple:
+def refresh_state(enabled: bool, last_sync, last_failure, now, interval_ms: int, fallback: str = "") -> tuple:
     """State of the header's auto-refresh dot: (kind, tooltip), kind one of
-    "off", "waiting", "failed", "late", "ok". `last_failure` is the active
+    "off", "waiting", "failed", "late", "fallback", "ok". `last_failure` is the active
     failure as (datetime, reason) or None -- MainWindow clears each source's
     failure on that source's next success (docs/ui.md 8.8). "late" = no
-    update for more than two intervals."""
+    update for more than two intervals. `fallback`: a line saying which
+    quotes come from a fallback provider (data.quotes, 8.102) -- updates
+    arrive, but not from the usual source."""
     if not enabled:
         return "off", tr("자동 갱신이 꺼져 있습니다", "Auto-refresh is off")
     if last_failure is not None:
@@ -261,7 +263,26 @@ def refresh_state(enabled: bool, last_sync, last_failure, now, interval_ms: int)
         return "waiting", tr("첫 갱신을 기다리는 중", "Waiting for the first update")
     if (now - last_sync).total_seconds() * 1000 > 2 * interval_ms:
         return "late", tr("지연: 두 주기 넘게 갱신 없음", "Late: no update for more than two intervals")
+    if fallback:
+        return "fallback", fallback
     return "ok", tr("갱신 중", "Updating")
+
+
+_QUOTE_FEEDS = {"stock": ("실시간 시세", "Live quotes"), "index": ("지수 시세", "Index quotes")}
+_PROVIDERS = {"naver": "Naver", "kis": "KIS"}
+
+
+def fallback_text(status: list) -> str:
+    """The header's line for data.quotes.provider_status() (docs/ui.md 8.102):
+    "실시간 시세: Naver 실패 → KIS 사용 중 (14:05부터)", one line a feed; "" when
+    every feed is on its usual provider."""
+    lines = []
+    for feed, first, using, since in status:
+        label = tr(*_QUOTE_FEEDS.get(feed, (feed, feed)))
+        a, b = _PROVIDERS.get(first, first), _PROVIDERS.get(using, using)
+        lines.append(tr(f"{label}: {a} 실패 → {b} 사용 중 ({since:%H:%M}부터)",
+                        f"{label}: {a} failed → using {b} (since {since:%H:%M})"))
+    return "\n".join(lines)
 
 
 class RefreshFailures:
