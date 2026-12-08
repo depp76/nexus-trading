@@ -249,14 +249,16 @@ class _UniverseBuild(unittest.TestCase):
         return out[0][0]
 
 
-class TestFinding5IndicatorsStayOnKrx(_UniverseBuild):
+class TestFinding5IndicatorsFollowTheShownPrice(_UniverseBuild):
     """universe_threads.py / market.py: the shown price and its changes follow
-    the NXT quote, the MA divergences the KRX price."""
+    the NXT quote -- the MA divergences too since docs/ui.md 8.107 (the daily
+    bars are the combined KRX + NXT ones since 2026-09-14; they stayed on the
+    KRX price until then)."""
 
     def _check(self, row):
         self.assertEqual(row["price"], 105.0)
-        self.assertAlmostEqual(row["changes"]["ma20_div"], 100.0)
-        self.assertAlmostEqual(row["changes"]["ma60_div"], 100.0)
+        self.assertAlmostEqual(row["changes"]["ma20_div"], 105.0)
+        self.assertAlmostEqual(row["changes"]["ma60_div"], 105.0)
         # What describes the shown price moves with it: the change against the
         # session before, the distance from the 52-week high, the price multiples.
         self.assertAlmostEqual(row["changes"]["1d"], 5.0)
@@ -272,10 +274,9 @@ class TestFinding5IndicatorsStayOnKrx(_UniverseBuild):
     def test_60_second_update(self):
         self._check(self._tick("105"))
 
-    def test_one_price_for_both_without_a_krx_price(self):
+    def test_one_price_for_every_figure(self):
         df = _flat_history(date(2026, 12, 4))
         self.assertAlmostEqual(fetch_historical_changes("T", 105.0, df)["ma20_div"], 105.0)
-        self.assertAlmostEqual(fetch_historical_changes("T", 105.0, df, krx_price=100.0)["ma20_div"], 100.0)
 
 
 class TestFinding6BookValueOnTheKrxBasis(_UniverseBuild):

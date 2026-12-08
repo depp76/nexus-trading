@@ -51,14 +51,14 @@ class TestFetchNaverRealtimePrices(unittest.TestCase):
 
 
 class TestCallersAskForNxt(unittest.TestCase):
-    """Universe and Trading History ask for NXT; Total Asset's valuation stays KRX."""
+    """Universe, Trading History and (since docs/ui.md 8.107) Total Asset ask for NXT."""
 
-    def test_total_asset_overlay_stays_krx(self):
+    def test_history_and_total_asset_ask_for_nxt(self):
         import inspect
         from threads import account_threads
         src = inspect.getsource(account_threads)
         self.assertIn("get_kr_prices(unique_codes, nxt=True)", src)     # History positions
-        self.assertIn("live.update(get_kr_prices(kr) if kr else {})", src)   # Total Asset: KRX
+        self.assertIn("live.update(get_kr_prices(kr, nxt=True) if kr else {})", src)   # Total Asset too (8.107)
 
     def test_universe_and_realtime_thread_ask_for_nxt(self):
         import inspect

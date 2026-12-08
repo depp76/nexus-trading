@@ -240,17 +240,15 @@ def reversal_pattern(df, ticker: str, now: datetime | None = None) -> dict | Non
             "high": h, "close": c, "volume": v, "prev_high": hp, "prev_low": lp, "prev_close": cp, "prev_volume": vp}
 
 
-def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', krx_price=None, quote_date=None):
+def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quote_date=None):
     """Calculates historical changes (single-pass numpy, no redundant I/O).
 
     mode: 'pct' | 'bp' | 'abs'
 
-    `krx_price` (docs/ui.md 8.97): the KRX price of a KR stock whose
-    `current_price` may be NXT's. The figures that describe the shown price --
-    the period changes and the distance from the 52-week high / low -- use
-    `current_price`; the indicators of the KRX daily-bar series -- the MA20 /
-    MA60 divergence -- use `krx_price`, so they agree with the charts, the
-    filters and the strategies whatever NXT trades at. None: one price for both.
+    Every figure uses `current_price`, NXT's outside the KRX session (docs/ui.md
+    8.97): the daily bars are the combined KRX + NXT ones since 2026-09-14, so
+    the MA20 / MA60 divergence takes the shown price too (8.107; until then it
+    took a separate KRX price).
     `quote_date`: the day `current_price` was traded, see _current_session_index.
     """
     changes = {k: 0.0 for k in _CHANGE_KEYS}
@@ -290,7 +288,7 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', krx_
         _fill_period_changes(changes, closes, current_i, current_price, mode)
 
         if mode == 'pct':
-            _fill_ma_ratios(changes, closes, krx_price if krx_price and krx_price > 0 else current_price)
+            _fill_ma_ratios(changes, closes, current_price)
 
     except Exception:
         # boundary: contract is the zero-filled changes dict on any failure (history fetch + numeric work for one ticker).
