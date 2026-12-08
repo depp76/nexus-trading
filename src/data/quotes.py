@@ -98,7 +98,13 @@ def _chain(feed: str, calls: dict, wanted: int):
     """The first provider of `feed` (in _FEEDS order, skipping those put
     aside) whose call answers; ({}, None) when none does. `calls`: provider ->
     zero-argument function returning a dict; `wanted` the number of codes
-    asked for (0 answers {} without calling anyone)."""
+    asked for (0 answers {} without calling anyone).
+
+    A provider that raises counts as a failure; one that answers {} too, unless
+    a single code was asked for: one stock without a quote (suspended,
+    delisted, a mistyped code) says nothing of the provider, so it moves on to
+    the next one without putting the first aside for the whole feed (code
+    review/gemini.md 2026-12-08 P1)."""
     if not wanted:
         return {}, None
     providers = _FEEDS[feed]
@@ -108,11 +114,14 @@ def _chain(feed: str, calls: dict, wanted: int):
             usable = _health(feed, name).usable(now)
         if not usable and i < len(providers) - 1:
             continue
+        raised = False
         try:
             got = calls[name]()
         except _PROVIDER_ERRORS as e:
             logger.info("[quotes] %s %s failed: %s", feed, name, kis.kis_error_text(e))
-            got = {}
+            got, raised = {}, True
+        if not got and not raised and wanted == 1:
+            continue
         with _LOCK:
             health = _health(feed, name)
             if got:

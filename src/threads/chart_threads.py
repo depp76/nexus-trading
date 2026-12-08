@@ -19,8 +19,11 @@ from data_fetcher import (
 
 logger = logging.getLogger(__name__)
 
-# KRX regular session ends 15:30; the day's bar is final a little after.
-_KR_CLOSE_FINAL = _dt.time(15, 40)
+# When a KR daily bar is final: an index's after the KRX close (15:30); a
+# stock's, the combined KRX + NXT bar since 2026-09-14 (docs/ui.md 8.106),
+# after NXT's after-market close (20:00) (code review/gemini.md 2026-12-08 P1).
+_KR_INDEX_CLOSE_FINAL = _dt.time(15, 40)
+_KR_STOCK_CLOSE_FINAL = _dt.time(20, 10)
 # Index tickers whose panels get the regime shading (each its own market's
 # index, docs/ma60_unification_2026-11-18.md 1.2-4), and how far back their
 # history is read: MA60 + its 5-session slope + the previous weekly check
@@ -29,13 +32,15 @@ _REGIME_INDEX = {"KOSPI": "KS11", "KOSDAQ": "KQ11"}
 _REGIME_LOOKBACK_DAYS = 200
 
 
-def kr_bar_is_provisional(last_date, now=None) -> bool:
+def kr_bar_is_provisional(last_date, now=None, index: bool = False) -> bool:
     """True when a KR daily bar dated `last_date` is still the intraday one
-    (today, a weekday, before the close is final)."""
+    (today, a weekday, before the close is final: 15:40 for an `index`, 20:10
+    for a stock's combined KRX + NXT bar)."""
     now = now or _dt.datetime.now()
     if isinstance(last_date, _dt.datetime):
         last_date = last_date.date()
-    return last_date == now.date() and now.weekday() < 5 and now.time() < _KR_CLOSE_FINAL
+    final = _KR_INDEX_CLOSE_FINAL if index else _KR_STOCK_CLOSE_FINAL
+    return last_date == now.date() and now.weekday() < 5 and now.time() < final
 
 
 def index_regimes(results: dict, variant: str | None = None, now=None) -> dict | None:
@@ -70,7 +75,7 @@ def index_regimes(results: dict, variant: str | None = None, now=None) -> dict |
             dates = list(hist.get_column("Date"))
             closes = hist.get_column("Close").to_numpy()
             out["spans"][label] = signal_api.regime_spans(
-                vid, label, dates, closes, provisional_last=kr_bar_is_provisional(dates[-1], now))
+                vid, label, dates, closes, provisional_last=kr_bar_is_provisional(dates[-1], now, index=True))
         except Exception:
             # kept broad: one panel's history (third-party sources) must not drop the others.
             logger.warning("regime spans failed for %s", label, exc_info=True)

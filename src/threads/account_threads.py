@@ -497,18 +497,29 @@ class AssetTrendThread(QThread):
         held = sorted(self.held_tickers(trades, today))
         kr = [t for t in held if is_kr_code(t)]
         us = [t for t in held if not is_kr_code(t)]
-        live = {}
+        # Each source on its own: one that fails leaves the others' values
+        # (code review/gemini.md 2026-12-08 P1).
+        live, k = {}, None
+        if kr:
+            try:
+                # The combined KRX + NXT price, as the daily bars are since 2026-09-14 (docs/ui.md 8.107).
+                live.update(get_kr_prices(kr, nxt=True))
+            except Exception:
+                # boundary: live prices are a refinement; the KR quote chain runs collector code.
+                logger.warning("Live KR prices for Total Assets failed", exc_info=True)
+        if us:
+            try:
+                for sym, q in yf_quote_batch(us, timeout=10).items():
+                    if isinstance(q, dict) and q.get("regularMarketPrice"):
+                        live[sym] = float(q["regularMarketPrice"])
+            except Exception:
+                # boundary: yf_quote_batch raises arbitrary third-party types.
+                logger.warning("Live US prices for Total Assets failed", exc_info=True)
         try:
-            # The combined KRX + NXT price, as the daily bars are since 2026-09-14 (docs/ui.md 8.107).
-            live.update(get_kr_prices(kr, nxt=True) if kr else {})
-            for sym, q in (yf_quote_batch(us, timeout=10) if us else {}).items():
-                if isinstance(q, dict) and q.get("regularMarketPrice"):
-                    live[sym] = float(q["regularMarketPrice"])
             k = get_kr_index_prices(("KOSPI",)).get("KOSPI")
         except Exception:
-            # boundary: live prices are a refinement; yf_quote_batch raises arbitrary types.
-            logger.warning("Live prices for Total Assets failed", exc_info=True)
-            return
+            # boundary: live prices are a refinement.
+            logger.warning("Live KOSPI for Total Assets failed", exc_info=True)
         for ticker, price in live.items():
             if ticker in prices and price and price > 0:
                 prices[ticker][today] = price

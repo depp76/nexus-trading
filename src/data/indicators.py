@@ -82,7 +82,7 @@ def add_chart_mas(df: pl.DataFrame, windows=CHART_MA_WINDOWS) -> pl.DataFrame:
     ])
 
 
-def _current_session_index(last_date, last_close, current_price, n, now, quote_date=None) -> int:
+def _current_session_index(last_date, last_close, current_price, n, now, quote_date=None, kr=False) -> int:
     """Index, in a length-`n` array of closes, of the session `current_price`
     belongs to -- so that "N sessions ago" is `closes[index - N]` in
     fetch_historical_changes (review_agy.md 2.3).
@@ -109,9 +109,24 @@ def _current_session_index(last_date, last_close, current_price, n, now, quote_d
         return n - 1
     if quote_date is not None:
         return n if quote_date > last_date else n - 1
+    if kr and _kr_no_session_yet(now):
+        # A KR quote without its trade day (KIS, after Naver failed) before NXT's
+        # pre-market or on a KRX holiday is the last session's: KIS's NXT close can
+        # be a tick off Naver's combined close, which the price rule below took for
+        # a new session (code review/gemini.md 2026-12-08 P1).
+        return n - 1
     if last_close > 0 and math.isclose(current_price, last_close, rel_tol=1e-6):
         return n - 1
     return n
+
+
+def _kr_no_session_yet(now) -> bool:
+    """True when no KR session can have traded today at `now` (KST): before
+    08:00, or a day the KRX calendar calls a holiday (unknown counts as open)."""
+    if now.time() < _KR_FIRST_TRADE:
+        return True
+    from data.krx_calendar import is_krx_open_day
+    return is_krx_open_day(now.date()) is False
 
 
 def _change_vs(current_price, ref, mode):
@@ -185,8 +200,13 @@ def _fill_ma_ratios(changes, closes, current_price):
 # lower return after it, so it is shown as a pattern, not as a sell warning.
 REVERSAL_NONE, REVERSAL_PATTERN, REVERSAL_LOW_BREAK = 0, 1, 2
 # A session's daily bar is final this long after the close (exchange time).
-_SETTLED_AT = {True: (ZoneInfo("Asia/Seoul"), time(15, 40)),           # KRX closes 15:30 KST
+# A KR stock's bar is the combined KRX + NXT one since 2026-09-14 (docs/ui.md
+# 8.106): it moves until NXT's after-market closes at 20:00 KST, so it settles
+# after that, not after the KRX close (code review/gemini.md 2026-12-08 P1).
+_SETTLED_AT = {True: (ZoneInfo("Asia/Seoul"), time(20, 10)),           # NXT closes 20:00 KST
                False: (ZoneInfo("America/New_York"), time(16, 15))}    # US closes 16:00 ET
+# NXT's pre-market opens 08:00 KST: before it no KR stock trades in a new session.
+_KR_FIRST_TRADE = time(8, 0)
 # A KRX bar moves at most 30 % a day: a larger step between two bars is an
 # adjustment (split, rights) the two bars do not share, so they are not compared.
 _KR_LIMIT = 0.30
@@ -284,7 +304,8 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
             return changes
 
         last_date = hist.get_column("Date").cast(pl.Date)[-1]
-        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, today, quote_date)
+        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, today, quote_date,
+                                           kr=is_kr_code(ticker))
         _fill_period_changes(changes, closes, current_i, current_price, mode)
 
         if mode == 'pct':

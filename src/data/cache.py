@@ -1,6 +1,6 @@
 """data/cache.py — In-memory caching, sessions, and timing helpers."""
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from collections import OrderedDict
 import json
 import math
@@ -238,6 +238,12 @@ _HIST_CACHE_FETCHED_AT: dict = {}
 # How long a frame whose last bar predates today is still served on a weekday
 # before it is fetched again to look for today's bar.
 _HIST_CACHE_STALE_TTL = timedelta(minutes=30)
+# A frame fetched with today's bar before this time (KST, the app's clock) is
+# fetched once more after it: a KR stock's bar is the combined KRX + NXT one
+# (docs/ui.md 8.106) and keeps moving until NXT closes at 20:00, and a bar read
+# intraday was otherwise served until the cache dropped it (code review/gemini.md
+# 2026-12-08 P2).
+_HIST_DAY_FINAL = time(20, 10)
 
 # ── Cache efficiency monitoring (see get_historical_data / _log_hist_cache_stats) ──
 # Counters live in one mutable dict rather than two module-level ints so that
@@ -409,7 +415,11 @@ def _hist_df_is_stale(df, fetched_at=None) -> bool:
     cache re-fetched on every call (review_agy.md 2.1). The TTL bounds that to one
     fetch per key per window while still picking up today's bar once it is
     published. `fetched_at` is the datetime of the entry's last network fetch;
-    None (unknown) keeps the plain last-bar rule."""
+    None (unknown) keeps the plain last-bar rule.
+
+    A frame that already has today's bar but was fetched before _HIST_DAY_FINAL
+    is stale once after that time, so the day's final bar replaces the intraday
+    one (code review/gemini.md 2026-12-08 P2)."""
     if df is None or df.is_empty():
         return False
     now = datetime.now()
@@ -422,7 +432,13 @@ def _hist_df_is_stale(df, fetched_at=None) -> bool:
     except (pl.exceptions.ColumnNotFoundError, IndexError):
         logger.debug("_hist_df_is_stale: failed to read last date from df", exc_info=True)
         return False
-    return last_date < now.date()
+    if callable(getattr(last_date, "date", None)):     # a datetime, not a date
+        last_date = last_date.date()
+    if last_date < now.date():
+        return True
+    # Today's bar read before the day's bars are final: fetch it once after.
+    return (fetched_at is not None and fetched_at.date() == now.date()
+            and fetched_at.time() < _HIST_DAY_FINAL <= now.time())
 
 
 def _pdf_is_stale(pdf) -> bool:

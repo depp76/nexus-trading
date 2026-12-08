@@ -58,7 +58,7 @@ class TestCallersAskForNxt(unittest.TestCase):
         from threads import account_threads
         src = inspect.getsource(account_threads)
         self.assertIn("get_kr_prices(unique_codes, nxt=True)", src)     # History positions
-        self.assertIn("live.update(get_kr_prices(kr, nxt=True) if kr else {})", src)   # Total Asset too (8.107)
+        self.assertIn("live.update(get_kr_prices(kr, nxt=True))", src)   # Total Asset too (8.107)
 
     def test_universe_and_realtime_thread_ask_for_nxt(self):
         import inspect

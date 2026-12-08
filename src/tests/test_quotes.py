@@ -57,13 +57,30 @@ class TestChain(unittest.TestCase):
     def test_three_failures_skip_naver_until_the_retry_time(self):
         kis_ok = {"return_value": {"005930": (101.0, 100.0)}}
         for _ in range(quotes.FAILS_TO_SKIP):
-            self._run({"return_value": {}}, kis_ok)
+            self._run({"side_effect": requests.ConnectionError("down")}, kis_ok)
         _got, nv, ks = self._run({"return_value": _naver({"005930": 100.0})}, kis_ok)
         self.assertEqual((nv, ks), (0, 1))                       # put aside: not even asked
         self.now[0] += quotes.RETRY_AFTER_S
         got, nv, ks = self._run({"return_value": _naver({"005930": 100.0})}, kis_ok)
         self.assertEqual((nv, ks, got["005930"].source), (1, 0, "naver"))   # back after one success
         self.assertEqual(quotes.provider_status(), [])
+
+    def test_one_code_without_a_quote_does_not_put_naver_aside(self):
+        # A suspended / delisted single code answers {} from both (code review/gemini.md
+        # 2026-12-08 P1): no failure is counted, so a many-code call still asks Naver.
+        for _ in range(quotes.FAILS_TO_SKIP + 1):
+            got, nv, ks = self._run({"return_value": {}}, codes=("999999",))
+            self.assertEqual((got, nv, ks), ({}, 1, 1))
+        _got, nv, ks = self._run({"return_value": _naver({"005930": 100.0, "000660": 50.0})},
+                                 codes=("005930", "000660"))
+        self.assertEqual((nv, ks), (1, 0))
+
+    def test_an_empty_answer_for_many_codes_still_counts(self):
+        for _ in range(quotes.FAILS_TO_SKIP):
+            self._run({"return_value": {}}, {"return_value": {"005930": (1.0, 1.0)}}, codes=("005930", "000660"))
+        _got, nv, ks = self._run({"return_value": _naver({"005930": 100.0})},
+                                 {"return_value": {"005930": (1.0, 1.0)}}, codes=("005930", "000660"))
+        self.assertEqual((nv, ks), (0, 1))
 
     def test_every_provider_failing_gives_nothing(self):
         got, nv, ks = self._run({"return_value": {}}, {"side_effect": requests.Timeout("down")})

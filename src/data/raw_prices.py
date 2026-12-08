@@ -49,6 +49,19 @@ def parse_kis_daily_rows(items: list[dict], max_date: date = RAW_DEV_END) -> lis
     return [out[d] for d in sorted(out)]
 
 
+def _oldest_item_date(items: list[dict]) -> date | None:
+    """The oldest ``stck_bsop_date`` among KIS ``output2`` items, priced or not: where the
+    next page starts, so a page of zero-price rows (a long suspension) does not end the
+    paging (code review/gemini.md 2026-12-08 P1)."""
+    days = []
+    for item in items or []:
+        try:
+            days.append(datetime.strptime(str(item["stck_bsop_date"]), "%Y%m%d").date())
+        except (KeyError, ValueError, TypeError):
+            continue
+    return min(days) if days else None
+
+
 def rows_to_frame(rows: list[dict]) -> pl.DataFrame:
     if not rows:
         return pl.DataFrame({c: [] for c in _COLUMNS}, schema={
@@ -73,6 +86,8 @@ def _get_page(ticker: str, start: date, cursor: date, attempts: int = 4, adjuste
             if body.get("rt_cd") == "0":
                 return body
             err = RuntimeError(f"KIS daily prices for {ticker} failed: {body.get('msg1')}")
+        except FileNotFoundError:
+            raise                      # no KIS key files: waiting does not bring them (gemini.md 2026-12-08 P1)
         except KIS_ERRORS as e:
             err = e
         if k == attempts - 1:
@@ -102,13 +117,13 @@ def _get_daily_prices(ticker: str, start: date, end: date | None, max_date: date
     rows: dict[date, dict] = {}
     while cursor >= start:
         body = _get_page(ticker, start, cursor, attempts=attempts, adjusted=adjusted, market_div=market_div)
-        page = parse_kis_daily_rows(body.get("output2", []), max_date)
-        if not page:
+        items = body.get("output2", [])
+        oldest = _oldest_item_date(items)
+        if oldest is None:
             break
-        for row in page:
+        for row in parse_kis_daily_rows(items, max_date):
             if row["Date"] >= start:
                 rows[row["Date"]] = row
-        oldest = page[0]["Date"]
         if oldest <= start or oldest >= cursor + timedelta(days=1):
             break
         cursor = oldest - timedelta(days=1)
