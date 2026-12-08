@@ -69,6 +69,9 @@ INDEX_TICKERS = {
     "WTI":       ("CL=F",   "#8e44ad"),
     "VKOSPI":    ("VKOSPI", "#c0392b"),
     "USD/KRW":   ("KRW=X",  "#7f8c8d"),     # Yahoo's live rate (docs/ui.md 8.108)
+    # The Dashboard's dollar index and the S&P 500 equal-weight gap (docs/ui.md 8.110).
+    "DXY":       ("DX-Y.NYB", "#95a5a6"),
+    "S&P500 EW": ("^SPXEW", "#a569bd"),
 }
 
 _INDEX_DISPLAY_NAMES = {
@@ -80,6 +83,8 @@ _INDEX_DISPLAY_NAMES = {
     "Dow Jones": "Dow Jones",
     "SOX":       "SOX",
     "USD/KRW":   "USD/KRW",
+    "DXY":       "Dollar Index",
+    "S&P500 EW": "S&P500 Equal Weight",
     "US10YT":    "US 10Y Treasury",
     "JP10YT":    "JP 10Y Bond",
     "KR3YT":     "KR 3Y Bond",
@@ -88,8 +93,8 @@ _INDEX_DISPLAY_NAMES = {
     "VKOSPI":    "VKOSPI",
 }
 _INDEX_ORDER = {
-    "S&P500": 0, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
-    "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5,
+    "S&P500": 0, "S&P500 Equal Weight": 0.5, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
+    "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5, "Dollar Index": 5.6,
     "US 10Y Treasury": 6, "JP 10Y Bond": 7, "KR 3Y Bond": 8,
     "VIX": 9, "VKOSPI": 10, "WTI Crude Oil": 11,
 }
@@ -551,7 +556,7 @@ def fetch_all_indices_mas(days=365):
 
     results = {}
     items = [item for item in INDEX_TICKERS.items()
-             if item[0] not in ("Dow Jones", "US10YT", "JP10YT", "KR3YT", "VIX", "WTI", "VKOSPI")]
+             if item[0] not in ("Dow Jones", "US10YT", "JP10YT", "KR3YT", "VIX", "WTI", "VKOSPI", "DXY", "S&P500 EW")]
     with ThreadPoolExecutor(max_workers=len(items)) as executor:
         futures = {executor.submit(_fetch, item): item for item in items}
         for future in as_completed(futures):

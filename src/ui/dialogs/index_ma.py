@@ -90,7 +90,7 @@ class IndexMaDialog(QDialog):
         layout = QVBoxLayout(self)
 
         fig = Figure(figsize=(15, 6), constrained_layout=True)
-        labels = [lbl for lbl in INDEX_TICKERS.keys() if lbl not in ("Dow Jones", "US10YT", "JP10YT", "KR3YT", "VIX", "VKOSPI", "WTI", "USD/KRW")]   # KOSPI, KOSDAQ, S&P500, NASDAQ, NASDAQ 100
+        labels = [lbl for lbl in INDEX_TICKERS.keys() if lbl not in ("Dow Jones", "US10YT", "JP10YT", "KR3YT", "VIX", "VKOSPI", "WTI", "USD/KRW", "DXY", "S&P500 EW")]   # KOSPI, KOSDAQ, S&P500, NASDAQ, NASDAQ 100
 
         cols = 3 if len(labels) > 4 else 2
         for idx, label in enumerate(labels):

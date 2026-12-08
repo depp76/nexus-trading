@@ -819,7 +819,7 @@ class TestIndexRowsCarryTheMarketPulse(unittest.TestCase):
         self.assertEqual(self.tab.all_data[0]["pulse"]["rise"], 700)
         self.tab.update_last_sync_time()
         self.assertIn("77.8%", self._breadth())
-        self.assertIn("355bp", self.dash.market_cell(6)[0].toolTip())
+        self.assertIn("355bp", self.dash._market_cells["^TNX"][0].toolTip())
 
     def test_the_lightweight_tick_copies_a_new_pulse(self):
         import copy
@@ -831,4 +831,4 @@ class TestIndexRowsCarryTheMarketPulse(unittest.TestCase):
             self.tab._on_universe_lightweight_loaded(updated)
         self.assertEqual(self.tab.all_data[0]["pulse"]["rise"], 300)
         self.assertIn("33.3%", self._breadth())
-        self.assertIn("360bp", self.dash.market_cell(6)[0].toolTip())
+        self.assertIn("360bp", self.dash._market_cells["^TNX"][0].toolTip())

@@ -27,8 +27,8 @@ class TestDashboardCalc(unittest.TestCase):
     def test_market_cards_by_ticker_in_a_fixed_order(self):
         cards = market_cards(ROWS)
         self.assertEqual([c["label"] for c in cards],
-                         ["KOSPI", "KOSDAQ", "S&P500", "NASDAQ", "SOX", "USD/KRW", "US 10Y", "VIX", "VKOSPI",
-                          "WTI"])                                                         # 8.108
+                         ["KOSPI", "KOSDAQ", "S&P500", "NASDAQ", "SOX", "USD/KRW", "DXY", "US 10Y", "KR 3Y",
+                          "VIX", "VKOSPI", "WTI"])                                        # 8.108, 8.110
         self.assertEqual((cards[0]["price"], cards[0]["change"]), (2612.35, 0.83))
         self.assertEqual((cards[1]["price"], cards[1]["change"]), (None, None))     # missing row
         self.assertEqual(cards[3]["price"], 19812.1)                                 # ^IXIC, not ^NDX
@@ -418,7 +418,14 @@ class TestDashboardTab(unittest.TestCase):
             self.assertEqual((g.x(), g.width(), g.height()), (kpi.x(), kpi.width(), kpi.height()))
         self.assertEqual(list(self.tab._market.cells),
                          ["^KS11", "^KQ11", "breadth", "foreign", "^GSPC", "^IXIC", "^SOX"])
-        self.assertEqual(list(self.tab._macro.cells), ["KRW=X", "^TNX", "^VIX", "VKOSPI", "CL=F"])
+        self.assertEqual(list(self.tab._macro.cells), ["KRW=X", "DX-Y.NYB", "^TNX", "KR3YT", "^VIX", "VKOSPI", "CL=F"])
+        # 8.110: one cell width over both market strips, so their columns line up.
+        widths = {w.width() for s in (self.tab._market, self.tab._macro) for w in s.cell_widgets.values()}
+        self.assertEqual(len(widths), 1)
+        for a, b in zip(self.tab._market.cell_widgets.values(), self.tab._macro.cell_widgets.values()):
+            self.assertEqual(a.mapTo(self.tab, a.rect().topLeft()).x(), b.mapTo(self.tab, b.rect().topLeft()).x())
+        widths = {w.width() for s in (self.tab._kpi, self.tab._perf) for w in s.cell_widgets.values()}
+        self.assertEqual(len(widths), 1)
 
     def test_breadth_and_foreign_flows(self):
         # 8.108: KOSPI · KOSDAQ on one cell, each number in its own color, the counts in the tooltip.
@@ -443,15 +450,15 @@ class TestDashboardTab(unittest.TestCase):
         self.assertIn(f'color:{PROFIT}">+776', foreign.text())
         self.assertIn("5일 합계 -9,306억", foreign.toolTip())
         self.assertIn("5일 합계 -억", foreign.toolTip())                    # one session missing: no sum
-        self.assertIn("355bp", self.tab.market_cell(6)[0].toolTip())
-        self.assertIn("2026-12-04", self.tab.market_cell(6)[0].toolTip())
+        self.assertIn("355bp", self.tab._market_cells["^TNX"][0].toolTip())
+        self.assertIn("2026-12-04", self.tab._market_cells["^TNX"][0].toolTip())
         self.tab.set_index_rows(ROWS)                                         # no pulse: dashes
         self.assertNotIn("%", breadth.text())
-        self.assertEqual(self.tab.market_cell(6)[0].toolTip(), "")
+        self.assertEqual(self.tab._market_cells["^TNX"][0].toolTip(), "")
 
     def test_a_flat_bp_change_is_not_colored(self):
         # 8.73: "+0.0bp" has no color; "+0.1bp" has.
-        sub = self.tab.market_cell(6)[1]                     # US 10Y
+        sub = self.tab._market_cells["^TNX"][1]                     # US 10Y
         for change, colored in ((0.04, False), (0.06, True)):
             self.tab.set_index_rows([{"ticker": "^TNX", "price": 4.25, "changes": {"1d": change},
                                       "change_mode": "bp", "currency": "%"}])

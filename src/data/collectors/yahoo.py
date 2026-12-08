@@ -19,6 +19,7 @@ from data.cache import (
     safe_float,
     per_from_eps,
     pbr_fields,
+    yahoo_symbol,
     yf_bulk_put,
     yf_bulk_release,
 )
@@ -108,7 +109,7 @@ def fetch_us_realtime_prices(tickers: list) -> dict:
     if not tickers:
         return {}
 
-    yf_symbols = [str(t).replace(".", "-") for t in tickers]
+    yf_symbols = [yahoo_symbol(t) for t in tickers]
     orig_map = {s: t for s, t in zip(yf_symbols, tickers)}
 
     quotes = yf_quote_batch(yf_symbols, timeout=15)

@@ -20,7 +20,8 @@ from portfolio.assets_calc import mwr
 # indices, basis points for the 10Y yield, points for VIX / VKOSPI, won for
 # USD/KRW and dollars for WTI. Two rows since 8.108: the equity markets
 # (with the KOSPI / KOSDAQ breadth and foreign flows, PULSE_CARDS, between
-# Korea and the US), then the dollar, rates, volatility and oil.
+# Korea and the US), then the dollar, rates, volatility and oil. 8.110 added the
+# dollar index (DXY) and the Korean 3-year yield to the second row.
 MARKET_INDICES = (
     ("KOSPI", "^KS11"),
     ("KOSDAQ", "^KQ11"),
@@ -28,17 +29,21 @@ MARKET_INDICES = (
     ("NASDAQ", "^IXIC"),
     ("SOX", "^SOX"),
     ("USD/KRW", "KRW=X"),
+    ("DXY", "DX-Y.NYB"),
     ("US 10Y", "^TNX"),
+    ("KR 3Y", "KR3YT"),
     ("VIX", "^VIX"),
     ("VKOSPI", "VKOSPI"),
     ("WTI", "CL=F"),
 )
-MACRO_TICKERS = ("KRW=X", "^TNX", "^VIX", "VKOSPI", "CL=F")     # the second row
+MACRO_TICKERS = ("KRW=X", "DX-Y.NYB", "^TNX", "KR3YT", "^VIX", "VKOSPI", "CL=F")     # the second row
+# The S&P 500 equal-weight index: not a card, its gap to the S&P 500 is that card's tooltip (8.110).
+EQUAL_WEIGHT_TICKER = "^SPXEW"
 PULSE_CARDS = ("breadth", "foreign")                             # data.market_pulse, on ^KS11 / ^KQ11
 _PULSE_TICKERS = (("KOSPI", "^KS11"), ("KOSDAQ", "^KQ11"))
 # The unit of a ticker whose row does not say (a row from an older cache).
-_DEFAULT_MODE = {"^TNX": "bp", "^VIX": "abs", "VKOSPI": "abs", "CL=F": "abs", "KRW=X": "abs"}
-_DEFAULT_CURRENCY = {"^TNX": "%", "CL=F": "$"}
+_DEFAULT_MODE = {"^TNX": "bp", "KR3YT": "bp", "^VIX": "abs", "VKOSPI": "abs", "CL=F": "abs", "KRW=X": "abs"}
+_DEFAULT_CURRENCY = {"^TNX": "%", "KR3YT": "%", "CL=F": "$"}
 
 
 def _finite(v) -> bool:
@@ -98,12 +103,56 @@ def breadth_tip(p: dict | None) -> str:
               f" (limit up {p.get('upper') or 0} · limit down {p.get('lower') or 0})")
 
 
-def foreign_tip(p: dict | None) -> str:
+def foreign_tip(p: dict | None, group: str = "foreign") -> str:
+    """One market's net buying of `group` ("foreign", or "institutional" since
+    8.110): that session and the five-session sum, 억원."""
     if not p:
         return ""
-    return tr(f"{p.get('bizdate') or '-'} {format_eok(p.get('foreign'))}억 · 5일 합계 {format_eok(p.get('foreign_5d'))}억",
-              f"{p.get('bizdate') or '-'} KRW {format_eok(p.get('foreign'))}e8 · 5 sessions "
-              f"{format_eok(p.get('foreign_5d'))}e8")
+    return tr(f"{p.get('bizdate') or '-'} {format_eok(p.get(group))}억 · 5일 합계 {format_eok(p.get(group + '_5d'))}억",
+              f"{p.get('bizdate') or '-'} KRW {format_eok(p.get(group))}e8 · 5 sessions "
+              f"{format_eok(p.get(group + '_5d'))}e8")
+
+
+def pbr_tip(rows: list[dict], ticker: str) -> str:
+    """The index row's tPBR / fPBR, the Universe's members' total cap over
+    their total book (ui/index_valuation.py, docs/ui.md 8.36), with how many
+    members it covers; "" when the row has neither (docs/ui.md 8.110)."""
+    row = next((r for r in rows or [] if r.get("ticker") == ticker), None) or {}
+    t, f = row.get("trailing_pbr"), row.get("forward_pbr")
+    if not _finite(t) and not _finite(f):
+        return ""
+    basis = row.get("pbr_basis") or {}
+
+    def fmt(v):
+        return f"{v:.2f}" if _finite(v) else "-"
+    return tr(f"tPBR {fmt(t)} · fPBR {fmt(f)} (Universe 종목 {basis.get('n') or 0}개 · {basis.get('fn') or 0}개 기준)",
+              f"tPBR {fmt(t)} · fPBR {fmt(f)} (Universe members {basis.get('n') or 0} · {basis.get('fn') or 0})")
+
+
+def equal_weight_gap(rows: list[dict]) -> dict | None:
+    """The S&P 500 equal-weight index's one-session change minus the S&P
+    500's, in percentage points (docs/ui.md 8.110): {"ew", "spx", "gap"};
+    None without both."""
+    by_ticker = {r.get("ticker"): r for r in rows or []}
+
+    def change(t):
+        row = by_ticker.get(t) or {}
+        c = (row.get("changes") or {}).get("1d")
+        return c if _finite(c) and _finite(row.get("price")) and row["price"] > 0 else None
+    ew, spx = change(EQUAL_WEIGHT_TICKER), change("^GSPC")
+    if ew is None or spx is None:
+        return None
+    return {"ew": ew, "spx": spx, "gap": ew - spx}
+
+
+def equal_weight_tip(rows: list[dict]) -> str:
+    g = equal_weight_gap(rows)
+    if g is None:
+        return ""
+    return tr(f"동일가중 격차 {g['gap']:+.2f}%p (동일가중 {g['ew']:+.2f}% − S&P500 {g['spx']:+.2f}%)\n"
+              "음수: 대형주가 지수를 끌어올린 날, 양수: 중소형까지 고르게 오른 날",
+              f"Equal-weight gap {g['gap']:+.2f}pp (equal weight {g['ew']:+.2f}% − S&P500 {g['spx']:+.2f}%)\n"
+              "Negative: the largest names carried the index; positive: the rest did better")
 
 
 def hy_oas_tip(rows: list[dict]) -> str:

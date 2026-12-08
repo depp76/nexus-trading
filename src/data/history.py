@@ -25,6 +25,7 @@ from data.cache import (
     _hist_df_is_stale,
     _record_hist_cache_lookup,
     is_kr_code,
+    yahoo_symbol,
     yf_bulk_get,
 )
 from data.frames import _to_polars
@@ -178,7 +179,7 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
             return staged
 
         import yfinance as yf
-        yf_ticker = ticker.replace(".", "-")
+        yf_ticker = yahoo_symbol(ticker)
         df_pd = None
         try:
             _yf_df = yf.Ticker(yf_ticker).history(start=start, timeout=10, auto_adjust=True)
@@ -245,7 +246,7 @@ def _fetch_unadjusted_uncached(ticker: str, start: str) -> pl.DataFrame:
     an empty frame on any failure."""
     try:
         import yfinance as yf
-        df_pd = yf.Ticker(ticker.replace(".", "-")).history(start=start, timeout=10, auto_adjust=False)
+        df_pd = yf.Ticker(yahoo_symbol(ticker)).history(start=start, timeout=10, auto_adjust=False)
         if df_pd is None or df_pd.empty:
             return pl.DataFrame()
         if isinstance(df_pd.columns, pd.MultiIndex):

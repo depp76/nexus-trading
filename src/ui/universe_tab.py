@@ -1221,7 +1221,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         return [{"ticker": r.get("ticker"), "price": r.get("price"), "changes": dict(r.get("changes") or {}),
                  "change_mode": r.get("change_mode", "pct"), "currency": r.get("currency", ""),
                  "pulse": dict(r["pulse"]) if r.get("pulse") else None,
-                 "hy_oas": dict(r["hy_oas"]) if r.get("hy_oas") else None}
+                 "hy_oas": dict(r["hy_oas"]) if r.get("hy_oas") else None,
+                 # The KOSPI / KOSDAQ tPBR / fPBR (index_valuation, 8.36) for the
+                 # Dashboard's tooltip (docs/ui.md 8.110).
+                 "trailing_pbr": r.get("trailing_pbr"), "forward_pbr": r.get("forward_pbr"),
+                 "pbr_basis": dict(r["pbr_basis"]) if r.get("pbr_basis") else None}
                 for r in self.all_data if r.get("is_index")]
 
     def update_total_status(self, prefix=None):
