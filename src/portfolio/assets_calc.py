@@ -681,6 +681,43 @@ def lead_weeks(weekly: list[dict], kospi: Series, fx: Series) -> list[dict]:
     return out
 
 
+# The weekly table's base (docs/ui.md 8.117): KOSPI's close the Friday before 2025-W01.
+TABLE_BASE = (_dt.date.fromisoformat(LEAD_START) - _dt.timedelta(days=3)).isoformat()
+
+
+def table_rows(lead: list[dict], weekly: list[dict], kospi: Series) -> list[dict]:
+    """The weekly table's rows (docs/ui.md 8.117): the lead weeks, then the
+    weekly rows, copied with every figure that can be had from 2025-W01 on.
+
+    - KOSPI's cumulative change from its close the Friday before 2025-W01
+      (TABLE_BASE) instead of the first deposit; without that close the
+      rows keep their own.
+    - The lead weeks' TWR and weekly %: 0 -- no money, no return, so the
+      account's chained growth from 2025-W01 is 1 until the first deposit and
+      its TWR from then on is the same as from 2025-W01.
+    - KOSPI 대비 (TWR - KOSPI) on that base, the lead weeks included.
+    - KOSPI's weekly change of the first ledger week, against the lead week
+      before it.
+    Only the table reads them: `weekly`, the snapshots, the summary and the
+    Dashboard keep the first deposit as KOSPI's base."""
+    base = kospi.at(TABLE_BASE) if kospi else None
+    out, prev = [], None
+    for src in (*lead, *weekly):
+        row = dict(src)
+        if row.get("lead"):
+            row["twr"] = row["week_twr"] = 0.0
+        k = row.get("kospi")
+        if base:
+            row["kospi_cum"] = k / base - 1.0 if k else None
+            row["excess"] = (row["twr"] - row["kospi_cum"]
+                             if row.get("twr") is not None and row["kospi_cum"] is not None else None)
+        if row.get("kospi_week") is None and k and prev and prev.get("kospi"):
+            row["kospi_week"] = k / prev["kospi"] - 1.0
+        out.append(row)
+        prev = row
+    return out
+
+
 def build(inputs: dict, today: str) -> dict:
     """Everything the tab shows, from AssetTrendThread's result (its
     "splits": orig_key -> KIS-settled buy factor, docs/ui.md 8.58; "snapshots":
@@ -705,7 +742,8 @@ def build(inputs: dict, today: str) -> dict:
         row["lagging"] = lagging_tickers(trades, prices, us, kospi, us_sessions, row["date"])
     snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, inputs.get("snapshots") or {}, today,
                                                        inputs.get("fx_source", "base"))
-    return {"daily": daily, "weekly": weekly, "lead_weeks": lead_weeks(weekly, kospi, fx),
+    lead = lead_weeks(weekly, kospi, fx)
+    return {"daily": daily, "weekly": weekly, "lead_weeks": lead, "table": table_rows(lead, weekly, kospi),
             "snapshot_new": snapshot_new, "snapshot_diffs": snapshot_diffs,
             "snapshots": dict(inputs.get("snapshots") or {}), "today": today,
             "summary": summary(daily, kospi, today[:4]),

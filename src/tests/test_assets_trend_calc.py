@@ -482,6 +482,30 @@ class TestLeadWeeks(unittest.TestCase):
         self.assertAlmostEqual(out["weekly"][0]["kospi_cum"], 2532 / 2645 - 1)   # base stays the first deposit
         self.assertNotIn("2025-W01", {s["week"] for s in out["snapshot_new"]})
 
+    def test_table_rows_from_2025_w01(self):
+        # docs/ui.md 8.117: every figure that can be had, on a 2025-W01 base.
+        out = self._build()
+        rows = {r["week"]: r for r in out["table"]}
+        base = 2430.0                                                   # 2024-12-27, the Friday before W01
+        w01, w08, w09 = rows["W01"], rows["W08"], rows["W09"]
+        self.assertAlmostEqual(w01["kospi_cum"], 2441 / base - 1)
+        self.assertAlmostEqual(w01["kospi_cum"], w01["kospi_week"])     # the first week: both against the base
+        self.assertEqual((w01["twr"], w01["week_twr"]), (0.0, 0.0))       # no money, no return
+        self.assertAlmostEqual(w08["excess"], -(2650 / base - 1))
+        self.assertAlmostEqual(w09["kospi_cum"], 2532 / base - 1)
+        self.assertAlmostEqual(w09["kospi_week"], 2532 / 2650 - 1)      # against the lead week before it
+        self.assertAlmostEqual(w09["excess"], w09["twr"] - (2532 / base - 1))
+        # The table's copies only: the weekly rows, snapshots and Dashboard keep the first deposit.
+        self.assertAlmostEqual(out["weekly"][0]["kospi_cum"], 2532 / 2645 - 1)
+        self.assertIsNone(out["weekly"][0]["kospi_week"])
+        self.assertIsNone(out["lead_weeks"][0]["twr"])
+
+    def test_table_rows_without_the_base_close_keep_their_own(self):
+        kospi = {d: v for d, v in self.KOSPI.items() if d >= "2025-02-24"}
+        out = build({"flows": self.FLOWS, "trades": [], "prices": {}, "kospi": kospi, "fx": {"2024-12-01": 1400.0}},
+                    "2025-03-04")
+        self.assertAlmostEqual(out["table"][-1]["kospi_cum"], out["weekly"][-1]["kospi_cum"])
+
     def test_no_lead_weeks_after_a_ledger_from_2025_w01(self):
         flows = [dict(self.FLOWS[0], date="2025-01-02")]
         out = build({"flows": flows, "trades": [], "prices": {}, "kospi": self.KOSPI, "fx": {"2024-12-01": 1400.0}},
@@ -526,8 +550,12 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(dates[0], "2025-01-03")
         row = next(r for r in range(tab._table.rowCount()) if tab._table.item(r, COL["date"]).text() == "2025-01-03")
         self.assertEqual(tab._table.item(row, COL["kospi"]).text(), "2,441")
-        self.assertEqual(tab._table.item(row, COL["twr"]).text(), "-")
-        self.assertIn("KOSPI", tab._table.item(row, COL["date"]).toolTip())
+        # 8.117: the cumulative figures from 2025-W01, TWR 0 before the money.
+        self.assertNotEqual(tab._table.item(row, COL["twr"]).text(), "-")
+        self.assertNotEqual(tab._table.item(row, COL["kospi_cum"]).text(), "-")
+        self.assertNotEqual(tab._table.item(row, COL["excess"]).text(), "-")
+        self.assertIn("2025년 1주차", tab._table.item(row, COL["date"]).toolTip())
+        self.assertIn("2024-12-27", tab._table.item(row, COL["kospi_cum"]).toolTip())
 
     def test_sub_tabs_leave_a_gap_above_the_table(self):
         # docs/ui.md 8.111: the table sat right on the 주간 | 손익 분해 | 종목별 row.
