@@ -157,6 +157,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._thread = None
+        self._rerun_pending = False       # a refresh asked for while one ran (code review fable 2026-12-08)
+        self._stock_sorted = False        # the 종목별 table's default sort applied once
         self._result: dict = {}
         self._loaded_once = False
         self._currency = "KRW"
@@ -314,12 +316,16 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             self._loaded_once = True
             self.refresh()
 
-    def refresh(self, auto: bool = False):
+    def refresh(self, auto: bool = False, _rerun: bool = False):
         """Recompute from the ledger, the trades, the closes and today's live
         prices. `auto` (the 60 s tick) reports no progress and no result in
-        the footer row."""
-        if self._thread is not None and self._thread.isRunning():
+        the footer row. Asked for while a computation runs, it runs once more
+        after that one: the running one may have read the ledger or the trades
+        before the change that asked (code review fable 2026-12-08)."""
+        if not _rerun and self._thread is not None and self._thread.isRunning():
+            self._rerun_pending = True
             return
+        self._rerun_pending = False
         self._auto = auto
         thread = AssetTrendThread()
         if not auto:
@@ -337,6 +343,13 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def _on_inputs(self, inputs: dict, error: str):
         if stale_sender(self, "_thread"):
             return
+        try:
+            self._show_inputs(inputs, error)
+        finally:
+            if self._rerun_pending:
+                self.refresh(auto=True, _rerun=True)
+
+    def _show_inputs(self, inputs: dict, error: str):
         if error:
             self.result_failed.emit(error)
             if not self._auto:
@@ -615,8 +628,12 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                     table.setItem(r, c, self._krw(row[key]))
         finally:
             table.setUpdatesEnabled(True)
-            table.setSortingEnabled(True)
-            table.sortItems(len(STOCK_COLUMNS) - 1, Qt.SortOrder.DescendingOrder)   # largest total first
+            table.setSortingEnabled(True)       # re-sorts by the header's current column and order
+            if not self._stock_sorted:
+                # Largest total first the first time only: later fills keep the
+                # user's sort (code review fable 2026-12-08 ui 5).
+                table.sortItems(len(STOCK_COLUMNS) - 1, Qt.SortOrder.DescendingOrder)
+                self._stock_sorted = True
 
     def _scroll_breakdown(self):
         """Show the total row and the current month, at the top since the
@@ -660,19 +677,31 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         # The rows a cash check left for the user are plain dicts; without this
         # they would be gone until the next check.
         return {"currency": self._currency, "cash_pending": [dict(r) for r in self._cash_pending],
-                "cash_summary": self._cash_summary}
+                "cash_summary": self._cash_summary, "loaded": self._loaded_once}
 
     def import_state(self, state: dict) -> None:
         self._set_currency(state.get("currency", "KRW"))
         if state.get("cash_pending"):
             self._cash_summary = state.get("cash_summary", "")
             self._set_cash_pending(state["cash_pending"])
+        if state.get("loaded") and not self._loaded_once:
+            # The old window had computed: keep the 60 s tick and the ledger
+            # refresh going, or the Dashboard's figures stood still after a
+            # language switch until this tab was opened (code review fable
+            # 2026-12-08 ui 1).
+            self._loaded_once = True
+            self.refresh(auto=True)
 
     # ---the cash-flow ledger and the cash check (docs/ui.md 8.43; here since 8.66) ---
     def open_cash_ledger(self) -> None:
         dlg = CashLedgerDialog(self)
         dlg.changed.connect(self._on_ledger_changed)
         dlg.exec()
+
+    def on_trades_changed(self) -> None:
+        """Trading History saved trades (its KIS import): recompute as for a
+        ledger change (MainWindow wires it; code review fable 2026-12-08)."""
+        self._on_ledger_changed()
 
     def _on_ledger_changed(self) -> None:
         """The ledger changed: recompute (quietly once the tab has loaded)."""

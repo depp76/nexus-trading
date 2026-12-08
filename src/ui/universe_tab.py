@@ -1082,7 +1082,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         retire_thread(self, "_market_fetch_thread")
         self._markets_pending = False
         self._lw_failure = ""
-        self.all_data = []
+        # all_data keeps the shown rows until on_finished_all replaces them: the
+        # table shows them meanwhile, and a double-click, a delete, a sort or a
+        # market switched off read them (code review fable 2026-12-08 ui 3).
         self._refresh_markets = set(self._markets)
         self.market_status = {m: tr("대기", "Waiting") for m in ["Indices"] + self.selected_markets()}
         self.update_status_display()
@@ -1185,7 +1187,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # are not touched at all, unlike a full load_data().
         self.table.update_changed_rows(self.all_data, changed_rows, highlights)
         if changed_rows:
-            self.filter_table(self.search_input.text())
+            self.filter_table()
 
         # Restore scroll position to prevent jumping
         self.table.verticalScrollBar().setValue(v_scroll)
@@ -1247,8 +1249,6 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             return
         self.market_status[market] = tr(f"완료({len(data)})", f"Done({len(data)})")
         self.update_status_display()
-        # Accumulate data incrementally so the table updates as each market finishes
-        self.all_data.extend(data)
 
     _PART_MARKET = {"Indices": "Index", **{m: m for m in MARKETS}}
 
@@ -1290,7 +1290,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             self._signal_cache.clear(keep=self._last_picks if self._signal_order else None)
             self._sort_all_data()      # keeps a pinned Trend Score run on top
             self._reload_table()
-            self.filter_table(self.search_input.text())
+            self.filter_table()
             if failure:
                 reason, parts = failure
                 shown = ", ".join(_part_label(p) for p in parts)

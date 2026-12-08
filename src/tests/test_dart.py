@@ -625,6 +625,31 @@ class TestFollowUps(_TmpMixin, unittest.TestCase):
         self.assertEqual(q4[0]["value_q"], 40.0)
         self.assertIn("q4_uses_later_q3", [r[0] for r in conn.execute("SELECT kind FROM fin_issue")])
 
+    def test_same_day_annual_and_q3_corrections_use_the_corrected_annual(self):
+        # Code review fable 2026-12-08 DART D1: the later-Q3 row took the annual
+        # version received strictly before the Q3's day, so an annual correction
+        # filed the same day (with a lower receipt number) was passed over.
+        conn = self._conn()
+        fin.store_period(conn, SAMSUNG, 2024, "11014", "CFS",
+                         _is_rows("300", "3", "2", "2", "20241114000001", add={"rev": "700", "op": "9", "ni": "6", "own": "5"}))
+        fin.store_period(conn, SAMSUNG, 2024, "11011", "CFS", _is_rows("1000", "10", "8", "7", "20250310000002"))
+        fin.store_period(conn, SAMSUNG, 2024, "11011", "CFS", _is_rows("900", "10", "8", "7", "20250620000100"))
+        fin.store_period(conn, SAMSUNG, 2024, "11014", "CFS",
+                         _is_rows("290", "3", "2", "2", "20250620000200", add={"rev": "690", "op": "9", "ni": "6", "own": "5"}))
+        q4 = [r for r in query.get_financials(SAMSUNG, conn=conn)
+              if r["fiscal_year"] == 2024 and r["fiscal_q"] == 4 and r["metric"] == "revenue"]
+        self.assertEqual((q4[0]["value_q"], q4[0]["value_ytd"]), (210.0, 900.0))
+        # The other order of receipt numbers gave the right figure already; it still does.
+        fin.store_period(conn, SAMSUNG, 2023, "11014", "CFS",
+                         _is_rows("300", "3", "2", "2", "20231114000001", add={"rev": "700", "op": "9", "ni": "6", "own": "5"}))
+        fin.store_period(conn, SAMSUNG, 2023, "11011", "CFS", _is_rows("1000", "10", "8", "7", "20240310000002"))
+        fin.store_period(conn, SAMSUNG, 2023, "11014", "CFS",
+                         _is_rows("290", "3", "2", "2", "20240620000100", add={"rev": "690", "op": "9", "ni": "6", "own": "5"}))
+        fin.store_period(conn, SAMSUNG, 2023, "11011", "CFS", _is_rows("900", "10", "8", "7", "20240620000200"))
+        q4 = [r for r in query.get_financials(SAMSUNG, conn=conn)
+              if r["fiscal_year"] == 2023 and r["fiscal_q"] == 4 and r["metric"] == "revenue"]
+        self.assertEqual((q4[0]["value_q"], q4[0]["value_ytd"]), (210.0, 900.0))
+
     def test_api_year_from_report_name(self):
         from data.dart.sync import api_years
         self.assertEqual(api_years([{"rcept_no": "1", "report_nm": "분기보고서 (2026.06)"}], 2027, 3), [2026])

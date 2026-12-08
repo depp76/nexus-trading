@@ -562,7 +562,8 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual([b.text() for b in tab.findChildren(QPushButton) if not b.isHidden()],
                          ["구성 통화(KRW)", "입출금 장부"])
         self.assertTrue(tab._resnap_btn.isHidden())
-        self.assertEqual(tab.export_state(), {"currency": "KRW", "cash_pending": [], "cash_summary": ""})
+        self.assertEqual(tab.export_state(), {"currency": "KRW", "cash_pending": [], "cash_summary": "",
+                                              "loaded": False})
 
     def test_missing_tickers_are_reported_in_the_status_bar(self):
         from ui.assets_tab import TradingRecordTab
@@ -655,6 +656,23 @@ class TestTotalAssetsTab(unittest.TestCase):
         for key in ("stocks", "cash", "cma", "withdrawal", "principal"):       # 2026-01-09: no rate yet
             self.assertEqual(tab._table.item(1, COL[key]).text(), "-", key)
         self.assertEqual(tab._table.item(1, COL["total"]).text(), "30,000,000")
+
+    def test_a_loaded_tab_keeps_computing_after_a_language_switch(self):
+        # Code review fable 2026-12-08 ui 1: the new window's tab was "never
+        # opened", so its 60 s tick did nothing and the Dashboard stood still.
+        from unittest.mock import patch
+        from ui.assets_tab import TradingRecordTab
+        new = TradingRecordTab()
+        with patch.object(TradingRecordTab, "refresh") as refresh:
+            new.import_state({"currency": "KRW", "loaded": True})
+            self.assertTrue(new._loaded_once)
+            refresh.assert_called_once_with(auto=True)
+            new.auto_update_tick()
+            self.assertEqual(refresh.call_count, 2)
+        idle = TradingRecordTab()
+        with patch.object(TradingRecordTab, "refresh") as refresh:
+            idle.import_state({"currency": "KRW", "loaded": False})
+            refresh.assert_not_called()
 
     def test_currency_survives_a_new_result_and_the_state_round_trip(self):
         tab, col = self._tab()
@@ -960,6 +978,84 @@ class TestLivePriceOverlay(unittest.TestCase):
         with patch("data_fetcher.get_kr_prices", side_effect=RuntimeError("x")):
             t._overlay_live(trades, prices, kospi, "2026-01-13")
         self.assertNotIn("2026-01-13", prices["005930"])
+
+
+    def test_overlay_leaves_an_empty_series_alone(self):
+        # Code review fable 2026-12-08 portfolio 5: one live point on a failed
+        # history hid the buy-price valuation (`missing`) and jumped the TWR.
+        from unittest.mock import patch
+        from threads.account_threads import AssetTrendThread
+        trades = [{"ticker": "005930", "buy_date": "2026-01-02", "qty": 1}]
+        prices = {"005930": {}}
+        with patch("data_fetcher.get_kr_prices", return_value={"005930": 105.0}),                 patch("data_fetcher.yf_quote_batch", return_value={}),                 patch("data_fetcher.get_kr_index_prices", return_value={}):
+            AssetTrendThread()._overlay_live(trades, prices, {}, "2026-01-12")
+        self.assertEqual(prices["005930"], {})
+
+
+class TestRefreshWhileRunning(unittest.TestCase):
+    """Code review fable 2026-12-08: a refresh asked for while one ran was
+    dropped, so a ledger or trade change made then never showed."""
+
+    def test_a_refresh_during_a_run_runs_once_more_after_it(self):
+        from unittest.mock import MagicMock, patch
+        from ui.assets_tab import TradingRecordTab
+        tab = TradingRecordTab()
+        running = MagicMock()
+        running.isRunning.return_value = True
+        tab._thread = running
+        with patch("ui.assets_tab.AssetTrendThread") as cls:
+            tab.refresh(auto=True)
+            cls.assert_not_called()
+            self.assertTrue(tab._rerun_pending)
+            with patch("ui.assets_tab.stale_sender", return_value=False),                     patch.object(TradingRecordTab, "_show_inputs"):
+                tab._on_inputs({}, "")
+            cls.assert_called_once()
+        self.assertFalse(tab._rerun_pending)
+
+    def test_history_trade_saves_reach_total_asset(self):
+        import main
+        src = open(main.__file__, encoding="utf-8").read()
+        self.assertIn("trading_history_tab.trades_changed.connect(self.trading_record_tab.on_trades_changed)", src)
+
+
+class TestViewKeptOnUpdates(unittest.TestCase):
+    """Code review fable 2026-12-08 ui 4 and 5: a price update sent Trading
+    History to the top, and Total Asset's 종목별 table lost the user's sort."""
+
+    def test_stock_table_keeps_the_users_sort(self):
+        from PyQt6.QtCore import Qt
+        tab, _col = TestTotalAssetsTab()._tab()
+        table = tab._stock_table
+        self.assertEqual(table.horizontalHeader().sortIndicatorSection(), table.columnCount() - 1)
+        table.sortItems(2, Qt.SortOrder.AscendingOrder)                       # the user sorts by 실현 손익
+        tab.show_result(build({"flows": FLOWS, "trades": TRADES, "prices": PRICES, "kospi": KOSPI, "fx": FX},
+                              "2026-01-15"))                                    # a new result
+        self.assertEqual(table.horizontalHeader().sortIndicatorSection(), 2)
+        self.assertEqual(table.horizontalHeader().sortIndicatorOrder(), Qt.SortOrder.AscendingOrder)
+
+    def test_history_price_update_keeps_the_scroll(self):
+        from unittest.mock import patch
+        from ui.history_tab import TradingHistoryTab
+        h = TradingHistoryTab()
+        from PyQt6.QtWidgets import QApplication
+        h._settings_save_timer.stop()
+        tbl = h._table
+        tbl.resize(900, 300)
+        tbl.show()
+        self.addCleanup(tbl.close)
+
+        def fill(table, rows, **_kw):
+            table.setRowCount(200)
+            return []
+        with patch("ui.history_tab.fill_table_rows", side_effect=fill):
+            h._fill_table([])
+            QApplication.processEvents()
+            self.assertGreater(tbl.verticalScrollBar().maximum(), 50)
+            tbl.verticalScrollBar().setValue(50)
+            h._fill_table([], keep_view=True)
+            self.assertEqual(tbl.verticalScrollBar().value(), 50)
+            h._fill_table([])                                                    # a new filter: from the top
+            self.assertEqual(tbl.verticalScrollBar().value(), 0)
 
 
 class TestBreakdownTablesLayout(unittest.TestCase):

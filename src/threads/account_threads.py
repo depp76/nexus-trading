@@ -523,7 +523,10 @@ class AssetTrendThread(QThread):
             # boundary: live prices are a refinement.
             logger.warning("Live KOSPI for Total Assets failed", exc_info=True)
         for ticker, price in live.items():
-            if ticker in prices and price and price > 0:
+            # Not onto a series that came back empty: one live point would hide
+            # that every earlier day is valued at the buy price (`missing`) and
+            # make today's TWR jump (code review fable 2026-12-08 portfolio 5).
+            if prices.get(ticker) and price and price > 0:
                 prices[ticker][today] = price
         if k and k > 0:
             kospi[today] = k

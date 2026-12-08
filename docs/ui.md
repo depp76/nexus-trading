@@ -2427,3 +2427,25 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - `weekly`는 그대로라 마감 저장 · 마감 비교 · 요약 · Dashboard 차트와 KPI는 바뀌지 않고, KOSPI 누적 %의 기준도 첫 입금일 그대로.
   `AssetTrendThread`는 KOSPI를 `KOSPI_FETCH_START`(W01 월요일 2주 전)부터 받는다.
 - 테스트: `test_assets_trend_calc.py` `TestLeadWeeks`, `test_lead_weeks_head_the_table`.
+
+### 8.113 Fable 코드 리뷰 1단계 반영 (2026-12-08, 사용자 지시)
+
+Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계. 전략 계층(기준선 10-14가 바뀌는 것)은 2단계로 따로.
+
+- **주말 시세 캐시** (`data/cache.py`): 토 · 일에도 토요일 08:00 전에 받은 일봉은 한 번 다시 받는다(`_WEEKEND_FINAL`).
+  금요일 장중 봉(국내)이나 미국 금요일 장중 봉이 주말 내내 종가로 쓰이던 것.
+- **수급 캐시** (`data/flows.py`): 마지막 완결 세션보다 뒤의 행(장중 잠정치)은 저장 · 반환하지 않는다. 예전에 저장된 잠정 행은
+  다음 조회가 최근 며칠을 겹쳐 받을 때 확정치로 바뀐다.
+- **미국 등락률** (`data/indicators.py` `_session_clock`): 새 세션 판정을 미국 종목 · 지수 · FX는 뉴욕 날짜로 한다.
+  KST 00~06시(미국 장중)에 1d가 그날 장중 봉 대비(거의 0 %)로 나오던 것. KR 코드와 `_ASIAN_DAY_TICKERS`는 KST 그대로.
+- **언어 전환** (`assets_tab` `export_state` `loaded`): 이전 창에서 계산했던 Total Asset은 새 창에서 바로 다시 계산하고 60초 갱신을 잇는다
+  (Total Asset을 열기 전까지 Dashboard 자산이 멈춰 있던 것).
+- **Total Asset 재계산**: 계산 중에 온 요청은 버리지 않고 끝난 뒤 한 번 더 계산한다(`_rerun_pending`). Trading History의 KIS 체결 반영이
+  `trades_changed`로 Total Asset을 다시 계산하게 한다.
+- **시세 없는 종목**: 일봉이 빈 종목에는 실시간 값을 덮어쓰지 않는다(매입가 평가 안내가 사라지고 TWR이 튀던 것).
+- **Universe 전체 갱신 중**: `all_data`를 비우지 않는다. 갱신 중 더블클릭 · 삭제 · 정렬 · 시장 끄기가 일부만 찬 목록을 보던 것.
+  자동 갱신의 재필터가 한글 조합 중인 글자를 빼던 것도 고침(`filter_table()`).
+- **표 위치 · 정렬**: Trading History는 가격 갱신 때 스크롤을 유지(`_apply_filter(keep_view=True)`), Total Asset 종목별 표는 합계 내림차순을 처음 한 번만.
+- **DART 4분기** (`derive_q4`): 3분기 정정과 같은 날 접수된 연간 정정을 쓴다(그날의 연간 버전이면 그 base 행이 이미 그날의 3분기를 씀).
+  지금 `dart.db` 사본에 다시 계산해 본 결과 바뀌는 행은 0건.
+- **DART 자동 수집**: `backfill_by_stock`이 세그먼트 대기 목록을 종목마다가 아니라 한 번에 읽는다.

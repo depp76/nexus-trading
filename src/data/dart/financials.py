@@ -408,10 +408,16 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
         "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 3 AND value_ytd IS NOT NULL ORDER BY rcept_no",
         (corp_code, fiscal_year)).fetchall()
     for q in later:
-        # The annual version in force before this Q3, and only its own row of
+        # The annual version in force on this Q3's day, and only its own row of
         # the metric: a metric an annual correction dropped is not brought back
-        # from the original (code review/codex.md 2026-12-06 P0 3).
-        version = _version(conn, corp_code, fiscal_year, 4, q["rcept_dt"], strict=True)
+        # from the original (code review/codex.md 2026-12-06 P0 3). An annual
+        # received the same day counts (code review fable 2026-12-08 DART D1:
+        # strictly before it passed over a same-day annual correction and
+        # restated Q4 from the original) -- and then this Q3 needs no row of
+        # its own: that annual's base row already takes the day's newest Q3.
+        version = _version(conn, corp_code, fiscal_year, 4, q["rcept_dt"])
+        if version is not None and _receipt_day(conn, corp_code, fiscal_year, version) == q["rcept_dt"]:
+            continue
         annual = next((r for r in bases if r["rcept_no"] == version
                        and (r["metric"], r["fs_div"], r["currency"]) == (q["metric"], q["fs_div"], q["currency"])
                        and r["value_ytd"] is not None), None)
@@ -425,15 +431,20 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
         record_issue(conn, q["rcept_no"], corp_code, fiscal_year, 4, "q4_uses_later_q3", q["metric"])
 
 
-def _version(conn, corp_code, fiscal_year, q, as_of_dt, strict=False):
+def _receipt_day(conn, corp_code, fiscal_year, rcept_no):
+    """The receipt date of an annual (Q4) version's rows."""
+    row = conn.execute("SELECT rcept_dt FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 "
+                       "AND rcept_no = ? LIMIT 1", (corp_code, fiscal_year, rcept_no)).fetchone()
+    return row[0] if row else None
+
+
+def _version(conn, corp_code, fiscal_year, q, as_of_dt):
     """The quarter's statement version on `as_of_dt`: the newest receipt
-    received by then (before it, with `strict`) that stored the quarter's own
-    rows -- the rule query.get_financials and v_fin_version use. None when
-    there is none."""
-    op = "<" if strict else "<="
+    received by then that stored the quarter's own rows -- the rule
+    query.get_financials and v_fin_version use. None when there is none."""
     return conn.execute(
-        f"SELECT MAX(rcept_no) FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
-        f"AND COALESCE(derived, 0) <> 2 AND rcept_dt {op} ?", (corp_code, fiscal_year, q, as_of_dt)).fetchone()[0]
+        "SELECT MAX(rcept_no) FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
+        "AND COALESCE(derived, 0) <> 2 AND rcept_dt <= ?", (corp_code, fiscal_year, q, as_of_dt)).fetchone()[0]
 
 
 def _ytd_row(conn, corp_code, fiscal_year, q, metric, fs_div, as_of_dt, currency="KRW"):

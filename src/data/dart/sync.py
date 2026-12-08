@@ -618,13 +618,21 @@ class _Job:
         total = len(groups)
         i = 0
         errors = {"fin": 0, "seg": 0}
+        # Every target's pending segment periods in one query: asked stock by
+        # stock it rebuilt the target table and scanned filing and seg_fetch
+        # each time, tens of seconds a run with nothing to do (code review
+        # fable 2026-12-08 DART D2). A financial step adds no filing and no
+        # seg_fetch row, so the list made up front stays right.
+        seg_by_stock: dict = {}
+        for p in self._segment_pending(targets):
+            seg_by_stock.setdefault(p["stock_code"], []).append(p)
         for stock in stocks:
             for key in sorted(by_stock.get(stock, []), key=lambda k: (k[0], k[1], q_of[k[2]])):
                 self._progress(i, total, f"financials {stock} {key[1]} {key[2]}")
                 self._financial_step(key, groups[key], errors)
                 i += 1
             if stock in target_set:
-                for p in self._segment_pending([stock]):
+                for p in seg_by_stock.get(stock, []):
                     self._progress(i, total, f"segments {stock} {p['bsns_year']} {p['reprt_code']}")
                     self._segment_step(p, errors)
         self._progress(total, total, "financials done")

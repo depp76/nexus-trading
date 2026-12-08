@@ -535,6 +535,22 @@ class TestDartGuards(unittest.TestCase):
         self.assertEqual([c.args[0][0] for c in job._financial_step.call_args_list], ["c1", "c3", "c2"])
 
 
+    def test_backfill_reads_the_pending_segments_once(self):
+        # Code review fable 2026-12-08 DART D2: once per stock it took tens of
+        # seconds a run even with nothing pending.
+        from data.dart import sync
+        job = MagicMock()
+        job._pending_groups.return_value = {}
+        job.segment_targets.return_value = ["000010", "000020", "000030"]
+        job._segment_pending.return_value = [
+            {"stock_code": "000020", "bsns_year": 2025, "reprt_code": "11013"},
+            {"stock_code": "000010", "bsns_year": 2025, "reprt_code": "11013"},
+        ]
+        sync._Job.backfill_by_stock(job)
+        job._segment_pending.assert_called_once_with(["000010", "000020", "000030"])
+        self.assertEqual([c.args[0]["stock_code"] for c in job._segment_step.call_args_list], ["000010", "000020"])
+
+
 class TestSavedLanguageLogs(unittest.TestCase):
 
     def test_a_failing_settings_backend_is_logged_with_its_traceback(self):

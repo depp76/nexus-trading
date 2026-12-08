@@ -96,6 +96,35 @@ class TestFetchHistoricalChangesWithoutTodaysBar(unittest.TestCase):
         self.assertEqual(ch["5d"], 0.0)
 
 
+class TestUsSessionAfterKstMidnight(unittest.TestCase):
+    """Code review fable 2026-12-08 data 2: at 01:00 KST Tuesday the US Monday
+    session is live and Yahoo's last bar is that partial Monday bar. Read on
+    the KST date it looked like an old bar, so 1d was measured against it."""
+
+    KST = datetime(2026, 9, 29, 1, 0)        # Tuesday 01:00 KST
+    NEW_YORK = datetime(2026, 9, 28, 12, 0)  # Monday noon in New York
+
+    def setUp(self):
+        p = patch("data.indicators.datetime")
+        mdt = p.start()
+        self.addCleanup(p.stop)
+        mdt.now.side_effect = lambda tz=None: self.NEW_YORK.replace(tzinfo=tz) if tz else self.KST
+
+    def test_us_partial_bar_is_the_live_session(self):
+        df = _history_ending(date(2026, 9, 28))          # ends with Monday's partial bar
+        closes = df.get_column("Close").to_list()
+        cp = closes[-1] + 0.5                            # the live quote moved on since the bar was read
+        ch = fetch_historical_changes("AAPL", cp, df, mode="pct")
+        self.assertAlmostEqual(ch["1d"], (cp - closes[-2]) / closes[-2] * 100)   # against Friday
+
+    def test_kr_index_keeps_the_korean_day(self):
+        df = _history_ending(date(2026, 9, 28))
+        closes = df.get_column("Close").to_list()
+        cp = closes[-1] + 0.5
+        ch = fetch_historical_changes("^KS11", cp, df, mode="pct")
+        self.assertAlmostEqual(ch["1d"], (cp - closes[-1]) / closes[-1] * 100)   # Tuesday against Monday
+
+
 def _history(n=130, start_close=100.0, step=1.0):
     """n business-day rows ending today, Close rising by step per row."""
     today = date.today()
