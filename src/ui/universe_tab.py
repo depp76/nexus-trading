@@ -1133,8 +1133,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
     # The fields a 60 s tick may change on a row (UniverseLightweightFetchThread,
     # data.cache.refresh_row_per); everything else on the row is left alone.
+    # "pulse" / "hy_oas": the index rows' market pulse the tick attaches
+    # (data.market_pulse, docs/ui.md 8.108) -- copied too, or the Dashboard
+    # kept the full refresh's figures all day.
     _LW_FIELDS = ("price", "usd_price", "changes", "trailing_per", "forward_per",
-                  "trailing_pbr", "forward_pbr")
+                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas")
 
     def _on_universe_lightweight_loaded(self, updated_data):
         if stale_sender(self, "_lw_fetch_thread"):
@@ -1210,11 +1213,15 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.index_rows_changed.emit(self.index_rows())
 
     def index_rows(self) -> list[dict]:
-        """Copies of the index rows in all_data -- ticker, price and the
-        change table only -- for the Dashboard (docs/ui.md 8.76). Matched by
-        ticker there, never by row number or display name."""
+        """Copies of the index rows in all_data -- ticker, price, the change
+        table and the market pulse / HY OAS (docs/ui.md 8.108; left out until
+        2026-12-08, so the Dashboard's breadth and foreign cards stayed "-") --
+        for the Dashboard (docs/ui.md 8.76). Matched by ticker there, never by
+        row number or display name."""
         return [{"ticker": r.get("ticker"), "price": r.get("price"), "changes": dict(r.get("changes") or {}),
-                 "change_mode": r.get("change_mode", "pct"), "currency": r.get("currency", "")}
+                 "change_mode": r.get("change_mode", "pct"), "currency": r.get("currency", ""),
+                 "pulse": dict(r["pulse"]) if r.get("pulse") else None,
+                 "hy_oas": dict(r["hy_oas"]) if r.get("hy_oas") else None}
                 for r in self.all_data if r.get("is_index")]
 
     def update_total_status(self, prefix=None):
