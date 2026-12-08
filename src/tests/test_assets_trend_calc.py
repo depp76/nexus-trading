@@ -484,6 +484,22 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._stock_table.rowCount(), 3)
         self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first
 
+    def test_sub_tabs_leave_a_gap_above_the_table(self):
+        # docs/ui.md 8.111: the table sat right on the 주간 | 손익 분해 | 종목별 row.
+        from PyQt6.QtWidgets import QApplication, QStackedWidget
+        from ui.common import FONT_FAMILY_CSS
+        from ui.theme import app_qss
+        tab, _col = self._tab()
+        tab.setStyleSheet(app_qss(FONT_FAMILY_CSS))
+        tab.resize(1200, 500)
+        tab.show()
+        self.addCleanup(tab.close)
+        QApplication.processEvents()
+        self.assertEqual(tab._tabs.objectName(), "SubTabs")
+        stack = tab._tabs.findChild(QStackedWidget)
+        bar = tab._tabs.tabBar().geometry()
+        self.assertGreaterEqual(stack.geometry().top() - bar.bottom(), 8)
+
     def test_newest_week_is_scrolled_into_view(self):
         tab, col = self._tab()
         tab._table.sortItems(col["date"])                                      # oldest first

@@ -172,6 +172,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         # figures are on the Dashboard, which gets every result (result_ready);
         # this tab keeps the tables and the ledger.
         self._tabs = QTabWidget()
+        self._tabs.setObjectName("SubTabs")       # the gap under the tab row (theme.py, 8.111)
         # 주간 | 손익 분해 | 종목별 at one width; the row is tall enough for the corner's button.
         self._tabs.setTabBar(EqualWidthTabBar(min_height=BTN_H + 2))
         self._tabs.setCornerWidget(self._build_corner(), Qt.Corner.TopRightCorner)

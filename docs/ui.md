@@ -2391,3 +2391,10 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **기타**: KR 코드의 일봉은 Naver(와 KIS 폴백)에서 끝낸다 — 접미사 없는 6자리 코드로 Yahoo · FDR(Naver 재호출)까지 내려가 지연만 늘던 것.
   `provider_check`: 코드 없이 불러도 기본 코드, KIS 시세도 Naver와 같은 NXT 규칙으로 비교.
 - 테스트: `test_review_2026_12_08_gemini.py`(16개), `test_quotes.py`(단일 종목 빈 응답 · 여러 종목 빈 응답), `test_reversal_filter.py` · `test_chart_overlays.py`(20:10 기준).
+
+### 8.111 Total Asset 하위 탭과 표 사이 간격 (2026-12-08, 사용자 요청)
+
+- **문제**: 주간 | 손익 분해 | 종목별 탭 줄(과 오른쪽 매매기준율 · 구성 통화 · 입출금 장부 버튼)에 표 머리글이 바로 붙어 답답했다.
+- **변경**: Total Asset의 하위 `QTabWidget`에 objectName `SubTabs`, 테마(`theme._qss_tabs`)에 `QTabWidget#SubTabs::pane { top: 8px; }` —
+  탭 줄과 표 사이 8px(`TAB_SPACING`과 같은 값). 표 아래 테두리는 그대로 보인다. Strategy 결과 탭 · 종목 차트 창 탭은 그대로.
+- 테스트: `test_assets_trend_calc.py`(탭 줄 아래 8px 이상).
