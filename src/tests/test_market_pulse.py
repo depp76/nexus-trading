@@ -18,6 +18,7 @@ INTEGRATION = {
 PRICE = [{"localTradedAt": d} for d in
          ("2026-12-08", "2026-12-07", "2026-12-04", "2026-12-03", "2026-12-02", "2026-12-01")]
 PAST = {"20261207": "+1,000", "20261204": "-200", "20261203": "+50", "20261202": "-100"}
+PAST_INST = {"20261207": "-3,034", "20261204": "+500", "20261203": "+10", "20261202": "-20"}
 
 
 def _fake(calls, integration=INTEGRATION, fail_past=()):
@@ -30,7 +31,7 @@ def _fake(calls, integration=INTEGRATION, fail_past=()):
         day = url.rsplit("=", 1)[1]
         if day in fail_past:
             raise requests.ConnectionError("down")
-        return {"bizdate": day, "foreignValue": PAST[day]}
+        return {"bizdate": day, "foreignValue": PAST[day], "institutionalValue": PAST_INST[day]}
     return get
 
 
@@ -43,6 +44,9 @@ def test_breadth_and_five_session_flows(monkeypatch):
     assert p["bizdate"] == "2026-12-08"
     assert p["foreign"] == -10050
     assert p["foreign_5d"] == -10050 + 1000 - 200 + 50 - 100
+    # 8.110: the institutions from the same replies.
+    assert p["institutional"] == 3083
+    assert p["institutional_5d"] == 3083 - 3034 + 500 + 10 - 20
     assert len(calls) == 6                              # integration, price, four past sessions
     # The next refresh asks only the day itself: past sessions and the dates are kept.
     calls.clear()
@@ -54,6 +58,7 @@ def test_a_missing_past_session_leaves_no_sum(monkeypatch):
     monkeypatch.setattr(mp, "_get", _fake([], fail_past=("20261203",)))
     p = FETCH("KOSDAQ", today="20261208")
     assert p["foreign"] == -10050 and p["foreign_5d"] is None
+    assert p["institutional"] == 3083 and p["institutional_5d"] is None
     assert p["ratio"] is not None                       # the breadth still shows
 
 

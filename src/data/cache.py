@@ -133,6 +133,21 @@ def start_date() -> str:
     return (datetime.now() - timedelta(days=410)).strftime("%Y-%m-%d")
 
 
+# Yahoo symbols whose "." is part of the name (the ICE dollar index), not a
+# share-class separator like BRK.B -> BRK-B (docs/ui.md 8.110).
+_YAHOO_AS_IS = frozenset({"DX-Y.NYB"})
+
+
+def yahoo_symbol(ticker) -> str:
+    """The Yahoo Finance symbol of `ticker`: a class share's "." becomes "-"
+    (BRK.B -> BRK-B); an index ("^..."), a future / FX pair ("...=F",
+    "KRW=X") and _YAHOO_AS_IS are kept as they are."""
+    t = str(ticker or "")
+    if t in _YAHOO_AS_IS or t.startswith("^") or "=" in t:
+        return t
+    return t.replace(".", "-")
+
+
 def is_kr_code(ticker) -> bool:
     """True for a 6-character KRX stock/ETF/ETN code (digits, occasionally with
     a letter for preferred/ETN issues), as opposed to a US symbol or an index

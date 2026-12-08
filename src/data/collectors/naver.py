@@ -2,7 +2,6 @@
 import json
 import math
 import re
-import io
 import time
 import ast
 import threading
@@ -18,12 +17,15 @@ from data.cache import PAYLOAD_ERRORS, _KR3Y_CACHE, _KR3Y_LOCK, _NAVER_SESSION, 
 
 logger = logging.getLogger(__name__)
 
-# finance.naver.com/marketindex/interestDailyQuote.naver now returns HTTP 410 Gone for
-# every marketindexCd (confirmed 2026-09-17), not just IRR_GOVT03Y — Naver has retired this
-# legacy page in favor of stock.naver.com. Disabled to stop firing a 39-page burst of
-# requests at a dead endpoint on every cache-stale call; flip back to False if Naver
-# reinstates an equivalent endpoint.
-_KR3Y_API_DISABLED = True
+# The KR 3-year treasury yield from Naver's mobile market-index API (docs/ui.md 8.110):
+# the old finance.naver.com interestDailyQuote page answers 410 Gone since 2026-09-17,
+# and the series was off until this replaced it. `prices` pages the daily closes
+# (newest first, at most 60 a page, today's not among them); `productDetail` is the
+# latest quote, today's during the session.
+_KR3Y_BASE = "https://m.stock.naver.com/front-api/marketIndex"
+_KR3Y_CODE = "KR3YT=RR"
+_KR3Y_PAGE = 60
+_KR3Y_PAGES = 7          # about 420 sessions: the change table's one year and its 52 weeks
 
 
 def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
@@ -526,48 +528,52 @@ def _fetch_kr_listing_naver(market, top_n):
     return results_list[:top_n]
 
 
+def _kr3y_rows(items) -> dict:
+    """{Timestamp: close} of Naver market-index price items."""
+    out = {}
+    for item in items or []:
+        day = str(item.get("localTradedAt") or "")[:10]
+        close = item.get("closePrice")
+        try:
+            out[pd.Timestamp(day)] = float(str(close).replace(",", ""))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def _get_kr3y_df():
-    """Fetch KR 3-year bond yield from Naver."""
+    """The KR 3-year treasury yield, daily (percent), as a pandas frame indexed
+    by Date with a Close column; cached for the day (_pdf_is_stale), the last
+    good series kept when Naver fails."""
     with _KR3Y_LOCK:
         cached = _KR3Y_CACHE["df"]
-        if _KR3Y_API_DISABLED:
-            return cached
         if cached is not None and not _pdf_is_stale(cached):
             return cached
         try:
-            url_base = 'https://finance.naver.com/marketindex/interestDailyQuote.naver?marketindexCd=IRR_GOVT03Y&page='
-
-            def fetch_page(p):
-                res = _NAVER_SESSION.get(url_base + str(p), timeout=5)
+            def fetch_page(page):
+                res = _NAVER_SESSION.get(f"{_KR3Y_BASE}/prices", timeout=5, params={
+                    "category": "bond", "reutersCode": _KR3Y_CODE, "page": page, "pageSize": _KR3Y_PAGE})
                 res.raise_for_status()
-                df = pd.read_html(io.StringIO(res.text))[0]
-                return df.dropna(subset=[df.columns[1]])
+                return res.json().get("result") or []
 
-            # Matches the page ceiling of the inline scraper this replaced (data/market.py,
-            # pre-refactor) — that version scraped up to 39 pages with an early stop once it
-            # crossed the caller's `start` date; fetching a fixed 20 pages here silently
-            # truncated any lookback longer than ~200 rows. The result is day-cached, so the
-            # extra pages are a one-time cost per day, not per call.
-            with ThreadPoolExecutor(max_workers=10) as exe:
-                dfs = list(exe.map(fetch_page, range(1, 40)))
-
-            hist = pd.concat(dfs, ignore_index=True)
-            hist.rename(columns={hist.columns[0]: 'Date', hist.columns[1]: 'Close'}, inplace=True)
-            hist['Date'] = pd.to_datetime(hist['Date'].astype(str).str.replace('.', '-'))
-            hist['Close'] = pd.to_numeric(hist['Close'], errors='coerce')
-            hist = (hist.dropna(subset=['Date', 'Close'])
-                        .sort_values('Date')
-                        .set_index('Date'))
+            with ThreadPoolExecutor(max_workers=_KR3Y_PAGES) as exe:
+                pages = list(exe.map(fetch_page, range(1, _KR3Y_PAGES + 1)))
+            rows = _kr3y_rows([item for page in pages for item in page])
+            try:
+                res = _NAVER_SESSION.get(f"{_KR3Y_BASE}/productDetail", timeout=5,
+                                         params={"category": "bond", "reutersCode": _KR3Y_CODE})
+                res.raise_for_status()
+                rows.update(_kr3y_rows([res.json().get("result") or {}]))     # today's, in the session
+            except PAYLOAD_ERRORS as e:
+                logger.info("KR3Y latest quote failed, daily closes only: %s", e)
+            if not rows:
+                logger.warning("KR3Y: Naver gave no rows, keeping cached series")
+                return cached
+            hist = pd.DataFrame({"Close": rows}).rename_axis("Date").sort_index()
             _KR3Y_CACHE["df"] = hist
             return hist
-        except requests.RequestException as e:
-            # Network-level failures are transient; one line, the next refresh retries.
+        except PAYLOAD_ERRORS as e:
             logger.warning("KR3Y fetch failed, keeping cached series: %s", e)
-            return cached
-        except Exception:
-            # kept broad: pd.read_html / to_datetime raise assorted types on a changed page layout.
-            # Anything else means the page layout changed, which needs the traceback.
-            logger.error("KR3Y parse failed", exc_info=True)
             return cached
 
 

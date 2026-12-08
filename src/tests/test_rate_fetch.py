@@ -189,15 +189,12 @@ class TestJp10yFetch(unittest.TestCase):
 
 
 class TestKr3yFetch(unittest.TestCase):
-    """The Naver endpoint is disabled (_KR3Y_API_DISABLED); these run the fetch
-    path with the flag patched off."""
+    """Naver's mobile market-index API (docs/ui.md 8.110; the old page was off
+    from 2026-09-17 until then)."""
 
     def setUp(self):
         self._saved = cache._KR3Y_CACHE["df"]
         cache._KR3Y_CACHE["df"] = None
-        patcher = patch("data.collectors.naver._KR3Y_API_DISABLED", False)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         cache._KR3Y_CACHE["df"] = self._saved
@@ -216,18 +213,25 @@ class TestKr3yFetch(unittest.TestCase):
 
     def test_fetch_holds_only_its_own_lock(self):
         held = []
-        page = MagicMock()
-        page.raise_for_status.return_value = None
-        page.text = ("<table><tr><th>Date</th><th>Close</th></tr>"
-                     "<tr><td>2024.01.05</td><td>3.25</td></tr></table>")
+        def reply(body):
+            r = MagicMock()
+            r.raise_for_status.return_value = None
+            r.json.return_value = body
+            return r
 
-        def fake_get(*_args, **_kwargs):
+        def fake_get(url, **kwargs):
             held.append(_locks_held_except("kr3y"))
-            return page
+            if url.endswith("/productDetail"):
+                return reply({"result": {"localTradedAt": "2026-12-08T16:18:50+09:00", "closePrice": "3.6830"}})
+            if kwargs["params"]["page"] == 1:
+                return reply({"result": [{"localTradedAt": "2026-12-07T16:18:28+09:00", "closePrice": "3.7020"},
+                                         {"localTradedAt": "2026-12-04T16:19:05+09:00", "closePrice": "3.7400"}]})
+            return reply({"result": []})
 
         with patch.object(naver._NAVER_SESSION, "get", side_effect=fake_get):
             df = naver._get_kr3y_df()
-        self.assertEqual(df["Close"].iloc[-1], 3.25)
+        self.assertEqual(list(df["Close"]), [3.74, 3.702, 3.683])          # oldest first, today's last
+        self.assertEqual(str(df.index[-1].date()), "2026-12-08")
         self.assertTrue(held)
         self.assertTrue(all(h == [] for h in held))
 

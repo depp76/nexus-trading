@@ -2392,6 +2392,25 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   `provider_check`: 코드 없이 불러도 기본 코드, KIS 시세도 Naver와 같은 NXT 규칙으로 비교.
 - 테스트: `test_review_2026_12_08_gemini.py`(16개), `test_quotes.py`(단일 종목 빈 응답 · 여러 종목 빈 응답), `test_reversal_filter.py` · `test_chart_overlays.py`(20:10 기준).
 
+### 8.110 Dashboard 지표 추가 · 칸 너비 통일 (2026-12-08, 사용자 결정)
+
+- **배경**: `code review/codex.md` · `code review/gemini.md`의 시장 지표 제안을 검토해 다섯 가지를 고름. 둘 다 Universe 지수 행 → `index_rows()` → Dashboard 경로(8.76) 그대로.
+- **새 칸 (2줄)**: `USD/KRW · DXY · US 10Y · KR 3Y | VIX · VKOSPI · WTI`. 두 줄 모두 4칸 | 3칸이라 열과 구분선이 위아래로 맞는다.
+  - **DXY**(달러 인덱스, Yahoo `DX-Y.NYB`, 등락 %): 원/달러 상승이 달러 강세인지 원화 약세인지. 심볼의 `.`이 이름의 일부라
+    `data.cache.yahoo_symbol()`이 클래스 주식(BRK.B → BRK-B)과 구분한다. 60초 갱신은 Yahoo 시세.
+  - **KR 3Y**(국고채 3년, bp): 2026-09-17부터 꺼져 있던 `KR3YT` 행을 되살림 — 옛 `finance.naver.com` 페이지(410) 대신
+    Naver 모바일 `front-api/marketIndex/prices`(일별 종가, 60행씩 7쪽)와 `productDetail`(오늘 값). 전체 갱신 때만 바뀐다(하루 캐시).
+- **툴팁**:
+  - `외국인 억 KS · KQ`: **기관** 순매수(당일 · 5일 합계) — 같은 Naver `integration` / `trend` 응답의 `institutionalValue`, 호출 추가 없음.
+  - `KOSPI` · `KOSDAQ` 값: **tPBR / fPBR**(8.36의 지수 PBR, 계산에 든 종목 수).
+  - `S&P500` 값: **동일가중 격차**(%p) = S&P 500 동일가중(`^SPXEW`) 1일 등락 − S&P 500 1일 등락. 칸이 아니라 Universe 지수 행 하나.
+- **칸 너비 통일**: 시장 두 줄의 모든 칸이 한 너비, 자산 두 줄의 모든 칸이 한 너비(`_equal_cells`). 전에는 줄 폭만 맞추고(8.100)
+  칸은 내용 폭 + 남는 폭 몫이라, 칸이 적은 2줄의 간격이 1줄보다 훨씬 넓었다. 시장 줄과 자산 첫 줄의 폭 규칙(8.100)은 그대로:
+  좁은 쪽 칸을 조금 넓혀 맞춘다.
+- **넣지 않은 것**: 거래대금 배율(지수 20일 거래대금 출처 미확인), 금, 10Y−2Y, JP 10Y, EWY, Russell 2000.
+- 테스트: `test_dashboard_indicators.py`(카드 · 툴팁 · Yahoo 심볼 · 60초 경로 · PBR 전달), `test_market_pulse.py`(기관),
+  `test_rate_fetch.py`(새 KR3Y 출처), `test_dashboard.py`(칸 너비 · 열 정렬).
+
 ### 8.111 Total Asset 하위 탭과 표 사이 간격 (2026-12-08, 사용자 요청)
 
 - **문제**: 주간 | 손익 분해 | 종목별 탭 줄(과 오른쪽 매매기준율 · 구성 통화 · 입출금 장부 버튼)에 표 머리글이 바로 붙어 답답했다.
