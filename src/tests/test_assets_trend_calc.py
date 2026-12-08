@@ -734,8 +734,10 @@ class TestTotalAssetsTab(unittest.TestCase):
         dash.show()
         self.addCleanup(dash.close)
         QApplication.processEvents()
+        # The wealth strip takes the market strip's width when that is wider (8.100).
         for strip in (dash._kpi, dash._perf):
-            self.assertEqual(strip.width(), strip.sizeHint().width())
+            self.assertEqual(strip.width(), max(strip.sizeHint().width(), strip.minimumWidth()))
+        self.assertEqual(dash._kpi.width(), dash._market.width())
 
     def test_ledger_cells_ask_for_the_ledger(self):
         from PyQt6.QtCore import QEvent, QPointF, Qt

@@ -669,13 +669,16 @@ class KpiStrip(QFrame):
         self.cell_widgets: dict[str, QWidget] = {}
 
     def add(self, key: str, label: str, sub: str = "", widget: QWidget | None = None,
-            primary: bool = True, sample: str = ""):
+            primary: bool = True, sample: str = "", inline_sub: str = ""):
         """One cell. `primary=False` is a supporting figure (docs/ui.md 8.16):
         same cell, a body-size value instead of the KPI size, so the
         headline numbers lead and the rest stay one glance away. `sample`
         (KPI_AMOUNT, KPI_SIGNED, KPI_PCT) reserves the width of a loaded
         value, so the cells do not move when "-" turns into figures
-        (docs/ui.md 8.75)."""
+        (docs/ui.md 8.75). `inline_sub`, a sample of the sub-label, puts the
+        sub-label right after the value instead of under it, so the cell is
+        as tall as one whose sub-label is hidden (the Dashboard's market
+        cells, 8.100); the pair reserves the width of both samples."""
         box = QVBoxLayout()
         box.setSpacing(2)
         lbl = QLabel(label.upper())
@@ -689,13 +692,26 @@ class KpiStrip(QFrame):
             widget.setStyleSheet("border:none; padding:0px; background:transparent;")
             box.addWidget(widget)
         else:
-            value_lbl = _KpiValue(sample)
+            value_lbl = _KpiValue("" if inline_sub else sample)
             value_lbl.setFont(value_font)
-            box.addWidget(value_lbl)
         sub_lbl = QLabel(sub)
         sub_lbl.setFont(create_font(FONT_CAPTION, style_name="Semilight"))
         sub_lbl.setStyleSheet(f"color:{TEXT_FAINT};")
-        box.addWidget(sub_lbl)
+        if value_lbl is not None and inline_sub:
+            pair = QWidget()
+            row = QHBoxLayout(pair)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            row.addWidget(value_lbl)
+            row.addWidget(sub_lbl, 0, Qt.AlignmentFlag.AlignBottom)
+            row.addStretch(1)
+            pair.setMinimumWidth(value_lbl.fontMetrics().horizontalAdvance(sample) + row.spacing()
+                                 + sub_lbl.fontMetrics().horizontalAdvance(inline_sub))
+            box.addWidget(pair)
+        else:
+            if value_lbl is not None:
+                box.addWidget(value_lbl)
+            box.addWidget(sub_lbl)
         self.cells[key] = (value_lbl, sub_lbl)
         cell_widget = QWidget()
         cell_widget.setLayout(box)

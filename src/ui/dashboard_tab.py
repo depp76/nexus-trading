@@ -16,15 +16,18 @@ tabs never reference each other):
   Total Asset, and the one running computation serves both screens.
 
 No fetch, no timer, no DB read of its own. A failed source marks only its own
-area, keeping the last good values with the time they arrived; an empty
-ledger clears the asset figures ("-"), a real 0 shows as 0.
+area, keeping the last good values; an empty ledger clears the asset figures
+("-"), a real 0 shows as 0. When the data came in is the header's one
+"최근 갱신" time (docs/ui.md 8.100): the section rows say only what is wrong
+(waiting, failed), the valuation date is the asset strips' tooltip.
 """
 from __future__ import annotations
 
 import datetime as _dt
+from itertools import groupby
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from i18n import tr
 from ui.colors import LOSS, PROFIT
@@ -36,19 +39,17 @@ from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, f
 from portfolio.dashboard_calc import (
     asset_series, change_digits, composition, format_change, format_price, market_cards, mwr_series, perf_series,
 )
-from ui.dashboard_charts import AssetChart, CompositionChart, PerfChart
+from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfChart
 
-# The eight market cards in one row from this width, else two rows of four (8.78).
-MARKET_FOLD_WIDTH = 1500
 _KPI_PRICE = "00,000.00"
+_KPI_CHANGE = "-$00.00"           # the widest change a market cell reserves (8.79)
+# The market strip's groups, divided like the asset strips (8.100): Korea,
+# the US indices, then rates, volatility and oil.
+_MARKET_GROUPS = {"^KS11": 0, "^KQ11": 0, "^GSPC": 1, "^IXIC": 1}
 
 
 def _color(v):
     return (PROFIT if v > 0 else LOSS) if v else None
-
-
-def _now() -> str:
-    return _dt.datetime.now().strftime("%H:%M:%S")
 
 
 def _section(title: str) -> QLabel:
@@ -82,10 +83,8 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._rows: list[dict] | None = None      # the last index rows accepted
-        self._rows_at = ""                        # when they arrived
         self._market_error = ""
         self._result: dict | None = None          # the last Total Asset result
-        self._result_at = ""
         self._asset_error = ""
         self._build_ui()
         self._render_market()
@@ -111,19 +110,21 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._market_status = _status_label()
         head.addWidget(self._market_status, 1)
         root.addLayout(head)
-        self._market_grid = QGridLayout()
-        self._market_grid.setSpacing(TAB_SPACING)
-        self._market_cards: list[KpiStrip] = []
-        for card in market_cards([]):
-            strip = KpiStrip()
-            strip.add("price", card["label"], sample=_KPI_PRICE)
-            strip.setCursor(Qt.CursorShape.PointingHandCursor)
-            strip.setToolTip(tr("Trading Universe에서 보기", "Open in Trading Universe"))
-            strip.installEventFilter(self)
-            self._market_cards.append(strip)
-        self._folded = None
-        self._place_market_cards(folded=False)
-        root.addLayout(self._market_grid)
+        # One strip like the asset ones (8.100; eight cards across the width
+        # until then): each index's change right of its level, so the strip
+        # is as tall as the asset strips.
+        self._market = KpiStrip()
+        cards = market_cards([])
+        for i, (_g, group) in enumerate(groupby(cards, key=lambda c: _MARKET_GROUPS.get(c["ticker"], 2))):
+            if i:
+                self._market.add_divider()
+            for card in group:
+                self._market.add(card["ticker"], card["label"], sample=_KPI_PRICE, inline_sub=_KPI_CHANGE)
+        self._market_keys = [c["ticker"] for c in cards]
+        self._market.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._market.setToolTip(tr("Trading Universe에서 보기", "Open in Trading Universe"))
+        self._market.installEventFilter(self)
+        root.addWidget(self._market, 0, Qt.AlignmentFlag.AlignLeft)
 
         # The asset KPIs, Total Asset's strip until 8.77: the wealth and each
         # account, then the rates -- two strips at their own width.
@@ -147,6 +148,10 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
                 self._ledger_widgets.add(w)
         for strip in (self._kpi, self._perf):
             root.addWidget(strip, 0, Qt.AlignmentFlag.AlignLeft)
+        # The market strip and the wealth strip one width (8.100).
+        width = max(self._market.sizeHint().width(), self._kpi.sizeHint().width())
+        for strip in (self._market, self._kpi):
+            strip.setMinimumWidth(width)
 
         charts = QHBoxLayout()
         charts.setSpacing(TAB_SPACING)
@@ -188,20 +193,9 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         strip = self._kpi if key in self._kpi.cells else self._perf
         strip.set_value(key, text, color, tooltip)
 
-    def _place_market_cards(self, folded: bool) -> None:
-        """One row of eight, or two rows of four under MARKET_FOLD_WIDTH."""
-        if folded == self._folded:
-            return
-        self._folded = folded
-        for card in self._market_cards:
-            self._market_grid.removeWidget(card)
-        for i, card in enumerate(self._market_cards):
-            row, col = divmod(i, 4) if folded else (0, i)
-            self._market_grid.addWidget(card, row, col)
-
-    def resizeEvent(self, event):  # noqa: N802 -- Qt override
-        super().resizeEvent(event)
-        self._place_market_cards(self.width() < MARKET_FOLD_WIDTH)
+    def market_cell(self, i: int) -> tuple:
+        """The (level, change) labels of the i-th MARKET_INDICES entry."""
+        return self._market.cells[self._market_keys[i]]
 
     def showEvent(self, event):  # noqa: N802 -- Qt override
         super().showEvent(event)
@@ -216,7 +210,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             if obj is self._kpi or obj is self._perf:
                 self.open_tab_requested.emit("assets")
                 return True
-            if obj in self._market_cards:
+            if obj is self._market:
                 self.open_tab_requested.emit("universe")
                 return True
         return super().eventFilter(obj, event)
@@ -236,7 +230,6 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
     def set_index_rows(self, rows: list) -> None:
         """Trading Universe accepted a full or light update (or loaded its cache)."""
         self._rows = [dict(r) for r in rows or []]
-        self._rows_at = _now()
         self._market_error = ""
         self._render_market()
 
@@ -248,7 +241,6 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         """Total Asset computed a result (an unchanged auto update too: the
         time it arrived still moves on)."""
         self._result = result
-        self._result_at = _now()
         self._asset_error = ""
         self._render_assets()
 
@@ -258,26 +250,26 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
 
     # ---rendering ---
     def _render_market(self) -> None:
-        for strip, card in zip(self._market_cards, market_cards(self._rows or [])):
-            _value, sub = strip.cells["price"]
+        for card in market_cards(self._rows or []):
+            key = card["ticker"]
+            _value, sub = self._market.cells[key]
             change = card["change"]
-            strip.set_value("price", format_price(card))
+            self._market.set_value(key, format_price(card))
             sub.setText(format_change(card))
             color = _color(round(change, change_digits(card))) if change is not None else None
             sub.setStyleSheet(f"color:{color};" if color else "")
             sub.setToolTip({"bp": tr("1거래일 변화 (bp)", "One-session change (bp)"),
                             "abs": tr("1거래일 변화 (포인트 · 달러)", "One-session change (points / dollars)")}.get(
                 card["mode"], tr("1거래일 등락률", "One-session change")))
-        if self._rows is None:
+        # When they came in is the header's 최근 갱신 (8.100); this row says only what is wrong.
+        if self._market_error:
+            text = tr("갱신 실패 · 이전 값", "Update failed · last values")
+        elif self._rows is None:
             text = tr("시세 대기 중", "Waiting for quotes")
         else:
-            text = tr(f"수신 {self._rows_at}", f"Received {self._rows_at}")
-            if self._market_error:
-                text = tr(f"갱신 실패 · 이전 값 ({text})", f"Update failed · last values ({text})")
+            text = ""
         self._market_status.setText(text)
-        self._market_status.setToolTip(text + "\n" + (self._market_error or tr(
-            "Trading Universe가 마지막으로 받은 지수 시세. 한국과 미국은 거래일이 다를 수 있습니다",
-            "The index quotes Trading Universe last received; Korea and the US can trade on different days")))
+        self._market_status.setToolTip("\n".join(t for t in (text, self._market_error) if t))
 
     def _perf_series(self) -> dict:
         """perf_series for the current result. The weekly MWR is an XIRR per
@@ -294,41 +286,45 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
     def _render_assets(self) -> None:
         fill_asset_kpis(self._set_kpi, self._result, _dt.date.today().isoformat())
         valued = ((self._result or {}).get("summary") or {}).get("date")
-        if self._result is None:
+        # The time is the header's 최근 갱신 and the valuation date the strips'
+        # tooltip (8.100); this row says only what is wrong.
+        if self._asset_error:
+            text = tr("계산 실패 · 이전 값", "Failed · last values") if self._result is not None else tr("계산 실패", "Failed")
+        elif self._result is None:
             text = tr("계산 대기 중", "Waiting for Total Asset")
         elif not valued:
-            text = tr(f"장부 비어 있음 · 수신 {self._result_at}", f"Empty ledger · received {self._result_at}")
+            text = tr("장부 비어 있음", "Empty ledger")
         else:
-            text = tr(f"평가 기준일 {valued} · 수신 {self._result_at}",
-                      f"Valued {valued} · received {self._result_at}")
-        if self._asset_error and self._result is not None:
-            text = tr(f"계산 실패 · 이전 값 ({text})", f"Failed · last values ({text})")
-        elif self._asset_error:
-            text = tr("계산 실패", "Failed")
+            text = ""
         self._asset_status.setText(text)
         self._asset_status.setToolTip("\n".join(t for t in (text, self._asset_error) if t))
+        tip = tr("Total Asset에서 보기", "Open in Total Asset")
+        if valued:
+            tip = tr(f"평가 기준일 {valued}", f"Valued {valued}") + "\n" + tip
+        for strip in (self._kpi, self._perf):
+            strip.setToolTip(tip)
         # Charts redraw only when their own data changed (a market update never reaches here).
         self._comp_chart.show_data(composition(self._result) if self._result is not None else None)
-        self._asset_chart.show_data(asset_series(self._result) if self._result is not None else None)
+        self._asset_chart.show_data(asset_series(self._result, AXIS_START.isoformat())
+                                    if self._result is not None else None)
         self._perf_chart.show_data(self._perf_series() if self._result is not None else None)
 
     # ---language switch (main.switch_language) ---
     def export_state(self) -> dict:
         # The failures too (code review/gemini.md 2026-12-05 P1): a language
         # switch must not hide that the last update failed.
-        return {"rows": self._rows, "rows_at": self._rows_at, "result": self._result,
-                "result_at": self._result_at, "market_error": self._market_error,
+        return {"rows": self._rows, "result": self._result, "market_error": self._market_error,
                 "asset_error": self._asset_error}
 
     def import_state(self, state: dict) -> None:
         state = state or {}
         if state.get("rows") is not None:
-            self._rows, self._rows_at = state["rows"], state.get("rows_at", "")
+            self._rows = state["rows"]
         self._market_error = state.get("market_error", "")
         if state.get("rows") is not None or self._market_error:
             self._render_market()
         if state.get("result") is not None:
-            self._result, self._result_at = state["result"], state.get("result_at", "")
+            self._result = state["result"]
         self._asset_error = state.get("asset_error", "")
         if state.get("result") is not None or self._asset_error:
             self._render_assets()
