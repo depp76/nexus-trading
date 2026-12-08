@@ -2469,3 +2469,27 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
 - 지난 거래일 캐시(`_PAST_FLOWS`)는 외국인 · 기관이 모두 왔을 때 저장(개인은 선물 툴팁에만 씀).
 - 테스트: `test_market_pulse.py`(프로그램 · 선물 5일 합계 · 캐시 · 실패 · KOSPI pulse에 부착 · 실패 시 유지), `test_dashboard_flows.py`(새 칸 · 색 · 툴팁 · 빈 값 · 미국 줄 클릭),
   `test_dashboard.py`(세 줄 칸 순서 · 폭 · 열), `test_dashboard_indicators.py`(기관 칸). conftest가 `fetch_futures_flows`도 막는다.
+
+### 8.115 Dashboard 시장 칸을 나라별로 (2026-12-08, 사용자 지시)
+
+- **요청**: 시장에서 한국 지표와 미국 지표를 모아서 표시. 8.114의 거시 줄은 USD/KRW · KR 3Y · VKOSPI(한국)와 DXY · US 10Y · VIX · WTI(미국)가 섞여 있었다.
+- **배치** (세 줄, 줄마다 7칸 이하라 폭은 그대로):
+  - 1줄(한국): `KOSPI · KOSDAQ · 상승 비율 KS · KQ · VKOSPI` | `USD/KRW · KR 3Y`
+  - 2줄(한국 수급): `외국인 · 기관 · K200 선물 · 프로그램` (8.114)
+  - 3줄(미국): `S&P500 · NASDAQ · SOX · VIX` | `DXY · US 10Y · WTI` — WTI(NYMEX)는 미국 줄에.
+  - 모든 칸이 한 너비(8.110)라 세 줄의 열과, 넷째 칸 뒤의 구분선이 맞는다. 칸이 적은 줄은 같은 폭의 틀 왼쪽에(`addStretch`).
+- 코드: `ui/dashboard_tab.py` `_MARKET_ROWS`(줄 → 구분선으로 나뉜 묶음 → 키; 키는 `MARKET_INDICES` 티커 또는 `market_pulse` 칸)가 배치의 한 곳.
+  `dashboard_calc.MACRO_TICKERS` · `US_TICKERS` 삭제. 줄은 `_market`(한국) · `_flows`(수급) · `_us`(미국).
+- 테스트: `test_dashboard.py`(줄마다 칸 순서, 모든 카드가 한 번씩, 열 정렬), `test_dashboard_flows.py`(`_strip_of`).
+
+### 8.116 Dashboard 한국 지표를 한 줄로 (2026-12-08, 사용자 지시)
+
+- **요청**: 한국을 1줄로. 8.115는 한국 지표와 한국 수급이 두 줄이었다.
+- **배치** (두 줄):
+  - 1줄(한국, 10칸): `KOSPI · KOSDAQ · 상승 비율 · VKOSPI` | `USD/KRW · KR 3Y` | `외국인 · 기관 · K200 선물 · 프로그램`
+  - 2줄(미국, 7칸): `S&P500 · NASDAQ · SOX · VIX` | `DXY · US 10Y · WTI`
+  - 칸 너비는 하나(8.110)라 앞 여섯 칸과 넷째 칸 뒤의 구분선이 위아래로 맞는다.
+- **폭**: 시장 칸 너비가 가장 넓은 내용(수급 칸, 논리 146px)이고 한국 줄이 가장 긴 줄이 되어 자산 첫 줄 칸이 그 폭에 맞춰 넓어진다.
+  Dashboard 최소 폭 약 1,580px(논리 px, 1.75배 배율 화면의 사용 가능 폭 1,646px 안). 8.114의 "40% 넓어짐"은 칸을 자산 줄 폭에 맞춰 늘린 157px 기준의 추정이었다.
+- 코드: `_MARKET_ROWS`가 두 줄(`_market` 한국, `_us` 미국), `_flows` 줄 삭제. 가장 칸이 많은 줄을 자산 첫 줄 폭에 맞춘다.
+- 테스트: `test_dashboard.py`(한국 10칸 순서 · 열 정렬), `test_dashboard_flows.py` · `test_dashboard_indicators.py`(수급 칸이 한국 줄에).

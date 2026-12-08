@@ -21,9 +21,10 @@ from portfolio.assets_calc import mwr
 # USD/KRW and dollars for WTI. Two rows since 8.108: the equity markets
 # (with the KOSPI / KOSDAQ breadth and foreign flows, PULSE_CARDS, between
 # Korea and the US), then the dollar, rates, volatility and oil. 8.110 added the
-# dollar index (DXY) and the Korean 3-year yield to the second row. Three rows
-# since 8.114: Korea with its breadth and the flows (foreign, institutional,
-# futures, program), the US, then the dollar, rates, volatility and oil.
+# dollar index (DXY) and the Korean 3-year yield to the second row. Since
+# 8.116 one strip a country (ui/dashboard_tab.py _MARKET_ROWS): Korea's
+# indices, VKOSPI, the won, the 3Y yield and the flows, then the US indices,
+# VIX, the dollar index, the 10Y yield and WTI.
 MARKET_INDICES = (
     ("KOSPI", "^KS11"),
     ("KOSDAQ", "^KQ11"),
@@ -38,12 +39,10 @@ MARKET_INDICES = (
     ("VKOSPI", "VKOSPI"),
     ("WTI", "CL=F"),
 )
-MACRO_TICKERS = ("KRW=X", "DX-Y.NYB", "^TNX", "KR3YT", "^VIX", "VKOSPI", "CL=F")     # the second row
 # The S&P 500 equal-weight index: not a card, its gap to the S&P 500 is that card's tooltip (8.110).
 EQUAL_WEIGHT_TICKER = "^SPXEW"
 # data.market_pulse's cells, on ^KS11 / ^KQ11 (8.108; 기관 · 선물 · 프로그램 since 8.114).
 PULSE_CARDS = ("breadth", "foreign", "institutional", "futures", "program")
-US_TICKERS = ("^GSPC", "^IXIC", "^SOX")                          # the US row (8.114)
 _PULSE_TICKERS = (("KOSPI", "^KS11"), ("KOSDAQ", "^KQ11"))
 # The unit of a ticker whose row does not say (a row from an older cache).
 _DEFAULT_MODE = {"^TNX": "bp", "KR3YT": "bp", "^VIX": "abs", "VKOSPI": "abs", "CL=F": "abs", "KRW=X": "abs"}

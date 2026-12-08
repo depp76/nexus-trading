@@ -84,6 +84,7 @@ class TestStrip(unittest.TestCase):
         QTest.mouseClick(self.tab._us, Qt.MouseButton.LeftButton)
         self.assertEqual(tabs, ["universe"])
         self.assertIs(self.tab._strip_of("^SOX"), self.tab._us)
+        self.assertIs(self.tab._strip_of("VKOSPI"), self.tab._market)
 
 
 if __name__ == "__main__":
