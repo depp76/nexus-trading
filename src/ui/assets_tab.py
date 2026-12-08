@@ -66,7 +66,9 @@ from threads.account_threads import AssetTrendThread, KisCashThread
 from portfolio.cash_flow_calc import KIS_START, check_proposals, check_summary, split_auto
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
-from portfolio.assets_calc import PL_BEFORE, PL_MONTH_START, PL_PARTS, build, snapshot_of, week_closed, week_key
+from portfolio.assets_calc import (
+    PL_BEFORE, PL_MONTH_START, PL_PARTS, TABLE_BASE, build, snapshot_of, week_closed, week_key,
+)
 from ui.colors import LOSS, PROFIT, WARN
 from ui.asset_kpis import fmt_amount as _fmt, fmt_pct as _pct
 from ui.common import (
@@ -444,13 +446,18 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         return True
 
     def _table_rows(self) -> list[dict]:
-        """The weekly rows after the lead weeks from 2025-W01 (docs/ui.md 8.112)."""
-        return [*(self._result.get("lead_weeks") or []), *(self._result.get("weekly") or [])]
+        """The weekly rows after the lead weeks from 2025-W01 (docs/ui.md 8.112),
+        their cumulative figures from 2025-W01 (`table_rows`, 8.117)."""
+        rows = self._result.get("table")
+        if rows is None:
+            rows = [*(self._result.get("lead_weeks") or []), *(self._result.get("weekly") or [])]
+        return rows
 
     def _week_note(self, w: dict) -> tuple[str, dict | None]:
         """(tooltip of the row's date, the snapshot it differs from or None)."""
         if w.get("lead"):
-            return tr("장부 첫 기록 전의 주: KOSPI만 표시", "A week before the ledger's first entry: KOSPI only"), None
+            return tr("장부 첫 기록 전의 주: 자산 0, TWR 0% (누적은 2025년 1주차 기준)",
+                      "A week before the ledger's first entry: no assets, TWR 0% (cumulative from 2025-W01)"), None
         today = self._result.get("today") or _dt.date.today().isoformat()
         if not week_closed(w["date"], today):
             return tr("진행 중인 주: 실시간 값 (토 ~ 금, 금요일 다음 월요일에 마감)",
@@ -538,6 +545,10 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                     else:
                         cells[key] = self._amount(w["principal_usd"] if key == "principal" else w[key] / rate,
                                                   usd=True)
+                # 8.117: KOSPI's cumulative change and the gap to it from 2025-W01.
+                base_tip = tr(f"2025년 1주차 기준 ({TABLE_BASE} 종가 대비)", f"From 2025-W01 (against the {TABLE_BASE} close)")
+                for key in ("kospi_cum", "excess"):
+                    cells[key].setToolTip(base_tip)
                 note, snap = self._week_note(w)
                 cells["date"].setToolTip(note)
                 if snap is not None:

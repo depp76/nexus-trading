@@ -2493,3 +2493,17 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
   Dashboard 최소 폭 약 1,580px(논리 px, 1.75배 배율 화면의 사용 가능 폭 1,646px 안). 8.114의 "40% 넓어짐"은 칸을 자산 줄 폭에 맞춰 늘린 157px 기준의 추정이었다.
 - 코드: `_MARKET_ROWS`가 두 줄(`_market` 한국, `_us` 미국), `_flows` 줄 삭제. 가장 칸이 많은 줄을 자산 첫 줄 폭에 맞춘다.
 - 테스트: `test_dashboard.py`(한국 10칸 순서 · 열 정렬), `test_dashboard_flows.py` · `test_dashboard_indicators.py`(수급 칸이 한국 줄에).
+
+### 8.117 Total Asset 주간 표: 2025년 1주차 기준으로 채우기 (2026-12-08, 사용자 지시)
+
+- **요청**: 기준을 2025년 1주차로 해서 산정 가능한 수치는 다 입력. 8.112의 장부 전 주(W01~W08)는 KOSPI 종가 · 주간 %만 있고 누적 % · KOSPI 대비 · TWR이 `-`였다.
+- **변경** (`assets_calc.table_rows` → `build()`의 `table`, 표만 읽음):
+  - **KOSPI 누적 %**: 모든 행을 2025-W01 앞 금요일(2024-12-27, `TABLE_BASE`) 종가 대비로. 그 종가가 없으면 행의 원래 값(첫 입금일 기준).
+  - **장부 전 주의 TWR · 주간 %**: 0. 돈이 없으니 수익도 없고, 2025-W01부터 이은 성장률은 첫 입금까지 1이다 — 그래서 그 뒤 TWR은 첫 입금 기준과 같은 값.
+  - **KOSPI 대비** = TWR − KOSPI 누적(2025-W01 기준), 장부 전 주 포함(= −KOSPI 누적).
+  - **첫 장부 주의 KOSPI 주간 %**: 바로 앞 장부 전 주 종가 대비(전에는 `-`).
+  - 금액(총자산 · 입출금 · 손익 · 구성)은 장부 전 주에 0 그대로.
+- **그대로인 것**: `weekly` · 마감 저장 · 요약 · Dashboard(누적 수익률 차트의 KOSPI 선, KPI)는 첫 입금일 기준. 표의 누적 % · KOSPI 대비와 Dashboard 차트의 KOSPI 값이 다른 이유.
+- 툴팁: 누적 % · KOSPI 대비 칸 "2025년 1주차 기준 (2024-12-27 종가 대비)", 장부 전 주의 날짜 "자산 0, TWR 0% (누적은 2025년 1주차 기준)".
+- 실제 장부로 확인(2026-12-08): W09(첫 장부 주) KOSPI 누적 +5.32%, KOSPI 대비 −6.46%, 장부 전 W08 KOSPI 누적 +10.39%.
+- 테스트: `test_assets_trend_calc.py` `test_table_rows_from_2025_w01`, `test_table_rows_without_the_base_close_keep_their_own`, `test_lead_weeks_head_the_table`.
