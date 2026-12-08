@@ -494,7 +494,9 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
         return kb / ka - 1.0 if ka and kb else None
 
     def annual(g):
-        return (g ** (365 / days) - 1.0) if days > 0 and g > 0 else None
+        # annual_rate: a short span with a large growth (x8 in a day) overflows
+        # the power and would take the whole result down (code review/codex.md P0).
+        return annual_rate(g, days) if g > 0 else None
     u_last, u_base = 1 + last["twr_usd"], 1 + base["twr_usd"]
     rate = last.get("fx")
     cma_interest = last.get("cma", 0.0) - last.get("cma_principal", 0.0)
