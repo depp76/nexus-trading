@@ -7,6 +7,7 @@ and checking values, so the Dashboard always shows what the source tab shows.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import math
 
 from portfolio.assets_calc import mwr
@@ -157,17 +158,29 @@ def perf_series(result: dict, mwr_values: list | None = None) -> dict:
     return {"dates": dates, "twr": twr, "mwr": list(mwr_values), "kospi": kospi}
 
 
-def asset_series(result: dict) -> dict:
+def asset_series(result: dict, start: str | None = None) -> dict:
     """Weekly amounts for the Dashboard's asset chart (docs/ui.md 8.88, the
     Total Asset chart window's upper panel until 2026-12-06): the securities
     accounts and the whole wealth (securities + withdrawn), in won, with the
     week's P/L for the hover box. None where a value is not a number, so an
-    unchanged result compares equal and does not redraw."""
+    unchanged result compares equal and does not redraw.
+
+    With `start` (YYYY-MM-DD), the weeks from it to the first weekly row are
+    put in front at 0 won, a week apart on the first row's weekday, so the
+    chart runs from the axis' start (user direction 2026-12-08, 8.100):
+    before the ledger's first entry there was no money in these accounts."""
     weekly = (result or {}).get("weekly") or []
 
     def won(v):
         return float(v) if _finite(v) else None
-    return {"dates": [w["date"] for w in weekly],
-            "securities": [won(w.get("securities")) for w in weekly],
-            "total": [won(w.get("total")) for w in weekly],
-            "week_pl": [won(w.get("week_pl")) for w in weekly]}
+    lead = []
+    if start and weekly:
+        day = _dt.date.fromisoformat(weekly[0]["date"]) - _dt.timedelta(days=7)
+        while day.isoformat() >= start:
+            lead.insert(0, day.isoformat())
+            day -= _dt.timedelta(days=7)
+    zeros = [0.0] * len(lead)
+    return {"dates": lead + [w["date"] for w in weekly],
+            "securities": zeros + [won(w.get("securities")) for w in weekly],
+            "total": zeros + [won(w.get("total")) for w in weekly],
+            "week_pl": [None] * len(lead) + [won(w.get("week_pl")) for w in weekly]}

@@ -96,6 +96,16 @@ class TestDashboardCalc(unittest.TestCase):
                              "total": [3e8, 3.1e8], "week_pl": [1e6, -5e5]})
         self.assertEqual(asset_series(None)["dates"], [])
 
+    def test_asset_series_starts_at_zero_from_the_axis_start(self):
+        # 8.100: the weeks from `start` to the first row, a week apart, at 0 won.
+        s = asset_series({"weekly": [{"date": "2025-02-28", "securities": 5e7, "total": 5e7, "week_pl": 1e5}]},
+                         "2025-02-01")
+        self.assertEqual(s["dates"], ["2025-02-07", "2025-02-14", "2025-02-21", "2025-02-28"])
+        self.assertEqual(s["securities"], [0.0, 0.0, 0.0, 5e7])
+        self.assertEqual(s["total"], [0.0, 0.0, 0.0, 5e7])
+        self.assertEqual(s["week_pl"], [None, None, None, 1e5])
+        self.assertEqual(asset_series({"weekly": []}, "2025-01-01")["dates"], [])
+
     def test_mwr_series_ends_at_the_mwr_cell(self):
         # 8.80: the line's last point is the MWR (누적) cell's value.
         from portfolio.dashboard_calc import mwr_series
@@ -175,13 +185,13 @@ class TestDashboardTab(unittest.TestCase):
         self.tab = DashboardTab()
 
     def _price(self, i):
-        return self.tab._market_cards[i].cells["price"][0].text()
+        return self.tab.market_cell(i)[0].text()
 
     def test_markets_fill_and_a_failure_keeps_the_values(self):
         self.tab.set_index_rows(ROWS)
         self.assertEqual(self._price(0), "2,612.35")
         self.assertEqual(self._price(1), "-")
-        self.assertIn("수신", self.tab._market_status.text())
+        self.assertEqual(self.tab._market_status.text(), "")                        # the time is the header's (8.100)
         self.tab.set_market_failed("timeout")
         self.assertEqual(self._price(0), "2,612.35")                                # last values stay
         self.assertIn("갱신 실패", self.tab._market_status.text())
@@ -201,7 +211,8 @@ class TestDashboardTab(unittest.TestCase):
         # The weekly table's last row and this week's P/L agree.
         got = week_pl(assets._result["weekly"], s["total_pl"], __import__("datetime").date.today().isoformat())
         self.assertEqual(cells["week_pl"][0].text(), f"{got[0]:+,.0f}" if got else "-")
-        self.assertIn("평가 기준일 2026-01-16", self.tab._asset_status.text())
+        self.assertEqual(self.tab._asset_status.text(), "")                         # the time is the header's (8.100)
+        self.assertIn("평가 기준일 2026-01-16", self.tab._kpi.toolTip())
 
     def test_asset_failure_marks_only_its_area(self):
         self.tab.set_index_rows(ROWS)
@@ -285,7 +296,7 @@ class TestDashboardTab(unittest.TestCase):
     def test_asset_chart_follows_the_result(self):
         self.tab.set_asset_result(_result())
         drawn = self.tab._asset_chart.draw_count
-        self.assertEqual(self.tab._asset_chart._series, asset_series(_result()))
+        self.assertEqual(self.tab._asset_chart._series, asset_series(_result(), "2025-01-01"))
         self.tab.set_asset_result(_result())                                          # same values
         self.assertEqual(self.tab._asset_chart.draw_count, drawn)
 
@@ -340,8 +351,7 @@ class TestDashboardTab(unittest.TestCase):
 
         def geometry():
             QApplication.processEvents()
-            boxes = [c.geometry() for c in tab._market_cards]
-            boxes += [tab._kpi.geometry(), tab._perf.geometry(),
+            boxes = [tab._market.geometry(), tab._kpi.geometry(), tab._perf.geometry(),
                       tab._comp_chart.parentWidget().geometry(), tab._asset_chart.parentWidget().geometry(),
                       tab._perf_chart.parentWidget().geometry()]
             return [b.getRect() for b in boxes]
@@ -394,24 +404,20 @@ class TestDashboardTab(unittest.TestCase):
             app.processEvents()
         self.assertEqual(start.call_count, 1)
 
-    def test_market_cards_fold_on_a_narrow_window(self):
-        # The fold width is moved rather than the window shrunk: the offscreen
-        # font makes the tab's minimum wider than the real one.
+    def test_market_strip_has_the_wealth_strips_frame(self):
+        # 8.100: one strip of eight, as wide and as tall as the wealth strip.
         self.tab.resize(1600, 700)
         self.tab.show()
         self.addCleanup(self.tab.close)
+        self.tab.set_index_rows(ROWS)
         app.processEvents()
-        tops = {c.mapTo(self.tab, c.rect().topLeft()).y() for c in self.tab._market_cards}
-        self.assertEqual(len(tops), 1)
-        with patch("ui.dashboard_tab.MARKET_FOLD_WIDTH", self.tab.width() + 100):
-            self.tab.resize(self.tab.width(), 760)          # any resize re-checks the width
-            app.processEvents()
-            tops = {c.mapTo(self.tab, c.rect().topLeft()).y() for c in self.tab._market_cards}
-        self.assertEqual(len(tops), 2)
+        market, kpi = self.tab._market.geometry(), self.tab._kpi.geometry()
+        self.assertEqual((market.x(), market.width(), market.height()), (kpi.x(), kpi.width(), kpi.height()))
+        self.assertEqual(len(self.tab._market.cells), 8)
 
     def test_a_flat_bp_change_is_not_colored(self):
         # 8.73: "+0.0bp" has no color; "+0.1bp" has.
-        sub = self.tab._market_cards[4].cells["price"][1]                     # US 10Y
+        sub = self.tab.market_cell(4)[1]                     # US 10Y
         for change, colored in ((0.04, False), (0.06, True)):
             self.tab.set_index_rows([{"ticker": "^TNX", "price": 4.25, "changes": {"1d": change},
                                       "change_mode": "bp", "currency": "%"}])
@@ -454,7 +460,7 @@ class TestDashboardTab(unittest.TestCase):
         self.tab.set_asset_result(_result())
         again = DashboardTab()
         again.import_state(self.tab.export_state())
-        self.assertEqual(again._market_cards[0].cells["price"][0].text(), "2,612.35")
+        self.assertEqual(again.market_cell(0)[0].text(), "2,612.35")
         self.assertEqual(again._kpi.cells["total"][0].text(), self.tab._kpi.cells["total"][0].text())
 
 
@@ -471,7 +477,7 @@ class TestMainWindowWiring(unittest.TestCase):
         rows = [{"ticker": "^KS11", "price": 2600.0, "changes": {"1d": 1.0}, "is_index": True}]
         w.universe_tab.all_data = rows
         w.universe_tab.update_last_sync_time()
-        self.assertEqual(w.dashboard_tab._market_cards[0].cells["price"][0].text(), "2,600.00")
+        self.assertEqual(w.dashboard_tab.market_cell(0)[0].text(), "2,600.00")
 
 
 if __name__ == "__main__":
