@@ -1,0 +1,115 @@
+"""data.market_pulse: KOSPI / KOSDAQ breadth and foreign flows, US HY OAS
+(docs/ui.md 8.108). Naver and FRED are replaced by canned replies."""
+import requests
+
+from data import market_pulse as mp
+
+# conftest stubs these two for every test so nothing reaches Naver or FRED;
+# the real ones, kept at import (before the fixture runs), are tested here.
+FETCH = mp.fetch_market_pulse
+HY = mp.get_hy_oas
+
+INTEGRATION = {
+    "upDownStockInfo": {"upperCount": "1", "riseCount": "724", "lowerCount": "0",
+                        "fallCount": "158", "steadyCount": "28"},
+    "dealTrendInfo": {"bizdate": "20261208", "personalValue": "-2,176",
+                      "foreignValue": "-10,050", "institutionalValue": "+3,083"},
+}
+PRICE = [{"localTradedAt": d} for d in
+         ("2026-12-08", "2026-12-07", "2026-12-04", "2026-12-03", "2026-12-02", "2026-12-01")]
+PAST = {"20261207": "+1,000", "20261204": "-200", "20261203": "+50", "20261202": "-100"}
+
+
+def _fake(calls, integration=INTEGRATION, fail_past=()):
+    def get(url):
+        calls.append(url)
+        if url.endswith("/integration"):
+            return integration
+        if "/price?" in url:
+            return PRICE
+        day = url.rsplit("=", 1)[1]
+        if day in fail_past:
+            raise requests.ConnectionError("down")
+        return {"bizdate": day, "foreignValue": PAST[day]}
+    return get
+
+
+def test_breadth_and_five_session_flows(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mp, "_get", _fake(calls))
+    p = FETCH("KOSPI", today="20261208")
+    assert (p["rise"], p["steady"], p["fall"], p["upper"], p["lower"]) == (724, 28, 158, 1, 0)
+    assert abs(p["ratio"] - 724 / 910) < 1e-12          # flat issues stay in the denominator
+    assert p["bizdate"] == "2026-12-08"
+    assert p["foreign"] == -10050
+    assert p["foreign_5d"] == -10050 + 1000 - 200 + 50 - 100
+    assert len(calls) == 6                              # integration, price, four past sessions
+    # The next refresh asks only the day itself: past sessions and the dates are kept.
+    calls.clear()
+    assert FETCH("KOSPI", today="20261208")["foreign_5d"] == p["foreign_5d"]
+    assert calls == [f"{mp._BASE}/KOSPI/integration"]
+
+
+def test_a_missing_past_session_leaves_no_sum(monkeypatch):
+    monkeypatch.setattr(mp, "_get", _fake([], fail_past=("20261203",)))
+    p = FETCH("KOSDAQ", today="20261208")
+    assert p["foreign"] == -10050 and p["foreign_5d"] is None
+    assert p["ratio"] is not None                       # the breadth still shows
+
+
+def test_nothing_usable(monkeypatch):
+    def down(url):
+        raise requests.ConnectionError("down")
+    monkeypatch.setattr(mp, "_get", down)
+    assert FETCH("KOSPI", today="20261208") is None
+    monkeypatch.setattr(mp, "_get", _fake([], integration={"upDownStockInfo": {}}))
+    assert FETCH("KOSPI", today="20261208") is None
+
+
+def test_attach_keeps_the_last_values(monkeypatch):
+    rows = [{"ticker": "^KS11", "is_index": True}, {"ticker": "^KQ11", "is_index": True},
+            {"ticker": "^TNX", "is_index": True}, {"ticker": "005930", "market": "KOSPI"}]
+    monkeypatch.setattr(mp, "fetch_market_pulse", lambda m: {"market": m})
+    monkeypatch.setattr(mp, "get_hy_oas", lambda: {"bp": 355.0})
+    assert mp.attach_market_pulse(rows)
+    assert rows[0]["pulse"] == {"market": "KOSPI"} and rows[1]["pulse"] == {"market": "KOSDAQ"}
+    assert rows[2]["hy_oas"] == {"bp": 355.0} and "pulse" not in rows[3]
+    monkeypatch.setattr(mp, "fetch_market_pulse", lambda m: None)
+    monkeypatch.setattr(mp, "get_hy_oas", lambda: None)
+    assert not mp.attach_market_pulse(rows)
+    assert rows[0]["pulse"] == {"market": "KOSPI"} and rows[2]["hy_oas"] == {"bp": 355.0}
+
+
+def test_parse_hy_oas():
+    text = "observation_date,BAMLH0A0HYM2\n" + "\n".join(
+        f"2026-11-{d:02d},{v}" for d, v in ((24, 3.40), (25, 3.42), (26, "."), (27, 3.45), (28, 3.47),
+                                             (30, 3.48))) + "\n2026-12-01,3.55\n"
+    hy = mp.parse_hy_oas(text)
+    assert hy["date"] == "2026-12-01"
+    assert round(hy["bp"], 6) == 355.0
+    assert round(hy["chg_5d"], 6) == 15.0               # vs five observations back, "." skipped
+    assert mp.parse_hy_oas("observation_date,BAMLH0A0HYM2\n") is None
+
+
+class _Resp:
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        pass
+
+
+def test_hy_oas_once_a_day_and_a_failure_retried_later(monkeypatch):
+    calls = []
+
+    def get(url, timeout):
+        calls.append(url)
+        if len(calls) == 1:
+            raise requests.ReadTimeout("slow")
+        return _Resp("observation_date,BAMLH0A0HYM2\n2026-12-04,3.55\n")
+    monkeypatch.setattr(mp._FRED_SESSION, "get", get)
+    assert HY(today="20261208", now=0.0) is None
+    assert HY(today="20261208", now=60.0) is None and len(calls) == 1          # not asked again at once
+    assert HY(today="20261208", now=mp._HY_RETRY_S + 1)["bp"] == 355.0
+    assert HY(today="20261208", now=10 * mp._HY_RETRY_S)["bp"] == 355.0
+    assert len(calls) == 2                                                      # once a day after a success

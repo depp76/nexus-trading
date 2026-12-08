@@ -2347,3 +2347,27 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **그대로 둔 것**: 지수 PBR의 가중치인 종목 장부가액(`book_price` = KRX 가격, KRX 시가총액에 맞춘 값 — 차이가 미미). 전략 · 백테스트는 일봉만 쓴다.
 - **남는 차이**: KIS 잔고 화면의 평가액이 장 마감 뒤 KRX 종가 기준이면 저녁에 한투 앱과 조금 다를 수 있다(History는 전부터 같은 상태).
 - 테스트: `test_review_2026_12_07_codex.py`(이격도가 화면 가격을 따름), `test_nxt_prices.py`(Total Asset도 NXT 요청).
+
+### 8.108 Dashboard 시장 칸 두 줄 · 상승 비율 · 외국인 순매수 · SOX · USD/KRW · HY 스프레드 (2026-12-08, 사용자 결정)
+
+- **배경**: `docs/tab_design_references.md`의 "Dashboard에서 매일 점검할 시장 지표"와 "글로벌 지표 추가 후보"를 검토하고
+  권장안대로 구현했다. 새 데이터 출처 없이 앱이 이미 쓰는 Naver · Yahoo 경로와 키 없는 FRED CSV 하나만 쓴다.
+- **배치**: 시장 칸이 한 줄 8칸(8.100)에서 두 줄이 됐다. 두 줄 모두 "내 자산" 첫 줄과 같은 폭 · 높이.
+  - 1줄(주식): KOSPI · KOSDAQ · **상승 비율 KS · KQ** · **외국인 억 KS · KQ** | S&P500 · NASDAQ · **SOX**
+  - 2줄(거시): **USD/KRW** | US 10Y · VIX · VKOSPI · WTI. **미국 하이일드 스프레드**는 US 10Y 값의 툴팁에.
+- **데이터** (`data/market_pulse.py`)
+  - 상승 비율 · 외국인 순매수: Naver `m.stock.naver.com/api/index/{KOSPI|KOSDAQ}/integration` 한 번으로
+    `upDownStockInfo`(상승 · 보합 · 하락 · 상한 · 하한 수)와 `dealTrendInfo`(투자자별 순매수, 억원, 장중 잠정치). 비율 = 상승 ÷ (상승 + 보합 + 하락).
+    Naver 집계라 우선주가 포함된다(문서가 말한 "보통주만"과 다름; 툴팁에 적음). 50%보다 많이 오르면 PROFIT, 적으면 LOSS 색.
+  - 외국인 5거래일 합계(툴팁): 앞 4거래일을 `/trend?bizdate=`로 한 번씩만 묻고 프로세스 동안 기억한다(지난 날짜는 안 바뀜). 거래일 목록은 `/price`에서 하루 한 번.
+    하루라도 못 받으면 합계는 "-".
+  - 값은 Universe 지수 행에 실린다(`row["pulse"]` on `^KS11` / `^KQ11`, `row["hy_oas"]` on `^TNX`). 전체 갱신(`fetch_major_indices_as_stocks`)과
+    60초 갱신(`UniverseLightweightFetchThread`)이 `attach_market_pulse`를 부르고, 못 받으면 앞 값을 유지한다. Dashboard는 여전히 자체 조회가 없다(8.76).
+  - SOX(`^SOX`), USD/KRW(`KRW=X`, Yahoo 실시간, 변화는 원 단위 `abs`): `INDEX_TICKERS`에 추가 — Universe에도 지수 행이 두 개 늘고, MA 차트는 USD/KRW를 단순 차트로 그린다.
+    Total Asset이 쓰는 매매기준율(`usd_krw_base`)과는 다른 값이다.
+  - 미국 하이일드 OAS: FRED `BAMLH0A0HYM2` CSV(키 없음), 하루 한 번, 실패하면 30분 뒤 다시. 1~2영업일 늦으므로 관측일을 툴팁에 적는다.
+    FRED는 브라우저 User-Agent(`Mozilla/5.0`) 요청을 응답 없이 붙잡아 두므로(2026-12-08 확인) 그 세션만 기본 User-Agent를 쓴다.
+- **넣지 않은 것**: 연준 광의 달러지수(주 1회 공표), 미국 실질금리, MSCI ACWI ex US · MSCI China(지수 원자료 유료, ETF 대체만 가능), LME 구리(유료) —
+  필요해지면 DXY · `HG=F` 같은 Yahoo 대체 시리즈로 검토한다. 각 값의 관측일 표시는 8.100의 머리줄 갱신 시각 하나 원칙에 따라 늦는 FRED 값에만 둔다.
+- 테스트: `test_market_pulse.py`(비율 · 5일 합계 · 캐시 · 실패 · FRED 파싱 · 재시도), `test_dashboard.py`(카드 순서, 두 줄 폭 · 높이, 색 · 툴팁).
+  conftest가 모든 테스트에서 Naver · FRED 호출을 막는다.

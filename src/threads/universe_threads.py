@@ -237,7 +237,7 @@ def _quote_sources(rows: list) -> tuple[list, list, list]:
         if item.get("is_index", False):
             if ticker in ("^KS11", "KS11", "KOSPI", "^KQ11", "KQ11", "KOSDAQ"):
                 kr_index_tickers.append(ticker)
-            elif ticker.startswith("^") or ticker == "CL=F":
+            elif ticker.startswith("^") or ticker in ("CL=F", "KRW=X"):
                 us_yf_tickers.append(ticker)
         elif item.get("market") in ("KOSPI", "KOSDAQ"):
             kr_tickers.append(ticker)
@@ -288,6 +288,7 @@ class UniverseLightweightFetchThread(QThread):
             fetch_us_realtime_prices,
             fetch_historical_changes,
             refresh_row_per,
+            attach_market_pulse,
         )
 
         error = ""
@@ -335,6 +336,12 @@ class UniverseLightweightFetchThread(QThread):
                             "UniverseLightweightFetchThread: change-rate fetch failed for ticker=%s",
                             ticker, exc_info=True,
                         )
+            # The KOSPI / KOSDAQ breadth and foreign flows of the Dashboard (8.108).
+            try:
+                attach_market_pulse(self.current_data)
+            except Exception:
+                # boundary: the pulse is extra; the quotes above stand without it.
+                logger.warning("Market pulse failed", exc_info=True)
         except Exception as e:
             # boundary: the thread must reach finally and report the error.
             logger.warning("Error in UniverseLightweightFetchThread: %s", e, exc_info=True)

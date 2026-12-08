@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A single-user PyQt6 desktop app for tracking a Korean/US equity portfolio, with five
 top-level tabs: "Dashboard" (first, the tab the app opens on; read-only: the Universe's KOSPI/KOSDAQ/S&P500/Nasdaq
-index rows and Total Asset's result, with an invested-money donut, the weekly wealth (securities + withdrawn) and a TWR vs KOSPI chart; docs/ui.md 8.76, 8.88), "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
+index rows (two market strips since 8.108, with the KOSPI/KOSDAQ breadth and foreign flows, SOX, USD/KRW) and Total Asset's result, with an invested-money donut, the weekly wealth (securities + withdrawn) and a TWR vs KOSPI chart; docs/ui.md 8.76, 8.88), "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
 NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs/ui.md 2.1. The NASDAQ toggle
 ("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
 (manually-entered trade log backed by SQLite), "Total Asset" ("Total Assets" until 2026-12-04, docs/ui.md 8.65; older notes keep the old name) (total assets rebuilt day by day from the
@@ -232,6 +232,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window; `get_kis_daily_history`, up to today, is `history.kr_daily_history`'s fallback inside `kis_history_fallback()` -- the MA chart and Total Asset only, docs/ui.md 8.104) and
   `price_crosscheck.py` (report-only KIS vs Naver comparison, `python -m data.price_crosscheck`), `provider_check.py`
   (`python -m data.provider_check [CODE ...]`: one live call per provider of each feed, side by side, exit 1 when a Naver feed fails; docs/ui.md 8.105)
+  -> `market_pulse.py` (docs/ui.md 8.108: the Dashboard's KOSPI/KOSDAQ breadth and foreign net buying from Naver's index
+  `integration` page and the US HY OAS from FRED's CSV, written onto the Universe index rows by `attach_market_pulse`)
   -> `quotes.py` (since 2026-12-08, docs/ui.md 8.102: the one entry point for live KR quotes --
   `get_kr_quotes` / `get_kr_prices` / `get_kr_index_prices` through a provider chain, Naver then KIS's
   multi-stock / index quotes, a provider put aside after three failures in a row for ten minutes;
@@ -302,7 +304,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so UI and thread code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (47 as of 2026-12-07; trimmed from 79 on
+  lists only the names callers outside `data/` use (48 as of 2026-12-08; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
