@@ -217,7 +217,7 @@ def _already_recorded(flows: list[dict], name: str, pay_date: str) -> bool:
 def expected_dividends(schedule: dict[str, list[dict]], trades: list[dict], flows: list[dict], *,
                        start: str, today: str) -> list[dict]:
     """Dividends paid from `start` to `today` that the ledger lacks, from the
-    schedule (ticker -> data_fetcher.fetch_ksd_dividends rows): the shares
+    schedule (ticker -> data_fetcher.get_dividend_schedule_since rows): the shares
     held two weekdays before the record day (T+2 settlement) x the dividend
     per share, net of withholding. Each: {"date", "ticker", "name", "qty",
     "per_share", "gross", "amount", "basis": "schedule"}."""

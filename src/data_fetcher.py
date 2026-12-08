@@ -38,19 +38,18 @@ from data.collectors.yahoo import (
     fetch_wti_futures_curve,
 )
 
-from data.dividend_schedule import get_dividend_schedule
+from data.dividend_schedule import get_dividend_schedule, get_dividend_schedule_since
 from data.krx_calendar import is_krx_session_open
 from data.collectors.kis import (
     fetch_account_balance,
     fetch_cma_balance,
     fetch_kis_period_rights,
-    fetch_ksd_dividends,
     is_expected_kis_failure,
     kis_error_text,
     fetch_kis_executions,
     fetch_kis_trade_costs,
-    fetch_investor_trend,
 )
+from data.flows import fetch_investor_trend
 
 from data.listing import _get_listing_with_norm, kr_markets_of
 

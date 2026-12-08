@@ -8,8 +8,11 @@ by the same row's close to get a KRW amount. Investor data is final only after
 the close, so anything built from day t is acted on at t+1 (spec 5) -- the
 caller's job, this module just serves the rows.
 
-Sits at the collectors' level (imports only ``data.collectors.naver`` and
-``paths``); ``data.market`` must not be imported here.
+Also ``fetch_investor_trend``, the MA chart's 60 days (docs/ui.md 8.103):
+Naver first, KIS's inquire-investor when Naver gives nothing.
+
+Sits at the collectors' level (imports only ``data.collectors.naver`` /
+``data.collectors.kis`` and ``paths``); ``data.market`` must not be imported here.
 """
 from __future__ import annotations
 
@@ -21,7 +24,8 @@ from datetime import date, datetime, timedelta
 import polars as pl
 
 from paths import FLOWS_CACHE_DIR
-from data.collectors.naver import fetch_investor_trend_paged
+from data.collectors import kis
+from data.collectors.naver import _fetch_index_investor_trend, _fetch_investor_trend_naver, fetch_investor_trend_paged
 from data.cache import load_json_cache, save_json_cache
 
 logger = logging.getLogger(__name__)
@@ -182,3 +186,34 @@ def _merged_covers_from(disk_covers_from, disk_newest, start_d: date) -> str:
     if other is not None and other < start_d and disk_newest and disk_newest >= start_d.isoformat():
         return other.isoformat()
     return start_d.isoformat()
+
+
+_INDEX_TICKERS = {"KS11": "KOSPI", "KOSPI": "KOSPI", "^KS11": "KOSPI",
+                  "KQ11": "KOSDAQ", "KOSDAQ": "KOSDAQ", "^KQ11": "KOSDAQ"}
+
+
+def fetch_investor_trend(ticker, days: int = 60) -> list:
+    """Daily net purchases (shares) per investor group, newest first, up to
+    `days` rows, for the MA chart (docs/ui.md 8.103): Naver's trend API first
+    (foreigner / institution / retail, the same groups KIS gives), KIS's
+    inquire-investor when Naver gives nothing -- it was the other way round
+    until 2026-12-08, one KIS call per chart opened. KOSPI / KOSDAQ come from
+    Naver's index trend. [] when neither answers."""
+    if isinstance(ticker, int):
+        ticker = f"{ticker:06d}"
+    elif isinstance(ticker, str) and ticker.isdigit():
+        ticker = ticker.zfill(6)
+    if ticker in _INDEX_TICKERS:
+        return _fetch_index_investor_trend(_INDEX_TICKERS[ticker], days)
+    rows = _fetch_investor_trend_naver(ticker, days)
+    if rows:
+        return rows
+    try:
+        rows = kis.fetch_kis_investor_trend(ticker, days)
+    except kis.KIS_ERRORS as e:
+        logger.warning("[fetch_investor_trend] Naver gave nothing and KIS failed for %s: %s",
+                       ticker, kis.kis_error_text(e))
+        return []
+    if rows:
+        logger.info("[fetch_investor_trend] %s from KIS (Naver gave nothing)", ticker)
+    return rows

@@ -2270,3 +2270,16 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **평소 KIS 호출**: History 현재가가 Naver로 옮겨 0건. 남는 것은 계좌 조회(8.103).
 - 테스트: `test_quotes.py` 10개(순서, 같은 호출 안 대체, 일부 누락, 3번 실패 후 건너뛰기와 복귀, 모두 실패, 정규장 밖 NXT, 지수 별칭, 머리줄 문구 · 점),
   `test_kis_realtime.py`(복수종목 30개씩, NXT 0 → KRX, 오류 응답, 지수), 2026-12-07 리뷰 테스트를 새 경로로 옮김.
+
+### 8.103 KIS는 계좌용: 투자자 동향은 Naver 우선 · 잔고 점검의 배당 일정은 하루 한 번 (2026-12-08, 사용자 지시)
+
+- 원칙(사용자 결정): KIS는 매매 내역 · 계좌(잔고, CMA, 체결, 매매 비용, 권리)에만 평소에 쓰고, 나머지는 Naver. KIS는 Naver가 답하지 않을 때의 대체.
+- **투자자 동향**(종목 차트 창의 60일): `data.flows.fetch_investor_trend` — Naver `/trend` 먼저, 아무것도 없으면 KIS `inquire-investor`
+  (`kis.fetch_kis_investor_trend`, 이제 대체 전용이고 실패하면 예외). 지금까지는 KIS 먼저였다(차트를 열 때마다 KIS 1건). 두 출처 모두 외국인 · 기관 · 개인.
+  지수(KOSPI · KOSDAQ)는 Naver 지수 동향 그대로. `kis.py`는 더 이상 `naver.py`를 import하지 않는다.
+- **잔고 점검의 배당 일정**(`KisCashThread`, 30분마다): 보유 종목마다 KIS 예탁원 배당 일정을 캐시 없이 불렀다(오늘 EGW00201의 상당수).
+  `dividend_schedule.get_dividend_schedule_since(code, since)`: 같은 캐시(`cache/ksd_dividends.json`)에서 종목당 하루 한 번만 KIS에 묻고,
+  더 이른 `since`를 물으면 다시 받는다. 실패하면 캐시를 준다.
+- **남는 평소 KIS 호출**: 30분마다 잔고 1 · 체결 1~2 · 비용 1(새 체결이 있을 때) · CMA 1 · 권리 1, 배당 일정은 종목당 하루 1, 휴장일은 하루 1 이하.
+  하루 수천 건(8.101 당시)에서 하루 약 300건 이하로.
+- 테스트: `test_dividend_schedule.py`(하루 한 번 · 이른 since · 실패 시 캐시, 투자자 동향 순서 · 지수), `test_review_2026_12_02.py`(KIS null 응답은 예외, 호출자는 빈 목록).

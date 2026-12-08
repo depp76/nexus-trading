@@ -33,3 +33,48 @@ class TestDividendScheduleCache(unittest.TestCase):
             ds.get_dividend_schedule("005930", ["2026-08-28"], today="2026-12-03")
         with patch.object(ds, "fetch_ksd_dividends", side_effect=RuntimeError("500")):
             self.assertEqual(ds.get_dividend_schedule("005930", ["2026-04-17"], today="2026-12-05"), [ROW])
+
+    def test_since_asks_kis_once_a_day(self):
+        # docs/ui.md 8.103: the cash check every 30 minutes asks KIS once a day a stock.
+        old = dict(ROW, record_date="2025-12-31", pay_date="2026-04-17")
+        with patch.object(ds, "fetch_ksd_dividends", return_value=[old, ROW]) as fetch:
+            self.assertEqual(ds.get_dividend_schedule_since("005930", "2026-03-15", today="2026-12-08"), [ROW])
+            ds.get_dividend_schedule_since("005930", "2026-03-15", today="2026-12-08")
+            self.assertEqual(fetch.call_count, 1)
+            ds.get_dividend_schedule_since("005930", "2025-01-01", today="2026-12-08")      # earlier: asks again
+            self.assertEqual(fetch.call_count, 2)
+            ds.get_dividend_schedule_since("005930", "2026-03-15", today="2026-12-09")      # next day
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_since_serves_the_cache_on_failure(self):
+        with patch.object(ds, "fetch_ksd_dividends", side_effect=RuntimeError("500")):
+            with self.assertRaises(RuntimeError):
+                ds.get_dividend_schedule_since("005930", "2026-03-15", today="2026-12-08")
+        with patch.object(ds, "fetch_ksd_dividends", return_value=[ROW]):
+            ds.get_dividend_schedule_since("005930", "2026-03-15", today="2026-12-08")
+        with patch.object(ds, "fetch_ksd_dividends", side_effect=RuntimeError("500")):
+            self.assertEqual(ds.get_dividend_schedule_since("005930", "2026-03-15", today="2026-12-09"), [ROW])
+
+
+class TestInvestorTrendOrder(unittest.TestCase):
+    """docs/ui.md 8.103: Naver first, KIS only when Naver gives nothing."""
+
+    def test_naver_first(self):
+        from data import flows
+        with patch.object(flows, "_fetch_investor_trend_naver", return_value=[{"Date": "2026.12.08"}]), \
+                patch.object(flows.kis, "fetch_kis_investor_trend") as kis_call:
+            self.assertEqual(flows.fetch_investor_trend("5930"), [{"Date": "2026.12.08"}])
+        kis_call.assert_not_called()
+
+    def test_kis_when_naver_gives_nothing(self):
+        from data import flows
+        with patch.object(flows, "_fetch_investor_trend_naver", return_value=[]) as naver, \
+                patch.object(flows.kis, "fetch_kis_investor_trend", return_value=[{"Date": "k"}]):
+            self.assertEqual(flows.fetch_investor_trend("005930"), [{"Date": "k"}])
+        naver.assert_called_once_with("005930", 60)
+
+    def test_index_goes_to_the_index_trend(self):
+        from data import flows
+        with patch.object(flows, "_fetch_index_investor_trend", return_value=["i"]) as idx:
+            self.assertEqual(flows.fetch_investor_trend("^KQ11", 20), ["i"])
+        idx.assert_called_once_with("KOSDAQ", 20)

@@ -425,15 +425,19 @@ class TestKisBoundary(unittest.TestCase):
         self.assertNotIn("Traceback", text)
         self.assertNotIn(self.CANO, text)
 
-    def test_investor_trend_with_a_null_output_falls_back_to_naver(self):
+    def test_investor_trend_with_a_null_output_is_an_error(self):
+        # Since 8.103 KIS is the fallback (data.flows.fetch_investor_trend): its
+        # unusable reply raises, and the caller ends with what Naver gave.
+        from data import flows
         from data.collectors import kis
         reply = MagicMock()
         for output in (None, {"not": "a list"}):
             reply.json.return_value = {"rt_cd": "0", "output": output}
-            with patch.object(kis, "_kis_get", return_value=reply), \
-                    patch.object(kis, "_fetch_investor_trend_naver", return_value=["naver"]) as naver:
-                self.assertEqual(kis.fetch_investor_trend("005930"), ["naver"])
-            self.assertEqual(naver.call_count, 1)
+            with patch.object(kis, "_kis_get", return_value=reply):
+                with self.assertRaises(ValueError):
+                    kis.fetch_kis_investor_trend("005930")
+                with patch.object(flows, "_fetch_investor_trend_naver", return_value=[]):
+                    self.assertEqual(flows.fetch_investor_trend("005930"), [])
 
     def test_raw_prices_reissue_a_refused_token(self):
         from data import raw_prices
