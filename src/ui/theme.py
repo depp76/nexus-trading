@@ -231,6 +231,11 @@ def _qss_tabs(font_css: str) -> str:
     /* Strategy result tabs: the last one is "Warnings (n)", amber while n > 0
        (set through the "warn" property; docs/ui.md 8.10). */
     QTabWidget#ResultTabs[warn="true"] QTabBar::tab:last {{ color: {WARN}; }}
+
+    /* A sub-tab widget inside a tab (Total Asset's 주간 | 손익 분해 | 종목별):
+       a gap between its tab row and the table, which sat right on the bar
+       (docs/ui.md 8.111). */
+    QTabWidget#SubTabs::pane {{ top: 8px; }}
 """
 
 

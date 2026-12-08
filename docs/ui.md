@@ -2410,3 +2410,10 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **넣지 않은 것**: 거래대금 배율(지수 20일 거래대금 출처 미확인), 금, 10Y−2Y, JP 10Y, EWY, Russell 2000.
 - 테스트: `test_dashboard_indicators.py`(카드 · 툴팁 · Yahoo 심볼 · 60초 경로 · PBR 전달), `test_market_pulse.py`(기관),
   `test_rate_fetch.py`(새 KR3Y 출처), `test_dashboard.py`(칸 너비 · 열 정렬).
+
+### 8.111 Total Asset 하위 탭과 표 사이 간격 (2026-12-08, 사용자 요청)
+
+- **문제**: 주간 | 손익 분해 | 종목별 탭 줄(과 오른쪽 매매기준율 · 구성 통화 · 입출금 장부 버튼)에 표 머리글이 바로 붙어 답답했다.
+- **변경**: Total Asset의 하위 `QTabWidget`에 objectName `SubTabs`, 테마(`theme._qss_tabs`)에 `QTabWidget#SubTabs::pane { top: 8px; }` —
+  탭 줄과 표 사이 8px(`TAB_SPACING`과 같은 값). 표 아래 테두리는 그대로 보인다. Strategy 결과 탭 · 종목 차트 창 탭은 그대로.
+- 테스트: `test_assets_trend_calc.py`(탭 줄 아래 8px 이상).
