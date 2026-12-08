@@ -2503,7 +2503,18 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
   - **KOSPI 대비** = TWR − KOSPI 누적(2025-W01 기준), 장부 전 주 포함(= −KOSPI 누적).
   - **첫 장부 주의 KOSPI 주간 %**: 바로 앞 장부 전 주 종가 대비(전에는 `-`).
   - 금액(총자산 · 입출금 · 손익 · 구성)은 장부 전 주에 0 그대로.
-- **그대로인 것**: `weekly` · 마감 저장 · 요약 · Dashboard(누적 수익률 차트의 KOSPI 선, KPI)는 첫 입금일 기준. 표의 누적 % · KOSPI 대비와 Dashboard 차트의 KOSPI 값이 다른 이유.
+- **그대로인 것**: `weekly` · 마감 저장 · 요약 · Dashboard KPI는 첫 입금일 기준. (Dashboard 차트는 8.118부터 이 표의 행을 쓴다.)
 - 툴팁: 누적 % · KOSPI 대비 칸 "2025년 1주차 기준 (2024-12-27 종가 대비)", 장부 전 주의 날짜 "자산 0, TWR 0% (누적은 2025년 1주차 기준)".
 - 실제 장부로 확인(2026-12-08): W09(첫 장부 주) KOSPI 누적 +5.32%, KOSPI 대비 −6.46%, 장부 전 W08 KOSPI 누적 +10.39%.
 - 테스트: `test_assets_trend_calc.py` `test_table_rows_from_2025_w01`, `test_table_rows_without_the_base_close_keep_their_own`, `test_lead_weeks_head_the_table`.
+
+### 8.118 Dashboard 자산 추이 · 누적 수익률도 2025년 1주차부터 (2026-12-08, 사용자 지시)
+
+- **요청**: 대시보드의 자산 추이와 누적 수익률도 2025년 1월부터. 누적 수익률은 첫 장부 주(2025-W09)부터였고, 자산 추이는 첫 주간 행에서
+  한 주씩 거슬러 만든 0원 주(8.100)였다.
+- **변경** (`dashboard_calc`): 두 차트가 Total Asset 표의 행(`build()`의 `table`, 8.117)을 쓴다 — 2025-W01부터, 장부 전 주는 그 주의 마지막 거래일.
+  - **누적 수익률**: KOSPI는 2025-W01 기준(2024-12-27 종가 대비), 장부 전 주의 TWR · MWR은 0 %(돈이 없어 수익 없음). 첫 입금 뒤 TWR · MWR 값은 그대로.
+  - **자산 추이**: 장부 전 주는 0원, 주간 손익(호버)은 없음. `table`이 없는 결과는 예전처럼 `weekly`와 0원 앞 주(`start`).
+- 이제 Dashboard 누적 수익률 차트의 KOSPI와 Total Asset 표의 누적 % · KOSPI 대비가 같은 기준(8.117에서 다르던 것).
+  KPI(`summary`: KOSPI (올해) 등)와 마감 저장은 그대로.
+- 테스트: `test_dashboard.py` `test_charts_from_2025_w01`.

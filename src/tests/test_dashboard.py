@@ -107,6 +107,26 @@ class TestDashboardCalc(unittest.TestCase):
         self.assertEqual(s["week_pl"], [None, None, None, 1e5])
         self.assertEqual(asset_series({"weekly": []}, "2025-01-01")["dates"], [])
 
+    def test_charts_from_2025_w01(self):
+        # 8.118: both weekly charts take Total Asset's table rows (8.117), from 2025-W01.
+        from portfolio.assets_calc import build
+        kospi = {"2024-12-27": 2430.0, "2025-01-03": 2441.0, "2025-02-21": 2650.0, "2025-02-24": 2645.0,
+                 "2025-02-28": 2532.0}
+        flows = [{"id": 1, "date": "2025-02-24", "kind": "deposit", "amount": 100.0, "source": "manual"}]
+        result = build({"flows": flows, "trades": [], "prices": {}, "kospi": kospi, "fx": {"2024-12-01": 1400.0}},
+                       "2025-03-04")
+        perf = perf_series(result)
+        self.assertEqual(perf["dates"][:3], ["2025-01-03", "2025-02-21", "2025-02-28"])   # then today's week
+        self.assertEqual(perf["twr"][:2], [0.0, 0.0])                       # no money, no return
+        self.assertEqual(perf["mwr"][:2], [0.0, 0.0])
+        self.assertAlmostEqual(perf["kospi"][0], (2441 / 2430 - 1) * 100)  # on the 2025-W01 base
+        self.assertAlmostEqual(perf["kospi"][2], (2532 / 2430 - 1) * 100)
+        assets = asset_series(result, "2025-01-01")
+        self.assertEqual(assets["dates"], perf["dates"])
+        self.assertEqual(assets["total"][:2], [0.0, 0.0])
+        self.assertEqual(assets["week_pl"][:2], [None, None])
+        self.assertEqual(assets["total"][2], 100.0)
+
     def test_mwr_series_ends_at_the_mwr_cell(self):
         # 8.80: the line's last point is the MWR (누적) cell's value.
         from portfolio.dashboard_calc import mwr_series

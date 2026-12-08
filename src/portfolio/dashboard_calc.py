@@ -287,15 +287,21 @@ def perf_series(result: dict, mwr_values: list | None = None) -> dict:
     since the start, in percent (8.76, 8.80). A week without a value is None
     (drawn as a break in the line, not bridged); None rather than NaN so two
     series compare equal and an unchanged result does not redraw the chart.
-    `mwr_values` is mwr_series() already computed for these weeks (the
-    Dashboard keeps it while the daily rows stay the same)."""
+    `mwr_values` is mwr_series() already computed for the weekly rows' dates
+    (the Dashboard keeps it while the daily rows stay the same).
+
+    Since 8.118 the weeks are Total Asset's table rows (`table`, 8.117) when
+    the result has them: from 2025-W01, KOSPI on that base, and the weeks
+    before the ledger at 0 % TWR and MWR (no money, no return)."""
     weekly = (result or {}).get("weekly") or []
-    dates = [w["date"] for w in weekly]
-    twr = [w["twr"] * 100 if _finite(w.get("twr")) else None for w in weekly]
-    kospi = [w["kospi_cum"] * 100 if _finite(w.get("kospi_cum")) else None for w in weekly]
+    rows = (result or {}).get("table") or weekly
     if mwr_values is None:
-        mwr_values = mwr_series((result or {}).get("daily") or [], dates)
-    return {"dates": dates, "twr": twr, "mwr": list(mwr_values), "kospi": kospi}
+        mwr_values = mwr_series((result or {}).get("daily") or [], [w["date"] for w in weekly])
+    by_date = dict(zip((w["date"] for w in weekly), mwr_values))
+    return {"dates": [r["date"] for r in rows],
+            "twr": [r["twr"] * 100 if _finite(r.get("twr")) else None for r in rows],
+            "mwr": [0.0 if r.get("lead") else by_date.get(r["date"]) for r in rows],
+            "kospi": [r["kospi_cum"] * 100 if _finite(r.get("kospi_cum")) else None for r in rows]}
 
 
 def asset_series(result: dict, start: str | None = None) -> dict:
@@ -308,8 +314,11 @@ def asset_series(result: dict, start: str | None = None) -> dict:
     With `start` (YYYY-MM-DD), the weeks from it to the first weekly row are
     put in front at 0 won, a week apart on the first row's weekday, so the
     chart runs from the axis' start (user direction 2026-12-08, 8.100):
-    before the ledger's first entry there was no money in these accounts."""
-    weekly = (result or {}).get("weekly") or []
+    before the ledger's first entry there was no money in these accounts.
+    Since 8.118 the weeks are Total Asset's table rows (`table`, 8.117) when
+    the result has them: its weeks before the ledger, on their own last
+    sessions from 2025-W01, are those zeros."""
+    weekly = (result or {}).get("table") or (result or {}).get("weekly") or []
 
     def won(v):
         return float(v) if _finite(v) else None
@@ -323,4 +332,4 @@ def asset_series(result: dict, start: str | None = None) -> dict:
     return {"dates": lead + [w["date"] for w in weekly],
             "securities": zeros + [won(w.get("securities")) for w in weekly],
             "total": zeros + [won(w.get("total")) for w in weekly],
-            "week_pl": [None] * len(lead) + [won(w.get("week_pl")) for w in weekly]}
+            "week_pl": [None] * len(lead) + [None if w.get("lead") else won(w.get("week_pl")) for w in weekly]}
