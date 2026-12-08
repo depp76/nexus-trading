@@ -45,6 +45,7 @@ from data.collectors.naver import (
 )
 from data.collectors.yahoo import fetch_us_market_data, quote_current_year_eps
 from data.quotes import get_kr_index_prices, get_kr_quotes
+from data.market_pulse import attach_market_pulse
 from data.collectors.krx import (
     _get_vkospi_pdf,
     _get_jp10y_df,
@@ -60,12 +61,14 @@ INDEX_TICKERS = {
     "NASDAQ":    ("^IXIC",  "#e87040"),
     "NASDAQ 100":("^NDX",   "#d35400"),
     "Dow Jones": ("^DJI",   "#8e44ad"),
+    "SOX":       ("^SOX",   "#16a085"),     # Philadelphia Semiconductor (docs/ui.md 8.108)
     "US10YT":    ("^TNX",   "#1abc9c"),
     "JP10YT":    ("JP10YT", "#e74c3c"),
     "KR3YT":     ("KR3YT",  "#2ecc71"),
     "VIX":       ("^VIX",   "#f39c12"),
     "WTI":       ("CL=F",   "#8e44ad"),
     "VKOSPI":    ("VKOSPI", "#c0392b"),
+    "USD/KRW":   ("KRW=X",  "#7f8c8d"),     # Yahoo's live rate (docs/ui.md 8.108)
 }
 
 _INDEX_DISPLAY_NAMES = {
@@ -75,6 +78,8 @@ _INDEX_DISPLAY_NAMES = {
     "NASDAQ":    "Nasdaq",
     "NASDAQ 100":"Nasdaq 100",
     "Dow Jones": "Dow Jones",
+    "SOX":       "SOX",
+    "USD/KRW":   "USD/KRW",
     "US10YT":    "US 10Y Treasury",
     "JP10YT":    "JP 10Y Bond",
     "KR3YT":     "KR 3Y Bond",
@@ -83,8 +88,8 @@ _INDEX_DISPLAY_NAMES = {
     "VKOSPI":    "VKOSPI",
 }
 _INDEX_ORDER = {
-    "S&P500": 0, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3,
-    "KOSPI": 4, "KOSDAQ": 5,
+    "S&P500": 0, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
+    "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5,
     "US 10Y Treasury": 6, "JP 10Y Bond": 7, "KR 3Y Bond": 8,
     "VIX": 9, "VKOSPI": 10, "WTI Crude Oil": 11,
 }
@@ -750,7 +755,7 @@ def fetch_indice_as_stock(label_ticker):
 
         if is_bond:
             chg_mode = 'bp'
-        elif label in ('VIX', 'WTI', 'VKOSPI'):
+        elif label in ('VIX', 'WTI', 'VKOSPI', 'USD/KRW'):     # USD/KRW: won, as quoted in Korea
             chg_mode = 'abs'
         else:
             chg_mode = 'pct'
@@ -789,4 +794,10 @@ def fetch_major_indices_as_stocks():
             if res:
                 results.append(res)
     results.sort(key=lambda x: x.get('index_order', 99))
+    # KOSPI / KOSDAQ breadth and foreign net buying ride on their index rows (8.108).
+    try:
+        attach_market_pulse(results)
+    except Exception:
+        # boundary: the pulse is extra; the index rows stand without it.
+        logger.warning("Market pulse failed", exc_info=True)
     return results

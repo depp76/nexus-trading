@@ -10,26 +10,34 @@ from __future__ import annotations
 import datetime as _dt
 import math
 
+from i18n import tr
 from portfolio.assets_calc import mwr
 
 # The market cards, matched by ticker -- never by row number or display
 # name, which sorting and the language switch change (docs/ui.md 8.76, 8.78).
 # Nasdaq is the composite (^IXIC), not the Nasdaq-100 (^NDX). The change of
 # each is in the unit its Universe row uses (change_mode): percent for the
-# indices, basis points for the 10Y yield, points for VIX / VKOSPI and
-# dollars for WTI.
+# indices, basis points for the 10Y yield, points for VIX / VKOSPI, won for
+# USD/KRW and dollars for WTI. Two rows since 8.108: the equity markets
+# (with the KOSPI / KOSDAQ breadth and foreign flows, PULSE_CARDS, between
+# Korea and the US), then the dollar, rates, volatility and oil.
 MARKET_INDICES = (
     ("KOSPI", "^KS11"),
     ("KOSDAQ", "^KQ11"),
     ("S&P500", "^GSPC"),
     ("NASDAQ", "^IXIC"),
+    ("SOX", "^SOX"),
+    ("USD/KRW", "KRW=X"),
     ("US 10Y", "^TNX"),
     ("VIX", "^VIX"),
     ("VKOSPI", "VKOSPI"),
     ("WTI", "CL=F"),
 )
+MACRO_TICKERS = ("KRW=X", "^TNX", "^VIX", "VKOSPI", "CL=F")     # the second row
+PULSE_CARDS = ("breadth", "foreign")                             # data.market_pulse, on ^KS11 / ^KQ11
+_PULSE_TICKERS = (("KOSPI", "^KS11"), ("KOSDAQ", "^KQ11"))
 # The unit of a ticker whose row does not say (a row from an older cache).
-_DEFAULT_MODE = {"^TNX": "bp", "^VIX": "abs", "VKOSPI": "abs", "CL=F": "abs"}
+_DEFAULT_MODE = {"^TNX": "bp", "^VIX": "abs", "VKOSPI": "abs", "CL=F": "abs", "KRW=X": "abs"}
 _DEFAULT_CURRENCY = {"^TNX": "%", "CL=F": "$"}
 
 
@@ -53,6 +61,61 @@ def market_cards(rows: list[dict]) -> list[dict]:
                     "mode": row.get("change_mode") or _DEFAULT_MODE.get(ticker, "pct"),
                     "currency": row.get("currency") or _DEFAULT_CURRENCY.get(ticker, "")})
     return out
+
+
+def pulse(rows: list[dict]) -> dict:
+    """{"KOSPI": pulse | None, "KOSDAQ": ...}: data.market_pulse's figures
+    the Universe stored on the two index rows (docs/ui.md 8.108)."""
+    by_ticker = {r.get("ticker"): r for r in rows or []}
+    return {m: (by_ticker.get(t) or {}).get("pulse") or None for m, t in _PULSE_TICKERS}
+
+
+def format_breadth(p: dict | None) -> str:
+    """The share of rising issues, "79.6%"; "-" without one."""
+    r = (p or {}).get("ratio")
+    return f"{r * 100:.1f}%" if _finite(r) else "-"
+
+
+def breadth_sign(p: dict | None) -> int:
+    """+1 when more than half rose, -1 when less, 0 at half or without data."""
+    r = (p or {}).get("ratio")
+    if not _finite(r) or round(r * 1000) == 500:
+        return 0
+    return 1 if r > 0.5 else -1
+
+
+def format_eok(v) -> str:
+    """억원 with a sign: "+3,083", "-10,050"; "-" without a value."""
+    return f"{v:+,.0f}" if _finite(v) else "-"
+
+
+def breadth_tip(p: dict | None) -> str:
+    if not p:
+        return ""
+    return tr(f"상승 {p.get('rise', 0):,} · 보합 {p.get('steady', 0):,} · 하락 {p.get('fall', 0):,}"
+              f" (상한 {p.get('upper') or 0} · 하한 {p.get('lower') or 0})",
+              f"Up {p.get('rise', 0):,} · flat {p.get('steady', 0):,} · down {p.get('fall', 0):,}"
+              f" (limit up {p.get('upper') or 0} · limit down {p.get('lower') or 0})")
+
+
+def foreign_tip(p: dict | None) -> str:
+    if not p:
+        return ""
+    return tr(f"{p.get('bizdate') or '-'} {format_eok(p.get('foreign'))}억 · 5일 합계 {format_eok(p.get('foreign_5d'))}억",
+              f"{p.get('bizdate') or '-'} KRW {format_eok(p.get('foreign'))}e8 · 5 sessions "
+              f"{format_eok(p.get('foreign_5d'))}e8")
+
+
+def hy_oas_tip(rows: list[dict]) -> str:
+    """The US high-yield OAS the Universe stored on the US 10Y row (8.108):
+    level, five-observation change and FRED's date; "" without one."""
+    hy = next((r.get("hy_oas") for r in rows or [] if r.get("ticker") == "^TNX"), None)
+    if not hy or not _finite(hy.get("bp")):
+        return ""
+    chg = hy.get("chg_5d")
+    chg_text = f"{chg:+.0f}bp" if _finite(chg) else "-"
+    return tr(f"미국 하이일드 스프레드 (ICE BofA OAS) {hy['bp']:.0f}bp · 5일 {chg_text} · {hy.get('date')} 기준",
+              f"US high-yield spread (ICE BofA OAS) {hy['bp']:.0f}bp · 5 obs {chg_text} · as of {hy.get('date')}")
 
 
 def format_price(card: dict) -> str:

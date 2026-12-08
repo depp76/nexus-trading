@@ -27,7 +27,8 @@ class TestDashboardCalc(unittest.TestCase):
     def test_market_cards_by_ticker_in_a_fixed_order(self):
         cards = market_cards(ROWS)
         self.assertEqual([c["label"] for c in cards],
-                         ["KOSPI", "KOSDAQ", "S&P500", "NASDAQ", "US 10Y", "VIX", "VKOSPI", "WTI"])
+                         ["KOSPI", "KOSDAQ", "S&P500", "NASDAQ", "SOX", "USD/KRW", "US 10Y", "VIX", "VKOSPI",
+                          "WTI"])                                                         # 8.108
         self.assertEqual((cards[0]["price"], cards[0]["change"]), (2612.35, 0.83))
         self.assertEqual((cards[1]["price"], cards[1]["change"]), (None, None))     # missing row
         self.assertEqual(cards[3]["price"], 19812.1)                                 # ^IXIC, not ^NDX
@@ -351,7 +352,7 @@ class TestDashboardTab(unittest.TestCase):
 
         def geometry():
             QApplication.processEvents()
-            boxes = [tab._market.geometry(), tab._kpi.geometry(), tab._perf.geometry(),
+            boxes = [tab._market.geometry(), tab._macro.geometry(), tab._kpi.geometry(), tab._perf.geometry(),
                       tab._comp_chart.parentWidget().geometry(), tab._asset_chart.parentWidget().geometry(),
                       tab._perf_chart.parentWidget().geometry()]
             return [b.getRect() for b in boxes]
@@ -405,19 +406,52 @@ class TestDashboardTab(unittest.TestCase):
         self.assertEqual(start.call_count, 1)
 
     def test_market_strip_has_the_wealth_strips_frame(self):
-        # 8.100: one strip of eight, as wide and as tall as the wealth strip.
+        # 8.100 / 8.108: two strips, each as wide and as tall as the wealth strip.
         self.tab.resize(1600, 700)
         self.tab.show()
         self.addCleanup(self.tab.close)
         self.tab.set_index_rows(ROWS)
         app.processEvents()
-        market, kpi = self.tab._market.geometry(), self.tab._kpi.geometry()
-        self.assertEqual((market.x(), market.width(), market.height()), (kpi.x(), kpi.width(), kpi.height()))
-        self.assertEqual(len(self.tab._market.cells), 8)
+        kpi = self.tab._kpi.geometry()
+        for strip in (self.tab._market, self.tab._macro):
+            g = strip.geometry()
+            self.assertEqual((g.x(), g.width(), g.height()), (kpi.x(), kpi.width(), kpi.height()))
+        self.assertEqual(list(self.tab._market.cells),
+                         ["^KS11", "^KQ11", "breadth", "foreign", "^GSPC", "^IXIC", "^SOX"])
+        self.assertEqual(list(self.tab._macro.cells), ["KRW=X", "^TNX", "^VIX", "VKOSPI", "CL=F"])
+
+    def test_breadth_and_foreign_flows(self):
+        # 8.108: KOSPI · KOSDAQ on one cell, each number in its own color, the counts in the tooltip.
+        ks = {"rise": 724, "steady": 28, "fall": 158, "upper": 1, "lower": 0, "ratio": 724 / 910,
+              "bizdate": "2026-12-08", "foreign": -10050, "foreign_5d": -9306}
+        kq = {"rise": 400, "steady": 50, "fall": 550, "upper": 0, "lower": 0, "ratio": 0.4,
+              "bizdate": "2026-12-08", "foreign": 776, "foreign_5d": None}
+        hy = {"date": "2026-12-04", "bp": 355.0, "chg_5d": 7.0}
+        self.tab.set_index_rows([{"ticker": "^KS11", "price": 5328.41, "changes": {"1d": 2.0}, "pulse": ks},
+                                 {"ticker": "^KQ11", "price": 1100.0, "changes": {"1d": 1.0}, "pulse": kq},
+                                 {"ticker": "^TNX", "price": 4.2, "changes": {"1d": 1.0}, "change_mode": "bp",
+                                  "currency": "%", "hy_oas": hy}])
+        breadth, _ = self.tab._market.cells["breadth"]
+        foreign, _ = self.tab._market.cells["foreign"]
+        self.assertIn("79.6%", breadth.text())
+        self.assertIn("40.0%", breadth.text())
+        from ui.colors import LOSS, PROFIT
+        self.assertIn(f'color:{PROFIT}">79.6%', breadth.text())
+        self.assertIn(f'color:{LOSS}">40.0%', breadth.text())
+        self.assertIn("상승 724", breadth.toolTip())
+        self.assertIn(f'color:{LOSS}">-10,050', foreign.text())
+        self.assertIn(f'color:{PROFIT}">+776', foreign.text())
+        self.assertIn("5일 합계 -9,306억", foreign.toolTip())
+        self.assertIn("5일 합계 -억", foreign.toolTip())                    # one session missing: no sum
+        self.assertIn("355bp", self.tab.market_cell(6)[0].toolTip())
+        self.assertIn("2026-12-04", self.tab.market_cell(6)[0].toolTip())
+        self.tab.set_index_rows(ROWS)                                         # no pulse: dashes
+        self.assertNotIn("%", breadth.text())
+        self.assertEqual(self.tab.market_cell(6)[0].toolTip(), "")
 
     def test_a_flat_bp_change_is_not_colored(self):
         # 8.73: "+0.0bp" has no color; "+0.1bp" has.
-        sub = self.tab.market_cell(4)[1]                     # US 10Y
+        sub = self.tab.market_cell(6)[1]                     # US 10Y
         for change, colored in ((0.04, False), (0.06, True)):
             self.tab.set_index_rows([{"ticker": "^TNX", "price": 4.25, "changes": {"1d": change},
                                       "change_mode": "bp", "currency": "%"}])

@@ -150,6 +150,12 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # show; tests feed show_result instead (docs/ui.md 8.44).
     import ui.assets_tab as assets_tab
     monkeypatch.setattr(assets_tab.AssetTrendThread, "start", lambda self: None)
+    # The market strip's breadth / flows / HY OAS (docs/ui.md 8.108) never reach
+    # Naver or FRED from a test; tests of market_pulse patch _get / the session.
+    from data import market_pulse
+    monkeypatch.setattr(market_pulse, "fetch_market_pulse", lambda market, today=None: None)
+    monkeypatch.setattr(market_pulse, "get_hy_oas", lambda today=None, now=None: None)
+    market_pulse.reset()
 
 
 # Close and delete the top-level widgets a test module leaves open (2026-11-20). Many UI tests

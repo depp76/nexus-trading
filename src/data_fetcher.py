@@ -53,6 +53,7 @@ from data.flows import fetch_investor_trend
 
 from data.listing import _get_listing_with_norm, kr_markets_of
 
+from data.market_pulse import attach_market_pulse
 from data.history import get_historical_data, get_valuation_history, kis_history_fallback
 
 from data.fx import (
