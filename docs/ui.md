@@ -2417,3 +2417,13 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **변경**: Total Asset의 하위 `QTabWidget`에 objectName `SubTabs`, 테마(`theme._qss_tabs`)에 `QTabWidget#SubTabs::pane { top: 8px; }` —
   탭 줄과 표 사이 8px(`TAB_SPACING`과 같은 값). 표 아래 테두리는 그대로 보인다. Strategy 결과 탭 · 종목 차트 창 탭은 그대로.
 - 테스트: `test_assets_trend_calc.py`(탭 줄 아래 8px 이상).
+
+### 8.112 Total Asset 주간 표를 2025년 1주차부터 (2026-12-08, 사용자 지시)
+
+- **문제**: 주간 표는 장부의 첫 기록(2025-02-24, W09)부터 시작해 2025년 1~8주가 없었다.
+- **변경**: `assets_calc.lead_weeks`가 2025-W01(월 2024-12-30)부터 첫 주간 행 앞 주까지 `lead` 행을 만든다
+  (`build()`의 `lead_weeks`, 표가 주간 행 앞에 붙임). 한 주의 마지막 KOSPI 거래일 날짜로, KOSPI 종가와 주간 %(그 앞 금요일 종가 대비)만
+  값이 있고 금액은 0, 누적 % · KOSPI 대비 · TWR은 `-`. 날짜 툴팁 "장부 첫 기록 전의 주: KOSPI만 표시".
+- `weekly`는 그대로라 마감 저장 · 마감 비교 · 요약 · Dashboard 차트와 KPI는 바뀌지 않고, KOSPI 누적 %의 기준도 첫 입금일 그대로.
+  `AssetTrendThread`는 KOSPI를 `KOSPI_FETCH_START`(W01 월요일 2주 전)부터 받는다.
+- 테스트: `test_assets_trend_calc.py` `TestLeadWeeks`, `test_lead_weeks_head_the_table`.

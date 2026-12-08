@@ -456,6 +456,39 @@ class TestWeeklySnapshots(unittest.TestCase):
         self.assertIn("마감 값", tab._table.item(rows["2026-01-09"], COL["date"]).toolTip())
 
 
+class TestLeadWeeks(unittest.TestCase):
+    """docs/ui.md 8.112: the weekly table starts at 2025-W01, before the ledger."""
+
+    KOSPI = {"2024-12-27": 2430.0, "2024-12-30": 2399.0, "2025-01-02": 2398.0, "2025-01-03": 2441.0,
+             "2025-01-10": 2515.0, "2025-02-21": 2650.0, "2025-02-24": 2645.0, "2025-02-28": 2532.0}
+    FLOWS = [{"id": 1, "date": "2025-02-24", "kind": "deposit", "amount": 100.0, "source": "manual"}]
+
+    def _build(self):
+        return build({"flows": self.FLOWS, "trades": [], "prices": {}, "kospi": self.KOSPI,
+                      "fx": {"2024-12-01": 1400.0}}, "2025-03-04")
+
+    def test_lead_weeks_carry_kospi_only(self):
+        out = self._build()
+        lead = out["lead_weeks"]
+        self.assertEqual([r["week"] for r in lead], ["W01", "W02", "W08"])
+        self.assertEqual(lead[0]["date"], "2025-01-03")                 # the week's last session
+        self.assertAlmostEqual(lead[0]["kospi_week"], 2441 / 2430 - 1)  # against the Friday before
+        self.assertTrue(all(r["lead"] and r["total"] == 0 and r["twr"] is None and r["kospi_cum"] is None
+                            for r in lead))
+
+    def test_lead_weeks_change_nothing_else(self):
+        out = self._build()
+        self.assertEqual(out["weekly"][0]["week"], "W09")
+        self.assertAlmostEqual(out["weekly"][0]["kospi_cum"], 2532 / 2645 - 1)   # base stays the first deposit
+        self.assertNotIn("2025-W01", {s["week"] for s in out["snapshot_new"]})
+
+    def test_no_lead_weeks_after_a_ledger_from_2025_w01(self):
+        flows = [dict(self.FLOWS[0], date="2025-01-02")]
+        out = build({"flows": flows, "trades": [], "prices": {}, "kospi": self.KOSPI, "fx": {"2024-12-01": 1400.0}},
+                    "2025-03-04")
+        self.assertEqual(out["lead_weeks"], [])
+
+
 class TestTotalAssetsTab(unittest.TestCase):
 
     def setUp(self):
@@ -483,6 +516,18 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._pl_table.item(0, 0).text(), "전체")                  # total first, newest month next
         self.assertEqual(tab._stock_table.rowCount(), 3)
         self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first
+
+    def test_lead_weeks_head_the_table(self):
+        # docs/ui.md 8.112: the rows before the ledger come first, KOSPI only.
+        from ui.assets_tab import COL, TradingRecordTab
+        tab = TradingRecordTab()
+        tab.show_result(TestLeadWeeks()._build())
+        dates = sorted(tab._table.item(r, COL["date"]).text() for r in range(tab._table.rowCount()))
+        self.assertEqual(dates[0], "2025-01-03")
+        row = next(r for r in range(tab._table.rowCount()) if tab._table.item(r, COL["date"]).text() == "2025-01-03")
+        self.assertEqual(tab._table.item(row, COL["kospi"]).text(), "2,441")
+        self.assertEqual(tab._table.item(row, COL["twr"]).text(), "-")
+        self.assertIn("KOSPI", tab._table.item(row, COL["date"]).toolTip())
 
     def test_sub_tabs_leave_a_gap_above_the_table(self):
         # docs/ui.md 8.111: the table sat right on the 주간 | 손익 분해 | 종목별 row.

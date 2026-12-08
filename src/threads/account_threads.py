@@ -19,6 +19,7 @@ from data_fetcher import (
     start_date,
 )
 
+from portfolio.assets_calc import KOSPI_FETCH_START
 from threads.position_calc import empty_row, match_listing, position_row, us_quote_targets
 
 logger = logging.getLogger(__name__)
@@ -462,7 +463,8 @@ class AssetTrendThread(QThread):
             fx_start = (_dt.date.fromisoformat(start) - _dt.timedelta(days=10)).isoformat()   # a rate for a weekend start
             fx, fx_source = self.merge_fx(get_usd_krw_base_history(fx_start), self._closes(get_usd_krw_history()),
                                           fx_start)
-            kospi = self._closes(get_historical_data("KS11", start))
+            # From 2025-W01 even when the ledger starts later: the lead weeks (8.112).
+            kospi = self._closes(get_historical_data("KS11", min(start, KOSPI_FETCH_START)))
             self._overlay_live(trades, prices, kospi, _dt.date.today().isoformat())
             result = {"flows": flows, "trades": trades, "prices": prices,
                       "kospi": kospi, "fx": fx, "fx_source": fx_source,

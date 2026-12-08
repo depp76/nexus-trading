@@ -430,8 +430,14 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self.status_message.emit(tr(f"마감 값 {len(changed)}주 갱신", f"{len(changed)} closed week(s) updated"))
         return True
 
+    def _table_rows(self) -> list[dict]:
+        """The weekly rows after the lead weeks from 2025-W01 (docs/ui.md 8.112)."""
+        return [*(self._result.get("lead_weeks") or []), *(self._result.get("weekly") or [])]
+
     def _week_note(self, w: dict) -> tuple[str, dict | None]:
         """(tooltip of the row's date, the snapshot it differs from or None)."""
+        if w.get("lead"):
+            return tr("장부 첫 기록 전의 주: KOSPI만 표시", "A week before the ledger's first entry: KOSPI only"), None
         today = self._result.get("today") or _dt.date.today().isoformat()
         if not week_closed(w["date"], today):
             return tr("진행 중인 주: 실시간 값 (토 ~ 금, 금요일 다음 월요일에 마감)",
@@ -456,7 +462,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._sync_resnap_button()
         tables = (self._table, self._pl_table, self._stock_table)
         scroll = [(t.verticalScrollBar().value(), t.horizontalScrollBar().value()) for t in tables]
-        self._fill_table(result.get("weekly") or [], scroll_to_latest=not keep_view)
+        self._fill_table(self._table_rows(), scroll_to_latest=not keep_view)
         self._fill_breakdown(result.get("breakdown") or {}, scroll_to_latest=not keep_view)
         if keep_view:
             for t, (v, h) in zip(tables, scroll):
@@ -481,7 +487,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         if self._result:
             bars = (self._table.verticalScrollBar(), self._table.horizontalScrollBar())
             scroll = [bar.value() for bar in bars]
-            self._fill_table(self._result.get("weekly") or [], scroll_to_latest=False)
+            self._fill_table(self._table_rows(), scroll_to_latest=False)
             for bar, v in zip(bars, scroll):
                 bar.setValue(v)
 
