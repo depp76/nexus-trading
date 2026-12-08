@@ -2518,3 +2518,13 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
 - 이제 Dashboard 누적 수익률 차트의 KOSPI와 Total Asset 표의 누적 % · KOSPI 대비가 같은 기준(8.117에서 다르던 것).
   KPI(`summary`: KOSPI (올해) 등)와 마감 저장은 그대로.
 - 테스트: `test_dashboard.py` `test_charts_from_2025_w01`.
+
+### 8.119 Dashboard 지수 칸을 누르면 이평 차트 (2026-12-08, 사용자 지시)
+
+- **요청**: 대시보드에서 시장 지수를 누르면 MA 그래프 실행.
+- **변경**: 시장 두 줄의 지수 칸(KOSPI · KOSDAQ · VKOSPI · USD/KRW · KR 3Y · S&P500 · NASDAQ · SOX · VIX · DXY · US 10Y · WTI)을 누르면 그 지수의 이평 차트가 열린다 —
+  Trading Universe에서 그 지수 행을 더블클릭한 것과 같은 창(`StockMaLauncherMixin`). 칸의 이름 · 값 · 등락 어디를 눌러도 된다(원금 / 출금 칸과 같은 방식).
+  칸 툴팁 "… 이평 차트 보기". 상승 비율 · 수급 칸과 줄의 빈 곳은 전처럼 Trading Universe로 간다. 탭은 전환하지 않는다.
+- **연결**: `DashboardTab.ma_chart_requested(ticker)` → `MainWindow._open_index_chart` → `UniverseTab.open_ma_chart(ticker)`(Universe의 행에서 이름 · 시장 · 변화 단위를 찾아
+  `_on_ma_chart_requested`). 탭끼리 직접 참조하지 않는다(8.76). Universe에 아직 그 행이 없으면(첫 시세 전) 대시보드 제목 줄에 "시세를 아직 받지 못해 차트를 열 수 없습니다".
+- 테스트: `test_dashboard.py` `test_an_index_cell_opens_its_ma_chart`, `TestMainWindowWiring`(Universe 경로 · 행 없을 때 안내).

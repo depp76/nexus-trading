@@ -510,6 +510,28 @@ class TestDashboardTab(unittest.TestCase):
         QTest.mouseClick(self.tab._kpi.cells["total"][0], Qt.MouseButton.LeftButton)
         self.assertEqual(len(opened), 6)                                      # any other cell: not the ledger
 
+    def test_an_index_cell_opens_its_ma_chart(self):
+        # 8.119: an index cell (caption, level or change) asks for that index's MA chart;
+        # the breadth / flow cells and the strip's gaps still open the Universe.
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QLabel
+        charts, tabs = [], []
+        self.tab.ma_chart_requested.connect(charts.append)
+        self.tab.open_tab_requested.connect(tabs.append)
+        for key in ("^KS11", "VKOSPI", "^SOX", "CL=F"):
+            cell = self._strip_cell(key)
+            for label in cell.findChildren(QLabel):
+                QTest.mouseClick(label, Qt.MouseButton.LeftButton)
+        self.assertEqual(set(charts), {"^KS11", "VKOSPI", "^SOX", "CL=F"})
+        self.assertEqual(tabs, [])
+        self.assertIn("이평 차트", self._strip_cell("^GSPC").toolTip())
+        QTest.mouseClick(self.tab._market.cells["foreign"][0], Qt.MouseButton.LeftButton)
+        self.assertEqual(tabs, ["universe"])
+
+    def _strip_cell(self, key):
+        return self.tab._strip_of(key).cell_widgets[key]
+
     def test_failures_survive_a_language_switch(self):
         from ui.dashboard_tab import DashboardTab
         self.tab.set_index_rows(ROWS)
@@ -548,6 +570,14 @@ class TestMainWindowWiring(unittest.TestCase):
         w.universe_tab.all_data = rows
         w.universe_tab.update_last_sync_time()
         self.assertEqual(w.dashboard_tab.market_cell(0)[0].text(), "2,600.00")
+        # 8.119: an index cell opens the Universe row's MA chart; without the row, a message.
+        with patch.object(w.universe_tab, "_show_stock_ma") as show:
+            w.dashboard_tab.ma_chart_requested.emit("^KS11")
+            show.assert_called_once()
+            self.assertEqual(show.call_args.args[0], "^KS11")
+            w.dashboard_tab.ma_chart_requested.emit("^SOX")
+            show.assert_called_once()
+        self.assertIn("차트", w.dashboard_tab._message.text())
 
 
 if __name__ == "__main__":

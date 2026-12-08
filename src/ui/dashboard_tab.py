@@ -107,6 +107,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
     open_tab_requested = pyqtSignal(str)   # "universe" | "assets": a card was clicked
     assets_needed = pyqtSignal()           # shown before any asset result: compute it
     ledger_requested = pyqtSignal()        # 원금 / 출금 clicked: Total Asset opens the ledger (8.77)
+    ma_chart_requested = pyqtSignal(str)   # an index cell clicked: the Universe opens its MA chart (8.119)
     status_message = pyqtSignal(str)
 
     def __init__(self, parent=None):
@@ -167,6 +168,18 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             strip.installEventFilter(self)
             root.addWidget(strip, 0, Qt.AlignmentFlag.AlignLeft)
         self._market_keys = list(labels)
+        # An index cell opens that index's MA chart (8.119), its caption and
+        # figures too: the click lands on whichever label is under the mouse.
+        # The breadth and flow cells, and the strips' gaps, open the Universe.
+        self._chart_widgets: dict = {}
+        for strip in self._market_strips:
+            for key, cell in strip.cell_widgets.items():
+                if key not in labels:
+                    continue
+                cell.setToolTip(tr(f"{labels[key]} 이평 차트 보기", f"Open the {labels[key]} MA chart"))
+                for w in (cell, *cell.findChildren(QLabel)):
+                    w.installEventFilter(self)
+                    self._chart_widgets[w] = key
         self._market_cells = {k: v for s in self._market_strips for k, v in s.cells.items()}
 
         # The asset KPIs, Total Asset's strip until 8.77: the wealth and each
@@ -266,6 +279,9 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
             if obj in self._ledger_widgets:
                 self.ledger_requested.emit()
+                return True
+            if obj in self._chart_widgets:
+                self.ma_chart_requested.emit(self._chart_widgets[obj])
                 return True
             if obj is self._kpi or obj is self._perf:
                 self.open_tab_requested.emit("assets")
