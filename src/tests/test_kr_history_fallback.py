@@ -77,7 +77,7 @@ class TestKisDailyHistory(unittest.TestCase):
         self.assertEqual(df["Close"].to_list(), [102.0, 101.0, 100.0])
         self.assertEqual(df["Date"][-1], today)                       # no development-window cut
         params = get.call_args.args[2]
-        self.assertEqual((params["FID_ORG_ADJ_PRC"], get.call_count), ("0", 1))
+        self.assertEqual((params["FID_ORG_ADJ_PRC"], params["FID_COND_MRKT_DIV_CODE"], get.call_count), ("0", "UN", 1))
 
 
 if __name__ == "__main__":

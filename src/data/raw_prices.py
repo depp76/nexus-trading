@@ -57,10 +57,11 @@ def rows_to_frame(rows: list[dict]) -> pl.DataFrame:
     return pl.DataFrame(rows).select(_COLUMNS)
 
 
-def _get_page(ticker: str, start: date, cursor: date, attempts: int = 4, adjusted: bool = False) -> dict:
+def _get_page(ticker: str, start: date, cursor: date, attempts: int = 4, adjusted: bool = False,
+              market_div: str = "J") -> dict:
     """One KIS page; HTTP errors (KIS answers 500 or a rt_cd error under bursts) are retried with a growing pause.
     A refused token is reissued and retried in _kis_get (review 2026-12-02), which also paces the call."""
-    params = {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": ticker,
+    params = {"FID_COND_MRKT_DIV_CODE": market_div, "FID_INPUT_ISCD": ticker,
               "FID_INPUT_DATE_1": start.strftime("%Y%m%d"), "FID_INPUT_DATE_2": cursor.strftime("%Y%m%d"),
               "FID_PERIOD_DIV_CODE": "D", "FID_ORG_ADJ_PRC": "0" if adjusted else "1"}
     for k in range(attempts):
@@ -94,13 +95,13 @@ def get_adjusted_daily_prices(ticker: str, start: date, end: date | None = None,
 
 
 def _get_daily_prices(ticker: str, start: date, end: date | None, max_date: date, pause: float,
-                      adjusted: bool, attempts: int = 4) -> pl.DataFrame:
+                      adjusted: bool, attempts: int = 4, market_div: str = "J") -> pl.DataFrame:
     """Pages backwards through KIS, 100 sessions per call."""
     stop = min(end or max_date, max_date)
     cursor = stop
     rows: dict[date, dict] = {}
     while cursor >= start:
-        body = _get_page(ticker, start, cursor, attempts=attempts, adjusted=adjusted)
+        body = _get_page(ticker, start, cursor, attempts=attempts, adjusted=adjusted, market_div=market_div)
         page = parse_kis_daily_rows(body.get("output2", []), max_date)
         if not page:
             break
@@ -121,10 +122,12 @@ def get_kis_daily_history(ticker: str, start: str) -> pl.DataFrame:
     """Split-adjusted daily bars of a KRX code from `start` (YYYY-MM-DD) to
     today, shaped like naver._fast_kr_history's frame (Date, Open, High, Low,
     Close, Volume as floats): data.history's fallback when Naver gives nothing
-    (docs/ui.md 8.104). Today's bar is the session so far. Raises a KIS_ERRORS
+    (docs/ui.md 8.104). The combined KRX + NXT bars (market "UN"), as Naver's
+    are (8.106). Today's bar is the session so far. Raises a KIS_ERRORS
     member when a page fails."""
     first = date.fromisoformat(start)
-    df = _get_daily_prices(ticker, first, None, date.today(), pause=0.0, adjusted=True, attempts=2)
+    # "UN" (KRX + NXT): Naver's daily bars are the combined ones since 2026-09-14 (docs/ui.md 8.106).
+    df = _get_daily_prices(ticker, first, None, date.today(), pause=0.0, adjusted=True, attempts=2, market_div="UN")
     if df.is_empty():
         return pl.DataFrame()
     return df.select("Date", *(pl.col(c).cast(pl.Float64) for c in ("Open", "High", "Low", "Close", "Volume")))
