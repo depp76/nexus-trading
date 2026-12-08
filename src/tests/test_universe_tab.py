@@ -777,3 +777,58 @@ class TestAutoTickWithoutRefreshButton(unittest.TestCase):
         with patch.object(tab, "refresh_data") as full:
             tab.auto_update_tick()
         full.assert_not_called()
+
+
+class TestIndexRowsCarryTheMarketPulse(unittest.TestCase):
+    """docs/ui.md 8.108: the pulse / HY OAS on the Universe index rows reach the
+    Dashboard -- index_rows() dropped them, and the 60-second tick did not copy
+    them, so the breadth and foreign cells stayed "-" (fixed 2026-12-08). The
+    Dashboard tests set the rows directly and could not see it."""
+
+    KS = {"rise": 700, "steady": 30, "fall": 170, "upper": 0, "lower": 0, "ratio": 700 / 900,
+          "bizdate": "2026-12-08", "foreign": -1200, "foreign_5d": -3000}
+    HY = {"date": "2026-12-04", "bp": 355.0, "chg_5d": 7.0}
+
+    def setUp(self):
+        p = patch("ui.universe_tab.atomic_save_json")
+        p.start()
+        self.addCleanup(p.stop)
+        import trade_db
+        trade_db.init_db()
+        from ui.dashboard_tab import DashboardTab
+        from ui.universe_tab import UniverseTab
+        with patch("ui.universe_tab.safe_load_json", side_effect=_no_disk):
+            self.tab = UniverseTab()
+        self.dash = DashboardTab()
+        self.tab.index_rows_changed.connect(self.dash.set_index_rows)
+        self.tab.all_data = [
+            {"ticker": "^KS11", "is_index": True, "price": 2500.0, "changes": {"1d": 1.0}, "pulse": dict(self.KS)},
+            {"ticker": "^TNX", "is_index": True, "price": 4.2, "changes": {"1d": 1.0}, "change_mode": "bp",
+             "currency": "%", "hy_oas": dict(self.HY)},
+            _stock("005930", 1),
+        ]
+
+    def _breadth(self):
+        return self.dash._market.cells["breadth"][0].text()
+
+    def test_index_rows_hand_the_pulse_to_the_dashboard(self):
+        rows = {r["ticker"]: r for r in self.tab.index_rows()}
+        self.assertEqual(rows["^KS11"]["pulse"], self.KS)
+        self.assertEqual(rows["^TNX"]["hy_oas"], self.HY)
+        rows["^KS11"]["pulse"]["rise"] = 0                       # a copy: the Dashboard cannot edit all_data
+        self.assertEqual(self.tab.all_data[0]["pulse"]["rise"], 700)
+        self.tab.update_last_sync_time()
+        self.assertIn("77.8%", self._breadth())
+        self.assertIn("355bp", self.dash.market_cell(6)[0].toolTip())
+
+    def test_the_lightweight_tick_copies_a_new_pulse(self):
+        import copy
+        updated = copy.deepcopy(self.tab.all_data)
+        updated[0]["pulse"] = dict(self.KS, rise=300, fall=570, ratio=300 / 900)
+        updated[1]["hy_oas"] = dict(self.HY, bp=360.0)
+        self.tab._lw_failure = ""
+        with patch.object(self.tab.table, "update_changed_rows"), patch.object(self.tab, "filter_table"):
+            self.tab._on_universe_lightweight_loaded(updated)
+        self.assertEqual(self.tab.all_data[0]["pulse"]["rise"], 300)
+        self.assertIn("33.3%", self._breadth())
+        self.assertIn("360bp", self.dash.market_cell(6)[0].toolTip())
