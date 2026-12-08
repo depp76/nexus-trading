@@ -2,7 +2,6 @@
 retry (docs/ui.md 8.101)."""
 import json
 import threading
-import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -30,22 +29,22 @@ class TestKisPace(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def test_calls_from_several_threads_are_spaced(self):
-        stamps = []
+        # The pace hands out slots; what the OS does when a thread wakes is not
+        # ours to test, so the clock is frozen and the waits asked for are checked
+        # (the wall-clock version failed now and then under a loaded test run).
+        waits, lock = [], threading.Lock()
 
-        def get(*_a, **_k):
-            stamps.append(time.monotonic())
-            return _reply(_OK)
-        with patch.object(kis, "_KIS_MIN_INTERVAL", 0.05), patch.object(kis, "_KIS_NEXT_SLOT", [0.0]), \
-                patch.object(kis._KIS_SESSION, "get", side_effect=get):
+        def sleep(sec):
+            with lock:
+                waits.append(round(sec, 6))
+        with patch.object(kis, "_KIS_MIN_INTERVAL", 0.05), patch.object(kis, "_KIS_NEXT_SLOT", [0.0]),                 patch.object(kis.time, "monotonic", return_value=100.0),                 patch.object(kis.time, "sleep", side_effect=sleep),                 patch.object(kis._KIS_SESSION, "get", return_value=_reply(_OK)) as get:
             threads = [threading.Thread(target=kis._kis_get, args=("/p", "TR", {}, 1)) for _ in range(6)]
             for t in threads:
                 t.start()
             for t in threads:
                 t.join()
-        stamps.sort()
-        gaps = [b - a for a, b in zip(stamps, stamps[1:])]
-        self.assertEqual(len(stamps), 6)
-        self.assertGreaterEqual(min(gaps), 0.045)
+        self.assertEqual(get.call_count, 6)
+        self.assertEqual(sorted(waits), [0.05, 0.1, 0.15, 0.2, 0.25])     # the first goes at once
 
     def test_a_rate_limited_reply_is_sent_again(self):
         replies = [_reply(_LIMIT, 500), _reply(_OK)]
