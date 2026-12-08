@@ -372,10 +372,17 @@ class MainWindow(QMainWindow):
         dash.open_tab_requested.connect(self._open_tab)
         # 원금 / 출금 on the Dashboard open Total Asset's ledger window (docs/ui.md 8.77).
         dash.ledger_requested.connect(self.trading_record_tab.open_cash_ledger)
+        # An index cell opens that index's MA chart, as its Universe row does (docs/ui.md 8.119).
+        dash.ma_chart_requested.connect(self._open_index_chart)
         dash.status_message.connect(self._on_thread_status_message)
         # The Universe loaded its cache before this connection: hand those rows over once.
         if self.universe_tab.index_rows():
             dash.set_index_rows(self.universe_tab.index_rows())
+
+    def _open_index_chart(self, ticker: str) -> None:
+        if not self.universe_tab.open_ma_chart(ticker):
+            self.dashboard_tab.show_status_message(tr("시세를 아직 받지 못해 차트를 열 수 없습니다",
+                                                      "No quotes yet: the chart cannot open"))
 
     def _open_tab(self, name: str) -> None:
         tab = {"universe": self.universe_tab, "assets": self.trading_record_tab}.get(name)

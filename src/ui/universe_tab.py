@@ -862,6 +862,15 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             return
         self._show_stock_ma(ticker, item.get('name', ticker), item.get('market', ''), item.get('change_mode', 'pct'))
 
+    def open_ma_chart(self, ticker: str) -> bool:
+        """Open a row's MA chart from outside the table (the Dashboard's index
+        cells, docs/ui.md 8.119), as a double-click on its row does. False
+        when the Universe has no such row yet (before its first load)."""
+        if not any(d.get('ticker') == ticker for d in self.all_data):
+            return False
+        self._on_ma_chart_requested(ticker)
+        return True
+
     def _on_stock_ma_status(self, msg: str):
         self.status_text_changed.emit(msg)
 
