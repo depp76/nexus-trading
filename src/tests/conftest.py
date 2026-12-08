@@ -113,6 +113,9 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setenv("KIS_KEY_PATH", str(tmp_path / "kis_keys"))
     import data.collectors.kis as kis
     monkeypatch.setattr(kis, "_KIS_KEYS_CACHE", {})
+    # No KIS pacing in tests (docs/ui.md 8.101); test_kis_rate turns it on.
+    monkeypatch.setattr(kis, "_KIS_MIN_INTERVAL", 0.0)
+    monkeypatch.setattr(kis, "_KIS_RATE_RETRY_WAITS", (0.0, 0.0))
     monkeypatch.setitem(globals(), "_settings_ini", str(tmp_path / "qsettings.ini"))
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))

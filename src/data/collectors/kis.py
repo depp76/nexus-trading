@@ -238,6 +238,33 @@ def _get_kis_approval_key():
 # EGW00123 expired). Seen when another process reissued the token or the
 # server expired it before our cached "expires" (review_agy M4).
 _KIS_TOKEN_REJECTED_CODES = frozenset({"EGW00121", "EGW00123"})
+# "초당 거래건수를 초과하였습니다" (docs/ui.md 8.101).
+_KIS_RATE_LIMITED_CODE = "EGW00201"
+
+# One pace for every KIS REST call of the process (docs/ui.md 8.101). KIS
+# counts the calls per app key per second (about 20 on a real account), but
+# the app's callers ran unpaced side by side -- the realtime REST fallback's
+# five workers (two calls a stock in NXT hours), History's KIS 조회 and Total
+# Asset's cash check with a dividend call per stock back to back -- and the
+# bursts drew EGW00201. Calls are spaced _KIS_MIN_INTERVAL apart across all
+# threads (10 a second, half the limit), and a call refused with EGW00201 is
+# sent again after each of _KIS_RATE_RETRY_WAITS.
+_KIS_MIN_INTERVAL = 0.1
+_KIS_RATE_RETRY_WAITS = (0.5, 1.0)
+_KIS_RATE_LOCK = threading.Lock()
+_KIS_NEXT_SLOT = [0.0]          # time.monotonic() of the next free slot
+
+
+def _kis_pace() -> None:
+    """Wait for this call's slot: _KIS_MIN_INTERVAL after the previous one,
+    whichever thread made it. The slot is taken under the lock, the wait is
+    outside it."""
+    with _KIS_RATE_LOCK:
+        now = time.monotonic()
+        slot = max(now, _KIS_NEXT_SLOT[0])
+        _KIS_NEXT_SLOT[0] = slot + _KIS_MIN_INTERVAL
+    if slot > now:
+        time.sleep(slot - now)
 
 
 def kis_error_text(e: BaseException) -> str:
@@ -282,6 +309,15 @@ def _token_rejected(r) -> bool:
     return isinstance(d, dict) and str(d.get("msg_cd", "")).strip() in _KIS_TOKEN_REJECTED_CODES
 
 
+def _rate_limited(r) -> bool:
+    """True when reply `r` is KIS's per-second limit (EGW00201)."""
+    try:
+        d = r.json()
+    except ValueError:
+        return False
+    return isinstance(d, dict) and str(d.get("msg_cd", "")).strip() == _KIS_RATE_LIMITED_CODE
+
+
 def _drop_kis_token(token: str) -> None:
     """Forget `token` in memory and on disk (only if it is still the cached
     one), so the next _get_kis_token issues or reloads a fresh token."""
@@ -303,19 +339,25 @@ def _without_query(text: str) -> str:
 
 
 def _kis_get(path: str, tr_id: str, params: dict, timeout: float, tr_cont: str = ""):
-    """GET a KIS REST endpoint with fresh headers. A reply refusing the token
-    (HTTP 401 / EGW00121 / EGW00123) drops the cached token and retries once
-    with a new one. Returns the response unchecked (callers raise_for_status).
+    """GET a KIS REST endpoint with fresh headers, paced with every other KIS
+    call (`_kis_pace`). A reply refusing the token (HTTP 401 / EGW00121 /
+    EGW00123) drops the cached token and retries once with a new one; one
+    over the per-second limit (EGW00201) is sent again after each of
+    _KIS_RATE_RETRY_WAITS (docs/ui.md 8.101). Returns the response unchecked
+    (callers raise_for_status).
 
     The account number never reaches a log or an error window through the
     request URL (review 2026-12-02): a transport error is raised again with
     the query string cut from its message, and the response's url loses it,
     so raise_for_status() names the path only."""
     r = None
-    for attempt in range(2):
+    token_retried = False
+    rate_waits = list(_KIS_RATE_RETRY_WAITS)
+    while True:
         headers = _kis_headers(tr_id)
         if tr_cont:
             headers["tr_cont"] = tr_cont
+        _kis_pace()
         try:
             r = _KIS_SESSION.get(f"{_KIS_BASE_URL}{path}", headers=headers, params=params, timeout=timeout)
         except requests.RequestException as e:
@@ -329,12 +371,17 @@ def _kis_get(path: str, tr_id: str, params: dict, timeout: float, tr_cont: str =
         url = getattr(r, "url", None)
         if isinstance(url, str) and "?" in url:
             r.url = url.split("?", 1)[0]
-        if attempt == 0 and _token_rejected(r):
+        if not token_retried and _token_rejected(r):
+            token_retried = True
             logger.warning("[KIS %s] access token refused; reissuing and retrying once", tr_id)
             _drop_kis_token(str(headers.get("authorization", "")).removeprefix("Bearer "))
             continue
+        if rate_waits and _rate_limited(r):
+            wait = rate_waits.pop(0)
+            logger.info("[KIS %s] over the per-second limit; retrying in %.1fs", tr_id, wait)
+            time.sleep(wait)
+            continue
         return r
-    return r
 
 
 def _kis_headers(tr_id: str) -> dict:
