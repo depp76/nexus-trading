@@ -33,14 +33,15 @@ class TestMonthAxis(unittest.TestCase):
 
     def test_a_year_labels_every_month(self):
         _ax, labels = _axis(10, "2025-12-08", "2026-12-08")
-        self.assertEqual(labels, ["26.01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"])
+        self.assertEqual(labels, [f"26.{m:02d}" for m in range(1, 13)])          # 8.121: yy.mm on every label
 
     def test_a_long_view_labels_fewer_months_and_ticks_the_rest(self):
         ax, labels = _axis(8, "2016-12-08", "2026-12-08")
         months = len(_month_starts(_num("2016-12-08"), _num("2026-12-08")))
         self.assertLess(len(labels), months)
         self.assertEqual(len(labels) + len(ax.xaxis.get_minorticklocs()), months)   # every month has a tick
-        self.assertIn("26.01", labels)                                               # Januaries keep the year
+        self.assertIn("26.01", labels)
+        self.assertTrue(all(len(t) == 5 and t[2] == "." for t in labels))
 
     def test_step_fits_the_width(self):
         months = _month_starts(_num("2023-12-01"), _num("2026-12-01"))
@@ -53,8 +54,8 @@ class TestMonthAxis(unittest.TestCase):
     def test_a_short_view_shows_days(self):
         _ax, labels = _axis(10, "2026-11-08", "2026-12-08")
         self.assertLess(30, SHORT_VIEW_DAYS)
-        self.assertTrue(labels and all(len(t) == 5 and t[2] == "." for t in labels))
-        self.assertIn("12.01", labels)
+        self.assertTrue(labels and all(len(t) == 5 and t[2] == "/" for t in labels))   # not to read as yy.mm
+        self.assertIn("12/01", labels)
 
 
 if __name__ == "__main__":

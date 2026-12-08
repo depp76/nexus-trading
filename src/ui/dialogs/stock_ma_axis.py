@@ -1,12 +1,13 @@
 """ui/dialogs/stock_ma_axis.py — the MA chart's date axis (docs/ui.md 8.120).
 
-Every month gets a tick: the first trading month of the view and every
-January read "yy.mm" (26.01), the other months "mm" (02, 03, ...). Each
-month is labelled while the labels fit the axis; when they do not (a five-
+Every month gets a tick, labelled "yy.mm" (26.01, 26.02, ...; 8.121 --
+8.120 wrote only the first label and Januaries that way, the others "mm").
+Each month is labelled while the labels fit the axis; when they do not (a five-
 or ten-year view), every 2nd, 3rd, 6th or 12th month is labelled and the
 months between keep a tick mark without a label (minor ticks). A view
 shorter than two and a half months has too few month starts to read a
-date from, so it shows days ("mm.dd") as before.
+date from, so it shows days, "mm/dd" (11/09; "mm.dd" until 8.121, which
+read like a "yy.mm" month label).
 
 matplotlib only, no Qt: `install_month_axis(ax, font_pt)` puts the pair of
 locators and the formatter on an axis; the locators read the axis' width in
@@ -50,9 +51,7 @@ def _month_starts(vmin: float, vmax: float) -> list[_dt.date]:
 def labels_px(months: list[_dt.date], font_pt: float, dpi: float) -> float:
     """The room the labels of `months` take (MonthFormatter's texts, a gap
     after each), in pixels."""
-    long_pt, short_pt = _text_pt("00.00", font_pt), _text_pt("00", font_pt)
-    pt = sum((long_pt if i == 0 or d.month == 1 else short_pt) + _GAP_EM * font_pt for i, d in enumerate(months))
-    return pt * dpi / 72.0
+    return len(months) * (_text_pt("00.00", font_pt) + _GAP_EM * font_pt) * dpi / 72.0
 
 
 def month_step(months: list[_dt.date], axis_px: float, font_pt: float, dpi: float) -> int:
@@ -124,8 +123,7 @@ class MonthMinorLocator(mticker.Locator):
 
 
 class MonthFormatter(mticker.Formatter):
-    """"yy.mm" on January and the first label, "mm" on the others; "mm.dd"
-    in a short view."""
+    """"yy.mm" on every label (8.121); "mm/dd" in a short view."""
 
     def __init__(self, state: _MonthAxisState):
         self._state = state
@@ -136,9 +134,8 @@ class MonthFormatter(mticker.Formatter):
     def format_ticks(self, values):
         days = [mdates.num2date(v).date() for v in values]
         if self._state.short:
-            return [d.strftime("%m.%d") for d in days]
-        return [d.strftime("%y.%m") if i == 0 or d.month == 1 else d.strftime("%m")
-                for i, d in enumerate(days)]
+            return [d.strftime("%m/%d") for d in days]
+        return [d.strftime("%y.%m") for d in days]
 
 
 def install_month_axis(ax, font_pt: float) -> None:
