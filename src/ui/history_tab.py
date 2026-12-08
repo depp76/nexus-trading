@@ -137,6 +137,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # The tickers of the open positions, sorted, sent when that set changes:
     # Trading Universe marks them 보유 (docs/ui.md 8.48).
     held_tickers_changed = pyqtSignal(list)
+    trades_changed = pyqtSignal()      # a KIS import saved trades: Total Asset recomputes
 
     # Column headers/widths/section grouping all come from history_table.COLUMNS
     # now (docs/ui.md issue #9: this list, SECTIONS and _fit_columns's own
@@ -638,7 +639,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                         
         if updated:
             self._refresh_summary()
-            self._apply_filter()
+            self._apply_filter(keep_view=True)       # a price update: the table stays where it was
 
 
     # ---Full price fetch for open positions ---
@@ -762,7 +763,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
         if updated:
             self._refresh_summary()
-            self._apply_filter()
+            self._apply_filter(keep_view=True)       # a price update: the table stays where it was
 
     # ---Input handler ---
     def _flush_settings(self):
@@ -984,6 +985,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         n = sum(1 for r in plan.rows if r.applied)
         logger.info("KIS auto sync: %d execution row(s) applied, %d held", n, held)
         self.load_from_db()
+        self.trades_changed.emit()
         msg = tr(f"KIS 자동 반영: 체결 {n}건", f"KIS auto sync: {n} execution(s) applied")
         if held:
             msg += tr(f" · 보류 {held}건", f" · {held} held")
@@ -1068,6 +1070,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             return
         n = sum(1 for r in plan.rows if r.applied)
         self.load_from_db()          # one source of truth after a multi-row change
+        self.trades_changed.emit()
         self.status_message.emit(deposit_msg + tr(f" · 체결 {n}건 반영", f" · {n} execution(s) applied"))
         if all(r.applied for r in plan.rows):
             self._start_cash_check(result, unattended=startup)
@@ -1169,7 +1172,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                                 is_open_position=is_open).exec()
 
     # ---Filter / refresh ---
-    def _apply_filter(self, *_):
+    def _apply_filter(self, *_, keep_view: bool = False):
         state = getattr(self, "_state_filter", "All")
 
         # docs/ui.md 3.3: the status filter narrows which rows show, never
@@ -1199,12 +1202,17 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             # A summary row after each calendar month's group (build_monthly_rows
             # groups rows by first-seen month, so the most recent month lands first).
             rows = self._build_monthly_rows(rows)
-        self._fill_table(rows)
+        self._fill_table(rows, keep_view=keep_view)
 
     # ---Table item helpers ---
     # ---Unified table fill ---
-    def _fill_table(self, rows: list):
+    def _fill_table(self, rows: list, keep_view: bool = False):
+        """`keep_view`: keep the scroll position (a price update every 60 s
+        sent the table back to the top; code review fable 2026-12-08 ui 4);
+        otherwise, a new filter or grouping, start at the top."""
         tbl = self._table
+        bars = (tbl.verticalScrollBar(), tbl.horizontalScrollBar())
+        scroll = [bar.value() for bar in bars]
         tbl.setSortingEnabled(False)
         tbl.setUpdatesEnabled(False)
         try:
@@ -1214,7 +1222,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         finally:
             tbl.setUpdatesEnabled(True)
         self._fit_columns()
-        tbl.scrollToTop()
+        if keep_view:
+            for bar, value in zip(bars, scroll):
+                bar.setValue(value)
+        else:
+            tbl.scrollToTop()
 
     # ---Trades are read-only (user decision 2026-12-03, docs/ui.md 8.54) ---
     # The Kiwoom-era rows were reconciled with the Kiwoom statements

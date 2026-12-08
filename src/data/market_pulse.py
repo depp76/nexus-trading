@@ -1,12 +1,21 @@
-"""data/market_pulse.py — KOSPI / KOSDAQ breadth and foreign net buying for the
-Dashboard's market strip (docs/ui.md 8.108).
+"""data/market_pulse.py — KOSPI / KOSDAQ breadth, investor flows and program
+trading, and the KOSPI 200 futures' investor flows, for the Dashboard's
+Korea strip (docs/ui.md 8.108, 8.110, 8.114).
 
 One Naver call per market a refresh: ``m.stock.naver.com/api/index/<M>/integration``
 carries the day's up / steady / down counts (``upDownStockInfo``) and the
 investor groups' net buying (``dealTrendInfo``, 억원, provisional in the
-session; the foreign and, since 8.110, the institutional figure). The five-session sums add the four sessions before it from
+session; the foreign and, since 8.110, the institutional figure) and, since
+8.114, the program trading (``programTrendInfo``: arbitrage, non-arbitrage
+and their total, 억원). The five-session sums add the four sessions before it from
 ``/api/index/<M>/trend?bizdate=`` -- a past session never changes, so each is
 asked once a process; the session dates come from ``/price`` once a day.
+
+The KOSPI 200 futures (``FUT``, the front month) answer the same
+``integration`` / ``trend`` / ``price`` calls with ``dealTrendInfo`` only: the
+investors' net buying in 억원 (checked against KIS's investor-by-market
+reply on 2026-12-08: foreigners -2,917 contracts, -623,829 백만원 against
+Naver's -6,238), one call more a refresh (8.114).
 
 Breadth is Naver's count of the market's listed issues, preferred shares
 included (not common shares alone): the ratio is up / (up + steady + down).
@@ -39,9 +48,15 @@ FLOW_SESSIONS = 5
 _BASE = "https://m.stock.naver.com/api/index"
 
 _LOCK = threading.Lock()
-# (market, YYYYMMDD) -> {"foreign", "institutional"} in 억원, past sessions only.
+# (market, YYYYMMDD) -> {"foreign", "institutional", "personal"} in 억원, past sessions only.
 _PAST_FLOWS: dict[tuple[str, str], dict] = {}
 FLOW_GROUPS = (("foreign", "foreignValue"), ("institutional", "institutionalValue"))
+# The futures' flows show the retail side too (8.114).
+FUTURES_GROUPS = (*FLOW_GROUPS, ("personal", "personalValue"))
+FUTURES = "FUT"           # Naver's code of the KOSPI 200 front-month future
+# programTrendInfo field -> pulse key (억원).
+PROGRAM_FIELDS = (("program", "indexTotalReal"), ("program_arb", "indexDifferenceReal"),
+                  ("program_nonarb", "indexBiDifferenceReal"))
 _DATES: dict[str, tuple[str, list[str]]] = {}        # market -> (asked on, [YYYYMMDD newest first])
 
 _FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2"
@@ -81,25 +96,59 @@ def _session_dates(market: str, today: str) -> list[str]:
 
 
 def _past_flows(market: str, bizdate: str) -> dict:
-    """{"foreign", "institutional"} (억원, None when missing) of a past session,
-    asked once a process when both came back."""
+    """{"foreign", "institutional", "personal"} (억원, None when missing) of a
+    past session, asked once a process when the foreign and institutional
+    figures came back (the retail one shows only in the futures' tooltip)."""
     with _LOCK:
         if (market, bizdate) in _PAST_FLOWS:
             return _PAST_FLOWS[(market, bizdate)]
     body = _get(f"{_BASE}/{market}/trend?bizdate={bizdate}") or {}
-    flows = {key: _int(body.get(field)) for key, field in FLOW_GROUPS}
-    if None not in flows.values():
+    flows = {key: _int(body.get(field)) for key, field in FUTURES_GROUPS}
+    if all(flows[key] is not None for key, _field in FLOW_GROUPS):
         with _LOCK:
             _PAST_FLOWS[(market, bizdate)] = flows
     return flows
+
+
+def _bizdate(deal: dict) -> str:
+    return str(deal.get("bizdate") or "")
+
+
+def _iso(bizdate: str) -> str | None:
+    return f"{bizdate[:4]}-{bizdate[4:6]}-{bizdate[6:]}" if len(bizdate) == 8 else None
+
+
+def _flows(market: str, deal: dict, today: str, groups) -> dict:
+    """{key, key + "_5d"} for each of `groups` from one ``dealTrendInfo``:
+    that session's net buying and the five sessions to it (None when one of
+    them did not come back), 억원."""
+    bizdate = _bizdate(deal)
+    now = {key: _int(deal.get(field)) for key, field in groups}
+    out = {}
+    for key, _field in groups:
+        out[key], out[f"{key}_5d"] = now[key], None
+    if all(v is None for v in now.values()) or len(bizdate) != 8:
+        return out
+    try:
+        before = [d for d in _session_dates(market, today) if d < bizdate][:FLOW_SESSIONS - 1]
+        past = [_past_flows(market, d) for d in before]
+        if len(before) == FLOW_SESSIONS - 1:
+            for key, _field in groups:
+                values = [now[key], *(f[key] for f in past)]
+                if None not in values:
+                    out[f"{key}_5d"] = sum(values)
+    except PAYLOAD_ERRORS as e:
+        logger.info("[market_pulse] %s past flows failed: %s", market, e)
+    return out
 
 
 def fetch_market_pulse(market: str, today: str | None = None) -> dict | None:
     """{"rise", "steady", "fall", "upper", "lower", "ratio" (0-1), "bizdate"
     (YYYY-MM-DD), "foreign" (억원, that session), "foreign_5d" (억원, the five
     sessions to it; None when one of them did not come back), "institutional"
-    and "institutional_5d" alike (docs/ui.md 8.110)} of one market; None when
-    Naver gave nothing usable."""
+    and "institutional_5d" alike (docs/ui.md 8.110), "program", "program_arb"
+    and "program_nonarb" (억원, that session; 8.114)} of one market; None
+    when Naver gave nothing usable."""
     today = today or _dt.date.today().strftime("%Y%m%d")
     try:
         body = _get(f"{_BASE}/{market}/integration") or {}
@@ -112,25 +161,30 @@ def fetch_market_pulse(market: str, today: str | None = None) -> dict | None:
         return None
     total = counts["rise"] + counts["steady"] + counts["fall"]
     deal = body.get("dealTrendInfo") or {}
-    bizdate = str(deal.get("bizdate") or "")
-    today_flows = {key: _int(deal.get(field)) for key, field in FLOW_GROUPS}
+    program = body.get("programTrendInfo") or {}
     out = {**counts, "ratio": counts["rise"] / total if total else None,
-           "bizdate": f"{bizdate[:4]}-{bizdate[4:6]}-{bizdate[6:]}" if len(bizdate) == 8 else None}
-    for key, _field in FLOW_GROUPS:
-        out[key], out[f"{key}_5d"] = today_flows[key], None
-    if all(v is None for v in today_flows.values()) or len(bizdate) != 8:
-        return out
-    try:
-        before = [d for d in _session_dates(market, today) if d < bizdate][:FLOW_SESSIONS - 1]
-        past = [_past_flows(market, d) for d in before]
-        if len(before) == FLOW_SESSIONS - 1:
-            for key, _field in FLOW_GROUPS:
-                values = [today_flows[key], *(f[key] for f in past)]
-                if None not in values:
-                    out[f"{key}_5d"] = sum(values)
-    except PAYLOAD_ERRORS as e:
-        logger.info("[market_pulse] %s past flows failed: %s", market, e)
+           "bizdate": _iso(_bizdate(deal)),
+           **{key: _int(program.get(field)) for key, field in PROGRAM_FIELDS}}
+    out.update(_flows(market, deal, today, FLOW_GROUPS))
     return out
+
+
+def fetch_futures_flows(today: str | None = None) -> dict | None:
+    """The KOSPI 200 front-month future's investor flows (docs/ui.md 8.114):
+    {"bizdate" (YYYY-MM-DD), "foreign", "foreign_5d", "institutional",
+    "institutional_5d", "personal", "personal_5d"} in 억원 as in
+    fetch_market_pulse; None when Naver gave nothing usable."""
+    today = today or _dt.date.today().strftime("%Y%m%d")
+    try:
+        body = _get(f"{_BASE}/{FUTURES}/integration") or {}
+    except PAYLOAD_ERRORS as e:
+        logger.info("[market_pulse] futures integration failed: %s", e)
+        return None
+    deal = body.get("dealTrendInfo") or {}
+    flows = _flows(FUTURES, deal, today, FUTURES_GROUPS)
+    if all(flows[key] is None for key, _field in FUTURES_GROUPS):
+        return None
+    return {"bizdate": _iso(_bizdate(deal)), **flows}
 
 
 def parse_hy_oas(text: str) -> dict | None:
@@ -178,7 +232,8 @@ def get_hy_oas(today: str | None = None, now: float | None = None) -> dict | Non
 
 
 def attach_market_pulse(rows: list) -> bool:
-    """Write each market's pulse into its index row (``row["pulse"]``) and
+    """Write each market's pulse into its index row (``row["pulse"]``), the
+    futures' flows into the KOSPI pulse (``pulse["futures"]``, 8.114) and
     the HY OAS into the US 10Y row (``row["hy_oas"]``) of a Universe row
     list, in place; what did not come back keeps the row's previous value.
     True when any market came back."""
@@ -188,10 +243,15 @@ def attach_market_pulse(rows: list) -> bool:
         row = by_ticker.get(INDEX_TICKER[market])
         if row is None:
             continue
+        old = row.get("pulse") or {}
         pulse = fetch_market_pulse(market)
         if pulse is not None:
             row["pulse"] = pulse
             got = True
+        if market == "KOSPI" and row.get("pulse"):
+            futures = fetch_futures_flows() or old.get("futures")
+            if futures:
+                row["pulse"]["futures"] = futures
     tnx = by_ticker.get("^TNX")
     if tnx is not None:
         hy = get_hy_oas()

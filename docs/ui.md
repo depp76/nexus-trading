@@ -2417,3 +2417,79 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **변경**: Total Asset의 하위 `QTabWidget`에 objectName `SubTabs`, 테마(`theme._qss_tabs`)에 `QTabWidget#SubTabs::pane { top: 8px; }` —
   탭 줄과 표 사이 8px(`TAB_SPACING`과 같은 값). 표 아래 테두리는 그대로 보인다. Strategy 결과 탭 · 종목 차트 창 탭은 그대로.
 - 테스트: `test_assets_trend_calc.py`(탭 줄 아래 8px 이상).
+
+### 8.112 Total Asset 주간 표를 2025년 1주차부터 (2026-12-08, 사용자 지시)
+
+- **문제**: 주간 표는 장부의 첫 기록(2025-02-24, W09)부터 시작해 2025년 1~8주가 없었다.
+- **변경**: `assets_calc.lead_weeks`가 2025-W01(월 2024-12-30)부터 첫 주간 행 앞 주까지 `lead` 행을 만든다
+  (`build()`의 `lead_weeks`, 표가 주간 행 앞에 붙임). 한 주의 마지막 KOSPI 거래일 날짜로, KOSPI 종가와 주간 %(그 앞 금요일 종가 대비)만
+  값이 있고 금액은 0, 누적 % · KOSPI 대비 · TWR은 `-`. 날짜 툴팁 "장부 첫 기록 전의 주: KOSPI만 표시".
+- `weekly`는 그대로라 마감 저장 · 마감 비교 · 요약 · Dashboard 차트와 KPI는 바뀌지 않고, KOSPI 누적 %의 기준도 첫 입금일 그대로.
+  `AssetTrendThread`는 KOSPI를 `KOSPI_FETCH_START`(W01 월요일 2주 전)부터 받는다.
+- 테스트: `test_assets_trend_calc.py` `TestLeadWeeks`, `test_lead_weeks_head_the_table`.
+
+### 8.113 Fable 코드 리뷰 1단계 반영 (2026-12-08, 사용자 지시)
+
+Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계. 전략 계층(기준선 10-14가 바뀌는 것)은 2단계로 따로.
+
+- **주말 시세 캐시** (`data/cache.py`): 토 · 일에도 토요일 08:00 전에 받은 일봉은 한 번 다시 받는다(`_WEEKEND_FINAL`).
+  금요일 장중 봉(국내)이나 미국 금요일 장중 봉이 주말 내내 종가로 쓰이던 것.
+- **수급 캐시** (`data/flows.py`): 마지막 완결 세션보다 뒤의 행(장중 잠정치)은 저장 · 반환하지 않는다. 예전에 저장된 잠정 행은
+  다음 조회가 최근 며칠을 겹쳐 받을 때 확정치로 바뀐다.
+- **미국 등락률** (`data/indicators.py` `_session_clock`): 새 세션 판정을 미국 종목 · 지수 · FX는 뉴욕 날짜로 한다.
+  KST 00~06시(미국 장중)에 1d가 그날 장중 봉 대비(거의 0 %)로 나오던 것. KR 코드와 `_ASIAN_DAY_TICKERS`는 KST 그대로.
+- **언어 전환** (`assets_tab` `export_state` `loaded`): 이전 창에서 계산했던 Total Asset은 새 창에서 바로 다시 계산하고 60초 갱신을 잇는다
+  (Total Asset을 열기 전까지 Dashboard 자산이 멈춰 있던 것).
+- **Total Asset 재계산**: 계산 중에 온 요청은 버리지 않고 끝난 뒤 한 번 더 계산한다(`_rerun_pending`). Trading History의 KIS 체결 반영이
+  `trades_changed`로 Total Asset을 다시 계산하게 한다.
+- **시세 없는 종목**: 일봉이 빈 종목에는 실시간 값을 덮어쓰지 않는다(매입가 평가 안내가 사라지고 TWR이 튀던 것).
+- **Universe 전체 갱신 중**: `all_data`를 비우지 않는다. 갱신 중 더블클릭 · 삭제 · 정렬 · 시장 끄기가 일부만 찬 목록을 보던 것.
+  자동 갱신의 재필터가 한글 조합 중인 글자를 빼던 것도 고침(`filter_table()`).
+- **표 위치 · 정렬**: Trading History는 가격 갱신 때 스크롤을 유지(`_apply_filter(keep_view=True)`), Total Asset 종목별 표는 합계 내림차순을 처음 한 번만.
+- **DART 4분기** (`derive_q4`): 3분기 정정과 같은 날 접수된 연간 정정을 쓴다(그날의 연간 버전이면 그 base 행이 이미 그날의 3분기를 씀).
+  지금 `dart.db` 사본에 다시 계산해 본 결과 바뀌는 행은 0건.
+- **DART 자동 수집**: `backfill_by_stock`이 세그먼트 대기 목록을 종목마다가 아니라 한 번에 읽는다.
+
+### 8.114 Dashboard 국내 수급 칸 · 시장 세 줄 (2026-12-08, 사용자 결정)
+
+- **요청**: 외국인 옆에 기관 순매수 · 선물 · 프로그램을 각각 칸으로. 1줄에 그대로 넣으면 10칸이 되어(칸 너비가 하나라 8.110) 화면이 약 40% 넓어지므로
+  사용자가 "국내 줄 분리"를 골랐다.
+- **배치** (세 줄, 폭은 그대로):
+  - 1줄(국내): `KOSPI · KOSDAQ · 상승 비율 KS · KQ` | `외국인 억 KS · KQ · 기관 억 KS · KQ · K200 선물 억 외 · 기 · 프로그램 억 KS · KQ`
+  - 2줄(미국): `S&P500 · NASDAQ · SOX` — 다른 줄과 같은 폭의 틀 왼쪽에 세 칸(`addStretch`).
+  - 3줄(거시): 8.110 그대로.
+  - 모든 시장 칸은 한 너비(8.110). 미국 줄과 거시 줄의 앞 세 칸은 열이 맞는다.
+- **기관**: 8.110에서 외국인 툴팁 둘째 덩어리였던 것을 제 칸으로. 툴팁은 당일 · 5일 합계.
+- **선물** (`market_pulse.fetch_futures_flows`): KOSPI 200 선물 최근월물(Naver 코드 `FUT`)의 투자자별 순매수, 같은
+  `integration` · `trend` · `price` 경로(갱신마다 호출 1회 + 지난 4거래일은 프로세스당 한 번). 칸은 외국인 · 기관, 툴팁은 외국인 · 기관 · 개인의 당일 · 5일 합계와
+  "만기 주에는 롤오버 매매가 섞인다". **단위 억원**: 2026-12-08 KIS 시장별 투자자 매매동향(`FHPTJ04030000`, `K2I`/`F001`)의
+  외국인 -2,917계약 · -623,829백만원이 Naver -6,238과 일치. KOSPI 지수 행의 `pulse["futures"]`에 실리고, 선물만 실패하면 앞 값을 유지.
+- **프로그램**: 같은 `integration` 응답의 `programTrendInfo`(차익 · 비차익 · 합계, 억원) — 호출 추가 없음. 칸은 합계 KS · KQ, 툴팁은 시장별 차익 · 비차익 · 합계.
+  Naver `trend`에 프로그램이 없어 5일 합계는 없다.
+- 지난 거래일 캐시(`_PAST_FLOWS`)는 외국인 · 기관이 모두 왔을 때 저장(개인은 선물 툴팁에만 씀).
+- 테스트: `test_market_pulse.py`(프로그램 · 선물 5일 합계 · 캐시 · 실패 · KOSPI pulse에 부착 · 실패 시 유지), `test_dashboard_flows.py`(새 칸 · 색 · 툴팁 · 빈 값 · 미국 줄 클릭),
+  `test_dashboard.py`(세 줄 칸 순서 · 폭 · 열), `test_dashboard_indicators.py`(기관 칸). conftest가 `fetch_futures_flows`도 막는다.
+
+### 8.115 Dashboard 시장 칸을 나라별로 (2026-12-08, 사용자 지시)
+
+- **요청**: 시장에서 한국 지표와 미국 지표를 모아서 표시. 8.114의 거시 줄은 USD/KRW · KR 3Y · VKOSPI(한국)와 DXY · US 10Y · VIX · WTI(미국)가 섞여 있었다.
+- **배치** (세 줄, 줄마다 7칸 이하라 폭은 그대로):
+  - 1줄(한국): `KOSPI · KOSDAQ · 상승 비율 KS · KQ · VKOSPI` | `USD/KRW · KR 3Y`
+  - 2줄(한국 수급): `외국인 · 기관 · K200 선물 · 프로그램` (8.114)
+  - 3줄(미국): `S&P500 · NASDAQ · SOX · VIX` | `DXY · US 10Y · WTI` — WTI(NYMEX)는 미국 줄에.
+  - 모든 칸이 한 너비(8.110)라 세 줄의 열과, 넷째 칸 뒤의 구분선이 맞는다. 칸이 적은 줄은 같은 폭의 틀 왼쪽에(`addStretch`).
+- 코드: `ui/dashboard_tab.py` `_MARKET_ROWS`(줄 → 구분선으로 나뉜 묶음 → 키; 키는 `MARKET_INDICES` 티커 또는 `market_pulse` 칸)가 배치의 한 곳.
+  `dashboard_calc.MACRO_TICKERS` · `US_TICKERS` 삭제. 줄은 `_market`(한국) · `_flows`(수급) · `_us`(미국).
+- 테스트: `test_dashboard.py`(줄마다 칸 순서, 모든 카드가 한 번씩, 열 정렬), `test_dashboard_flows.py`(`_strip_of`).
+
+### 8.116 Dashboard 한국 지표를 한 줄로 (2026-12-08, 사용자 지시)
+
+- **요청**: 한국을 1줄로. 8.115는 한국 지표와 한국 수급이 두 줄이었다.
+- **배치** (두 줄):
+  - 1줄(한국, 10칸): `KOSPI · KOSDAQ · 상승 비율 · VKOSPI` | `USD/KRW · KR 3Y` | `외국인 · 기관 · K200 선물 · 프로그램`
+  - 2줄(미국, 7칸): `S&P500 · NASDAQ · SOX · VIX` | `DXY · US 10Y · WTI`
+  - 칸 너비는 하나(8.110)라 앞 여섯 칸과 넷째 칸 뒤의 구분선이 위아래로 맞는다.
+- **폭**: 시장 칸 너비가 가장 넓은 내용(수급 칸, 논리 146px)이고 한국 줄이 가장 긴 줄이 되어 자산 첫 줄 칸이 그 폭에 맞춰 넓어진다.
+  Dashboard 최소 폭 약 1,580px(논리 px, 1.75배 배율 화면의 사용 가능 폭 1,646px 안). 8.114의 "40% 넓어짐"은 칸을 자산 줄 폭에 맞춰 늘린 157px 기준의 추정이었다.
+- 코드: `_MARKET_ROWS`가 두 줄(`_market` 한국, `_us` 미국), `_flows` 줄 삭제. 가장 칸이 많은 줄을 자산 첫 줄 폭에 맞춘다.
+- 테스트: `test_dashboard.py`(한국 10칸 순서 · 열 정렬), `test_dashboard_flows.py` · `test_dashboard_indicators.py`(수급 칸이 한국 줄에).

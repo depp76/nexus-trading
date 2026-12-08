@@ -328,7 +328,7 @@ class TestStaleSignals(_TabMixin, unittest.TestCase):
         rec = lot("k", "005930", "2026-10-01", 1, 100.0)
         tab._open_data = [rec]
         # An exception inside a signal-invoked slot aborts PyQt6; the redraw is not under test.
-        tab._refresh_summary = tab._apply_filter = lambda *a: None
+        tab._refresh_summary = tab._apply_filter = lambda *a, **k: None
         tab._rt_price_thread = object()                 # the current one is someone else
         stale = _Emitter()
         stale.prices.connect(tab._on_realtime_prices_fetched)

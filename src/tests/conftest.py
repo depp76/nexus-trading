@@ -154,6 +154,7 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # Naver or FRED from a test; tests of market_pulse patch _get / the session.
     from data import market_pulse
     monkeypatch.setattr(market_pulse, "fetch_market_pulse", lambda market, today=None: None)
+    monkeypatch.setattr(market_pulse, "fetch_futures_flows", lambda today=None: None)
     monkeypatch.setattr(market_pulse, "get_hy_oas", lambda today=None, now=None: None)
     market_pulse.reset()
 

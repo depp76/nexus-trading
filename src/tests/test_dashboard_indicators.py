@@ -89,9 +89,11 @@ class TestDashboardTooltips(unittest.TestCase):
         cells = self.tab._market_cells
         self.assertIn("tPBR 0.95", cells["^KS11"][0].toolTip())
         self.assertIn("동일가중 격차 -1.00%p", cells["^GSPC"][0].toolTip())
-        foreign = self.tab._market.cells["foreign"][0].toolTip()
-        self.assertIn("기관", foreign)
-        self.assertIn("+3,083억", foreign)
+        # 8.114: the institutions in their own cell (the foreign cell's tooltip in 8.110).
+        inst = self.tab._market.cells["institutional"][0]
+        self.assertIn("+3,083", inst.text())
+        self.assertIn("5일 합계 +1,500억", inst.toolTip())
+        self.assertNotIn("+3,083", self.tab._market.cells["foreign"][0].toolTip())
         self.assertEqual(cells["KR3YT"][0].text(), "3.68%")
         self.assertEqual(cells["DX-Y.NYB"][0].text(), "104.68")
 

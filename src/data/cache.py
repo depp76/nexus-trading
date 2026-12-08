@@ -259,6 +259,11 @@ _HIST_CACHE_STALE_TTL = timedelta(minutes=30)
 # intraday was otherwise served until the cache dropped it (code review/gemini.md
 # 2026-12-08 P2).
 _HIST_DAY_FINAL = time(20, 10)
+# By Saturday 08:00 KST the week's last bars are final everywhere -- the KRX
+# Friday bar since 20:10, the US Friday close since early Saturday. A frame
+# read before then is fetched once more on the weekend (code review fable
+# 2026-12-08 data 1: a Friday intraday bar stood in for the close all weekend).
+_WEEKEND_FINAL = time(8, 0)
 
 # ── Cache efficiency monitoring (see get_historical_data / _log_hist_cache_stats) ──
 # Counters live in one mutable dict rather than two module-level ints so that
@@ -438,10 +443,12 @@ def _hist_df_is_stale(df, fetched_at=None) -> bool:
     if df is None or df.is_empty():
         return False
     now = datetime.now()
-    if now.weekday() >= 5:  # Sat/Sun — markets closed, nothing new to fetch
-        return False
     if fetched_at is not None and now - fetched_at < _HIST_CACHE_STALE_TTL:
         return False
+    if now.weekday() >= 5:  # Sat/Sun: nothing new, but a frame read before the week's bars were final
+        settled = (now - timedelta(days=now.weekday() - 5)).replace(
+            hour=_WEEKEND_FINAL.hour, minute=_WEEKEND_FINAL.minute, second=0, microsecond=0)
+        return fetched_at is not None and fetched_at < settled <= now
     try:
         last_date = df.get_column("Date")[-1]
     except (pl.exceptions.ColumnNotFoundError, IndexError):

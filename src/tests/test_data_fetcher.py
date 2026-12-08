@@ -71,11 +71,18 @@ class TestHistDfIsStale(unittest.TestCase):
         fetched_at = self.MONDAY - timedelta(hours=6)
         self.assertFalse(self._stale(df, fetched_at, self.MONDAY))
 
-    def test_weekend_never_stale(self):
+    def test_weekend_refetches_once_a_frame_read_before_the_bars_settled(self):
+        # Code review fable 2026-12-08 data 1: a Friday intraday bar was served
+        # all weekend. Read before Saturday 08:00 -> fetched once more after it.
         df = _history_ending(self.FRIDAY)
         saturday = datetime(2026, 9, 26, 12, 0)
-        self.assertFalse(self._stale(df, None, saturday))
-        self.assertFalse(self._stale(df, saturday - timedelta(days=2), saturday))
+        sunday = datetime(2026, 9, 27, 12, 0)
+        self.assertFalse(self._stale(df, None, saturday))                            # unknown fetch time
+        self.assertTrue(self._stale(df, datetime(2026, 9, 25, 10, 0), saturday))     # Friday intraday
+        self.assertTrue(self._stale(df, datetime(2026, 9, 25, 23, 40), sunday))      # US Friday intraday
+        self.assertFalse(self._stale(df, datetime(2026, 9, 26, 9, 0), sunday))       # after the bars settled
+        self.assertFalse(self._stale(df, datetime(2026, 9, 25, 23, 40),
+                                     datetime(2026, 9, 26, 7, 0)))                    # before 08:00: not yet
 
     def test_empty_or_none_never_stale(self):
         import polars as pl

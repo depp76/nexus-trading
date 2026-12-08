@@ -157,7 +157,11 @@ def get_investor_flows(ticker: str, start: str, today: date | None = None) -> pl
             # boundary: one ticker's failed fetch falls back to its cached rows; the fetcher catches HTTP errors itself.
             logger.warning("investor flow fetch failed for %s", ticker, exc_info=True)
             fetched, complete = [], False
-        new_rows = _normalise_rows(fetched)
+        # Only completed sessions: a row of today read during the session is
+        # provisional, and once cached it was never fetched again (code review
+        # fable 2026-12-08 data 3). The next fetch overlaps the newest rows, so
+        # one cached before this rule is replaced then.
+        new_rows = {k: r for k, r in _normalise_rows(fetched).items() if k <= last_needed.isoformat()}
         if new_rows and not complete and newest is not None and min(new_rows) > newest.isoformat():
             # A walk cut short by a failed page that does not reach back to the cached
             # rows would leave a gap behind the new newest row, which later calls would
@@ -175,7 +179,7 @@ def get_investor_flows(ticker: str, start: str, today: date | None = None) -> pl
                     cache["covers_from"] = _merged_covers_from(cache.get("covers_from"), disk_newest, start_d)
                 _save_cache(ticker, cache)
             rows = cache["rows"]
-    return _rows_to_frame(rows, start_d)
+    return _rows_to_frame({k: r for k, r in rows.items() if k <= last_needed.isoformat()}, start_d)
 
 
 def _merged_covers_from(disk_covers_from, disk_newest, start_d: date) -> str:

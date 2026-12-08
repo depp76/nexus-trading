@@ -61,6 +61,23 @@ class TestInvestorFlows(unittest.TestCase):
             self.assertEqual(df.height, 0)
             self.assertIn("Date", df.columns)
 
+    def test_todays_provisional_row_is_neither_cached_nor_returned(self):
+        # Code review fable 2026-12-08 data 3: a row of today read during the
+        # session was cached, and the next day never fetched it again.
+        def rows_to(day, foreigner):
+            return [{"Date": d, "Close": 1000, "Foreigner": foreigner, "Institution": 0, "Retail": 0}
+                    for d in ("2026.09.25", "2026.09.28", day)]
+        with patch.object(flows, "fetch_investor_trend_paged", return_value=(rows_to("2026.09.29", 1), True)):
+            df = flows.get_investor_flows("005930", "2026-09-25", today=date(2026, 9, 29))
+        self.assertEqual(str(df.get_column("Date")[-1]), "2026-09-28")       # today's row left out
+        with open(os.path.join(self.tmp.name, "005930.json"), encoding="utf-8") as f:
+            self.assertNotIn("2026-09-29", json.load(f)["rows"])
+        with patch.object(flows, "fetch_investor_trend_paged",
+                          return_value=(rows_to("2026.09.29", 99), True)) as fetch:  # the final row
+            df = flows.get_investor_flows("005930", "2026-09-25", today=date(2026, 9, 30))
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(df.get_column("Foreigner")[-1], 99.0)
+
     def test_last_expected_session_skips_weekends(self):
         self.assertEqual(flows._last_expected_session(date(2026, 9, 28)), date(2026, 9, 25))   # Mon -> Fri
         self.assertEqual(flows._last_expected_session(date(2026, 9, 30)), date(2026, 9, 29))   # Wed -> Tue

@@ -182,6 +182,21 @@ class TestFullRefreshFailure(unittest.TestCase):
         self.assertEqual(syncs, [])
         save.assert_called_once()
 
+    def test_rows_stay_while_a_full_refresh_runs(self):
+        # Code review fable 2026-12-08 ui 3: refresh_data emptied all_data and
+        # each market refilled it, so a double-click or a market switched off
+        # mid-refresh read a partial list (and could save it).
+        from ui.universe_tab import UniverseTab
+        tab = self._tab()
+        rows = [self._row("A", "KOSPI"), self._row("B", "KOSDAQ")]
+        tab.all_data = list(rows)
+        with patch("ui.universe_tab.AllDataFetchThread"):
+            UniverseTab.refresh_data(tab)
+        self.assertEqual(tab.all_data, rows)
+        with patch("ui.universe_tab.stale_sender", return_value=False):
+            tab.on_market_loaded("KOSPI", [self._row("A2", "KOSPI")])
+        self.assertEqual(tab.all_data, rows)
+
     def test_empty_table_never_overwrites_the_cache(self):
         tab = self._tab()
         tab.all_data = []

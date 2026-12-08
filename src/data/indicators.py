@@ -207,6 +207,22 @@ _SETTLED_AT = {True: (ZoneInfo("Asia/Seoul"), time(20, 10)),           # NXT clo
                False: (ZoneInfo("America/New_York"), time(16, 15))}    # US closes 16:00 ET
 # NXT's pre-market opens 08:00 KST: before it no KR stock trades in a new session.
 _KR_FIRST_TRADE = time(8, 0)
+# Non-KR series whose sessions run on the Korean / Japanese day: their bars
+# are dated in KST like a KR stock's. Every other non-KR ticker (US stocks,
+# Yahoo's US indices, futures, FX) is dated on the New York day.
+_ASIAN_DAY_TICKERS = frozenset({"^KS11", "^KQ11", "KS11", "KQ11", "KOSPI", "KOSDAQ", "VKOSPI",
+                                "KR3YT", "JP10YT", "^N225"})
+
+
+def _session_clock(ticker: str) -> datetime:
+    """`now` on the clock the ticker's daily bars are dated by (naive): KST for
+    KR codes and _ASIAN_DAY_TICKERS, New York time otherwise. Between 00:00 and
+    06:00 KST the US session of the day before is live; compared against the
+    KST date, its partial bar read as an old one and 1d measured against it
+    (code review fable 2026-12-08 data 2)."""
+    if is_kr_code(ticker) or ticker in _ASIAN_DAY_TICKERS:
+        return datetime.now()
+    return datetime.now(ZoneInfo("America/New_York")).replace(tzinfo=None)
 # A KRX bar moves at most 30 % a day: a larger step between two bars is an
 # adjustment (split, rights) the two bars do not share, so they are not compared.
 _KR_LIMIT = 0.30
@@ -304,7 +320,8 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
             return changes
 
         last_date = hist.get_column("Date").cast(pl.Date)[-1]
-        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, today, quote_date,
+        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, _session_clock(ticker),
+                                           quote_date,
                                            kr=is_kr_code(ticker))
         _fill_period_changes(changes, closes, current_i, current_price, mode)
 

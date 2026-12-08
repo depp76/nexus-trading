@@ -329,6 +329,7 @@ class MainWindow(QMainWindow):
         between them (original order)."""
         # The cash check after a KIS 조회 runs on Total Asset, which owns the ledger (docs/ui.md 8.66).
         self.trading_history_tab.cash_check_requested.connect(self.trading_record_tab.run_cash_check)
+        self.trading_history_tab.trades_changed.connect(self.trading_record_tab.on_trades_changed)
         self.trading_history_tab.status_message.connect(self._on_thread_status_message)
         self.trading_record_tab.status_message.connect(self._on_thread_status_message)
         # Fetch progress goes to the header, not the footer row (docs/ui.md 8.56).

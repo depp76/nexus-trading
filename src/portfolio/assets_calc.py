@@ -641,6 +641,46 @@ def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
     return new, diffs
 
 
+# The weekly table starts here even though the ledger begins later (user
+# direction 2026-12-08, docs/ui.md 8.112): the weeks before the first entry
+# are lead rows with KOSPI only. The Monday of 2025-W01 (2024-12-30).
+LEAD_START = _dt.date.fromisocalendar(2025, 1, 1).isoformat()
+# KOSPI is read from here, so the first lead week has a weekly change.
+KOSPI_FETCH_START = (_dt.date.fromisoformat(LEAD_START) - _dt.timedelta(days=14)).isoformat()
+
+
+def lead_weeks(weekly: list[dict], kospi: Series, fx: Series) -> list[dict]:
+    """The weeks from LEAD_START to the one before the first weekly row
+    (docs/ui.md 8.112): KOSPI's close and weekly change, every amount 0 and
+    every rate of the account None (there was no money yet), `lead` True.
+    They are shown only: no snapshot, summary, chart or KPI reads them, and
+    KOSPI's cumulative change keeps the first deposit as its base."""
+    if not kospi:
+        return []
+    first_week = week_of(weekly[0]["date"]) if weekly else None
+    last: dict[tuple, str] = {}
+    for day in kospi.dates:
+        key = week_of(day)
+        if day >= LEAD_START and (first_week is None or key < first_week):
+            last[key] = day
+    out = []
+    for key in sorted(last):
+        day = last[key]
+        k = kospi.at(day)
+        monday = _dt.date.fromisocalendar(key[0], key[1], 1).isoformat()
+        pk = kospi.at((_dt.date.fromisoformat(monday) - _dt.timedelta(days=3)).isoformat())   # the Friday before
+        row = {"date": day, "week": f"W{key[1]:02d}", "lead": True, "fx": fx.at(day) if fx else None,
+               "kospi": k, "kospi_week": k / pk - 1.0 if k and pk else None,
+               "kospi_cum": None, "kospi_cum_usd": None, "kospi_week_usd": None,
+               "excess": None, "excess_usd": None, "week_twr": None, "week_twr_usd": None,
+               "twr": None, "twr_usd": None, "principal_usd": 0.0}
+        for name in ("total", "week_flow", "week_pl", "cum_pl", "stocks", "cash", "cma",
+                     "withdrawal", "principal", "securities"):
+            row[name] = 0.0
+        out.append(row)
+    return out
+
+
 def build(inputs: dict, today: str) -> dict:
     """Everything the tab shows, from AssetTrendThread's result (its
     "splits": orig_key -> KIS-settled buy factor, docs/ui.md 8.58; "snapshots":
@@ -665,7 +705,7 @@ def build(inputs: dict, today: str) -> dict:
         row["lagging"] = lagging_tickers(trades, prices, us, kospi, us_sessions, row["date"])
     snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, inputs.get("snapshots") or {}, today,
                                                        inputs.get("fx_source", "base"))
-    return {"daily": daily, "weekly": weekly,
+    return {"daily": daily, "weekly": weekly, "lead_weeks": lead_weeks(weekly, kospi, fx),
             "snapshot_new": snapshot_new, "snapshot_diffs": snapshot_diffs,
             "snapshots": dict(inputs.get("snapshots") or {}), "today": today,
             "summary": summary(daily, kospi, today[:4]),
