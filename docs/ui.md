@@ -2270,3 +2270,52 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **평소 KIS 호출**: History 현재가가 Naver로 옮겨 0건. 남는 것은 계좌 조회(8.103).
 - 테스트: `test_quotes.py` 10개(순서, 같은 호출 안 대체, 일부 누락, 3번 실패 후 건너뛰기와 복귀, 모두 실패, 정규장 밖 NXT, 지수 별칭, 머리줄 문구 · 점),
   `test_kis_realtime.py`(복수종목 30개씩, NXT 0 → KRX, 오류 응답, 지수), 2026-12-07 리뷰 테스트를 새 경로로 옮김.
+
+### 8.103 KIS는 계좌용: 투자자 동향은 Naver 우선 · 잔고 점검의 배당 일정은 하루 한 번 (2026-12-08, 사용자 지시)
+
+- 원칙(사용자 결정): KIS는 매매 내역 · 계좌(잔고, CMA, 체결, 매매 비용, 권리)에만 평소에 쓰고, 나머지는 Naver. KIS는 Naver가 답하지 않을 때의 대체.
+- **투자자 동향**(종목 차트 창의 60일): `data.flows.fetch_investor_trend` — Naver `/trend` 먼저, 아무것도 없으면 KIS `inquire-investor`
+  (`kis.fetch_kis_investor_trend`, 이제 대체 전용이고 실패하면 예외). 지금까지는 KIS 먼저였다(차트를 열 때마다 KIS 1건). 두 출처 모두 외국인 · 기관 · 개인.
+  지수(KOSPI · KOSDAQ)는 Naver 지수 동향 그대로. `kis.py`는 더 이상 `naver.py`를 import하지 않는다.
+- **잔고 점검의 배당 일정**(`KisCashThread`, 30분마다): 보유 종목마다 KIS 예탁원 배당 일정을 캐시 없이 불렀다(오늘 EGW00201의 상당수).
+  `dividend_schedule.get_dividend_schedule_since(code, since)`: 같은 캐시(`cache/ksd_dividends.json`)에서 종목당 하루 한 번만 KIS에 묻고,
+  더 이른 `since`를 물으면 다시 받는다. 실패하면 캐시를 준다.
+- **남는 평소 KIS 호출**: 30분마다 잔고 1 · 체결 1~2 · 비용 1(새 체결이 있을 때) · CMA 1 · 권리 1, 배당 일정은 종목당 하루 1, 휴장일은 하루 1 이하.
+  하루 수천 건(8.101 당시)에서 하루 약 300건 이하로.
+- 테스트: `test_dividend_schedule.py`(하루 한 번 · 이른 since · 실패 시 캐시, 투자자 동향 순서 · 지수), `test_review_2026_12_02.py`(KIS null 응답은 예외, 호출자는 빈 목록).
+
+### 8.104 국내 일봉: Naver가 비면 KIS 수정주가 — 차트와 Total Asset만 (2026-12-08, 사용자 지시)
+
+- **배경**: 국내 종목 일봉은 Naver 차트 API(`siseJson`) 하나뿐이었다. 비면 yfinance(`005930`은 Yahoo에 없음) → FDR로 넘어가 사실상 빈 프레임이었다.
+  지수는 이미 Yahoo `^KS11` · `^KQ11`로 이어진다(변경 없음).
+- **`history.kr_daily_history(code, start)`**: Naver → (`kis_history_fallback()` 안에서만) KIS 일별 시세 수정주가(`raw_prices.get_kis_daily_history`,
+  100영업일씩, 오늘 장중 봉 포함, Naver와 같은 열 · float). `get_historical_data`와 차트의 `_load_ohlcv_window`가 KR 종목에 쓴다.
+- **허용 범위**: `StockMaThread`(차트 창)와 `AssetTrendThread`(Total Asset 보유 종목 평가)의 `run()`만 컨텍스트를 연다(`contextvars`, 그 스레드에만).
+  Universe 새로 고침(수백 종목)과 전략 데이터셋은 열지 않는다 — Naver 차단이 KIS 수천 건이 되지 않도록. 풀 작업자에는 이어지지 않는다(History 분할 점검은 제외).
+- `raw_prices._get_page`가 `kis._kis_get`을 거친다: 다른 KIS 호출과 같은 간격(8.101), 토큰 재발급 · 초당 한도 재시도도 그쪽. 개발 구간 가드(`RAW_DEV_END`)는 A5 · 교차 점검 함수에 그대로.
+- **실측**(2026-12-08): 삼성전자 2025-11-01~ 270행 KIS 0.5초. Naver 연결을 막으면 컨텍스트 밖 0행, 안 270행.
+  두 출처의 종가는 2026-09-14부터 51일이 1% 안팎 다르다(KIS는 KRX 종가). 원인 조사는 별도(8.105 참고).
+- 테스트: `test_kr_history_fallback.py` 7개(순서, 컨텍스트 안/밖, KIS 실패, 스레드별, `get_historical_data` 경유, KIS 페이지 → Naver 모양 · 오늘까지).
+
+### 8.105 공급자 점검 도구 · Naver가 막힐 때 남는 빈자리 (2026-12-08)
+
+- **`python -m data.provider_check [CODE ...]`**(src에서): 실시간 시세 · 지수 · 일봉 · 투자자 동향을 공급자마다 한 번씩 직접 불러
+  성공 여부, 걸린 시간, 값을 한 표로 보여 준다(교체 사슬을 거치지 않아 쉬고 있는 공급자도 묻는다). 캐시 · DB에 아무것도 쓰지 않는다. KIS 호출 약 10건.
+  Naver 항목이 하나라도 실패하면 종료 코드 1. 2026-12-08 실행: 여덟 항목 모두 ok, 같은 값.
+- **Naver가 막혔을 때**(8.102~8.104 이후):
+
+| 화면이 쓰는 것 | Naver 대신 | 상태 |
+|---|---|---|
+| 실시간 시세(Universe, History, Total Asset 오늘 값) | KIS 관심종목 시세 | 자동 전환(8.102), 머리줄 경고 |
+| KOSPI · KOSDAQ 현재 지수 | KIS 업종 지수 | 자동 전환(8.102) |
+| 국내 종목 일봉 — 차트 창, Total Asset | KIS 수정주가 일봉 | 자동 전환(8.104) |
+| 국내 종목 일봉 — Universe 지표, 전략 데이터셋 | 없음(yfinance/FDR로 넘어가 사실상 빈 값) | 남은 빈자리. 수백 종목이라 KIS로 돌리지 않음 |
+| 지수 일봉 | Yahoo `^KS11` · `^KQ11` | 원래부터 |
+| 투자자 동향 60일(차트) | KIS `inquire-investor` | 자동 전환(8.103) |
+| 투자자 동향 수년치(전략 A3-A5, `data.flows`) | 없음 | 남은 빈자리(캐시분은 그대로) |
+| PER · 선행 BPS(Universe) | 없음 | 남은 빈자리 |
+| 매매기준율(Total Asset 환산) | Yahoo 환율 | 원래부터(`fx_source`) |
+
+- **확인할 것**: 실측 중 Naver 일봉 종가와 KIS(KRX) 종가가 2026-09-14부터 51영업일 1% 안팎 다르다(삼성전자, 예: 12-04 Naver 190,900 · KIS 188,800).
+  그 전은 같다. Naver 일봉 종가가 KRX 종가가 아닐 수 있다(NXT 포함 통합 종가 등). Total Asset 평가, 지표, 차트가 이 종가를 쓰므로 별도로 조사한다.
+- 테스트: `test_provider_check.py`(Naver 실패 표시 · 종료 코드, 네트워크 없음).

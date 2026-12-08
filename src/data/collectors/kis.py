@@ -1,7 +1,7 @@
 """data/collectors/kis.py — Korea Investment & Securities (KIS) REST client:
 the account (balance, CMA, executions, trade costs, rights), the KSD dividend
 schedule, the KRX holidays, and the quotes and investor trend that data.quotes /
-fetch_investor_trend fall back to when Naver fails (docs/ui.md 8.102, 8.103).
+data.flows.fetch_investor_trend fall back to when Naver fails (docs/ui.md 8.102, 8.103).
 
 Replaces data/collectors/kiwoom.py. Real (live) trading environment only. The
 WebSocket tick feed (H0STCNT0) was removed on 2026-12-08 (8.102): the live
@@ -18,7 +18,6 @@ import requests
 
 from paths import KIS_TOKEN_CACHE_FILE
 from data.cache import PAYLOAD_ERRORS, _KIS_SESSION, load_json_cache, save_json_cache
-from data.collectors.naver import _fetch_investor_trend_naver, _fetch_index_investor_trend
 
 logger = logging.getLogger(__name__)
 
@@ -826,38 +825,26 @@ def fetch_kis_executions(start, end=None, today=None) -> list:
     return out
 
 
-def fetch_investor_trend(ticker: str, days: int = 60) -> list:
-    """Fetches investor net-purchase data via KIS inquire-investor (FHKST01010900).
-
-    Falls back to Naver scraping if the KIS call fails or returns nothing.
+def fetch_kis_investor_trend(ticker: str, days: int = 60) -> list:
+    """Investor net purchases of one stock via KIS inquire-investor
+    (FHKST01010900), newest first, up to `days` rows; data.flows.fetch_investor_trend
+    asks it when Naver gives nothing (docs/ui.md 8.103; it was the first source
+    until then). Raises a KIS_ERRORS member on failure.
 
     Confirmed against live output (2026-09-13): this TR only breaks investors into
     Foreigner/Institution/Retail (frgn_ntby_qty/orgn_ntby_qty/prsn_ntby_qty) — unlike
     Kiwoom's ka10059, it has no separate InvestmentTrust/PrivateEquity sub-fields, so
     those two columns are always 0 here (StockMaDialog already hides zero-only columns).
     """
-    if isinstance(ticker, str) and ticker.isdigit():
-        ticker = ticker.zfill(6)
-    elif isinstance(ticker, int):
-        ticker = f"{ticker:06d}"
-
-    if ticker in ("KS11", "KQ11", "KOSPI", "KOSDAQ", "^KS11", "^KQ11"):
-        market_str = "KOSPI" if ticker in ("KS11", "KOSPI", "^KS11") else "KOSDAQ"
-        return _fetch_index_investor_trend(market_str, days)
-
-    try:
-        r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-investor", "FHKST01010900",
-                     {"FID_INPUT_ISCD": ticker, "FID_COND_MRKT_DIV_CODE": "J"}, timeout=8)
-        r.raise_for_status()
-        d = r.json()
-        if d.get("rt_cd") != "0":
-            raise RuntimeError(d.get("msg1", "unknown error"))
-        items = d.get("output", [])
-        if not isinstance(items, list):      # "output": null with rt_cd 0: no usable reply, ask Naver
-            raise ValueError(f"unexpected inquire-investor output: {type(items).__name__}")
-    except KIS_ERRORS:
-        logger.warning("[fetch_investor_trend] KIS inquire-investor failed, falling back to Naver", exc_info=True)
-        return _fetch_investor_trend_naver(ticker, days)
+    r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-investor", "FHKST01010900",
+                 {"FID_INPUT_ISCD": ticker, "FID_COND_MRKT_DIV_CODE": "J"}, timeout=8)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(d.get("msg1", "unknown error"))
+    items = d.get("output", [])
+    if not isinstance(items, list):      # "output": null with rt_cd 0: no usable reply
+        raise ValueError(f"unexpected inquire-investor output: {type(items).__name__}")
 
     rows = []
     for item in items[:days]:
@@ -885,9 +872,5 @@ def fetch_investor_trend(ticker: str, days: int = 60) -> list:
             "InvestmentTrust": _signed("ivtr_ntby_qty"),
             "PrivateEquity": _signed("orgn_prvt_ntby_qty"),
         })
-
-    if not rows:
-        logger.warning("[fetch_investor_trend] KIS returned no rows, falling back to Naver")
-        return _fetch_investor_trend_naver(ticker, days)
 
     return rows

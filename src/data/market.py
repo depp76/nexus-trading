@@ -31,7 +31,7 @@ from data.listing import (
     _get_listing_with_norm,
     _fetch_kr_listing_fdr_fallback,
 )
-from data.history import get_historical_data
+from data.history import get_historical_data, kr_daily_history
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import (
     _fast_kr_history,
@@ -589,7 +589,8 @@ def _load_ohlcv_window(ticker: str, start: str, end: str = None) -> pl.DataFrame
 
     naver_code = _naver_code_for(ticker)
     if naver_code is not None:
-        df_kr = _fast_kr_history(naver_code, start)
+        # A stock code may come from KIS when Naver gives nothing (8.104, the chart's context).
+        df_kr = kr_daily_history(naver_code, start) if is_kr_code(naver_code) else _fast_kr_history(naver_code, start)
         if not df_kr.is_empty():
             if end:
                 end_dt = datetime.strptime(end, "%Y-%m-%d").date()

@@ -139,8 +139,10 @@ class StockMaThread(QThread):
         self.variant = variant      # the strategy variant whose chart lines to draw (None: default)
 
     def run(self):
+        from data_fetcher import kis_history_fallback
         try:
-            self._run()
+            with kis_history_fallback():          # KIS's daily bars when Naver gives none (8.104)
+                self._run()
         except Exception as e:
             # boundary: QThread.run; always emit so the caller's loading state ends (review_agy H7).
             logger.error("StockMaThread failed for %s", self.ticker, exc_info=True)

@@ -62,8 +62,38 @@ def get_dividend_schedule(code: str, pay_dates: list[str], today: str | None = N
                 logger.warning("dividend schedule fetch failed for %s, serving the cache: %s", code, kis_error_text(e))
                 return rows
             raise
-        merged = {(r.get("record_date"), r.get("kind"), r.get("pay_date")): r for r in rows + fresh}
-        rows = sorted(merged.values(), key=lambda r: (r.get("record_date") or "", r.get("pay_date") or ""))
-        data[code] = {"fetched": today, "rows": rows}
+        rows = _merge(rows, fresh)
+        data[code] = {"fetched": today, "since": min(start, entry.get("since") or start), "rows": rows}
         _save(data)
         return rows
+
+
+def _merge(rows: list[dict], fresh: list[dict]) -> list[dict]:
+    merged = {(r.get("record_date"), r.get("kind"), r.get("pay_date")): r for r in rows + fresh}
+    return sorted(merged.values(), key=lambda r: (r.get("record_date") or "", r.get("pay_date") or ""))
+
+
+def get_dividend_schedule_since(code: str, since: str, today: str | None = None) -> list[dict]:
+    """The schedule rows of `code` whose record date is `since` or later, for
+    Total Asset's cash check (docs/ui.md 8.103): fetched from KIS at most once a
+    day per stock and kept in the same cache -- the check runs every 30
+    minutes and used to ask KIS for every held stock each time. Rows already
+    fetched today are served as they are; a failed fetch serves the cache, and
+    raises a KIS_ERRORS member only when nothing is cached."""
+    today = today or _dt.date.today().isoformat()
+    with _LOCK:
+        data = _load()
+        entry = data.get(code) or {}
+        rows = list(entry.get("rows") or [])
+        if entry.get("fetched") != today or entry.get("since", "9999") > since:
+            try:
+                fresh = fetch_ksd_dividends(code, since, today)
+            except KIS_ERRORS as e:
+                if not rows:
+                    raise
+                logger.warning("dividend schedule fetch failed for %s, serving the cache: %s", code, kis_error_text(e))
+            else:
+                rows = _merge(rows, fresh)
+                data[code] = {"fetched": today, "since": min(since, entry.get("since") or since), "rows": rows}
+                _save(data)
+        return [r for r in rows if (r.get("record_date") or "") >= since]

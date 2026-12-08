@@ -229,8 +229,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Naver frgn page, cached per ticker under `cache/investor_flows/`), `rates.py`
   (`get_cd91_series`: ECOS with `ECOS_API_KEY`, else `cd91.csv`, else empty), `krx_calendar.py`
   (`get_krx_sessions`: open days from the KIS holiday API, cached in `cache/krx_calendar.json`; `is_krx_session_open`: `kis.is_krx_market_open` plus the holidays, docs/ui.md 8.97),
-  `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window) and
-  `price_crosscheck.py` (report-only KIS vs Naver comparison, `python -m data.price_crosscheck`)
+  `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window; `get_kis_daily_history`, up to today, is `history.kr_daily_history`'s fallback inside `kis_history_fallback()` -- the MA chart and Total Asset only, docs/ui.md 8.104) and
+  `price_crosscheck.py` (report-only KIS vs Naver comparison, `python -m data.price_crosscheck`), `provider_check.py`
+  (`python -m data.provider_check [CODE ...]`: one live call per provider of each feed, side by side, exit 1 when a Naver feed fails; docs/ui.md 8.105)
   -> `quotes.py` (since 2026-12-08, docs/ui.md 8.102: the one entry point for live KR quotes --
   `get_kr_quotes` / `get_kr_prices` / `get_kr_index_prices` through a provider chain, Naver then KIS's
   multi-stock / index quotes, a provider put aside after three failures in a row for ten minutes;

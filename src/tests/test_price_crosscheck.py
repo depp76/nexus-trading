@@ -85,12 +85,11 @@ class TestAdjustedSwitch(unittest.TestCase):
             def json(self):
                 return {"rt_cd": "0", "output2": []}
 
-        def fake_get(url, headers, params, timeout):
+        def fake_get(path, tr_id, params, timeout):
             seen.append(params["FID_ORG_ADJ_PRC"])
             return Resp()
 
-        with patch.object(raw_prices, "_kis_headers", return_value={}), \
-                patch.object(raw_prices._KIS_SESSION, "get", side_effect=fake_get):
+        with patch.object(raw_prices, "_kis_get", side_effect=fake_get):
             fn("005930", D1, D3)
         return seen
 

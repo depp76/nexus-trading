@@ -346,7 +346,8 @@ class KisCashThread(QThread):
         self._auto = auto
 
     def run(self):
-        from data_fetcher import fetch_account_balance, fetch_cma_balance, fetch_kis_period_rights, fetch_ksd_dividends
+        from data_fetcher import (fetch_account_balance, fetch_cma_balance, fetch_kis_period_rights,
+                                  get_dividend_schedule_since)
         result = {"cma": float("nan"), "cma_error": "", "rights": [], "schedule": {}, "dividend_error": "",
                   "auto": self._auto}
         if self._balances is not None:
@@ -375,7 +376,9 @@ class KisCashThread(QThread):
                 if self.isInterruptionRequested():
                     return
                 try:
-                    result["schedule"][ticker] = fetch_ksd_dividends(ticker, since, today)
+                    # Cached, KIS at most once a day a stock (docs/ui.md 8.103): this
+                    # check runs every 30 minutes and asked KIS for every stock each time.
+                    result["schedule"][ticker] = get_dividend_schedule_since(ticker, since, today)
                 except Exception as e:
                     # boundary: one stock's schedule must not stop the others.
                     result["dividend_error"] = _kis_failed(f"KIS dividend schedule fetch failed for {ticker}", e)
@@ -436,6 +439,11 @@ class AssetTrendThread(QThread):
     finished = pyqtSignal(object, str)
 
     def run(self):
+        from data_fetcher import kis_history_fallback
+        with kis_history_fallback():              # KIS's daily bars when Naver gives none (8.104)
+            self._run()
+
+    def _run(self):
         import trade_db
         from data_fetcher import get_usd_krw_base_history, get_usd_krw_history
         try:
