@@ -54,7 +54,7 @@ def is_krx_market_open() -> bool:
     calendar (the KIS holiday API and its cache) lives a layer above this
     module, in data.krx_calendar -- ``krx_calendar.is_krx_session_open()`` is
     this check plus the calendar, and what a caller that must tell a holiday
-    from a session passes to fetch_kis_realtime_prices(krx_open=...).
+    from a session (data.quotes' KIS fallback, the NXT switch) uses.
     """
     now_kst = datetime.now(_KST)
     if now_kst.weekday() >= 5:  # Saturday (5) or Sunday (6)
@@ -351,6 +351,11 @@ def _kis_get(path: str, tr_id: str, params: dict, timeout: float, tr_cont: str =
         if rate_waits and _rate_limited(r):
             wait = rate_waits.pop(0)
             logger.info("[KIS %s] over the per-second limit; retrying in %.1fs", tr_id, wait)
+            # Hold every thread's next slot back too: the others kept sending at
+            # the pace during this back-off and drew EGW00201 in turn (code
+            # review/gemini.md 2026-12-08 P1).
+            with _KIS_RATE_LOCK:
+                _KIS_NEXT_SLOT[0] = max(_KIS_NEXT_SLOT[0], time.monotonic() + wait)
             time.sleep(wait)
             continue
         return r
@@ -402,13 +407,20 @@ def fetch_kis_multi_quotes(codes: list, nxt: bool = False) -> dict:
     `nxt` (the live displays outside the KRX session, docs/ui.md 8.97): the
     price is NXT's where NXT trades the stock, the KRX one otherwise;
     krx_price is always KRX's. A failed NXT call leaves the KRX prices
-    (code review/codex.md 2026-12-07 P1 4). Raises a KIS_ERRORS member when
-    the KRX call fails."""
+    (code review/codex.md 2026-12-07 P1 4). A chunk whose KRX call fails is
+    left out and the others are returned (code review/gemini.md 2026-12-08
+    P1); the first failure is raised only when every chunk failed."""
     codes = list(dict.fromkeys(c for c in codes if c))
     out: dict = {}
+    first_error = None
     for start in range(0, len(codes), _MULTI_QUOTE_MAX):
         chunk = codes[start:start + _MULTI_QUOTE_MAX]
-        krx = _multi_quote_batch(chunk, "J")
+        try:
+            krx = _multi_quote_batch(chunk, "J")
+        except KIS_ERRORS as e:
+            logger.warning("[intstock-multprice] %d quotes failed: %s", len(chunk), kis_error_text(e))
+            first_error = first_error or e
+            continue
         nx = {}
         if nxt:
             try:
@@ -420,6 +432,8 @@ def fetch_kis_multi_quotes(codes: list, nxt: bool = False) -> dict:
             p = nx.get(code) or k
             if p is not None:
                 out[code] = (p, k)
+    if first_error is not None and not out:
+        raise first_error
     return out
 
 
@@ -429,22 +443,31 @@ _KIS_INDEX_CODES = {"KOSPI": "0001", "KOSDAQ": "1001"}
 
 def fetch_kis_index_prices(names=("KOSPI", "KOSDAQ")) -> dict:
     """{name: level} of KOSPI / KOSDAQ now (the fallback of data.quotes'
-    index quotes, docs/ui.md 8.102); an unreadable one is left out. Raises a
-    KIS_ERRORS member on failure."""
+    index quotes, docs/ui.md 8.102); an unreadable or failed one is left out
+    (code review/gemini.md 2026-12-08 P1). Raises the first KIS_ERRORS member
+    when no index was read and a call failed."""
     out = {}
+    first_error = None
     for name in names:
         code = _KIS_INDEX_CODES.get(name)
         if code is None:
             continue
-        r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-index-price", "FHPUP02100000",
-                     {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": code}, timeout=10)
-        r.raise_for_status()
-        d = r.json()
-        if d.get("rt_cd") != "0":
-            raise RuntimeError(f"[inquire-index-price] KIS API error: {d.get('msg1', d)}")
+        try:
+            r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-index-price", "FHPUP02100000",
+                         {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": code}, timeout=10)
+            r.raise_for_status()
+            d = r.json()
+            if d.get("rt_cd") != "0":
+                raise RuntimeError(f"[inquire-index-price] KIS API error: {d.get('msg1', d)}")
+        except KIS_ERRORS as e:
+            logger.warning("[inquire-index-price] %s failed: %s", name, kis_error_text(e))
+            first_error = first_error or e
+            continue
         level = _to_float_or_none((d.get("output") or {}).get("bstp_nmix_prpr"))
         if level is not None and level > 0:
             out[name] = level
+    if first_error is not None and not out:
+        raise first_error
     return out
 
 
@@ -555,7 +578,6 @@ def fetch_account_balance() -> dict:
             complete = True
             break
         fk, nk = d.get("ctx_area_fk100", ""), d.get("ctx_area_nk100", "")
-        time.sleep(0.1)           # KIS allows ~20 calls a second; stay well under
     if not complete:
         logger.warning("[inquire-balance] stopped after %d pages; holdings may be incomplete", _BALANCE_MAX_PAGES)
     return {"deposit": _deposit_of(summary), "holdings": holdings, "holdings_complete": complete}
@@ -722,7 +744,6 @@ def _fetch_ccld_pages(tr_id: str, cano: str, prdt: str, start, end) -> list:
         if r.headers.get("tr_cont") not in ("M", "F"):
             return rows
         fk, nk = d.get("ctx_area_fk100", ""), d.get("ctx_area_nk100", "")
-        time.sleep(0.1)           # KIS allows ~20 calls a second; stay well under
     raise _CcldPageLimit(f"[inquire-daily-ccld {tr_id}] more than {_CCLD_MAX_PAGES} pages for "
                          f"{start:%Y-%m-%d}..{end:%Y-%m-%d}; executions not imported")
 
@@ -799,7 +820,6 @@ def fetch_kis_trade_costs(start, end=None, today=None) -> list:
         if r.headers.get("tr_cont") not in ("M", "F"):
             break
         fk, nk = d.get("ctx_area_fk100", ""), d.get("ctx_area_nk100", "")
-        time.sleep(0.1)
     else:
         logger.warning("[inquire-period-trade-profit] stopped after %d pages", _TRADE_PROFIT_MAX_PAGES)
     return [c for c in (parse_trade_cost(r) for r in rows) if c is not None]

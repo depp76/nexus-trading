@@ -141,32 +141,51 @@ def fetch_naver_realtime_quotes(tickers: list, nxt: bool = False) -> dict:
     """Batch-fetch real-time quotes for Korean stocks using Naver mobile polling API:
     {code: NaverQuote}. `nxt=True` (the live displays of Trading Universe and
     Trading History, docs/ui.md 8.97) takes the NXT price in NXT's pre- /
-    after-market as the quote's `price`; `krx_price` is the KRX price either way."""
+    after-market as the quote's `price`; `krx_price` is the KRX price either way.
+
+    A failed request (network error, a non-200 status, an unreadable reply) is
+    told apart from an answer that has no quote for the codes (a suspended or
+    delisted one): when no chunk answers, the first failure is raised (a
+    PAYLOAD_ERRORS member), so data.quotes counts it against Naver; a chunk that
+    answers with nothing returns {} (code review/gemini.md 2026-12-08 P1). An
+    item without its code is skipped."""
     if not tickers:
         return {}
     chunk_size = 50
     chunks = [tickers[i:i + chunk_size] for i in range(0, len(tickers), chunk_size)]
 
-    def _fetch_chunk(chunk) -> dict:
+    def _fetch_chunk(chunk) -> tuple[dict, Exception | None]:
         chunk_result = {}
         codes_str = ",".join(chunk)
         url = f"https://polling.finance.naver.com/api/realtime/domestic/stock/{codes_str}"
         try:
             r = _NAVER_SESSION.get(url, timeout=5)
-            if r.status_code == 200:
-                data = r.json()
-                for item in data.get('datas', []):
-                    quote = _naver_quote(item, nxt)
-                    if quote is not None:
-                        chunk_result[item.get('itemCode', '')] = quote
-        except PAYLOAD_ERRORS:
+            r.raise_for_status()
+            data = r.json()
+            for item in data.get('datas') or []:
+                code = str(item.get('itemCode') or '').strip()
+                if not code:
+                    continue
+                quote = _naver_quote(item, nxt)
+                if quote is not None:
+                    chunk_result[code] = quote
+        except PAYLOAD_ERRORS as e:
             logger.debug("Naver realtime prices fetch error", exc_info=True)
-        return chunk_result
+            return chunk_result, e
+        return chunk_result, None
 
-    results = {}
+    results, errors, answered = {}, [], 0
     with ThreadPoolExecutor(max_workers=min(len(chunks) or 1, 8)) as exe:
-        for chunk_result in exe.map(_fetch_chunk, chunks):
+        for chunk_result, error in exe.map(_fetch_chunk, chunks):
             results.update(chunk_result)
+            if error is None:
+                answered += 1
+            else:
+                errors.append(error)
+    if errors and not answered and not results:
+        raise errors[0]
+    if errors:
+        logger.info("Naver realtime prices: %d of %d chunks failed", len(errors), len(chunks))
     return results
 
 
@@ -180,7 +199,8 @@ def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
     """Batch-fetch real-time prices for Korean indices using Naver mobile polling API.
 
     Returns a dict mapping symbol aliases (e.g. 'KOSPI', '^KS11', 'KS11', 'KOSDAQ', '^KQ11', 'KQ11')
-    to current index prices.
+    to current index prices. Raises the first failure (a PAYLOAD_ERRORS member)
+    when no index was read and a request failed, as fetch_naver_realtime_quotes.
     """
     if not symbols:
         return {}
@@ -192,27 +212,30 @@ def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
         elif s_clean in ("KOSDAQ", "^KQ11", "KQ11"):
             query_codes.add("KOSDAQ")
 
-    results = {}
+    results, errors = {}, []
     for code in query_codes:
         url = f"https://polling.finance.naver.com/api/realtime/domestic/index/{code}"
         try:
             r = _NAVER_SESSION.get(url, timeout=5)
-            if r.status_code == 200:
-                data = r.json()
-                for item in data.get("datas", []):
-                    item_code = item.get("itemCode", "").upper()
-                    raw_val = item.get("closePriceRaw")
-                    if raw_val is not None:
-                        val = float(str(raw_val).replace(",", ""))
-                        results[item_code] = val
-                        if item_code == "KOSPI":
-                            results["^KS11"] = val
-                            results["KS11"] = val
-                        elif item_code == "KOSDAQ":
-                            results["^KQ11"] = val
-                            results["KQ11"] = val
-        except PAYLOAD_ERRORS:
+            r.raise_for_status()
+            data = r.json()
+            for item in data.get("datas") or []:
+                item_code = str(item.get("itemCode") or "").strip().upper()
+                raw_val = item.get("closePriceRaw")
+                if item_code and raw_val is not None:
+                    val = float(str(raw_val).replace(",", ""))
+                    results[item_code] = val
+                    if item_code == "KOSPI":
+                        results["^KS11"] = val
+                        results["KS11"] = val
+                    elif item_code == "KOSDAQ":
+                        results["^KQ11"] = val
+                        results["KQ11"] = val
+        except PAYLOAD_ERRORS as e:
             logger.debug("Failed to fetch Naver realtime index price for %s", code, exc_info=True)
+            errors.append(e)
+    if errors and not results:
+        raise errors[0]
     return results
 
 

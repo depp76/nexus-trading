@@ -315,8 +315,11 @@ class TestFinding6BookValueOnTheKrxBasis(_UniverseBuild):
 class TestQuotesFetch(unittest.TestCase):
     def test_empty_and_failed_requests_give_nothing(self):
         self.assertEqual(fetch_naver_realtime_quotes([]), {})
+        # A failed request is raised, not {} (code review/gemini.md 2026-12-08 P1): data.quotes
+        # counts it against Naver, while a reply without the code's quote is {}.
         with mock.patch.object(naver._NAVER_SESSION, "get", side_effect=requests.ConnectionError("down")):
-            self.assertEqual(fetch_naver_realtime_quotes(["005930"], nxt=True), {})
+            with self.assertRaises(requests.ConnectionError):
+                fetch_naver_realtime_quotes(["005930"], nxt=True)
 
 
 if __name__ == "__main__":

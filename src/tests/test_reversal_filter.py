@@ -13,7 +13,7 @@ from ui import universe_views as uv
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 SEOUL, NEW_YORK = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
-AFTER_KR_CLOSE = datetime(2026, 12, 4, 18, 0, tzinfo=SEOUL)
+AFTER_KR_CLOSE = datetime(2026, 12, 4, 20, 30, tzinfo=SEOUL)    # after NXT closes (8.106)
 
 
 def _bars(today, prev=(105.0, 95.0, 100.0, 1_000_000.0), days=(date(2026, 12, 3), date(2026, 12, 4))):
@@ -46,7 +46,10 @@ class TestReversalPattern(unittest.TestCase):
                            _bars((108, 90, 94, 1_300_000))])
         found = reversal_pattern(three, "005930", intraday)
         self.assertEqual((found["date"], found["prev_date"]), ("2026-12-03", "2026-12-01"))
-        self.assertEqual(_code((108, 90, 94, 1_300_000), now=datetime(2026, 12, 4, 15, 45, tzinfo=SEOUL)), 2)
+        # The combined KRX + NXT bar moves until NXT closes at 20:00 (code review/gemini.md 2026-12-08 P1).
+        self.assertIsNone(_code((108, 90, 94, 1_300_000), now=datetime(2026, 12, 4, 15, 45, tzinfo=SEOUL)))
+        self.assertIsNone(_code((108, 90, 94, 1_300_000), now=datetime(2026, 12, 4, 19, 59, tzinfo=SEOUL)))
+        self.assertEqual(_code((108, 90, 94, 1_300_000), now=datetime(2026, 12, 4, 20, 10, tzinfo=SEOUL)), 2)
 
     def test_us_sessions_settle_in_new_york_time(self):
         # 06:30 KST on the 5th is 16:30 ET on the 4th: settled. 23:00 KST on the 4th is 09:00 ET.

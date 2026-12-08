@@ -41,14 +41,23 @@ def _last_bar(df) -> str:
     return f"{df.height} rows, {last['Date']} close {last['Close']:,.0f}"
 
 
+_DEFAULT_CODES = ["005930", "069500"]
+
+
 def run_checks(codes: list[str]) -> list[dict]:
-    """One row per (feed, provider)."""
+    """One row per (feed, provider). No codes: _DEFAULT_CODES. KIS's quotes are
+    asked with the same NXT rule as Naver's (NXT's price outside the KRX
+    session, what data.quotes' fallback asks), so the two compare like for like
+    (code review/gemini.md 2026-12-08 P2)."""
+    from data.krx_calendar import is_krx_session_open
+    codes = list(codes) or list(_DEFAULT_CODES)
     start = (dt.date.today() - dt.timedelta(days=30)).isoformat()
     code = codes[0]
+    kis_nxt = not is_krx_session_open()
     return [
         _probe("stock quote", "naver", lambda: naver.fetch_naver_realtime_quotes(codes, nxt=True),
                lambda g: ", ".join(f"{c} {q.price:,.0f}" for c, q in g.items()) or "nothing"),
-        _probe("stock quote", "kis", lambda: kis.fetch_kis_multi_quotes(codes),
+        _probe("stock quote", "kis", lambda: kis.fetch_kis_multi_quotes(codes, nxt=kis_nxt),
                lambda g: ", ".join(f"{c} {p:,.0f}" for c, (p, _k) in g.items()) or "nothing"),
         _probe("index", "naver", lambda: {n: v for n, v in naver.fetch_naver_realtime_index_prices(["KOSPI", "KOSDAQ"]).items()
                                          if n in ("KOSPI", "KOSDAQ")},
@@ -73,7 +82,7 @@ def render(rows: list[dict]) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="One live call per data provider (docs/ui.md 8.105).")
-    ap.add_argument("codes", nargs="*", default=["005930", "069500"], help="KR codes (the first one for bars/trend)")
+    ap.add_argument("codes", nargs="*", default=_DEFAULT_CODES, help="KR codes (the first one for bars/trend)")
     args = ap.parse_args(argv)
     rows = run_checks(args.codes)
     print(render(rows))

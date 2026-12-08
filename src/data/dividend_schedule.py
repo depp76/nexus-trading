@@ -58,7 +58,7 @@ def get_dividend_schedule(code: str, pay_dates: list[str], today: str | None = N
         try:
             fresh = fetch_ksd_dividends(code, start, today)
         except KIS_ERRORS as e:
-            if rows:
+            if "fetched" in entry:          # [] cached is an answer too
                 logger.warning("dividend schedule fetch failed for %s, serving the cache: %s", code, kis_error_text(e))
                 return rows
             raise
@@ -69,7 +69,13 @@ def get_dividend_schedule(code: str, pay_dates: list[str], today: str | None = N
 
 
 def _merge(rows: list[dict], fresh: list[dict]) -> list[dict]:
+    """`rows` with `fresh` over them, one row per (record date, kind, pay date);
+    a row without a pay date gives way to one of the same record date and kind
+    that has it -- KIS fills the pay date in later, and the two were kept side
+    by side (code review/gemini.md 2026-12-08 P1)."""
     merged = {(r.get("record_date"), r.get("kind"), r.get("pay_date")): r for r in rows + fresh}
+    dated = {(rd, kind) for rd, kind, pay in merged if pay}
+    merged = {key: r for key, r in merged.items() if key[2] or (key[0], key[1]) not in dated}
     return sorted(merged.values(), key=lambda r: (r.get("record_date") or "", r.get("pay_date") or ""))
 
 
@@ -89,7 +95,9 @@ def get_dividend_schedule_since(code: str, since: str, today: str | None = None)
             try:
                 fresh = fetch_ksd_dividends(code, since, today)
             except KIS_ERRORS as e:
-                if not rows:
+                # A stock fetched before with no dividend has rows == [] cached: that
+                # is an answer, not a miss (code review/gemini.md 2026-12-08 P1).
+                if "fetched" not in entry:
                     raise
                 logger.warning("dividend schedule fetch failed for %s, serving the cache: %s", code, kis_error_text(e))
             else:

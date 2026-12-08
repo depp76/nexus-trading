@@ -210,7 +210,12 @@ class TestThreads(unittest.TestCase):
     def test_kr_bar_is_provisional(self):
         wed = datetime(2026, 11, 18, 10, 0)
         self.assertTrue(kr_bar_is_provisional(date(2026, 11, 18), wed))
-        self.assertFalse(kr_bar_is_provisional(date(2026, 11, 18), wed.replace(hour=16)))
+        # A stock's combined KRX + NXT bar settles after 20:00, an index's after 15:30
+        # (code review/gemini.md 2026-12-08 P1).
+        self.assertTrue(kr_bar_is_provisional(date(2026, 11, 18), wed.replace(hour=16)))
+        self.assertFalse(kr_bar_is_provisional(date(2026, 11, 18), wed.replace(hour=20, minute=15)))
+        self.assertFalse(kr_bar_is_provisional(date(2026, 11, 18), wed.replace(hour=16), index=True))
+        self.assertTrue(kr_bar_is_provisional(date(2026, 11, 18), wed.replace(hour=15), index=True))
         self.assertFalse(kr_bar_is_provisional(date(2026, 11, 17), wed))
         self.assertFalse(kr_bar_is_provisional(date(2026, 11, 21), datetime(2026, 11, 21, 10)))   # Saturday
 

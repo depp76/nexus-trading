@@ -156,9 +156,10 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
                 return df
 
         if is_kr_code(ticker):
-            df = kr_daily_history(ticker, start)
-            if not df.is_empty():
-                return df
+            # Naver (and KIS inside kis_history_fallback) is the whole source of a KR
+            # code: a bare six-digit code means nothing to Yahoo, and FDR asks Naver
+            # again, so walking on only added delay (code review/gemini.md 2026-12-08 P2).
+            return kr_daily_history(ticker, start)
 
         if ticker in _FDR_ONLY_TICKERS:
             if ticker == "KR3YT":
