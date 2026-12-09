@@ -8,6 +8,8 @@ edits and removes them (empty a row to remove it).
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QComboBox, QDialog, QGridLayout, QLabel, QLineEdit, QVBoxLayout
 
@@ -35,6 +37,18 @@ def parse_bound(edit: QLineEdit, mark: bool = True):
     if mark:
         _set_field_error(edit, "")
     return value, True
+
+
+def format_bound(value) -> str:
+    """A saved bound as field text that parse_bound reads back unchanged:
+    no scientific notation (`:g` wrote 1,234,567 as 1.23457e+06, re-saved as
+    1,234,570), whole numbers without ".0", thousands separated."""
+    v = float(value)
+    if v.is_integer():
+        return f"{int(v):,}"
+    # repr() is the shortest text that reads back as the same float; Decimal
+    # writes it out in fixed point.
+    return format(Decimal(repr(v)), ",f")
 
 
 class SignalConditionsDialog(QDialog):
@@ -82,7 +96,7 @@ class SignalConditionsDialog(QDialog):
                 e.setFixedWidth(80)
                 e.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 if val is not None:
-                    e.setText(f"{val:g}")
+                    e.setText(format_bound(val))
                 e.returnPressed.connect(self._on_ok)
             grid.addWidget(QLabel(f.label), r, 0)
             grid.addWidget(lo_e, r, 1)

@@ -1,5 +1,6 @@
 import sys
 import os
+import threading
 from datetime import datetime
 from dotenv import load_dotenv
 import trade_db
@@ -72,6 +73,34 @@ def setup_logging(log_file: str = APP_LOG_FILE) -> None:
     stream_handler.setLevel(logging.WARNING)
     stream_handler.setFormatter(formatter)
     logging.basicConfig(level=logging.INFO, handlers=[file_handler, stream_handler], force=True)
+
+
+def _log_unhandled_exception(exc_type, exc_value, exc_tb) -> None:
+    """sys.excepthook: under PyQt6 an exception that escapes a slot reaches
+    this hook and, with the default hook, aborts the whole app. Log it with its
+    traceback to app.log and keep running. Ctrl+C (KeyboardInterrupt) still
+    goes to the default hook so the console behaves as usual."""
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+        return
+    logger.critical("Unhandled exception (the app keeps running)",
+                    exc_info=(exc_type, exc_value, exc_tb))
+
+
+def _log_thread_exception(args) -> None:
+    """threading.excepthook: an exception that escapes a Python worker thread
+    (ThreadPoolExecutor workers excluded -- they keep theirs in the future)."""
+    if args.exc_type is SystemExit:
+        return
+    name = getattr(args.thread, "name", "?")
+    logger.critical("Unhandled exception in thread %s", name,
+                    exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+
+def install_exception_hooks() -> None:
+    """Called at start-up, before the event loop (QApplication.exec)."""
+    sys.excepthook = _log_unhandled_exception
+    threading.excepthook = _log_thread_exception
 
 
 # --- Phase 3-1: split out to the threads/ package ---
@@ -635,6 +664,7 @@ class MainWindow(QMainWindow):
 
 if __name__ == "__main__":
     setup_logging()
+    install_exception_hooks()
     print("Starting Nexus Trading...")
     app = QApplication(sys.argv)
     # Windows' native style silently ignores parts of the stylesheet below

@@ -87,5 +87,5 @@ class CashCheckDialog(QDialog):
 
     def left(self) -> list[dict]:
         """The rows not ticked."""
-        picked = self.chosen()
-        return [row for row in self._rows if row not in picked]
+        return [row for r, row in enumerate(self._rows)
+                if self.table.item(r, 0).checkState() != Qt.CheckState.Checked]
