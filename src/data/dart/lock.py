@@ -68,6 +68,10 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+class LockLost(Exception):
+    """The lock a run holds was taken over or removed (SyncLock.refresh)."""
+
+
 class SyncLock:
     """``acquire()`` -> True when this process now holds the lock; ``release()``
     removes the file only if it is still ours. Usable as a context manager
@@ -101,7 +105,10 @@ class SyncLock:
     def refresh(self) -> None:
         """Renew the lock's beat time (at most every BEAT_EVERY seconds): the
         file is replaced whole, and only while it is still ours. A failed
-        write is retried on the next call."""
+        write is retried on the next call. A lock that is no longer ours
+        (taken over as stale, removed) raises LockLost: the run must stop
+        instead of going on beside the collector that holds it now (code
+        review fable 2026-12-09 #7)."""
         if self._token is None:
             return
         now = self._clock()
@@ -109,8 +116,9 @@ class SyncLock:
             return
         self._beat_at = now
         if self._read() != self._token:
-            logger.warning("DART sync lock %s is no longer ours; not renewed", self.path)
-            return
+            logger.warning("DART sync lock %s is no longer ours; the run stops", self.path)
+            self._token = None              # nothing of ours to release any more
+            raise LockLost(f"the DART sync lock {self.path} was taken over")
         token = {**self._token, "beat": now}
         tmp = f"{self.path}.{os.getpid()}.tmp"
         try:
@@ -146,10 +154,31 @@ class SyncLock:
         except (OSError, ValueError):
             return None
 
+    @staticmethod
+    def _raw(path: str) -> bytes | None:
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
     def _reclaim_if_stale(self) -> bool:
-        """Remove the existing lock when its owner is gone or has not renewed it
-        for STALE_AFTER seconds."""
-        info = self._read()
+        """Take the existing lock away when its owner is gone or has not renewed
+        it for STALE_AFTER seconds; True when the caller may try O_EXCL again.
+
+        The take-over is atomic (code review fable 2026-12-09 #7): removing the
+        file by its path after judging it let a second collector that had just
+        reclaimed it lose its fresh lock to a third, and two runs went on side
+        by side. The file is renamed to a name of our own first -- only one
+        process can rename it -- and then checked to be the very content that
+        was judged stale; a lock written in between is put back."""
+        raw = self._raw(self.path)
+        if raw is None:
+            return True                 # gone already: try to create ours
+        try:
+            info = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            info = None
         try:
             started, pid = float(info.get("beat", info.get("started", 0))), int(info.get("pid", -1))
         except (AttributeError, TypeError, ValueError):
@@ -169,14 +198,32 @@ class SyncLock:
                     return False
             except OSError:
                 return True
+        aside = f"{self.path}.stale.{os.getpid()}.{os.urandom(4).hex()}"
         try:
-            os.remove(self.path)
+            os.rename(self.path, aside)
         except FileNotFoundError:
-            pass
+            return True                 # someone else moved it first: race for O_EXCL
         except OSError:
-            logger.warning("Could not remove stale DART sync lock %s", self.path, exc_info=True)
+            logger.warning("Could not take over stale DART sync lock %s", self.path, exc_info=True)
             return False
+        if self._raw(aside) != raw:
+            # Not the file judged stale: another collector took it over and wrote
+            # its own lock in between. Put it back unless a newer one is there.
+            try:
+                os.link(aside, self.path)       # fails when the path exists: never overwrites
+            except OSError:
+                logger.warning("DART sync lock %s changed during the take-over; left to its owner", self.path)
+            self._discard(aside)
+            return False
+        self._discard(aside)
         return True
+
+    @staticmethod
+    def _discard(path: str) -> None:
+        try:
+            os.remove(path)
+        except OSError:
+            logger.warning("Could not remove the old DART sync lock %s", path, exc_info=True)
 
     def __enter__(self) -> bool:
         return self.acquire()

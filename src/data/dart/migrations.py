@@ -18,7 +18,10 @@ import sqlite3
 
 from data.dart import filings as fil
 from data.dart.filings import is_attachment_only
-from data.dart.financials import derive_q4, drop_unit_suspects
+from data.dart.financials import (
+    derive_q4, derive_short_years, drop_foreign_period_rows, drop_unit_suspects, fix_cumulative_quarters,
+    release_unit_suspects,
+)
 from data.dart.segments.candidates import Candidate
 from data.dart.store import (
     _SCHEMA, _VIEWS, SCHEMA_VERSION, _add_q_derived, _add_segment_level, _stored_version, set_state,
@@ -118,9 +121,24 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
         conn.execute(
             "DELETE FROM seg_fetch WHERE status <> 'na' AND rcept_no NOT IN "
             "(SELECT rcept_no FROM segment_rev WHERE level = 'product' AND source = 'biz_product')")
-    if old is not None and old < 18:
+    if "version" not in {r[1] for r in conn.execute("PRAGMA table_info(seg_fetch)")}:
+        # 19: the reader version of a segment reading. The rows read before have
+        # none, so sync._segment_pending reads them again from their saved slices.
+        conn.execute("ALTER TABLE seg_fetch ADD COLUMN version TEXT")
+    if old is not None and old < 19:
+        # 19 (2026-12-09, code review fable): rows stored under another period's
+        # receipt out, their periods asked again (#1); a three-month amount equal
+        # to its cumulative (#4); short fiscal years' last quarter (#6); the unit
+        # check per currency, a level change kept (#8). The order matters: the
+        # quarters are fixed before the unit check reads the receipts' scales.
+        drop_foreign_period_rows(conn)
+        fix_cumulative_quarters(conn)
+        derive_short_years(conn)
+        release_unit_suspects(conn)
+    if old is not None and old < 19:
         # 18 (2026-12-07, docs/ui.md 8.96): amounts typed a unit off (소노스퀘어 2024 Q3
         # revenue 100경) are taken out; the quarters derived from them are computed again.
+        # Run again at 19: per currency, a level change kept (code review fable #8).
         drop_unit_suspects(conn)
     if old is not None and old < 8:
         # A correction marked done although the numbers stored for it came from an

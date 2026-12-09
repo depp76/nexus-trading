@@ -232,7 +232,12 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
     scale = max((abs(v) for r in found if r is not None
                  for v in (parse_amount(r.get("thstrm_amount")), parse_amount(r.get("thstrm_add_amount")))
                  if v is not None), default=None)
-    suspect = unit_suspect(scale, currency, receipt_scales(conn, corp_code, exclude=src))
+    near = level_neighbours(conn, corp_code, src, fiscal_year, q) if scale else []
+    suspect = unit_suspect(scale, currency, receipt_scales(conn, corp_code, exclude=src, currency=currency),
+                           [s for _r, s, _stored in near])
+    if scale and not suspect:
+        # A receipt put aside next to this one at the same scale was a change of level: read again.
+        release_level_suspects(conn, corp_code, near, scale)
 
     conn.executemany(
         "INSERT OR REPLACE INTO fin_raw(rcept_no, fs_div, sj_div, account_id, account_nm, ord, thstrm_amount, "
@@ -282,6 +287,11 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
                 ytd, ytd_derived = prev + value_q, 1
             elif value_q is None and ytd is not None and prev is not None:
                 value_q, derived, q_derived = ytd - prev, 1, 1
+            elif cumulative_as_quarter(value_q, ytd, prev):
+                # The cumulative typed into the three-month column too (DL 2024:
+                # H1 = the half's total, Q3 = nine months): the quarter is the
+                # cumulative minus the quarter before (code review fable 2026-12-09 #4).
+                value_q, derived, q_derived = ytd - prev, 1, 1
         if value_q is None and ytd is None:
             continue                          # the account is there but blank (e.g. OFS owners' line)
         conn.execute(
@@ -300,6 +310,15 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
     return src, missing
 
 
+def cumulative_as_quarter(value_q, ytd, prev) -> bool:
+    """Whether a half / Q3 row's three-month amount is its cumulative one: the
+    two are equal and not zero while the quarter before has a cumulative of
+    its own that is not zero -- the three months cannot be the whole year to
+    date then."""
+    return value_q is not None and ytd is not None and value_q == ytd and value_q != 0 \
+        and prev is not None and prev != 0
+
+
 def source_receipt(rows: list[dict]) -> str | None:
     """The newest receipt number carried by a reply's rows, or None."""
     found = [str(r["rcept_no"]) for r in rows if r.get("rcept_no")]
@@ -311,14 +330,25 @@ def rederive_following(conn, corp_code: str, fiscal_year: int, q: int) -> None:
     year that were stored with only one of (3-month value, cumulative) because
     their previous quarter was not there yet -- a document-sourced period has
     the cumulative only (review_agy M7). Each row uses the previous quarter
-    known on its own receipt date."""
+    known on its own receipt date. A row whose three-month amount is its
+    cumulative (cumulative_as_quarter) gets the subtraction once the quarter
+    before is there (code review fable 2026-12-09 #4)."""
     for nq in range(q + 1, 4):
         for r in conn.execute(
                 "SELECT metric, fs_div, currency, value_q, value_ytd, rcept_no, rcept_dt FROM fin_std "
-                "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND (value_q IS NULL) <> (value_ytd IS NULL)",
+                "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND ((value_q IS NULL) <> (value_ytd IS NULL) "
+                "OR (value_q = value_ytd AND value_q <> 0 AND COALESCE(q_derived, 0) = 0 "
+                "AND COALESCE(ytd_derived, 0) = 0))",
                 (corp_code, fiscal_year, nq)).fetchall():
             prev = _ytd(conn, corp_code, fiscal_year, nq - 1, r["metric"], r["fs_div"], r["rcept_dt"], r["currency"])
             if prev is None:
+                continue
+            if r["value_q"] is not None and r["value_ytd"] is not None:
+                if cumulative_as_quarter(r["value_q"], r["value_ytd"], prev):
+                    conn.execute("UPDATE fin_std SET value_q = ?, derived = 1, q_derived = 1 "
+                                 "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND metric = ? "
+                                 "AND rcept_no = ?",
+                                 (r["value_ytd"] - prev, corp_code, fiscal_year, nq, r["metric"], r["rcept_no"]))
                 continue
             if r["value_q"] is None:
                 conn.execute("UPDATE fin_std SET value_q = ?, derived = 1, q_derived = 1 "
@@ -395,18 +425,27 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
     bases = conn.execute(
         "SELECT metric, fs_div, COALESCE(currency, 'KRW') AS currency, value_ytd, rcept_no, rcept_dt FROM fin_std "
         "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 ORDER BY rcept_no", (corp_code, fiscal_year)).fetchall()
+    # A short fiscal year (a changed fiscal month: 3, 6 or 9 months, fiscal_period)
+    # has no Q3: its last quarter is the annual total minus the cumulative of
+    # its last quarterly report, or the whole total in a three-month year
+    # (code review fable 2026-12-09 #6).
+    last_q = _last_quarter(conn, corp_code, fiscal_year)
     for r in bases:
-        q3 = _ytd_row(conn, corp_code, fiscal_year, 3, r["metric"], r["fs_div"], r["rcept_dt"], r["currency"])
-        q3_ytd = q3["value_ytd"] if q3 is not None else None
-        value_q = r["value_ytd"] - q3_ytd if (r["value_ytd"] is not None and q3_ytd is not None) else None
+        if last_q == 0:
+            value_q = r["value_ytd"]
+        else:
+            q3 = _ytd_row(conn, corp_code, fiscal_year, last_q, r["metric"], r["fs_div"], r["rcept_dt"],
+                          r["currency"])
+            q3_ytd = q3["value_ytd"] if q3 is not None else None
+            value_q = r["value_ytd"] - q3_ytd if (r["value_ytd"] is not None and q3_ytd is not None) else None
         conn.execute(
             "UPDATE fin_std SET value_q = ?, derived = ?, avail_dt = NULL WHERE corp_code = ? AND fiscal_year = ? "
             "AND fiscal_q = 4 AND metric = ? AND rcept_no = ?",
             (value_q, DERIVED_BASE, corp_code, fiscal_year, r["metric"], r["rcept_no"]))
-    later = conn.execute(
+    later = [] if last_q == 0 else conn.execute(
         "SELECT metric, fs_div, COALESCE(currency, 'KRW') AS currency, value_ytd, rcept_no, rcept_dt FROM fin_std "
-        "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 3 AND value_ytd IS NOT NULL ORDER BY rcept_no",
-        (corp_code, fiscal_year)).fetchall()
+        "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND value_ytd IS NOT NULL ORDER BY rcept_no",
+        (corp_code, fiscal_year, last_q)).fetchall()
     for q in later:
         # The annual version in force on this Q3's day, and only its own row of
         # the metric: a metric an annual correction dropped is not brought back
@@ -429,6 +468,15 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
             (corp_code, fiscal_year, q["fs_div"], q["metric"], annual["value_ytd"] - q["value_ytd"],
              annual["value_ytd"], DERIVED_LATER_Q3, q["rcept_no"], q["rcept_dt"], q["currency"]))
         record_issue(conn, q["rcept_no"], corp_code, fiscal_year, 4, "q4_uses_later_q3", q["metric"])
+
+
+def _last_quarter(conn, corp_code, fiscal_year) -> int:
+    """The quarter of the fiscal year's last quarterly report: 3, or for a
+    short year (fiscal_period.months 3 / 6 / 9) 0 / 1 / 2."""
+    row = conn.execute("SELECT months FROM fiscal_period WHERE corp_code = ? AND fiscal_year = ?",
+                       (corp_code, fiscal_year)).fetchone()
+    months = row[0] if row and row[0] else 12
+    return max(0, min(3, months // 3 - 1))
 
 
 def _receipt_day(conn, corp_code, fiscal_year, rcept_no):
@@ -478,7 +526,7 @@ UNIT_SUSPECT_RATIO = 1e4
 KRW_CEILING = 1e16
 
 
-def receipt_scales(conn, corp_code: str, exclude: str | None = None) -> dict:
+def receipt_scales(conn, corp_code: str, exclude: str | None = None, currency: str | None = None) -> dict:
     """receipt -> its largest reported amount (|value|) among the company's
     stored statement rows; computed values (a subtraction, a cumulative from
     the quarter before, a restated Q4) are left out, so one bad receipt does
@@ -488,13 +536,20 @@ def receipt_scales(conn, corp_code: str, exclude: str | None = None) -> dict:
         "SELECT rcept_no, NULLIF(MAX(COALESCE(MAX(CASE WHEN fiscal_q < 4 AND COALESCE(q_derived, 0) = 0 "
         "THEN ABS(value_q) END), 0), COALESCE(MAX(CASE WHEN COALESCE(ytd_derived, 0) = 0 "
         "THEN ABS(value_ytd) END), 0)), 0) FROM fin_std "
-        "WHERE corp_code = ? AND COALESCE(derived, 0) <> 2 AND rcept_no <> ? GROUP BY rcept_no",
-        (corp_code, exclude or "")) if r[1] is not None}
+        "WHERE corp_code = ? AND COALESCE(derived, 0) <> 2 AND rcept_no <> ? "
+        + ("AND COALESCE(currency, 'KRW') = ? " if currency is not None else "") + "GROUP BY rcept_no",
+        (corp_code, exclude or "", *(() if currency is None else (currency or "KRW",))))
+        if r[1] is not None}
 
 
-def unit_suspect(scale: float | None, currency: str | None, others: dict) -> str | None:
+def unit_suspect(scale: float | None, currency: str | None, others: dict, neighbours=()) -> str | None:
     """Why a receipt whose largest amount is `scale` looks unit-shifted, or None.
-    `others`: receipt_scales of the company's other receipts."""
+    `others`: receipt_scales of the company's other receipts in the same
+    currency (amounts of two currencies are no measure of each other, code
+    review fable 2026-12-09 #8). `neighbours`: the scales of the receipts of
+    other periods next to it (level_neighbours) -- one of them at the same
+    scale makes a jump a change of level (a SPAC merging, a business bought),
+    not a unit error, and the median rule is not applied."""
     if scale is None:
         return None
     if (currency or "KRW") == "KRW" and scale > KRW_CEILING:
@@ -503,22 +558,79 @@ def unit_suspect(scale: float | None, currency: str | None, others: dict) -> str
     if ref:
         median = ref[len(ref) // 2]
         if scale > median * UNIT_SUSPECT_RATIO:
+            if any(n and scale / LEVEL_BAND <= n <= scale * LEVEL_BAND for n in neighbours):
+                return None
             return f"largest amount {scale:.3g} vs median {median:.3g} of {len(ref)} other receipts"
     return None
 
 
+# Two receipts in a row within this factor of each other are one level (unit_suspect).
+LEVEL_BAND = 10.0
+_SUSPECT_SCALE = re.compile(r"^largest amount ([0-9.eE+-]+) vs median")
+
+
+def _suspect_scales(conn, corp_code: str) -> dict:
+    """receipt -> (fiscal year, quarter, scale) of the company's receipts put
+    aside by the median rule (their scale is in the issue's text)."""
+    out = {}
+    for rcept, fy, q, detail in conn.execute(
+            "SELECT rcept_no, fiscal_year, fiscal_q, detail FROM fin_issue WHERE corp_code = ? "
+            "AND kind = 'unit_suspect'", (corp_code,)):
+        m = _SUSPECT_SCALE.match(detail or "")
+        if m:
+            try:
+                out[rcept] = (fy, q, float(m.group(1)))
+            except ValueError:
+                continue
+    return out
+
+
+def level_neighbours(conn, corp_code: str, rcept_no: str, fiscal_year: int, fiscal_q: int) -> list[tuple]:
+    """(receipt, scale, stored) of the company's receipts of other periods
+    right before and right after `rcept_no` in receipt order -- stored ones
+    and ones put aside as unit-suspect alike."""
+    points = {r[0]: (r[1], r[2], r[3], True) for r in conn.execute(
+        "SELECT rcept_no, MIN(fiscal_year), MIN(fiscal_q), MAX(COALESCE(MAX(CASE WHEN fiscal_q < 4 "
+        "AND COALESCE(q_derived, 0) = 0 THEN ABS(value_q) END), 0), COALESCE(MAX(CASE WHEN "
+        "COALESCE(ytd_derived, 0) = 0 THEN ABS(value_ytd) END), 0)) FROM fin_std WHERE corp_code = ? "
+        "AND COALESCE(derived, 0) <> 2 GROUP BY rcept_no", (corp_code,))}
+    for rcept, (fy, q, scale) in _suspect_scales(conn, corp_code).items():
+        points.setdefault(rcept, (fy, q, scale, False))
+    others = sorted((r, p) for r, p in points.items()
+                    if r != rcept_no and (p[0], p[1]) != (fiscal_year, fiscal_q) and p[2])
+    before = [x for x in others if x[0] < rcept_no][-1:]
+    after = [x for x in others if x[0] > rcept_no][:1]
+    return [(r, p[2], p[3]) for r, p in before + after]
+
+
+def release_level_suspects(conn, corp_code: str, near: list[tuple], scale: float) -> list[str]:
+    """Receipts put aside by the median rule that turn out to be one level with
+    a receipt just stored (`near`: level_neighbours of it, `scale` its scale):
+    their issue is removed and their fin_fetch rows too, so the next run reads
+    them again (from the cached reply)."""
+    freed = [r for r, s, stored in near if not stored and scale / LEVEL_BAND <= s <= scale * LEVEL_BAND]
+    for r in freed:
+        conn.execute("DELETE FROM fin_issue WHERE rcept_no = ? AND kind = 'unit_suspect'", (r,))
+        conn.execute("DELETE FROM fin_fetch WHERE rcept_no = ? OR src_rcept_no = ?", (r, r))
+    return freed
+
+
 def drop_unit_suspects(conn) -> list[tuple]:
     """Remove the stored rows of every receipt unit_suspect flags against the
-    company's other receipts (schema 18 data fix) and compute the quarters
-    that depended on them again; returns (corp, year, q, receipt, why)."""
+    company's other receipts in its currency (schema 18 data fix; schema 19:
+    per currency, a level change kept) and compute the quarters that depended
+    on them again; returns (corp, year, q, receipt, why)."""
     dropped = []
     corps = [r[0] for r in conn.execute("SELECT DISTINCT corp_code FROM fin_std")]
     for corp in corps:
         scales = receipt_scales(conn, corp)
         for rcept, scale in scales.items():
-            cur = conn.execute("SELECT COALESCE(MAX(currency), 'KRW') FROM fin_std WHERE rcept_no = ? AND corp_code = ?",
-                               (rcept, corp)).fetchone()[0]
-            why = unit_suspect(scale, cur, {k: v for k, v in scales.items() if k != rcept})
+            cur, fy0, q0 = conn.execute(
+                "SELECT COALESCE(MAX(currency), 'KRW'), MIN(fiscal_year), MIN(fiscal_q) FROM fin_std "
+                "WHERE rcept_no = ? AND corp_code = ?", (rcept, corp)).fetchone()
+            same = receipt_scales(conn, corp, exclude=rcept, currency=cur)
+            near = [s for _r, s, _st in level_neighbours(conn, corp, rcept, fy0, q0)]
+            why = unit_suspect(scale, cur, same, near)
             if why:
                 for fy, q in conn.execute("SELECT DISTINCT fiscal_year, fiscal_q FROM fin_std WHERE corp_code = ? "
                                           "AND rcept_no = ? AND COALESCE(derived, 0) <> 2", (corp, rcept)).fetchall():
@@ -533,6 +645,83 @@ def drop_unit_suspects(conn) -> list[tuple]:
             _recompute_derived_following(conn, corp, fy, 1)
             derive_q4(conn, corp, fy)
     return dropped
+
+
+_Q_OF_REPRT_SQL = "CASE f.reprt_code WHEN '11013' THEN 1 WHEN '11012' THEN 2 WHEN '11014' THEN 3 ELSE 4 END"
+
+
+def drop_foreign_period_rows(conn) -> list[tuple]:
+    """Schema 19 data fix (code review fable 2026-12-09 #1): statement rows
+    stored for a period under the receipt of another one (the API answered a
+    December filer's period with another period's report, which was not
+    checked) are taken out, and the receipts of the period that were closed
+    with them are opened again -- the next run asks for them once more, and
+    the period check sends them to their own documents. The quarters that
+    rested on the rows are computed again. Returns (corp, year, q, receipt)."""
+    bad = [tuple(r) for r in conn.execute(
+        "SELECT DISTINCT s.corp_code, s.fiscal_year, s.fiscal_q, s.rcept_no FROM fin_std s "
+        "JOIN filing f ON f.rcept_no = s.rcept_no WHERE COALESCE(s.derived, 0) <> 2 "
+        f"AND (s.fiscal_year <> f.bsns_year OR s.fiscal_q <> {_Q_OF_REPRT_SQL})").fetchall()]
+    for corp, fy, q, rcept in bad:
+        conn.execute("DELETE FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND rcept_no = ?",
+                     (corp, fy, q, rcept))
+        conn.execute("DELETE FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND rcept_no = ?",
+                     (corp, fy, q, rcept))
+    conn.execute(
+        "DELETE FROM fin_fetch WHERE rcept_no IN (SELECT x.rcept_no FROM fin_fetch x "
+        "JOIN filing m ON m.rcept_no = x.rcept_no JOIN filing f ON f.rcept_no = x.src_rcept_no "
+        "WHERE m.bsns_year <> f.bsns_year OR m.reprt_code <> f.reprt_code)")
+    for corp, fy in sorted({(b[0], b[1]) for b in bad}):
+        _recompute_derived_following(conn, corp, fy, 1)
+        derive_q4(conn, corp, fy)
+    return bad
+
+
+def fix_cumulative_quarters(conn) -> list[tuple]:
+    """Schema 19 data fix (code review fable 2026-12-09 #4): half / Q3 rows
+    whose three-month amount is their cumulative (cumulative_as_quarter) get
+    the cumulative minus the quarter before. Returns the (corp, year) pairs
+    looked at."""
+    pairs = [tuple(r) for r in conn.execute(
+        "SELECT DISTINCT corp_code, fiscal_year FROM fin_std WHERE fiscal_q IN (2, 3) AND value_q = value_ytd "
+        "AND value_q <> 0 AND COALESCE(q_derived, 0) = 0 AND COALESCE(ytd_derived, 0) = 0").fetchall()]
+    for corp, fy in pairs:
+        rederive_following(conn, corp, fy, 1)
+    return pairs
+
+
+def derive_short_years(conn) -> list[tuple]:
+    """Schema 19 data fix (code review fable 2026-12-09 #6): the last quarter
+    of every short fiscal year computed again (derive_q4). Returns the years."""
+    years = [tuple(r) for r in conn.execute(
+        "SELECT corp_code, fiscal_year FROM fiscal_period WHERE months < 12").fetchall()]
+    for corp, fy in years:
+        derive_q4(conn, corp, fy)
+    return years
+
+
+def release_unit_suspects(conn) -> list[str]:
+    """Schema 19 data fix (code review fable 2026-12-09 #8): receipts put aside
+    by the median rule that pass it now -- compared within their currency, or
+    one level with a receipt next to them -- lose their issue and fin_fetch
+    rows, so the next run stores them (from the cached reply)."""
+    freed = []
+    for corp, rcept, fy, q, detail in conn.execute(
+            "SELECT corp_code, rcept_no, fiscal_year, fiscal_q, detail FROM fin_issue "
+            "WHERE kind = 'unit_suspect'").fetchall():
+        m = _SUSPECT_SCALE.match(detail or "")
+        if not m:
+            continue
+        scale = float(m.group(1))
+        cur = conn.execute("SELECT currency FROM fin_raw WHERE rcept_no = ? AND currency IS NOT NULL "
+                           "AND currency <> '' LIMIT 1", (rcept,)).fetchone()
+        currency = (cur[0] if cur else "KRW").strip() or "KRW"
+        near = [s for _r, s, _st in level_neighbours(conn, corp, rcept, fy, q)]
+        if unit_suspect(scale, currency, receipt_scales(conn, corp, exclude=rcept, currency=currency), near) is None:
+            conn.execute("DELETE FROM fin_issue WHERE rcept_no = ? AND kind = 'unit_suspect'", (rcept,))
+            conn.execute("DELETE FROM fin_fetch WHERE rcept_no = ? OR src_rcept_no = ?", (rcept, rcept))
+            freed.append(rcept)
+    return freed
 
 
 def _warn_fs_div_change(conn, corp_code, fiscal_year, q, fs_div, rcept_no) -> None:

@@ -23,9 +23,25 @@ from __future__ import annotations
 # Documents 20 (2026-12-06, docs/ui.md 8.93): more names of the consolidated total
 # row ("연결후금액", "연결장부가액", ...), and the single-segment statement of the
 # separate notes or the business section when the consolidated notes say nothing.
+# Documents 21 (2026-12-09, code review fable #3): date columns are no amounts, a
+# dash counts in an amount column, a column of a year or term before the report's
+# own is a prior period, no residual for an unstated column beside a current one.
 PARSER_VERSION = 13
 PREVIOUS_PARSER_VERSION = 12
-DOC_PARSER_VERSION = 20
+DOC_PARSER_VERSION = 21
+
+# How a period's readings are chosen among (candidates.choose and the readers
+# above it): bumped when the choice changes with the same readings. 1 (2026-12-09,
+# code review fable #2): the closest reconciling reading of a rank, the net reading
+# also under renamed members.
+CHOOSE_VERSION = 1
+
+
+def read_version() -> str:
+    """What seg_fetch.version records for a period read now (code review fable
+    2026-12-09 #5): a period read by another version is read again from its
+    saved slice (sync._segment_pending)."""
+    return f"x{PARSER_VERSION}.d{DOC_PARSER_VERSION}.c{CHOOSE_VERSION}"
 
 # The saved slice of a document (slice_document): bumped only when the *places*
 # read change (segment_spans, biz_spans, the tagged tables), not the reading.

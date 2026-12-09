@@ -132,14 +132,41 @@ def _header_unit(header, unit: float) -> float:
     return 1e8 if "억" in u else 1e6 if "백만" in u else 1e3 if "천" in u else 1.0
 
 
+def _is_dash(cell: str) -> bool:
+    """A cell holding a dash only: no amount in that period ("-")."""
+    return bool(_DASH.match(docs._text(cell)))
+
+
+def _date_column(body, c: int, head: str) -> bool:
+    """Whether a column holds dates, not amounts: its header names a day or a
+    time ("생산(판매)개시일", "출시시기", "계약일자"), or most of its cells read
+    "2016.09" / "2021.06.30" (넥스틴: the launch months were added up as
+    revenue; code review fable 2026-12-09 #3)."""
+    if _DATE_HEAD.search(head.replace(" ", "")):
+        return True
+    cells = [docs._text(r[c]).replace(" ", "") for r in body]
+    filled = [t for t in cells if t and not _DASH.match(t)]
+    return bool(filled) and sum(bool(_DATE_CELL.match(t)) for t in filled) * 2 > len(filled)
+
+
+_DASH = re.compile(r"^\s*[-–—－]\s*$")
+_DATE_HEAD = re.compile(r"(일자|개시일|시기|시점|연월|년월|일$)")
+_DATE_CELL = re.compile(r"^(19|20)\d\d[.\-/]\d{1,2}(?:[.\-/]\d{1,2})?\.?$")
+
+
 def _biz_amount_columns(body, heads: list[str]) -> list[int]:
-    """The columns of amounts: numbers in at least half the rows, and not a
-    price, quantity, order-book or share column."""
+    """The columns of amounts: numbers in at least half the rows -- a dash
+    ("-": none in that period) counts with them when the column has a number
+    at all, so a current column of a few lines is not taken for a label
+    column (LB세미콘 2025) -- and not a price, quantity, order-book, share or
+    date column."""
     return [c for c in range(len(heads))
-            if sum(_biz_amount(r[c]) is not None for r in body) * 2 >= len(body)
+            if any(_biz_amount(r[c]) is not None for r in body)
+            and sum(_biz_amount(r[c]) is not None or _is_dash(r[c]) for r in body) * 2 >= len(body)
             and not re.search(r"(단가|가격|수량)", heads[c])
             and not _ORDER_HEAD.search(heads[c])
-            and not (re.search(r"(비율|비중|구성비|%)", heads[c]) and not re.search(r"(매출|금액)", heads[c]))]
+            and not (re.search(r"(비율|비중|구성비|%)", heads[c]) and not re.search(r"(매출|금액)", heads[c]))
+            and not _date_column(body, c, heads[c])]
 
 
 def _biz_column_items(body, body_cells, k: int, c: int, label_cols: list[int], unit: float) -> tuple:
@@ -224,7 +251,8 @@ def _unique_readings(cands: list) -> list:
     return unique
 
 
-def biz_table_candidates(table: str, unit: float, context=(), section_title: str = "") -> list[Candidate]:
+def biz_table_candidates(table: str, unit: float, context=(), section_title: str = "",
+                         first_year: int | None = None, cur_term: int | None = None) -> list[Candidate]:
     """Candidates of one business-section table: per label column (the item
     level) and amount column (the period).
 
@@ -240,7 +268,13 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
     An item's revenue is the sum over its blocks of rows (review_codex 5 P2:
     one product sold by two segments is two blocks); in a block the item's own
     total row is taken ("수출 | 내수 | 합계"), else its rows are added up, an
-    amount cell spanning rows once."""
+    amount cell spanning rows once.
+
+    `first_year` / `cur_term`: the report's own period (tables._periods) --
+    a column of an older year or term is a prior period even alone. A
+    column whose period is not stated, in a table another column of which
+    names the current period, may not be short of revenue by a residual
+    (Candidate.residual_ok; code review fable 2026-12-09 #3)."""
     cells = _matrix_cells(table)
     m = [[body for body, _origin in row] for row in cells]
     if len(m) < 2:
@@ -261,7 +295,9 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
     if not amount_cols:
         return []
     label_cols = [c for c in range(min(amount_cols))]
-    period = _periods({c: _marks(head_labels[c]) for c in amount_cols}, _context_period(list(context)))
+    period = _periods({c: _marks(head_labels[c]) for c in amount_cols}, _context_period(list(context)),
+                      first_year, cur_term)
+    names_cur = any(period[c][0] == "cur" for c in amount_cols)
     about_products = kind == "product" or bool(_CTX_PRODUCT.search(_SPLIT.sub("", section_title)))
     out: list[Candidate] = []
     n_segments: dict = {}                          # amount column -> items of the segment reading
@@ -280,20 +316,52 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
                 continue                           # "주요제품" beside the segments: fewer names than segments,
                 #                                    a description shared by some of them, not a finer breakdown
             if len(items) >= 2:
-                out.append(Candidate(source, items, adjust, total, label=f"biz {heads[k]} / {heads[c]}".strip(),
-                                     when=period[c][0], span=period[c][1]))
+                cand = Candidate(source, items, adjust, total, label=f"biz {heads[k]} / {heads[c]}".strip(),
+                                 when=period[c][0], span=period[c][1])
+                cand.residual_ok = not (period[c][0] is None and names_cur)
+                out.append(cand)
     return _unique_readings(out)
 
 
-def biz_candidates(doc: str) -> list[Candidate]:
-    """Candidates of the business section's tables, a product breakdown
-    (item column not headed 부문 / 사업) before a segment one."""
+def _header_marks(table: str) -> list[tuple]:
+    """(term, year) pairs of a table's header cells (the rows before its first amount row)."""
+    m = _matrix(table)
+    first = next((i for i, r in enumerate(m) if any(_biz_amount(x) is not None for x in r[1:])), len(m))
     out = []
-    for region in biz_regions(doc):
+    for row in m[:first]:
+        for cell in row:
+            _w, _s, term, year = _marks([_clean(cell)])
+            if term is not None or year is not None:
+                out.append((term, year))
+    return out
+
+
+def report_term(regions, first_year: int | None) -> int | None:
+    """The fiscal term the report is about, from the business section's table
+    headers: a header naming a year with its term ("2024년(제15기)") gives the
+    term of `first_year`; else the highest term named."""
+    marks = [mk for region in regions for tm, _ctx in _data_tables(region) for mk in _header_marks(tm.group(0))]
+    if first_year is not None:
+        paired = [t + first_year - y for t, y in marks if t is not None and y is not None]
+        if paired:
+            return max(paired)
+    terms = [t for t, _y in marks if t is not None]
+    return max(terms) if terms else None
+
+
+def biz_candidates(doc: str, first_year: int | None = None) -> list[Candidate]:
+    """Candidates of the business section's tables, a product breakdown
+    (item column not headed 부문 / 사업) before a segment one. `first_year`:
+    the calendar year the report's period starts in, when known."""
+    out = []
+    regions = biz_regions(doc)
+    cur_term = report_term(regions, first_year)
+    for region in regions:
         title = docs._TITLE.match(region)
         section = docs._text(title.group(1)) if title else ""
         for tm, context in _data_tables(region):
-            out.extend(biz_table_candidates(tm.group(0), _unit_before(region, tm.start()), context, section))
+            out.extend(biz_table_candidates(tm.group(0), _unit_before(region, tm.start()), context, section,
+                                            first_year, cur_term))
     return [c for c in out if is_product_breakdown(c)]
 
 
@@ -316,7 +384,7 @@ def choose_biz(candidates: list[Candidate], revenue_q, revenue_ytd, source: str 
             continue
         hit = c.check(revenue_q, revenue_ytd, fiscal_q)
         if hit is None and c.source == "biz_product" and not c.adjust and c.total is None \
-                and not c.not_revenue():
+                and c.residual_ok and not c.not_revenue():
             seg = c.sums()[0]
             for basis in c.bases(fiscal_q):          # the candidate's own period only
                 rev = revenue_q if basis == "q" else revenue_ytd

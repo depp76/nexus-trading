@@ -36,6 +36,10 @@ class Candidate:
         self.hint = hint
         # {item: source} of an operating income taken from another reading (fill_ops).
         self.op_sources: dict = {}
+        # Whether a business-section product reading may fall short of revenue by a
+        # residual (choose_biz): not a column whose period is unstated beside one
+        # that names the current period (code review fable 2026-12-09 #3).
+        self.residual_ok = True
 
     def open_basis(self, fiscal_q: int | None = None) -> bool:
         """Whether nothing says if the amounts are the quarter's or the
@@ -171,10 +175,26 @@ class Candidate:
         as disclosed and nothing is derived from them. With the quarter not
         given, or in a first quarter (the two are one), the closer basis is
         taken as before."""
+        best, hits = self._hits(revenue_q, revenue_ytd, fiscal_q)
+        if best is None:
+            return None
+        if self.open_basis(fiscal_q) and len({h[3] for h in hits}) > 1:
+            return None, best[4]
+        return best[3], best[4]
+
+    def fit(self, revenue_q, revenue_ytd, fiscal_q: int | None = None) -> tuple | None:
+        """How closely the candidate reconciles (check's best hit): (0 for a
+        plain sum / 1 for one that needs a residual, the gap to revenue as a
+        share of it), or None when it does not reconcile."""
+        best, _hits = self._hits(revenue_q, revenue_ytd, fiscal_q)
+        return None if best is None else best[:2]
+
+    def _hits(self, revenue_q, revenue_ytd, fiscal_q):
+        """(the best hit, all hits) of check: hits are (kind, gap, order, basis, residual)."""
         if self.source != "single" and len(self.items) < 2:
-            return None
+            return None, []
         if self.not_revenue():
-            return None
+            return None, []
         _seg, with_adj = self.sums()
         hits = []
         for order, basis in enumerate(self.bases(fiscal_q)):
@@ -186,12 +206,7 @@ class Candidate:
             elif self.total is not None and abs(self.total - rev) <= abs(rev) * TOLERANCE and len(self.items) >= 2 \
                     and abs(self.total - with_adj) <= abs(rev) * MAX_RESIDUAL_SHARE:
                 hits.append((1, abs(self.total - rev) / abs(rev), order, basis, self.total - with_adj))
-        if not hits:
-            return None
-        best = min(hits)
-        if self.open_basis(fiscal_q) and len({h[3] for h in hits}) > 1:
-            return None, best[4]
-        return best[3], best[4]
+        return (min(hits) if hits else None), hits
 
 
 def _checker(revenue_q, revenue_ytd, fiscal_q: int | None):
@@ -213,15 +228,25 @@ def choose(candidates: list[Candidate], revenue_q, revenue_ytd, fiscal_q: int | 
     # 2 P1): they are no operating segments, so any other breakdown that
     # reconciles is taken before them.
     rank = {"region": 1, "sales_type": 2, "unknown": 3}
-    candidates = sorted(candidates, key=lambda c: (rank.get(c.axis(), 0), c.source == "html_product"))
+
+    def key(c):
+        return rank.get(c.axis(), 0), c.source == "html_product"
+    candidates = sorted(candidates, key=key)
     check = _checker(revenue_q, revenue_ytd, fiscal_q)
     for i, c in enumerate(candidates):
         hit = check(c)
         if hit:
+            # Of the readings of this rank that reconcile, the closest one (code
+            # review fable 2026-12-09 #2): 삼성에스디에스 2025's first XBRL
+            # table was 0.54 % off -- within the tolerance -- while its external
+            # revenue table added up exactly; the first one was stored.
+            c, hit = _closest(c, hit, [o for o in candidates[i + 1:] if key(o) == key(c)], check,
+                              revenue_q, revenue_ytd, fiscal_q)
+            rest = [o for o in candidates if o is not c]
             if hit[0] is None:
-                c, hit = _settled_reading(c, hit, candidates[i + 1:], check)
+                c, hit = _settled_reading(c, hit, rest, check)
             if hit[0] is not None and not (c.net() and hit[1] == 0):
-                c, hit = _net_reading(c, hit, candidates[i + 1:], check)
+                c, hit = _net_reading(c, hit, rest, check)
             return c, hit[0], hit[1], "ok"
     # Nothing reconciles: the first reading of the current period is kept as a
     # mismatch. A prior-period column, a customer list or a cost table is not
@@ -231,6 +256,23 @@ def choose(candidates: list[Candidate], revenue_q, revenue_ytd, fiscal_q: int | 
     if usable:
         return usable[0], None, 0.0, "sum_mismatch"
     return None, None, 0.0, "review"
+
+
+_SAME_GAP = 1e-6          # gaps to revenue closer than this (a share of it) are a tie: the order read decides
+
+
+def _closest(first: Candidate, hit, others, check, revenue_q, revenue_ytd, fiscal_q):
+    """(candidate, hit) of the reading among `first` and `others` (the same
+    rank) that reconciles most closely: a plain sum before one that needs a
+    residual, then the smaller gap to revenue; on a tie the first read."""
+    best = (first.fit(revenue_q, revenue_ytd, fiscal_q), first, hit)
+    for c in others:
+        f = c.fit(revenue_q, revenue_ytd, fiscal_q)
+        if f is None:
+            continue
+        if f[0] < best[0][0] or (f[0] == best[0][0] and f[1] < best[0][1] - _SAME_GAP):
+            best = (f, c, check(c))
+    return best[1], best[2]
 
 
 def _settled_reading(first: Candidate, hit, others, check):
@@ -292,13 +334,32 @@ def _net_reading(first: Candidate, hit, others, check):
     a net table (롯데쇼핑 2023: a 1.3 % reconciling item, both within the 1 %)."""
     amounts = sorted(v for _n, v in first.items)
     for c in others:
-        if c.source != first.source or c.geographic() != first.geographic() or c.names() != first.names() \
+        if c.source != first.source or c.geographic() != first.geographic() \
+                or not _same_members(c.names(), first.names()) \
                 or not c.net() or sorted(v for _n, v in c.items) == amounts:
             continue
         h = check(c)
         if h and h[0] == hit[0] and h[1] == 0:
             return c, h
     return first, hit
+
+
+def _same_members(a: frozenset, b: frozenset) -> bool:
+    """Whether two readings name the same segments: the same names, or as many
+    names each matched to one of the other's that contains it or that it
+    contains -- a member renamed between two tables of one filing ("물류" /
+    "물류서비스", 삼성에스디에스 2025; code review fable 2026-12-09 #2)."""
+    if a == b:
+        return True
+    if len(a) != len(b):
+        return False
+    left = set(b)
+    for n in sorted(a, key=len, reverse=True):
+        match = next((m for m in sorted(left) if n and m and (n in m or m in n)), None)
+        if match is None:
+            return False
+        left.discard(match)
+    return True
 
 
 def _op_fills(chosen: Candidate, basis: str | None, candidates, check, fiscal_q: int | None = None) -> dict:

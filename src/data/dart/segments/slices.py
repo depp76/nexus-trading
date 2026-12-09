@@ -64,6 +64,11 @@ def _slice_path(cache_dir: str, rcept_no: str) -> str:
     return os.path.join(cache_dir, "seg_doc", rcept_no[:4], f"{rcept_no}.xml.gz")
 
 
+def has_slice(cache_dir: str, rcept_no: str) -> bool:
+    """Whether a receipt's slice is saved (reading it again asks DART nothing)."""
+    return os.path.exists(_slice_path(cache_dir, rcept_no))
+
+
 def load_slice(cache_dir: str, rcept_no: str) -> str | None:
     """The saved slice ("" when DART has no document for the receipt); None
     when there is none of this SLICE_VERSION or it cannot be read."""

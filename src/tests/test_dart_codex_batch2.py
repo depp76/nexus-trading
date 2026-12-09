@@ -9,7 +9,7 @@ import unittest
 from data.dart import filings as fil
 from data.dart import query
 from data.dart.client import DartApiError
-from data.dart.lock import BEAT_EVERY, STALE_AFTER, SyncLock
+from data.dart.lock import BEAT_EVERY, STALE_AFTER, LockLost, SyncLock
 from data.dart.migrations import connect
 from data.dart.store import get_state
 from tests.test_dart import BANK, FakeDart, FakeResp, _doc, _is_rows, _TmpMixin
@@ -147,7 +147,9 @@ class TestLockHeartbeat(_TmpMixin, unittest.TestCase):
         clock[0] += STALE_AFTER + 1
         second = self._lock(clock)
         self.assertTrue(second.acquire())
-        first.refresh()                                                      # no longer ours: left alone
+        with self.assertRaises(LockLost):                                    # no longer ours: left alone,
+            first.refresh()                                                  # and the run stops (fable #7)
+        self.assertFalse(first.held)
         with open(self.lock, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["nonce"], second._token["nonce"])
 

@@ -81,7 +81,7 @@ from data.dart.segments.tags import (
     parse_tag_context, tag_table_candidates, tag_candidates,
 )
 from data.dart.segments.slices import (
-    slice_document, load_slice, save_slice,
+    slice_document, has_slice, load_slice, save_slice,
 )
 from data.dart.segments.fetch import (
     _cache_path, _save, _to_json, _from_json, fetch_xbrl, fetch_document,
@@ -98,7 +98,7 @@ __all__ = [
     "choose", "is_segment_reading", "enrich_ops", "fill_ops", "xbrl_candidates", "MAX_REGIONS", "segment_regions",
     "segment_spans", "segment_region", "table_candidates", "document_candidates", "biz_regions", "biz_spans",
     "biz_table_candidates", "biz_candidates", "is_product_breakdown", "choose_biz", "parse_tag_context",
-    "tag_table_candidates", "tag_candidates", "slice_document", "load_slice", "save_slice", "_cache_path", "_save",
+    "tag_table_candidates", "tag_candidates", "slice_document", "has_slice", "load_slice", "save_slice", "_cache_path", "_save",
     "_to_json", "_from_json", "fetch_xbrl", "fetch_document", "store_segments", "_segment_code", "unmatched_codes",
     "single_segment", "record_fetch",
     "choose_products", "choose_segments", "fetch_detail", "tagged",
