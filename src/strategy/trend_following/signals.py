@@ -124,7 +124,7 @@ class Features:
     vol_ok: np.ndarray          # 2-3 V
     flow_ok: np.ndarray         # 2-3 F
     liquid: np.ndarray          # 2-0 liquidity floor on 20-day average trading value
-    traded: np.ndarray          # 2-0 halted names out: False on a session whose volume is 0
+    traded: np.ndarray          # 2-0 halted names out: False on a session whose volume is 0 (_traded)
     exit_channel: np.ndarray    # 3-1: close < prior 10-session low
     flow_exit: np.ndarray       # 3-3 FX: 10-day net sell and close < MA20
     atr: np.ndarray             # float: ATR20
@@ -197,6 +197,24 @@ def _regime_features(b, idx: np.ndarray, by_market, p: StrategyParams,
     return regime_on, check_day, regime_cols
 
 
+def _traded(vol: np.ndarray, open_cols: np.ndarray | None) -> np.ndarray:
+    """2-0 halted names out: False on a session whose volume is 0. NaN volume (no bar)
+    stays True -- the other filters already fail on it. On a session the name's own
+    market was shut (several markets, `open_cols` False) the name is judged on its last
+    session of its market instead (spec 9-31): a US name on a US holiday that is a KRX
+    weekly check day is not "halted" (variant B used to sell every US holding there).
+    With one market (`open_cols` None) this is exactly ``vol != 0``."""
+    traded = ~(vol == 0)
+    if open_cols is None:
+        return traded
+    open_cols = np.asarray(open_cols, dtype=bool)
+    if open_cols.all():
+        return traded
+    vals = pd.DataFrame(np.where(open_cols, traded, np.nan)).ffill().to_numpy()
+    held = np.where(np.isnan(vals), traded, vals == 1.0)
+    return np.where(open_cols, traded, held)
+
+
 def compute_features(ds, params: StrategyParams, flow_lead: int = 0) -> Features:
     """All layer signals for `ds` (a dataset.Dataset) under `params`."""
     b = ds.stocks
@@ -206,7 +224,7 @@ def compute_features(ds, params: StrategyParams, flow_lead: int = 0) -> Features
     value = close * vol
     adv = rolling(value, p.volume_window, "mean")
     liquid = adv >= p.min_avg_trading_value
-    traded = ~(vol == 0)        # NaN volume (no bar) stays True: the other filters already fail on it
+    traded = _traded(vol, getattr(ds, "open_cols", None))
 
     ma_s = rolling(close, p.trend_ma_short, "mean")
     ma_l = rolling(close, p.trend_ma_long, "mean")

@@ -34,6 +34,7 @@ import numpy as np
 import polars as pl
 
 from paths import CACHE_DIR
+from strategy.common.prices import fix_halt_bars
 from strategy.trend_following.config import DEV_END, SPEC_VERSION, US_MARKETS
 from strategy.trend_following.dataset import Dataset, PriceBook, check_dev_window, record_holdout_open
 
@@ -276,4 +277,10 @@ def load_snapshot(path, allow_holdout: bool = False, verify: bool = True,
         got = dataset_sha256(ds)
         if got != man["sha256"]:
             raise SnapshotIntegrityError(f"snapshot hash mismatch in {folder}: manifest {man['sha256']}, data {got}")
+    # Halt bars (O/H/L = 0) are fixed after the hash check (spec 9-31): the manifest
+    # hashes the arrays as saved, so snapshots built before the fix stay valid and
+    # load with the same bars a fresh load_dataset would build.
+    fix_halt_bars(ds.stocks)
+    if ds.bm is not None:
+        fix_halt_bars(ds.bm)
     return ds
