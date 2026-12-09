@@ -51,10 +51,10 @@ def split_factor(fill_price: float, close: float | None) -> float:
     r = fill_price / close
     if 1 / _SPLIT_NONE <= r <= _SPLIT_NONE:
         return 1.0
-    for f in _candidates():
-        if abs(r / f - 1) <= _SPLIT_TOL:
-            return f
-    return 1.0
+    # The nearest step, not the first within the tolerance: x5.58 sits within
+    # _SPLIT_TOL of both 5 and 6, and 6 is the nearer (code review 2026-12-09).
+    dist, best = min((abs(r / f - 1), f) for f in _candidates())
+    return best if dist <= _SPLIT_TOL else 1.0
 
 
 def kis_factor(recorded_qty: float, kis_qty: float) -> float | None:

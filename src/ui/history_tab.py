@@ -284,6 +284,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # The stock filter (was the search box, 2026-11-16 ~ 2026-12-04): set
         # by show_stock_trades; the chip shows the code and clears it (8.68).
         self._stock_filter = ""
+        self._stock_filter_exact = False     # show_stock_trades: the ticker itself, not a part of it
         self._filter_chip = make_button("", on_click=self.clear_stock_filter, tooltip=tr(
             "이 종목의 거래만 표시 중 -- 누르면 전체", "Showing this stock's trades only -- click for all"))
         self._filter_chip.hide()
@@ -361,20 +362,27 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # an edit still inside the 400 ms debounce is written first (review_agy H17).
         self.flush_pending_settings()
         return {"by_month": self._sort_by_date,
-                "hide_stale": self._hide_stale_closed, "search": self._stock_filter}
+                "hide_stale": self._hide_stale_closed, "search": self._stock_filter,
+                "exact": self._stock_filter_exact,
+                # The unattended KIS sync's spacing: without it the new window
+                # queried KIS on its first tick (code review 2026-12-09).
+                "kis_auto_last": self._kis_auto_last}
 
     def show_stock_trades(self, ticker: str) -> None:
         """Total Asset's 종목별 row asked for its trades (docs/ui.md 8.52): every
         buy and sell of `ticker`, held or closed; the filter chip brings the
-        full list back (8.68)."""
-        self.set_stock_filter(ticker)
+        full list back (8.68). The ticker is matched whole, not as a part of
+        a name or code (code review 2026-12-09: "ON" listed other stocks)."""
+        self.set_stock_filter(ticker, exact=True)
         self.status_message.emit(tr(f"{ticker}의 거래만 표시 중 (필터 버튼을 누르면 전체)",
                                     f"Showing {ticker}'s trades only (click the filter button for all)"))
 
-    def set_stock_filter(self, text: str) -> None:
+    def set_stock_filter(self, text: str, exact: bool = False) -> None:
         """Show only the trades whose company name or code contains `text`
+        (case-insensitive), or with `exact` only those whose code is `text`
         (case-insensitive); "" shows every trade. The chip shows while set."""
         self._stock_filter = (text or "").strip()
+        self._stock_filter_exact = exact
         self._filter_chip.setText(f"{self._stock_filter} ✕")
         self._filter_chip.setVisible(bool(self._stock_filter))
         self._apply_filter()
@@ -384,6 +392,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def import_state(self, state: dict) -> None:
         self._stock_filter = state.get("search", "")
+        self._stock_filter_exact = state.get("exact", False)
+        if state.get("kis_auto_last") is not None:
+            self._kis_auto_last = state["kis_auto_last"]
         self._filter_chip.setText(f"{self._stock_filter} ✕")
         self._filter_chip.setVisible(bool(self._stock_filter))
         self._hide_stale_closed = state["hide_stale"]
@@ -884,12 +895,18 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         the plan matches sells and checks holdings in current shares."""
         self._apply_kis_splits(result)
         imported = trade_db.load_kis_imports()
+        # Lots shown in current shares by the price test alone: the plan must
+        # not write that guess into the table (portfolio.kis_sync, code review
+        # 2026-12-09).
+        unsettled = {r.get("ticker", "") for r in self._open_data
+                     if r.get("split", 1.0) != 1.0 and r.get("orig_key") not in self._kis_splits}
         # holdings_complete: False when the balance paging was cut off
         # (data.collectors.kis.fetch_account_balance); a result without the
         # key counts as complete.
         return plan_kis_import(result["executions"], imported, self._open_data, result.get("markets"),
                                result.get("holdings"), result.get("holdings_complete", True),
-                               costs=result.get("costs"))     # KisAccountThread always sends it
+                               costs=result.get("costs"),     # KisAccountThread always sends it
+                               unsettled=unsettled)
 
     def _apply_kis_splits(self, result: dict) -> None:
         """Save and apply the split factors the KIS balance shows
@@ -1184,9 +1201,15 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # 2026-12-04, 8.68): company name or ticker contains the text,
         # case-insensitive; both open and closed rows.
         query = getattr(self, "_stock_filter", "").lower()
+        # Total Asset's per-stock double-click (show_stock_trades) matches the
+        # ticker whole, case-insensitive.
         if query:
-            def hit(r):
-                return query in str(r.get("company", "")).lower() or query in str(r.get("ticker", "")).lower()
+            if getattr(self, "_stock_filter_exact", False):
+                def hit(r):
+                    return str(r.get("ticker", "")).strip().lower() == query
+            else:
+                def hit(r):
+                    return query in str(r.get("company", "")).lower() or query in str(r.get("ticker", "")).lower()
             closed_src = [r for r in closed_src if hit(r)]
             open_src = [r for r in open_src if hit(r)]
 
@@ -1312,6 +1335,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             self._refresh_summary()
             self._start_price_fetch()
             self._apply_filter()
+            # Total Asset recomputes from the trades, as after a KIS import
+            # (code review 2026-12-09: a hand-added trade never reached it).
+            self.trades_changed.emit()
 
 
 # Every label this tab's toolbar buttons can show (the shared toolbar width,
