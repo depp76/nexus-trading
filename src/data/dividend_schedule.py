@@ -52,9 +52,14 @@ def get_dividend_schedule(code: str, pay_dates: list[str], today: str | None = N
         entry = data.get(code) or {}
         rows = list(entry.get("rows") or [])
         missing = [d for d in pay_dates if not _covers(rows, d)]
-        if not missing or entry.get("fetched") == today:
+        if not missing:
             return rows
         start = (_dt.date.fromisoformat(min(pay_dates)) - _dt.timedelta(days=_LOOKBACK_DAYS)).isoformat()
+        # Once a day per stock -- but only for a window the stored coverage already
+        # reaches: an older pay day asked for after today's fetch needs its own
+        # (mirrors get_dividend_schedule_since).
+        if entry.get("fetched") == today and entry.get("since", "9999") <= start:
+            return rows
         try:
             fresh = fetch_ksd_dividends(code, start, today)
         except KIS_ERRORS as e:

@@ -65,6 +65,29 @@ class TestChain(unittest.TestCase):
         self.assertEqual((nv, ks, got["005930"].source), (1, 0, "naver"))   # back after one success
         self.assertEqual(quotes.provider_status(), [])
 
+    def test_a_provider_put_aside_is_retried_when_the_rest_fail(self):
+        # Naver put aside, then KIS fails in the same call: Naver is asked once more
+        # rather than answering nothing for RETRY_AFTER_S.
+        kis_ok = {"return_value": {"005930": (101.0, 100.0)}}
+        for _ in range(quotes.FAILS_TO_SKIP):
+            self._run({"side_effect": requests.ConnectionError("down")}, kis_ok)
+        got, nv, ks = self._run({"return_value": _naver({"005930": 100.0})},
+                                {"side_effect": requests.Timeout("down")})
+        self.assertEqual((nv, ks, got["005930"].source), (1, 1, "naver"))
+        self.assertEqual(quotes.provider_status(), [])
+        _got, nv, ks = self._run({"return_value": _naver({"005930": 100.0})}, kis_ok)
+        self.assertEqual((nv, ks), (1, 0))                       # back in use after the success
+
+    def test_a_provider_put_aside_that_fails_again_gives_nothing(self):
+        kis_ok = {"return_value": {"005930": (101.0, 100.0)}}
+        for _ in range(quotes.FAILS_TO_SKIP):
+            self._run({"side_effect": requests.ConnectionError("down")}, kis_ok)
+        got, nv, ks = self._run({"side_effect": requests.ConnectionError("down")},
+                                {"side_effect": requests.Timeout("down")})
+        self.assertEqual((got, nv, ks), ({}, 1, 1))
+        _got, nv, ks = self._run({"return_value": _naver({"005930": 100.0})}, kis_ok)
+        self.assertEqual((nv, ks), (0, 1))                       # still put aside
+
     def test_one_code_without_a_quote_does_not_put_naver_aside(self):
         # A suspended / delisted single code answers {} from both (code review/gemini.md
         # 2026-12-08 P1): no failure is counted, so a many-code call still asks Naver.
