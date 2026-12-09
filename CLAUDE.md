@@ -304,7 +304,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so UI and thread code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (48 as of 2026-12-08; trimmed from 79 on
+  lists only the names callers outside `data/` use (49 as of 2026-12-09; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
@@ -349,8 +349,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   2-digit product code) from `KIS_KEY_PATH` (default `D:\Source Code\Trading MCP`). KIS calls
   fail without that folder. The issued access token is cached in plain text in
   `kis_token_cache.json` (gitignored).
-- The KRX VKOSPI endpoint is disabled in code (`_VKOSPI_API_DISABLED`, persistent 403 since
-  2026-08-28); `vkospi_cache.json` serves the history until KRX lifts the block.
+- VKOSPI comes from the KRX Open API's derivative-index daily service
+  (`data-dbg.krx.co.kr/svc/apis/idx/drvprod_dd_trd`, `KRX_AUTH_KEY`), cached per day in `vkospi_cache.json`; a
+  session is published the next morning, so the Dashboard card names its date (docs/ui.md 8.122). From 2026-08-28 to
+  2026-12-09 it was switched off: the code asked the portal page, whose 403 was taken for a block on the key.
 
 ### Local state / cache files (gitignored)
 

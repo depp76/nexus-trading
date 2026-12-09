@@ -251,7 +251,9 @@ def attach_market_pulse(rows: list) -> bool:
         if market == "KOSPI" and row.get("pulse"):
             futures = fetch_futures_flows() or old.get("futures")
             if futures:
-                row["pulse"]["futures"] = futures
+                # A new dict: when the pulse above failed, row["pulse"] is still the one
+                # the UI thread's row holds (the 60 s tick copies rows shallowly).
+                row["pulse"] = {**row["pulse"], "futures": futures}
     tnx = by_ticker.get("^TNX")
     if tnx is not None:
         hy = get_hy_oas()

@@ -92,6 +92,8 @@ _INDEX_DISPLAY_NAMES = {
     "WTI":       "WTI Crude Oil",
     "VKOSPI":    "VKOSPI",
 }
+# Index rows whose figure is a past session's close, not a live quote (docs/ui.md 8.122).
+_CLOSE_ONLY_INDICES = frozenset({"VKOSPI"})
 _INDEX_ORDER = {
     "S&P500": 0, "S&P500 Equal Weight": 0.5, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
     "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5, "Dollar Index": 5.6,
@@ -768,6 +770,12 @@ def fetch_indice_as_stock(label_ticker):
         changes = fetch_historical_changes(fdr_ticker, current_price, df, mode=chg_mode)
         name = _INDEX_DISPLAY_NAMES.get(label, label)
         order = _INDEX_ORDER.get(name, 99)
+        # A close-only series (VKOSPI: KRX publishes a session the next morning) says
+        # which session its figure is, for the Dashboard card (docs/ui.md 8.122).
+        as_of = None
+        if label in _CLOSE_ONLY_INDICES:
+            last = df.filter(pl.col("Close").is_not_null()).get_column("Date")
+            as_of = str(last[-1])[:10] if len(last) else None
 
         return {
             "ticker": fdr_ticker,
@@ -782,11 +790,32 @@ def fetch_indice_as_stock(label_ticker):
             "is_bond": is_bond,
             "change_mode": chg_mode,
             "index_order": order,
+            "as_of": as_of,
         }
     except Exception:
         # boundary: one index must not drop the others; contract is None on any failure.
         logger.error("Index fetch failed for label=%s", label, exc_info=True)
         return None
+
+
+def refresh_close_only_rows(rows: list) -> bool:
+    """Bring the close-only index rows (VKOSPI) of a Universe row list up to
+    their newest published session, in place: the 60 s tick calls it, since
+    KRX publishes a session the next morning -- after the day's first full
+    refresh -- and the series is asked again at most once per
+    _HIST_CACHE_STALE_TTL (krx._get_vkospi_pdf). True when a row moved."""
+    moved = False
+    for label in _CLOSE_ONLY_INDICES:
+        ticker = INDEX_TICKERS[label][0]
+        row = next((r for r in rows if r.get("is_index") and r.get("ticker") == ticker), None)
+        if row is None:
+            continue
+        new = fetch_indice_as_stock((label, INDEX_TICKERS[label]))
+        if new and new.get("as_of") and new["as_of"] != row.get("as_of"):
+            for key in ("price", "usd_price", "changes", "as_of"):
+                row[key] = new[key]
+            moved = True
+    return moved
 
 
 def fetch_major_indices_as_stocks():

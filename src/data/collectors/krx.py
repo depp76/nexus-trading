@@ -14,6 +14,7 @@ from paths import JP10Y_CACHE_FILE, VKOSPI_CACHE_FILE
 from data.cache import (
     load_json_cache, save_json_cache,
     PAYLOAD_ERRORS,
+    SharedTlsAdapter,
     start_date,
     _JP10Y_CACHE,
     _JP10Y_LOCK,
@@ -26,18 +27,28 @@ from data.cache import (
 logger = logging.getLogger(__name__)
 
 VKOSPI_INDEX_NAME = "코스피 200 변동성지수"
-_KRX_DERIV_IDX_URL = "https://openapi.krx.co.kr/OPN/DER/01/0101/der_0101_tab1.jsp"
+# KRX Open API's derivative-index daily service ("파생상품지수 시세정보"). Until 2026-12-09
+# the code asked openapi.krx.co.kr/OPN/DER/01/0101/der_0101_tab1.jsp -- the portal's web
+# page, not the API -- whose 403 HTML (from 2026-08-28) was taken for a WAF block on the
+# key, and the fetch was switched off; the service answers at data-dbg.krx.co.kr with the
+# same AUTH_KEY header and OutBlock_1 fields (docs/ui.md 8.122).
+_KRX_DERIV_IDX_URL = "https://data-dbg.krx.co.kr/svc/apis/idx/drvprod_dd_trd"
+_KRX_SESSION = requests.Session()
+_KRX_SESSION.mount("https://", SharedTlsAdapter(pool_maxsize=4))
 _KRX_KEY_CACHE: dict = {}
 _KRX_VKOSPI_CACHE_PATH = VKOSPI_CACHE_FILE
 _VKOSPI_CACHE_LOCK = threading.Lock()
 _VKOSPI_FAIL_COOLDOWN_SEC = 1800
 _VKOSPI_LAST_FAIL_TS: dict = {"ts": 0.0}
-# openapi.krx.co.kr's derivative index endpoint has been returning a persistent 403 WAF
-# block since 2026-08-28 regardless of date/headers/retries (confirmed by manual testing
-# on 2026-09-02) — an IP/key-level block on KRX's side that the existing cooldown can't
-# resolve. Disabled here to stop burning requests against a dead endpoint; flip back to
-# False once KRX support confirms the block on this key/IP is lifted.
-_VKOSPI_API_DISABLED = True
+# The service publishes a session's figures the next morning: an empty reply for a date
+# this recent may be "not yet", so it is not cached as a holiday and is asked again; an
+# older empty reply is a closed day and is cached as None.
+_VKOSPI_RECENT_DAYS = 7
+
+
+class KrxApiError(ValueError):
+    """The KRX Open API refused the request (no key, an unapproved key, a
+    non-200 reply): every other date of the batch would fail the same way."""
 
 
 def _get_krx_auth_key() -> str:
@@ -46,7 +57,7 @@ def _get_krx_auth_key() -> str:
         return _KRX_KEY_CACHE["key"]
     key = os.getenv("KRX_AUTH_KEY")
     if not key:
-        raise ValueError(
+        raise KrxApiError(
             "KRX_AUTH_KEY is not set. Please add "
             "KRX_AUTH_KEY=your_issued_key to the .env file in the project root. "
             "(Sign up at data.krx.co.kr → apply for 'Derivative Index Market Price Info' API at openapi.krx.co.kr)"
@@ -58,11 +69,10 @@ def _get_krx_auth_key() -> str:
 def fetch_krx_derivative_index_day(bas_dd: str, index_name: str = VKOSPI_INDEX_NAME) -> dict | None:
     """Fetches one trading day's row for a KRX derivative index (default: VKOSPI).
 
-    bas_dd: 'YYYYMMDD'.
+    bas_dd: 'YYYYMMDD'. None when the reply has no such row (a closed day, or
+    a session not published yet).
     """
-    if _VKOSPI_API_DISABLED:
-        return None
-    res = requests.get(
+    res = _KRX_SESSION.get(
         _KRX_DERIV_IDX_URL,
         headers={"AUTH_KEY": _get_krx_auth_key()},
         params={"basDd": bas_dd},
@@ -77,7 +87,7 @@ def fetch_krx_derivative_index_day(bas_dd: str, index_name: str = VKOSPI_INDEX_N
             # AttributeError: an error body that decodes to a non-dict.
             logger.debug("Failed to parse KRX API error response as JSON, using raw text", exc_info=True)
             msg, code = res.text, res.status_code
-        raise ValueError(
+        raise KrxApiError(
             f"KRX Open API Error (Code: {code}): {msg}. "
             f"Please check the API approval status for 'Derivative Index Market Price Info' on the openapi.krx.co.kr my page."
         )
@@ -85,13 +95,6 @@ def fetch_krx_derivative_index_day(bas_dd: str, index_name: str = VKOSPI_INDEX_N
         if item.get("IDX_NM") == index_name:
             return item
     return None
-
-
-def fetch_vkospi(date_str: str = None) -> float:
-    """Returns the VKOSPI closing value for a given date (default: today)."""
-    bas_dd = (date_str or datetime.now().strftime("%Y-%m-%d")).replace("-", "")
-    item = fetch_krx_derivative_index_day(bas_dd)
-    return safe_float(item.get("CLSPRC_IDX")) if item else 0.0
 
 
 def _load_vkospi_cache() -> dict:
@@ -102,54 +105,83 @@ def _save_vkospi_cache(cache: dict):
     save_json_cache(_KRX_VKOSPI_CACHE_PATH, cache, log=logger, what="VKOSPI", ensure_ascii=False)
 
 
+_SKIPPED = object()     # a date fetch_vkospi_history did not ask (the batch was refused)
+
+
 def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, request_delay: float = 0.3) -> pl.DataFrame:
     """Builds daily VKOSPI OHLC history for [start, end] (default end: today).
 
-    max_workers/request_delay default to a modest, throttled pace: a cold-start backfill
-    can span a year of business days, and hammering the KRX Open API with a large burst of
-    concurrent requests has triggered a WAF-level block (403 on every request, including
-    ones with a valid, approved auth key) that persists for a while. While such a block is
-    active, every missing date fails, and since _pdf_is_stale() re-triggers this function on
-    every call until the missing dates are backfilled, callers (chart renders, the 60s
-    auto-refresh timer) would otherwise retry against the still-blocked endpoint indefinitely.
-    _VKOSPI_LAST_FAIL_TS enforces a cooldown after an all-failed attempt so retries back off
-    instead of continuously feeding the block.
+    max_workers/request_delay keep a modest, throttled pace: a cold-start backfill can
+    span a year of business days (one call a day; the Open API counts calls per key).
+    When every missing date fails, _pdf_is_stale() would re-trigger this function on each
+    call (chart renders, a full refresh); _VKOSPI_LAST_FAIL_TS holds a cooldown after an
+    all-failed attempt so retries back off. A date within _VKOSPI_RECENT_DAYS whose reply
+    is empty is left out of the cache and asked again (KRX publishes a session the next
+    morning); an older empty date is cached as None (a closed day).
     """
     end = end or datetime.now().strftime("%Y-%m-%d")
     bas_dds = [d.strftime("%Y%m%d") for d in pd.bdate_range(start, end)]
 
+    refused = threading.Event()     # set by the first KrxApiError: the other dates are not asked
+
     def _throttled_fetch(bd):
+        if refused.is_set():
+            return _SKIPPED
         time.sleep(request_delay)
-        return fetch_krx_derivative_index_day(bd)
+        try:
+            return fetch_krx_derivative_index_day(bd)
+        except KrxApiError:
+            refused.set()
+            raise
 
     with _VKOSPI_CACHE_LOCK:
         cache = _load_vkospi_cache()
-        today_bd = datetime.now().strftime("%Y%m%d")
-        missing = [bd for bd in bas_dds if bd not in cache or (cache[bd] is None and bd == today_bd)]
-
-        if _VKOSPI_API_DISABLED:
-            missing = []
+        recent_bd = (datetime.now() - timedelta(days=_VKOSPI_RECENT_DAYS)).strftime("%Y%m%d")
+        # A recent date cached as None (before 2026-12-09 any empty reply but today's was)
+        # is asked again: it may have been asked before KRX published it.
+        missing = [bd for bd in bas_dds if bd not in cache or (cache[bd] is None and bd >= recent_bd)]
 
         now_ts = time.time()
         if missing and (now_ts - _VKOSPI_LAST_FAIL_TS["ts"]) < _VKOSPI_FAIL_COOLDOWN_SEC:
             missing = []
 
         if missing:
+            try:
+                _get_krx_auth_key()
+            except KrxApiError as e:
+                # One line, not one traceback per missing date (a fresh clone asks ~290).
+                logger.warning("KRX VKOSPI skipped: %s", e)
+                missing = []
+                _VKOSPI_LAST_FAIL_TS["ts"] = now_ts
+
+        if missing:
             any_success = False
+            refused_logged = False
             with ThreadPoolExecutor(max_workers=max_workers) as exe:
                 futures = {exe.submit(_throttled_fetch, bd): bd for bd in missing}
                 for fut in as_completed(futures):
                     bd = futures[fut]
                     try:
                         item = fut.result()
+                    except KrxApiError as e:
+                        # The key or the service refused: the rest of the batch would too
+                        # (the workers skip it). Each worker can have one call in flight.
+                        if not refused_logged:
+                            logger.warning("KRX VKOSPI refused (date=%s), batch stopped: %s", bd, e)
+                            refused_logged = True
+                        continue
                     except PAYLOAD_ERRORS:
                         logger.warning("KRX VKOSPI fetch error for date=%s", bd, exc_info=True)
+                        continue
+                    if item is _SKIPPED:
                         continue
                     any_success = True
                     if item:
                         cache[bd] = item
-                    elif bd != today_bd:
+                    elif bd < recent_bd:
                         cache[bd] = None
+                    else:
+                        cache.pop(bd, None)     # not published yet, or a holiday: asked again
             _VKOSPI_LAST_FAIL_TS["ts"] = 0.0 if any_success else now_ts
             _save_vkospi_cache(cache)
 
@@ -177,8 +209,9 @@ _VKOSPI_PDF_LOCK = threading.Lock()
 def _get_vkospi_pdf() -> pd.DataFrame:
     """pandas/DatetimeIndex wrapper matching the _get_kr3y_df / _get_jp10y_df convention.
     A frame whose last bar predates today is checked again at most once per
-    _HIST_CACHE_STALE_TTL: while the KRX API is disabled the series never gets
-    today's bar, and every weekday call used to re-read vkospi_cache.json (L2)."""
+    _HIST_CACHE_STALE_TTL: the KRX service publishes a session the next
+    morning, so the series never has today's bar, and every weekday call used
+    to re-read vkospi_cache.json (L2)."""
     with _VKOSPI_PDF_LOCK:
         cached = _VKOSPI_PDF_CACHE["df"]
         checked_at = _VKOSPI_PDF_CACHE["checked_at"]

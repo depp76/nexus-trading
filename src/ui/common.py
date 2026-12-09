@@ -688,6 +688,7 @@ class KpiStrip(QFrame):
         self._layout.setSpacing(0)
         self.cells: dict = {}
         self.cell_widgets: dict[str, QWidget] = {}
+        self.captions: dict[str, QLabel] = {}
 
     def add(self, key: str, label: str, sub: str = "", widget: QWidget | None = None,
             primary: bool = True, sample: str = "", inline_sub: str = ""):
@@ -734,6 +735,7 @@ class KpiStrip(QFrame):
                 box.addWidget(value_lbl)
             box.addWidget(sub_lbl)
         self.cells[key] = (value_lbl, sub_lbl)
+        self.captions[key] = lbl
         cell_widget = QWidget()
         cell_widget.setLayout(box)
         self.cell_widgets[key] = cell_widget

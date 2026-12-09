@@ -246,6 +246,29 @@ def _quote_sources(rows: list) -> tuple[list, list, list]:
     return kr_tickers, kr_index_tickers, us_yf_tickers
 
 
+_KR3Y = "KR3YT"
+
+
+def _has_kr3y(rows: list) -> bool:
+    """True when the rows hold the KR 3Y yield's index row, whose live quote
+    the 60 s tick asks Naver for (docs/ui.md 8.123)."""
+    return any(r.get("ticker") == _KR3Y and r.get("is_index") for r in rows)
+
+
+def _new_quote_day(item: dict, day) -> bool:
+    """Store the day the row's quote traded (``quote_day``, ISO); True when it
+    moved on from a stored earlier day. A new session that opens at the last
+    close leaves the price unchanged, so without this the row kept the last
+    session's change until the price moved (docs/ui.md 8.123). The first
+    quote of a row only stores its day: the change it shows came with it."""
+    if day is None:
+        return False
+    iso = day.isoformat() if hasattr(day, "isoformat") else str(day)
+    old = item.get("quote_day")
+    item["quote_day"] = iso
+    return old is not None and old != iso
+
+
 def _apply_quote(item: dict, new_price: float) -> bool:
     """Write a new quote into a Universe row; False when the price is unchanged.
 
@@ -289,6 +312,8 @@ class UniverseLightweightFetchThread(QThread):
             fetch_historical_changes,
             refresh_row_per,
             attach_market_pulse,
+            get_kr3y_quote,
+            refresh_close_only_rows,
         )
 
         error = ""
@@ -309,6 +334,13 @@ class UniverseLightweightFetchThread(QThread):
                 prices_dict.update(fetch_us_realtime_prices(us_yf_tickers))
             if (kr_tickers or kr_index_tickers or us_yf_tickers) and not prices_dict:
                 error = tr("시세를 받지 못함 (Naver/KIS/Yahoo)", "no quotes received (Naver/KIS/Yahoo)")
+            # The KR 3Y yield's live quote from Naver (docs/ui.md 8.123; a full refresh only before).
+            # After the check above: one bond quote must not hide that every other quote failed.
+            quote_days = {}      # {ticker: the day its quote traded} for a quote that is no Quote
+            if _has_kr3y(self.current_data):
+                kr3y = get_kr3y_quote()
+                if kr3y is not None:
+                    prices_dict[_KR3Y], quote_days[_KR3Y] = kr3y
 
             for item in self.current_data:
                 ticker = item.get("ticker", "")
@@ -316,15 +348,15 @@ class UniverseLightweightFetchThread(QThread):
                     continue
 
                 new_price = prices_dict[ticker]
-                if _apply_quote(item, new_price):
+                quote = kr_quotes.get(ticker)
+                day = quote.traded_on if quote else quote_days.get(ticker)
+                # `|`, not `or`: both run, so the quote's day is stored even when the price moved.
+                if _apply_quote(item, new_price) | _new_quote_day(item, day):
                     try:
                         chg_mode = item.get("change_mode", "pct")
                         # Every change follows the shown quote (NXT's in its sessions; the
                         # MA divergences too since docs/ui.md 8.107).
-                        quote = kr_quotes.get(ticker)
-                        chg = fetch_historical_changes(
-                            ticker, new_price, mode=chg_mode,
-                            quote_date=quote.traded_on if quote else None)
+                        chg = fetch_historical_changes(ticker, new_price, mode=chg_mode, quote_date=day)
                         item["changes"] = chg
                         if item.get("is_index", False):
                             item["usd_price"] = new_price
@@ -336,6 +368,14 @@ class UniverseLightweightFetchThread(QThread):
                             "UniverseLightweightFetchThread: change-rate fetch failed for ticker=%s",
                             ticker, exc_info=True,
                         )
+            # VKOSPI: KRX publishes a session the next morning, after the day's first
+            # full refresh has run -- the tick picks it up (8.122; the series is
+            # asked of KRX at most once per 30 minutes).
+            try:
+                refresh_close_only_rows(self.current_data)
+            except Exception:
+                # boundary: a close-only index is extra; the quotes above stand without it.
+                logger.warning("Close-only index refresh failed", exc_info=True)
             # The KOSPI / KOSDAQ breadth and foreign flows of the Dashboard (8.108).
             try:
                 attach_market_pulse(self.current_data)
