@@ -574,7 +574,9 @@ class StockFinancialsTab(QWidget):
             if r["revenue"] is None or r in other:
                 continue
             loss = (r["op_income"] or 0) < 0
-            hatched = r.get("derived") if self._mode == "q" else bool(r.get("partial_q"))
+            # A computed quarter looks like a reported one unless its figures are doubtful
+            # (8.125: fm.derived_issue); the year in progress stays hatched in the annual view.
+            hatched = bool(fm.derived_issue(r)) if self._mode == "q" else bool(r.get("partial_q"))
             ax.bar(x, r["revenue"] / div, width=0.7, color=LOSS if loss else BAR_COLOR,
                    hatch="////" if hatched else None, edgecolor=SURFACE if hatched else None, linewidth=0)
         ax.set_ylabel(tr(f"매출 ({unit_ko})", f"Revenue ({unit_en})"), color=TEXT_MUTED)
@@ -672,6 +674,9 @@ class StockFinancialsTab(QWidget):
                      + f"  YoY {_pct(r['op_yoy'], 0)}")
         if r["op_margin"] is not None:
             lines.append(tr("영업이익률 ", "Op. margin ") + f"{r['op_margin'] * 100:.1f}%")
+        issue = fm.derived_issue(r) if self._mode == "q" else None
+        if issue:
+            lines.append(tr("빗금: ", "Hatched: ") + issue)
         box = self._marker_box
         box.set_text("\n".join(lines))
         box.xy = (idx, 1)

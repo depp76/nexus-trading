@@ -111,6 +111,25 @@ def _quarter_before(key: tuple[int, int], n: int) -> tuple[int, int]:
     return idx // 4, idx % 4 + 1
 
 
+def derived_issue(r: dict) -> str | None:
+    """Why a computed quarter's figures are doubtful, or None (docs/ui.md 8.125).
+
+    A computed quarter (Q4 = annual - Q3 cumulative, or another subtraction;
+    ``derived``) is as good as a reported one when the two filings agree --
+    data.dart.financials.derive_q4 subtracts only the same statement kind and
+    currency -- so the chart draws it like the others. It stays hatched when
+    it rests on a Q3 corrected after the annual report (``lookahead``) or when
+    its revenue comes out negative (the annual total below the Q3 cumulative:
+    the two filings do not fit together)."""
+    if not r.get("derived"):
+        return None
+    if r.get("lookahead"):
+        return tr("사업보고서 이후 정정된 3분기로 계산", "computed from a Q3 corrected after the annual report")
+    if r.get("revenue") is not None and r["revenue"] < 0:
+        return tr("계산 매출이 음수 (연간 < 3분기 누적)", "computed revenue is negative (annual < Q3 cumulative)")
+    return None
+
+
 def kpis(quarters: list[dict]) -> dict:
     """The four cards' numbers from quarter_rows. The trailing-four-quarter
     revenue needs the four *consecutive* fiscal quarters ending at the latest

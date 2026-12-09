@@ -657,6 +657,64 @@ class TestTab(unittest.TestCase):
         self.assertTrue(_pump(lambda: kr.financials_tab._data is not None))
 
 
+class TestDerivedQuarterLook(unittest.TestCase):
+    """docs/ui.md 8.125 (user direction 2026-12-09): a computed quarter is drawn
+    like a reported one; only a doubtful one stays hatched."""
+
+    BASE = {"fiscal_year": 2024, "fiscal_q": 4, "revenue": 130.0, "derived": True, "lookahead": False}
+
+    def test_derived_issue(self):
+        self.assertIsNone(fm.derived_issue(self.BASE))                             # agrees: no issue
+        self.assertIsNone(fm.derived_issue(dict(self.BASE, derived=False, revenue=-5.0)))   # reported
+        self.assertIn("정정", fm.derived_issue(dict(self.BASE, lookahead=True)))
+        self.assertIn("음수", fm.derived_issue(dict(self.BASE, revenue=-5.0)))
+        self.assertIsNone(fm.derived_issue(dict(self.BASE, revenue=None)))         # no revenue (financial filer)
+        self.assertIsNone(fm.derived_issue(dict(self.BASE, revenue=0.0)))
+
+
+class TestDerivedQuarterChart(unittest.TestCase):
+    """The chart side of 8.125, on the Samsung fixture (Q4 2024 = 460 - 330)."""
+
+    setUp = TestTab.setUp
+    _tab = TestTab._tab
+
+    def _hatches(self, t):
+        return [p.get_hatch() for p in t._results_ax.patches]
+
+    def test_a_sound_q4_is_drawn_like_the_others(self):
+        t = self._tab()
+        self.assertEqual(t._mode, "q")
+        q4 = next(r for r in t._marker_rows if (r["fiscal_year"], r["fiscal_q"]) == (2024, 4))
+        self.assertTrue(q4["derived"])
+        self.assertEqual(self._hatches(t), [None] * len(t._results_ax.patches))
+        # The table still marks it as computed.
+        idx = t._marker_rows.index(q4)
+        self.assertTrue(t._table.horizontalHeaderItem(idx).text().endswith("†"))
+
+    def test_a_doubtful_q4_stays_hatched_and_says_why(self):
+        t = self._tab()
+        rows = [dict(r) for r in t._marker_rows]
+        idx = next(i for i, r in enumerate(rows) if (r["fiscal_year"], r["fiscal_q"]) == (2024, 4))
+        rows[idx]["lookahead"] = True
+        t._draw_results_chart(rows)
+        hatches = self._hatches(t)
+        self.assertEqual(hatches[idx], "////")
+        self.assertEqual([h for i, h in enumerate(hatches) if i != idx], [None] * (len(hatches) - 1))
+
+        class _Ev:
+            def __init__(self, ax, x):
+                self.inaxes, self.xdata = ax, x
+        t._on_chart_motion(_Ev(t._marker_ax, idx + 0.1))
+        self.assertIn("빗금: 사업보고서 이후 정정된 3분기로 계산", t._marker_box.get_text())
+
+    def test_the_year_in_progress_stays_hatched_in_the_annual_view(self):
+        t = self._tab()
+        t.set_mode("y")
+        rows = t._marker_rows
+        self.assertTrue(rows[-1].get("partial_q"))
+        self.assertEqual(self._hatches(t)[-1], "////")
+
+
 class TestReviewAgy2Model(unittest.TestCase):
     """review_agy 2 (2026-11-27): periods join only on the same breakdown axis,
     a period of unsettled basis derives nothing, and the CAGR ends at the
