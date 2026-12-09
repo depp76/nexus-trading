@@ -738,10 +738,11 @@ def fetch_indice_as_stock(label_ticker):
             df = _to_polars(_get_kr3y_df())
         elif label == "VKOSPI":
             df = _to_polars(_get_vkospi_pdf())
-        elif label in ("KOSPI", "KOSDAQ") or fdr_ticker in ("^KS11", "^KQ11"):
-            naver_code = "KOSPI" if label == "KOSPI" or fdr_ticker in ("^KS11", "KS11") else "KOSDAQ"
-            df = _fast_kr_history(naver_code, start_date())
         else:
+            # KOSPI / KOSDAQ too: get_historical_data asks Naver first and falls back to
+            # Yahoo's ^KS11 / ^KQ11 (docs/ui.md 8.124). Calling _fast_kr_history here
+            # skipped that, so a Naver outage dropped the index row and the breadth /
+            # flow cells that ride on it.
             df = get_historical_data(fdr_ticker, start_date())
 
         if df.is_empty():

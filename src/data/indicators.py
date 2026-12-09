@@ -82,7 +82,31 @@ def add_chart_mas(df: pl.DataFrame, windows=CHART_MA_WINDOWS) -> pl.DataFrame:
     ])
 
 
-def _current_session_index(last_date, last_close, current_price, n, now, quote_date=None, kr=False) -> int:
+# Yahoo instruments that trade round the clock from Sunday 18:00 ET (FX, futures,
+# the dollar index): their Monday session starts on New York's Sunday evening --
+# 08:00 KST on Monday in winter -- so Sunday from then on is not a closed weekend
+# (docs/ui.md 8.124).
+_ROUND_CLOCK_TICKERS = frozenset({"KRW=X", "CL=F", "DX-Y.NYB"})
+_ROUND_CLOCK_OPEN = time(18, 0)
+
+
+def _round_clock(ticker: str) -> bool:
+    return ticker in _ROUND_CLOCK_TICKERS or ticker.endswith(("=X", "=F"))
+
+
+def _weekend_closed(now, round_clock: bool) -> bool:
+    """True when no session can have started since the last bar: Saturday and
+    Sunday, except a round-the-clock instrument's Sunday from 18:00 ET (`now`
+    is New York time for those, _session_clock)."""
+    if now.weekday() == 5:
+        return True
+    if now.weekday() == 6:
+        return not (round_clock and now.time() >= _ROUND_CLOCK_OPEN)
+    return False
+
+
+def _current_session_index(last_date, last_close, current_price, n, now, quote_date=None, kr=False,
+                           round_clock=False) -> int:
     """Index, in a length-`n` array of closes, of the session `current_price`
     belongs to -- so that "N sessions ago" is `closes[index - N]` in
     fetch_historical_changes (review_agy.md 2.3).
@@ -96,6 +120,10 @@ def _current_session_index(last_date, last_close, current_price, n, now, quote_d
     `n - 1 - N` offset was one session short whenever the source had no bar for
     today yet, which turned every 1d figure into a two-session change.
 
+    `round_clock` (FX and futures, _ROUND_CLOCK_TICKERS): Sunday from 18:00 ET
+    is their Monday session, so it is not a closed weekend there; the price
+    rule decides as on a weekday (docs/ui.md 8.124).
+
     `quote_date` (the day the quote was traded, when its source says: Naver's
     localTradedAt) settles it without the price comparison: a quote traded
     after the last bar's day is a new session even at an unchanged price -- NXT's
@@ -105,7 +133,7 @@ def _current_session_index(last_date, last_close, current_price, n, now, quote_d
     of the last bar's own day belongs to that bar (NXT's after-market close seen
     before 08:00 the next morning). Without it (Yahoo, indices, KIS) the price
     rule below decides, as before."""
-    if last_date >= now.date() or now.weekday() >= 5:
+    if last_date >= now.date() or _weekend_closed(now, round_clock):
         return n - 1
     if quote_date is not None:
         return n if quote_date > last_date else n - 1
@@ -322,7 +350,7 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
         last_date = hist.get_column("Date").cast(pl.Date)[-1]
         current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, _session_clock(ticker),
                                            quote_date,
-                                           kr=is_kr_code(ticker))
+                                           kr=is_kr_code(ticker), round_clock=_round_clock(ticker))
         _fill_period_changes(changes, closes, current_i, current_price, mode)
 
         if mode == 'pct':
