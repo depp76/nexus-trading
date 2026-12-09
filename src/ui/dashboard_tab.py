@@ -37,7 +37,7 @@ from ui.common import (
 )
 from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, fill_asset_kpis
 from portfolio.dashboard_calc import (
-    asset_series, breadth_sign, breadth_tip, change_digits, composition,
+    as_of_label, asset_series, breadth_sign, breadth_tip, change_digits, composition,
     equal_weight_tip, foreign_tip, format_breadth, format_change, format_eok, format_price, futures,
     futures_tip, hy_oas_tip, market_cards, mwr_series, pbr_tip, perf_series, program_tip, pulse,
 )
@@ -145,6 +145,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         # eight): Korea with its flows, then the US. Each index's change sits
         # right of its level, so a strip is as tall as the asset ones.
         labels = {c["ticker"]: c["label"] for c in market_cards([])}
+        self._labels = labels
         self._market, self._us = KpiStrip(), KpiStrip()
         self._market_strips = (self._market, self._us)
         plain = None
@@ -336,9 +337,18 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             sub.setText(format_change(card))
             color = _color(round(change, change_digits(card))) if change is not None else None
             sub.setStyleSheet(f"color:{color};" if color else "")
-            sub.setToolTip({"bp": tr("1거래일 변화 (bp)", "One-session change (bp)"),
-                            "abs": tr("1거래일 변화 (포인트 · 달러)", "One-session change (points / dollars)")}.get(
-                card["mode"], tr("1거래일 등락률", "One-session change")))
+            change_tip = {"bp": tr("1거래일 변화 (bp)", "One-session change (bp)"),
+                          "abs": tr("1거래일 변화 (포인트 · 달러)", "One-session change (points / dollars)")}.get(
+                card["mode"], tr("1거래일 등락률", "One-session change"))
+            # A close-only index (VKOSPI) names its session in the caption and the
+            # tooltips, so a past close is not read as a live figure (8.122).
+            day = as_of_label(card)
+            caption = self._labels[key] + (f" · {day}" if day else "")
+            strip.captions[key].setText(caption.upper())
+            close_tip = tr(f"{card['as_of']} 종가 (KRX, 다음 영업일 아침 공개)",
+                           f"{card['as_of']} close (KRX, published the next business morning)") if day else ""
+            strip.cells[key][0].setToolTip(close_tip)
+            sub.setToolTip("\n".join(t for t in (change_tip, close_tip) if t))
         self._render_pulse(rows)
         # When they came in is the header's 최근 갱신 (8.100); this row says only what is wrong.
         if self._market_error:

@@ -349,8 +349,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   2-digit product code) from `KIS_KEY_PATH` (default `D:\Source Code\Trading MCP`). KIS calls
   fail without that folder. The issued access token is cached in plain text in
   `kis_token_cache.json` (gitignored).
-- The KRX VKOSPI endpoint is disabled in code (`_VKOSPI_API_DISABLED`, persistent 403 since
-  2026-08-28); `vkospi_cache.json` serves the history until KRX lifts the block.
+- VKOSPI comes from the KRX Open API's derivative-index daily service
+  (`data-dbg.krx.co.kr/svc/apis/idx/drvprod_dd_trd`, `KRX_AUTH_KEY`), cached per day in `vkospi_cache.json`; a
+  session is published the next morning, so the Dashboard card names its date (docs/ui.md 8.122). From 2026-08-28 to
+  2026-12-09 it was switched off: the code asked the portal page, whose 403 was taken for a block on the key.
 
 ### Local state / cache files (gitignored)
 

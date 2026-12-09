@@ -2547,3 +2547,20 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
   라벨이 길어진 만큼 긴 기간에서는 간격이 넓어질 수 있다(1400px 창 실측: 1년 매월, 3년 2개월마다, 10년 1년마다 + 매월 눈금).
 - **1개월 보기(75일 미만)**: 일 단위 라벨을 `mm.dd`에서 `mm/dd`(11/09)로 — `11.09`가 2011년 9월(`yy.mm`)로 읽혔다.
 - 테스트: `test_stock_ma_axis.py`.
+
+### 8.122 VKOSPI 수집 복구와 기준일 표시 (2026-12-09, 사용자 지시)
+
+- **문제** (code review/codex.md P1): `data/collectors/krx.py`가 VKOSPI 수집을 끄고(`_VKOSPI_API_DISABLED`) `vkospi_cache.json`만 읽어,
+  Dashboard VKOSPI 칸이 2026-08-28 종가(50.08, −2.93)를 기준일 없이 오늘 값처럼 보였다. 캐시가 없는 새 클론에서는 행이 없어 "-".
+- **원인**: 요청 주소 `openapi.krx.co.kr/OPN/DER/01/0101/der_0101_tab1.jsp`는 API가 아니라 Open API 포털의 웹 페이지라 403 HTML을 돌려줬고,
+  이를 키 · IP 차단으로 읽었다. 같은 키로 서비스 주소 `data-dbg.krx.co.kr/svc/apis/idx/drvprod_dd_trd`(파생상품지수 시세정보)는 200, 필드도 같다.
+- **변경**:
+  - 서비스 주소로 바꾸고 플래그 삭제, `SharedTlsAdapter` 세션 사용. 쓰이지 않던 `fetch_vkospi()` 삭제.
+  - 이 서비스는 한 거래일을 다음 영업일 아침에 공개하고 당일은 빈 목록이다. 최근 `_VKOSPI_RECENT_DAYS`(7일) 안의 빈 응답은 캐시하지 않아 다음에 다시 묻고,
+    그보다 오래된 빈 응답만 휴장일(`None`)로 캐시한다(전에는 오늘 아닌 빈 응답을 모두 `None`으로 영구 저장 — 공개 전 아침에 켜면 전 거래일이 빠졌다).
+    이전 캐시의 최근 `None`도 다시 묻는다.
+  - 종가만 있는 지수(`market._CLOSE_ONLY_INDICES` = VKOSPI)의 행에 `as_of`(YYYY-MM-DD)를 싣고 `index_rows` → `market_cards` → Dashboard로 넘긴다.
+    VKOSPI 칸 캡션이 `VKOSPI · 12/08`, 값 · 변화 툴팁에 "2026-12-08 종가 (KRX, 다음 영업일 아침 공개)". 칸 폭은 그대로(8.110).
+  - 60초 갱신에는 넣지 않는다 — 장중 값이 없는 일별 확정치라 전체 갱신(시작 · 날짜 바뀜)으로 충분하다.
+- 실측(2026-12-09): 12-08 51.27, 1거래일 +0.47(KRX `CMPPREVDD_IDX`와 일치). 08-29 ~ 12-08 첫 보충 약 16초(전체 갱신 스레드에서 한 번).
+- 테스트: `test_vkospi_krx.py`.

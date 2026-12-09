@@ -1236,7 +1236,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                  # The KOSPI / KOSDAQ tPBR / fPBR (index_valuation, 8.36) for the
                  # Dashboard's tooltip (docs/ui.md 8.110).
                  "trailing_pbr": r.get("trailing_pbr"), "forward_pbr": r.get("forward_pbr"),
-                 "pbr_basis": dict(r["pbr_basis"]) if r.get("pbr_basis") else None}
+                 "pbr_basis": dict(r["pbr_basis"]) if r.get("pbr_basis") else None,
+                 # A close-only index's session (VKOSPI; docs/ui.md 8.122).
+                 "as_of": r.get("as_of")}
                 for r in self.all_data if r.get("is_index")]
 
     def update_total_status(self, prefix=None):

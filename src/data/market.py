@@ -92,6 +92,8 @@ _INDEX_DISPLAY_NAMES = {
     "WTI":       "WTI Crude Oil",
     "VKOSPI":    "VKOSPI",
 }
+# Index rows whose figure is a past session's close, not a live quote (docs/ui.md 8.122).
+_CLOSE_ONLY_INDICES = frozenset({"VKOSPI"})
 _INDEX_ORDER = {
     "S&P500": 0, "S&P500 Equal Weight": 0.5, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
     "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5, "Dollar Index": 5.6,
@@ -768,6 +770,12 @@ def fetch_indice_as_stock(label_ticker):
         changes = fetch_historical_changes(fdr_ticker, current_price, df, mode=chg_mode)
         name = _INDEX_DISPLAY_NAMES.get(label, label)
         order = _INDEX_ORDER.get(name, 99)
+        # A close-only series (VKOSPI: KRX publishes a session the next morning) says
+        # which session its figure is, for the Dashboard card (docs/ui.md 8.122).
+        as_of = None
+        if label in _CLOSE_ONLY_INDICES:
+            last = df.filter(pl.col("Close").is_not_null()).get_column("Date")
+            as_of = str(last[-1])[:10] if len(last) else None
 
         return {
             "ticker": fdr_ticker,
@@ -782,6 +790,7 @@ def fetch_indice_as_stock(label_ticker):
             "is_bond": is_bond,
             "change_mode": chg_mode,
             "index_order": order,
+            "as_of": as_of,
         }
     except Exception:
         # boundary: one index must not drop the others; contract is None on any failure.
