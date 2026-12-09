@@ -140,6 +140,11 @@ def run_research(ds, req: ResearchRequest, progress=None, should_stop=None, feat
                         "metric are N/A rather than a mix of the ETFs that did load.")
     elif ds.bm is None:
         warnings.append("No benchmark ETF history: BM1 and BM3 were skipped.")
+    if ds.bm is not None and ds.info.get("bm_is_total_return", True):
+        # Spec 9-31: the stock series are price-only (split-adjusted, not dividend-adjusted).
+        warnings.append("Dividends (9-31): the strategy rows and BM2 hold price-only stock series and receive no "
+                        "cash dividends, while BM1/BM3 (KODEX 200TR) are total return -- a conservative bias "
+                        "against the strategy of about dividend yield x average exposure.")
     if not feats.has_flows:
         warnings.append("Investor-flow data not loaded: A3/A4/A5 (F, FX) and the flow groups of the event study "
                         "were skipped.")

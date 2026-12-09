@@ -39,10 +39,14 @@ from i18n import tr
 from threads.dart_threads import FinancialsLoadThread
 from ui import dart_financials_model as fm
 from ui.colors import LOSS, OK, PROFIT, SERIES_PALETTE, WARN
-from ui.common import FONT_BODY, FONT_CAPTION, FONT_HEADING, KpiCard, create_font, setup_table
+from ui.common import FONT_BODY, FONT_CAPTION, FONT_HEADING, KpiCard, _thread_running, create_font, setup_table
 from ui.theme import ACCENT, LINE, SURFACE, TEXT, TEXT_EMPTY, TEXT_MUTED
 
 logger = logging.getLogger(__name__)
+
+# Reads still running when their dialog closed: kept referenced until they end
+# (pruned on the next park), as ui.strategy_check_section does with its workers.
+_DETACHED: list = []
 
 BAR_COLOR = SERIES_PALETTE[6]          # revenue bars: a calm blue, not the PROFIT "gain" color
 SEGMENT_COLORS = SERIES_PALETTE
@@ -329,15 +333,22 @@ class StockFinancialsTab(QWidget):
         self._thread.start()
 
     def shutdown(self, wait_ms: int = 2000) -> None:
-        """Dialog closing: wait briefly for a read in flight (a local query)."""
+        """Dialog closing: wait briefly for a read in flight (a local query).
+        A read still running after that is parked in _DETACHED, so the dialog
+        going away does not destroy a running QThread (nothing else owns it:
+        the MA chart dialog has no tab parent)."""
+        _DETACHED[:] = [d for d in _DETACHED if _thread_running(d)]     # drop the ended ones
         t = self._thread
-        if t is not None:
-            try:
-                t.blockSignals(True)
-                if t.isRunning():
-                    t.wait(wait_ms)
-            except RuntimeError:
-                pass
+        if t is None:
+            return
+        try:
+            t.blockSignals(True)
+            if t.isRunning():
+                t.wait(wait_ms)
+        except RuntimeError:
+            return              # the C++ object is already gone
+        if _thread_running(t):
+            _DETACHED.append(t)
 
     def _on_loaded(self, data, error: str, ticker: str) -> None:
         if ticker != self.ticker:

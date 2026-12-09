@@ -104,37 +104,57 @@ def _chain(feed: str, calls: dict, wanted: int):
     a single code was asked for: one stock without a quote (suspended,
     delisted, a mistyped code) says nothing of the provider, so it moves on to
     the next one without putting the first aside for the whole feed (code
-    review/gemini.md 2026-12-08 P1)."""
+    review/gemini.md 2026-12-08 P1).
+
+    A provider put aside is skipped, but when every provider tried after it
+    failed too it is tried once more before answering nothing: an empty answer
+    while the first provider has recovered helps no one."""
     if not wanted:
         return {}, None
     providers = _FEEDS[feed]
+    skipped = []
     for i, name in enumerate(providers):
-        now = time.monotonic()
         with _LOCK:
-            usable = _health(feed, name).usable(now)
+            usable = _health(feed, name).usable(time.monotonic())
         if not usable and i < len(providers) - 1:
+            skipped.append((i, name))
             continue
-        raised = False
-        try:
-            got = calls[name]()
-        except _PROVIDER_ERRORS as e:
-            logger.info("[quotes] %s %s failed: %s", feed, name, kis.kis_error_text(e))
-            got, raised = {}, True
-        if not got and not raised and wanted == 1:
-            continue
-        with _LOCK:
-            health = _health(feed, name)
-            if got:
-                health.ok()
-                if _SERVING.get(feed, (None,))[0] != name:
-                    _SERVING[feed] = (name, datetime.now())
-                    if i:
-                        logger.warning("[quotes] %s served by %s (%s failed)", feed, name, providers[0])
-                    else:
-                        logger.info("[quotes] %s back on %s", feed, name)
-                return got, name
-            health.failed(now)
+        answer = _call_provider(feed, i, name, calls, wanted)
+        if answer is not None:
+            return answer
+    for i, name in skipped:
+        answer = _call_provider(feed, i, name, calls, wanted)
+        if answer is not None:
+            return answer
     return {}, None
+
+
+def _call_provider(feed: str, i: int, name: str, calls: dict, wanted: int):
+    """One provider's turn in _chain: (answer, name) when it answered, else None
+    (its failure recorded, unless it was a single code it had no quote for)."""
+    providers = _FEEDS[feed]
+    now = time.monotonic()
+    raised = False
+    try:
+        got = calls[name]()
+    except _PROVIDER_ERRORS as e:
+        logger.info("[quotes] %s %s failed: %s", feed, name, kis.kis_error_text(e))
+        got, raised = {}, True
+    if not got and not raised and wanted == 1:
+        return None
+    with _LOCK:
+        health = _health(feed, name)
+        if got:
+            health.ok()
+            if _SERVING.get(feed, (None,))[0] != name:
+                _SERVING[feed] = (name, datetime.now())
+                if i:
+                    logger.warning("[quotes] %s served by %s (%s failed)", feed, name, providers[0])
+                else:
+                    logger.info("[quotes] %s back on %s", feed, name)
+            return got, name
+        health.failed(now)
+    return None
 
 
 def _naver_stock(codes: list, nxt: bool) -> dict:

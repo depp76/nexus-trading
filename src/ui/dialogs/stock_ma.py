@@ -253,7 +253,7 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         else:
             self._draw_no_data_notice()
 
-        if self._change_mode == 'bp':
+        if self._change_mode == 'bp' and self._has_data:   # nothing to zoom without data
             chart_v.addLayout(self._build_y_zoom_row())
         chart_v.addWidget(self._canvas, 1)
         if self.scrollbar is not None:
@@ -616,10 +616,24 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         if self._change_mode == 'abs' and self._market == 'Index':   # VIX or WTI
             return ("$" if self._ticker == 'CL=F' else ""), "", "{:,.2f}"
         if self._market == "Index":
-            return "", "", "{:,.0f}"
+            # KOSPI, S&P 500 ...: whole points; a level below 1,000 (the
+            # dollar index ~95, SOX's ETF-like quotes) needs its decimals.
+            return "", "", ("{:,.2f}" if self._price_level() < 1000 else "{:,.0f}")
         if self._market in ("KOSPI", "KOSDAQ"):
             return "", "", "{:,.0f}"
         return "$", "", "{:,.2f}"
+
+    def _price_level(self) -> float:
+        """The latest finite close's magnitude (inf without data, so the
+        whole-number format stays the default)."""
+        if self._df is None or "Close" not in self._df.columns:
+            return float("inf")
+        try:
+            close = np.asarray(self._col("Close"), dtype=float).ravel()
+        except (TypeError, ValueError):
+            return float("inf")
+        close = close[np.isfinite(close)]
+        return abs(float(close[-1])) if len(close) else float("inf")
 
     def _fmt_price(self, v: float) -> str:
         return f"{self._currency}{self._fmt_str.format(v)}{self._unit_suffix}"

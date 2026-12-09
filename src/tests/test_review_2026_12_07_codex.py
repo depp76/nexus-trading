@@ -249,6 +249,12 @@ class _UniverseBuild(unittest.TestCase):
         return out[0][0]
 
 
+# The shown price 105 over flat 100 bars: the current session's close in the MA windows is
+# that price too (fable data-layer review 2026-12-09, fix 9), so MA20 = (19 x 100 + 105) / 20.
+_DIV20 = 105.0 / ((19 * 100.0 + 105.0) / 20) * 100
+_DIV60 = 105.0 / ((59 * 100.0 + 105.0) / 60) * 100
+
+
 class TestFinding5IndicatorsFollowTheShownPrice(_UniverseBuild):
     """universe_threads.py / market.py: the shown price and its changes follow
     the NXT quote -- the MA divergences too since docs/ui.md 8.107 (the daily
@@ -257,8 +263,8 @@ class TestFinding5IndicatorsFollowTheShownPrice(_UniverseBuild):
 
     def _check(self, row):
         self.assertEqual(row["price"], 105.0)
-        self.assertAlmostEqual(row["changes"]["ma20_div"], 105.0)
-        self.assertAlmostEqual(row["changes"]["ma60_div"], 105.0)
+        self.assertAlmostEqual(row["changes"]["ma20_div"], _DIV20)
+        self.assertAlmostEqual(row["changes"]["ma60_div"], _DIV60)
         # What describes the shown price moves with it: the change against the
         # session before, the distance from the 52-week high, the price multiples.
         self.assertAlmostEqual(row["changes"]["1d"], 5.0)
@@ -276,7 +282,7 @@ class TestFinding5IndicatorsFollowTheShownPrice(_UniverseBuild):
 
     def test_one_price_for_every_figure(self):
         df = _flat_history(date(2026, 12, 4))
-        self.assertAlmostEqual(fetch_historical_changes("T", 105.0, df)["ma20_div"], 105.0)
+        self.assertAlmostEqual(fetch_historical_changes("T", 105.0, df)["ma20_div"], _DIV20)
 
 
 class TestFinding6BookValueOnTheKrxBasis(_UniverseBuild):

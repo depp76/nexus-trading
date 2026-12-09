@@ -39,13 +39,21 @@ Rules:
   sell (not marked imported, kept pending) together with every later fill of
   that ticker in the run, so the lots stay in order; a later run brings it in.
   `costs=None` imports without costs (only callers that have none, e.g. tests).
+- A split factor only the price test found (not settled by the KIS balance) is
+  never written into the table by an import: that ticker's lots are matched in
+  their recorded shares, or in the factor's when the KIS balance confirms it,
+  else its fills are held back (`plan_kis_import`'s `unsettled`; code review
+  2026-12-09).
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 from data_fetcher import is_kr_code, is_us_market
 from i18n import tr
+
+logger = logging.getLogger(__name__)
 
 _EPS = 1e-9
 
@@ -238,7 +246,7 @@ def _holdings_warnings(lots: dict, rows: list, holdings: list, holdings_complete
 
 def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: dict | None = None,
                     holdings: list | None = None, holdings_complete: bool = True,
-                    costs: list | None = None) -> ImportPlan:
+                    costs: list | None = None, unsettled: set | frozenset = frozenset()) -> ImportPlan:
     """The plan for `executions` (data.collectors.kis.parse_execution dicts) against
     the table's open lots. `imported`: order_key -> (qty, amount) already saved;
     `markets`: ticker -> market for new lots; `holdings`: KIS holdings
@@ -246,10 +254,58 @@ def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: 
     every domestic ticker the table will hold included; `holdings_complete`
     False (balance paging cut off) withholds the verdict for tickers missing
     from `holdings`; `costs`: KIS fee/tax rows (see the module rules; None =
-    amounts without costs). Never changes its inputs."""
+    amounts without costs). Never changes its inputs.
+
+    `unsettled`: tickers whose open lots are shown in current shares by a
+    split factor only the price test found (split_calc.split_factor; the KIS
+    balance has not settled it). The plan writes lots in the shares it
+    matches them in, so such a guess would be saved for good (code review
+    2026-12-09: a fill far from that day's close without a split). Their
+    fills are planned on the recorded shares; when the KIS balance after that
+    plan does not hold the ticker's count but the plan in the factor's shares
+    does, that one is used (the balance confirms the split); when neither
+    does, the ticker's fills are held back (kept pending, retried next run)."""
     markets = markets or {}
+    has_fills = {e["ticker"] for e, _dq, _da, _k in _new_deltas(executions, imported)}
+    guessed = set(unsettled) & has_fills
+    plan, lots = _build_plan(executions, imported, open_lots, markets, costs, guessed, set())
+    if guessed and holdings is not None:
+        kis_qty = {h["ticker"]: float(h.get("qty") or 0.0) for h in holdings}
+        known = {t for t in guessed if t in kis_qty or holdings_complete}
+        wrong = {t for t in known if not _holds(lots, t, kis_qty.get(t, 0.0))}
+        if wrong:
+            _alt, alt_lots = _build_plan(executions, imported, open_lots, markets, costs, guessed - wrong, set())
+            hold = {t for t in wrong if not _holds(alt_lots, t, kis_qty.get(t, 0.0))}
+            if hold:
+                logger.warning("KIS import: fills of %s held back -- the KIS balance confirms neither the "
+                               "recorded shares nor the price test's split factor", ", ".join(sorted(hold)))
+            plan, lots =_build_plan(executions, imported, open_lots, markets, costs, guessed - wrong, hold)
+    if holdings is not None:
+        plan.warnings.extend(_holdings_warnings(lots, plan.rows, holdings, holdings_complete))
+    return plan
+
+
+def _holds(lots: dict, ticker: str, want: float) -> bool:
+    """Whether the open working lots of `ticker` add up to `want` shares."""
+    have = sum(lot.get("qty", 0.0) for lot in lots.get(ticker, []) if not lot.get("sell_date"))
+    return abs(have - want) <= _EPS
+
+
+def _as_recorded(lot: dict) -> dict:
+    """A copy of an open lot in its recorded shares (as split_calc.recorded)."""
+    out = {k: v for k, v in lot.items() if k not in ("split", "recorded_qty", "recorded_price")}
+    if "recorded_qty" in lot:
+        out["qty"], out["buy_price"] = lot["recorded_qty"], lot["recorded_price"]
+    return out
+
+
+def _build_plan(executions: list, imported: dict, open_lots: list, markets: dict, costs: list | None,
+                as_recorded: set, hold: set) -> tuple[ImportPlan, dict]:
+    """One pass of plan_kis_import: the plan and the working lots after it.
+    The lots of `as_recorded` tickers are matched in their recorded shares;
+    the fills of `hold` tickers are held back."""
     plan = ImportPlan()
-    lots = _open_lots_by_ticker(open_lots)
+    lots = _open_lots_by_ticker([_as_recorded(r) if r.get("ticker", "") in as_recorded else r for r in open_lots])
     touched: dict = {}          # id(working lot) -> working lot, to save
 
     side_costs = _side_costs(costs) if costs is not None else None
@@ -260,6 +316,12 @@ def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: 
         qty, gross = g["qty"], g["amount"]
         price = gross / qty
         amount = gross
+        if g["ticker"] in hold:
+            plan.rows.append(PreviewRow(g["date"], g["side"], g["ticker"], g["name"], qty, price, gross,
+                                        tr("보류: KIS 잔고가 분할 여부를 확인해 주지 않음",
+                                           "Held: the KIS balance does not confirm the split"), False))
+            plan.skipped.extend((key, g["date"]) for key, _q, _a in g["imports"])
+            continue
         if side_costs is not None:
             k3 = (g["date"], g["ticker"], g["side"])
             sc = side_costs.get(k3)
@@ -306,6 +368,4 @@ def plan_kis_import(executions: list, imported: dict, open_lots: list, markets: 
                                     tr("청산: ", "Closes: ") + ", ".join(closed_parts)))
 
     plan.records = list(touched.values())
-    if holdings is not None:
-        plan.warnings.extend(_holdings_warnings(lots, plan.rows, holdings, holdings_complete))
-    return plan
+    return plan, lots

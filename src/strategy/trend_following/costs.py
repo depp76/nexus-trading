@@ -161,8 +161,8 @@ class CostModel:
         return snap_to_tick(float(raw_price), tick_size(trade_date, market, float(raw_price)), side)
 
     def limit_prices(self, trade_date: date, market, prev_close: float) -> tuple[float, float]:
-        """(limit-down, limit-up) prices the KRX way: the +-30% move is truncated
-        to the tick of the price band the limit falls in, so a low-priced name's
+        """(limit-down, limit-up) prices the KRX way: prev_close +- 30% truncated
+        towards prev_close onto the tick grid of the price band the limit falls in, so a low-priced name's
         real limit sits below prev_close * 1.30 (e.g. 1,030 -> 1,335, +29.6%).
         A fixed 0.1% tolerance missed those (review_agy.md 2.2, 2026-09-29)."""
         move = prev_close * self.limit_move_pct
@@ -173,8 +173,11 @@ class CostModel:
             # ZeroDivisionError. The engine never asks -- is_limit_up/down return False for US
             # first (review 2026-11-20 L3).
             return float(prev_close - move), float(prev_close + move)
-        up = prev_close + math.floor(move / up_tick + 1e-9) * up_tick
-        down = prev_close - math.floor(move / down_tick + 1e-9) * down_tick
+        # The limit price itself sits on its band's tick grid (spec 9-31): rounding the
+        # move alone left prev_close + k*tick off the grid when prev_close is not a
+        # multiple of the higher band's tick (2024, 1,996 -> 2,591; KRX 2,590).
+        up = math.floor((prev_close + move) / up_tick + 1e-9) * up_tick
+        down = math.ceil((prev_close - move) / down_tick - 1e-9) * down_tick
         return float(down), float(up)
 
     def is_limit_up(self, trade_date: date, market, open_price: float, prev_close: float) -> bool:

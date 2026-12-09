@@ -184,6 +184,9 @@ class Dataset:
     # Spec 9-25: with several markets, each market's index on the calendar (forward-filled
     # over its own holidays). None = one market, every name judged on `index_close`.
     index_by_market: dict[str, np.ndarray] | None = None
+    # Spec 9-31: T x N bool, True where the name's own market traded that session (several
+    # markets only; None = one market, every name's market is open on every calendar day).
+    open_cols: np.ndarray | None = None
 
     @property
     def dates(self) -> list[date]:
@@ -257,6 +260,7 @@ def build_dataset(calendar: list[date], index_close: np.ndarray, stock_frames: d
         stocks=stocks, index_close=index_close, bm=bm, bm_is_total_return=bm_tr,
         rf_annual=rate, rf_period=rf_period, rf_source=rf_source,
         flow_fi=flow_fi, flow_retail=flow_retail, start_idx=start_idx, info=meta, index_by_market=index_by_market,
+        open_cols=_open_cols(stocks, open_days),
     )
 
 
@@ -378,12 +382,29 @@ def _kr_days(open_days: dict[str, np.ndarray]) -> np.ndarray | None:
     return None
 
 
+def _market_days(book: PriceBook, tk: str, open_days: dict[str, np.ndarray]) -> np.ndarray | None:
+    """The calendar days `tk`'s own market traded (Korean ETFs follow the KRX days), or None."""
+    m = book.market_of(tk)
+    return open_days.get(m) if m in open_days else (_kr_days(open_days) if m not in US_MARKETS else None)
+
+
+def _open_cols(book: PriceBook, open_days: dict[str, np.ndarray]) -> np.ndarray | None:
+    """T x N bool: the name's own market was open (spec 9-31); None with one market."""
+    if not open_days:
+        return None
+    out = np.ones((book.T, book.N), dtype=bool)
+    for j, tk in enumerate(book.tickers):
+        days = _market_days(book, tk, open_days)
+        if days is not None:
+            out[:, j] = days
+    return out
+
+
 def _fill_closed_days(book: PriceBook, open_days: dict[str, np.ndarray]) -> None:
     """On a calendar day the name's own market was shut, repeat its last close
     as O/H/L/C with zero volume (in place). Korean ETFs follow the KRX days."""
     for j, tk in enumerate(book.tickers):
-        m = book.market_of(tk)
-        days = open_days.get(m) if m in open_days else (_kr_days(open_days) if m not in US_MARKETS else None)
+        days = _market_days(book, tk, open_days)
         if days is None:
             continue
         closed = ~days

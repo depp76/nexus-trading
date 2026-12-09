@@ -63,7 +63,9 @@ from PyQt6.QtWidgets import (
 import trade_db
 from i18n import tr
 from threads.account_threads import AssetTrendThread, KisCashThread
-from portfolio.cash_flow_calc import KIS_START, check_proposals, check_summary, split_auto
+from portfolio.cash_flow_calc import (
+    KIS_START, check_proposals, check_summary, kis_check_key, split_auto, still_proposed,
+)
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
 from portfolio.assets_calc import (
@@ -167,6 +169,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         self._cash_thread = None          # the cash check after a KIS 조회 (8.43, 8.66)
         self._cash_pending: list = []     # rows a check offered and the user left for later
         self._cash_summary = ""
+        self._cash_result: dict | None = None   # the KisCashThread result the pending rows came from
+        self._cash_rerun: tuple | None = None   # a check asked for while one ran: (balances, tickers, unattended)
         self._auto = False            # the running computation is a 60 s tick
 
         root = QVBoxLayout(self)
@@ -687,13 +691,17 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def export_state(self) -> dict:
         # The rows a cash check left for the user are plain dicts; without this
         # they would be gone until the next check.
-        return {"currency": self._currency, "cash_pending": [dict(r) for r in self._cash_pending],
-                "cash_summary": self._cash_summary, "loaded": self._loaded_once}
+        state = {"currency": self._currency, "cash_pending": [dict(r) for r in self._cash_pending],
+                 "cash_summary": self._cash_summary, "loaded": self._loaded_once}
+        if self._cash_pending and self._cash_result is not None:
+            state["cash_result"] = self._cash_result     # what the pending rows are re-checked with
+        return state
 
     def import_state(self, state: dict) -> None:
         self._set_currency(state.get("currency", "KRW"))
         if state.get("cash_pending"):
             self._cash_summary = state.get("cash_summary", "")
+            self._cash_result = state.get("cash_result")
             self._set_cash_pending(state["cash_pending"])
         if state.get("loaded") and not self._loaded_once:
             # The old window had computed: keep the 60 s tick and the ledger
@@ -719,14 +727,20 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         if self._loaded_once:
             self.refresh(auto=True)
 
-    def run_cash_check(self, balances, tickers: list, unattended: bool) -> None:
+    def run_cash_check(self, balances, tickers: list, unattended: bool, _rerun: bool = False) -> None:
         """Trading History's KIS 조회 finished (its cash_check_requested):
         compare the KIS balances with the ledger and the trades, and look for
         dividends of `tickers`. `balances` is the KisAccountThread result when
         it read both accounts; None lets the thread read them. Unattended (the
         auto sync, the start-up sync): interest is recorded straight away, the
-        rest waits on the 입출금 button; otherwise one window."""
-        if self._cash_thread is not None and self._cash_thread.isRunning():
+        rest waits on the 입출금 button; otherwise one window. Asked for while
+        a check runs, it runs once that one has ended (with the latest
+        balances; interactive when either request was -- code review
+        2026-12-09: it was dropped)."""
+        if not _rerun and self._cash_thread is not None and self._cash_thread.isRunning():
+            if self._cash_rerun is not None:
+                unattended = unattended and self._cash_rerun[2]
+            self._cash_rerun = (balances, list(tickers), unattended)
             return
         if balances is not None and (balances.get("cma_error") or "cma" not in balances):
             balances = None
@@ -738,6 +752,15 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def _on_cash_checked(self, result: dict, err: str):
         if stale_sender(self, "_cash_thread"):
             return
+        try:
+            self._show_cash_check(result, err)
+        finally:
+            if self._cash_rerun is not None:
+                balances, tickers, unattended = self._cash_rerun
+                self._cash_rerun = None
+                self.run_cash_check(balances, tickers, unattended, _rerun=True)
+
+    def _show_cash_check(self, result: dict, err: str):
         if err:
             logger.warning("Cash check failed: %s", err)
             self.status_message.emit(tr(f"입출금 대조 실패: {err}", f"Cash check failed: {err}"))
@@ -749,6 +772,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             return
         check, proposals = check_proposals(result, flows, trades, _dt.date.today().isoformat())
         self._cash_summary = check_summary(result, check)
+        self._cash_result = result
         if result.get("dividend_error"):
             logger.warning("Cash check: dividend lookup failed: %s", result["dividend_error"])
         if result.get("auto"):
@@ -777,21 +801,54 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         chosen = dlg.chosen()
-        saved = self._save_cash_rows(chosen)
-        self._set_cash_pending(dlg.left() if saved == len(chosen) else self._cash_pending)
+        keep = self._still_proposed(chosen)
+        if keep is None:
+            return
+        saved = self._save_cash_rows(keep)
+        if saved is not None:
+            # Rows the ledger explains by now are gone from the list too.
+            left = self._still_proposed(dlg.left())
+            self._set_cash_pending(dlg.left() if left is None else left)
         if saved:
             self.status_message.emit(tr(f"입출금: {saved}건 기록", f"Cash: {saved} entr(y/ies) recorded"))
+        if len(keep) < len(chosen):
+            n = len(chosen) - len(keep)
+            self.status_message.emit(tr(f"입출금: {n}건은 장부에 이미 반영되어 기록하지 않았습니다",
+                                        f"Cash: {n} entr(y/ies) already in the ledger, not recorded"))
 
-    def _save_cash_rows(self, rows: list[dict]) -> int:
-        """Add rows to the ledger and recompute; returns how many."""
+    def _still_proposed(self, rows: list[dict]) -> list[dict] | None:
+        """The rows a check on the current ledger still proposes, with the
+        balances of the check that offered them (code review 2026-12-09: the
+        ledger may have changed while they waited). Rows of a check whose
+        balances are not known are kept; None when the DB cannot be read."""
+        if not rows or self._cash_result is None:
+            return list(rows)
+        try:
+            flows, trades = trade_db.load_cash_flows(), trade_db.load_all_trades()
+        except sqlite3.Error:
+            logger.error("Cash check: DB read failed", exc_info=True)
+            return None
+        _check, fresh = check_proposals(self._cash_result, flows, trades, _dt.date.today().isoformat())
+        return still_proposed(rows, fresh)
+
+    def _save_cash_rows(self, rows: list[dict]) -> int | None:
+        """Add rows to the ledger and recompute; returns how many were added
+        (a KIS-check row already in the ledger is not added again), None when
+        the save failed."""
         if not rows:
             return 0
         try:
-            n = trade_db.add_cash_flows([dict(r, source=r.get("source") or "kis_check") for r in rows])
+            # A KIS-check row gets a key from what it is, so the same row saved
+            # twice is added once (trade_db.add_cash_flows skips a known key).
+            n = trade_db.add_cash_flows([
+                dict(r, source=r.get("source") or "kis_check",
+                     ext_key=r.get("ext_key") or (kis_check_key(r) if (r.get("source") or "kis_check") == "kis_check"
+                                                  else None))
+                for r in rows])
         except (sqlite3.Error, ValueError) as e:
             logger.error("Cash flow save failed", exc_info=True)
             self.status_message.emit(tr(f"입출금 저장 실패: {e}", f"Cash flow save failed: {e}"))
-            return 0
+            return None
         self._on_ledger_changed()
         return n
 

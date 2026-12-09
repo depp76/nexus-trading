@@ -33,8 +33,17 @@ KIWOOM_SOURCE = "kiwoom"
 
 # A gap at or under this is income (deposit interest) rather than a transfer.
 SMALL_GAP = 10_000
-# The CMA earns more per month than the stock account's deposit interest.
-CMA_SMALL_GAP = 1_000_000
+# A positive CMA gap is CMA interest only up to what the CMA can have earned
+# since its last interest entry (user decision 2026-12-09; it was any gap
+# under 1,000,000): the ledger's CMA balance x CMA_INTEREST_MAX_RATE a year
+# over those days, and never less than CMA_INTEREST_FLOOR. Live interest
+# entries are about 7,000 KRW each.
+CMA_INTEREST_MAX_RATE = 0.05
+CMA_INTEREST_FLOOR = 10_000
+CMA_INTEREST_DEFAULT_DAYS = 31     # no earlier CMA row to count from: a month
+# A stock-account gap and a CMA gap that offset each other within this share
+# of the CMA gap (or 1 KRW) are a transfer between the two accounts.
+TRANSFER_TOL = 0.001
 
 INCOME_KINDS = ("dividend", "interest", "cma_interest", "other")
 
@@ -287,18 +296,50 @@ def _dividend_memo(d: dict) -> str:
               + (" (looks tax-free)" if gross_used else " - 15.4% withholding"))
 
 
-def suggest(result: dict, date: str, dividends: list[dict] = ()) -> list[dict]:
+def cma_interest_cap(cma_balance: float, days: int | None) -> float:
+    """The most CMA interest a gap may be taken for (user decision
+    2026-12-09): `cma_balance` (the ledger's) at CMA_INTEREST_MAX_RATE a year
+    over `days` (None: CMA_INTEREST_DEFAULT_DAYS), at least CMA_INTEREST_FLOOR."""
+    days = CMA_INTEREST_DEFAULT_DAYS if days is None else max(int(days), 1)
+    return max(float(CMA_INTEREST_FLOOR), max(cma_balance, 0.0) * CMA_INTEREST_MAX_RATE * days / 365)
+
+
+def cma_interest_days(flows: list[dict], today: str) -> int | None:
+    """Days from the ledger's last CMA interest entry up to `today` (from its
+    first CMA row when it has no interest yet); None without either. The rows
+    are the ones `reconcile` counts (from KIS_START, not the Kiwoom ones)."""
+    cma_rows = [f for f in flows if f["kind"] in CMA_SIGN and KIS_START <= f["date"] <= today
+                and f.get("source") != KIWOOM_SOURCE]
+    interest = [f["date"] for f in cma_rows if f["kind"] == "cma_interest"]
+    since = max(interest) if interest else min((f["date"] for f in cma_rows), default=None)
+    if since is None:
+        return None
+    try:
+        return (_dt.date.fromisoformat(today) - _dt.date.fromisoformat(since)).days
+    except ValueError:
+        return None
+
+
+def suggest(result: dict, date: str, dividends: list[dict] = (), cma_days: int | None = None) -> list[dict]:
     """Ledger rows that would close the gaps `reconcile` found, dated `date`
     (the user can change any of them before saving). Dividends found from
     KIS (`merge_dividends`) come first, each on its pay day, and their sum is
     taken out of the stock-account gap; when what is left is the withholding
     tax of a schedule estimate (give or take SMALL_GAP of interest), that
-    dividend was tax-free and its gross amount is used. A small remaining stock-account gap is deposit interest
-    (a small negative one too, but `split_auto` never records that unasked),
-    a larger one a deposit or withdrawal; a positive CMA gap under
-    CMA_SMALL_GAP is CMA interest, a larger one money put straight into the
-    CMA, and a negative one of any size money taken straight out of it --
-    interest is never negative (review 2026-12-02)."""
+    dividend was tax-free and its gross amount is used.
+
+    A stock-account gap and a CMA gap that offset each other (within
+    TRANSFER_TOL of the CMA gap, or 1 KRW) are a transfer between the two
+    (`to_cma` / `from_cma`; user decision 2026-12-09), not a withdrawal and
+    CMA interest: the CMA gap is the amount moved and the few won left of
+    the stock-account gap go through its own rule. A small remaining stock-account gap is deposit interest (a
+    small negative one too, but `split_auto` never records that unasked), a
+    larger one a deposit or withdrawal. A positive CMA gap up to
+    `cma_interest_cap` (the ledger's CMA balance, `result["expected_cma"]`,
+    over `cma_days` since the last CMA interest entry) is CMA interest, a
+    larger one money put straight into the CMA, and a negative one of any
+    size money taken straight out of it -- interest is never negative
+    (review 2026-12-02)."""
     out = []
     g = result.get("deposit_gap")
     divs = [dict(d) for d in dividends]
@@ -313,14 +354,20 @@ def suggest(result: dict, date: str, dividends: list[dict] = ()) -> list[dict]:
     for d in divs:
         out.append({"date": d["date"], "kind": "dividend", "amount": d["amount"], "name": d["name"],
                     "memo": _dividend_memo(d)})
+    c = result.get("cma_gap")
+    if g and c and (g > 0) != (c > 0) and abs(g + c) <= max(1.0, TRANSFER_TOL * abs(c)):
+        # The CMA's gap is the amount moved; the few won the stock account
+        # differs by stay with it (its own rule: interest at that size).
+        out.append({"date": date, "kind": "to_cma" if c > 0 else "from_cma", "amount": abs(c)})
+        g, c = g + c, 0
     if g:
         if abs(g) <= SMALL_GAP:
             out.append({"date": date, "kind": "interest", "amount": g})
         else:
             out.append({"date": date, "kind": "deposit" if g > 0 else "withdrawal", "amount": abs(g)})
-    g = result.get("cma_gap")
+    g = c
     if g:
-        if 0 < g < CMA_SMALL_GAP:
+        if 0 < g <= cma_interest_cap(float(result.get("expected_cma") or 0.0), cma_days):
             out.append({"date": date, "kind": "cma_interest", "amount": g})
         elif g > 0:
             out += [{"date": date, "kind": "deposit", "amount": g},
@@ -341,21 +388,23 @@ AUTO_KINDS = ("interest", "cma_interest")
 def check_proposals(result: dict, flows: list[dict], trades: list[dict], today: str) -> tuple[dict, list[dict]]:
     """(reconcile's figures, the rows to offer) from a KisCashThread result:
     dividends from the account's rights, else from the schedule, then what is
-    left of the gaps (`suggest`)."""
+    left of the gaps (`suggest`, the CMA interest bounded by the days since
+    the ledger's last CMA interest entry)."""
     check = reconcile(flows, trades, deposit=result.get("deposit", float("nan")),
                       cma=result.get("cma", float("nan")), today=today)
     dividends = merge_dividends(
         rights_dividends(result.get("rights") or [], trades, flows, start=KIS_START, today=today),
         expected_dividends(result.get("schedule") or {}, trades, flows, start=KIS_START, today=today))
-    return check, suggest(check, today, dividends)
+    return check, suggest(check, today, dividends, cma_interest_days(flows, today))
 
 
 def split_auto(proposals: list[dict]) -> tuple[list[dict], list[dict]]:
     """(rows the unattended sync records itself, rows left for the user). Only
     interest is recorded unasked (user decision 2026-12-02): `suggest` calls a
-    stock-account gap interest only up to SMALL_GAP and a CMA gap only under
-    CMA_SMALL_GAP; deposits, withdrawals and dividends change what the user
-    owns or are estimates, so they wait. So does a negative "interest": money
+    stock-account gap interest only up to SMALL_GAP and a CMA gap only up to
+    `cma_interest_cap` (user decision 2026-12-09); deposits, withdrawals,
+    transfers between the accounts and dividends change what the user owns
+    or are estimates, so they wait. So does a negative "interest": money
     that left an account is not income, and recording it unasked would turn
     an unrecorded withdrawal into a loss (review 2026-12-02)."""
     def is_auto(p):
@@ -363,6 +412,31 @@ def split_auto(proposals: list[dict]) -> tuple[list[dict], list[dict]]:
     auto = [dict(p, memo=tr("자동 기록 (KIS 대조)", "Recorded automatically (KIS check)"))
             for p in proposals if is_auto(p)]
     return auto, [p for p in proposals if not is_auto(p)]
+
+
+def kis_check_key(row: dict) -> str:
+    """The ledger ext_key of a KIS-check row: its day, kind, amount and name,
+    so the same proposal saved twice (two windows, a check that ran again
+    before the first was saved) is one row (code review 2026-12-09)."""
+    return f"kis_check:{row['date']}:{row['kind']}:{round(float(row['amount']))}:{row.get('name') or ''}"
+
+
+def still_proposed(rows: list[dict], fresh: list[dict]) -> list[dict]:
+    """The rows of an earlier check that a check on today's ledger still
+    proposes (`fresh`, check_proposals' rows): matched one for one by kind,
+    amount and name -- not by day, since a gap is dated the day it was found.
+    A row the ledger now explains (recorded meanwhile, by hand or by another
+    check) is dropped (code review 2026-12-09)."""
+    def ident(r):
+        return r["kind"], round(float(r["amount"])), r.get("name") or ""
+    pool = [ident(p) for p in fresh]
+    out = []
+    for r in rows:
+        k = ident(r)
+        if k in pool:
+            pool.remove(k)
+            out.append(r)
+    return out
 
 
 def check_summary(result: dict, check: dict) -> str:

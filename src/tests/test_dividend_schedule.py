@@ -22,8 +22,21 @@ class TestDividendScheduleCache(unittest.TestCase):
         with patch.object(ds, "fetch_ksd_dividends", return_value=[ROW]) as fetch:
             self.assertEqual(ds.get_dividend_schedule("005930", ["2026-08-28"], today="2026-12-03"), [ROW])
             self.assertEqual(ds.get_dividend_schedule("005930", ["2026-08-27"], today="2026-12-04"), [ROW])
-            ds.get_dividend_schedule("005930", ["2026-04-17"], today="2026-12-03")   # missing, but fetched today
+            # Missing, but fetched today and inside the window already asked for.
+            ds.get_dividend_schedule("005930", ["2026-11-20"], today="2026-12-03")
         self.assertEqual(fetch.call_count, 1)
+
+    def test_older_window_is_fetched_on_the_same_day(self):
+        # The once-a-day throttle covers only the stored window ("since"): a pay day whose
+        # look-back reaches further back is fetched although the stock was fetched today.
+        old = dict(ROW, record_date="2025-12-31", pay_date="2026-04-17")
+        with patch.object(ds, "fetch_ksd_dividends", side_effect=[[ROW], [old, ROW]]) as fetch:
+            ds.get_dividend_schedule("005930", ["2026-08-28"], today="2026-12-03")
+            self.assertEqual(ds.get_dividend_schedule("005930", ["2026-04-17"], today="2026-12-03"), [old, ROW])
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(fetch.call_args.args[1], "2025-03-13")           # 400 days before 2026-04-17
+            ds.get_dividend_schedule("005930", ["2026-06-01"], today="2026-12-03")   # inside the new window
+            self.assertEqual(fetch.call_count, 2)
 
     def test_failure_serves_the_cache_or_raises_without_one(self):
         with patch.object(ds, "fetch_ksd_dividends", side_effect=RuntimeError("500")):
