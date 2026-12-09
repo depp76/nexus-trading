@@ -109,7 +109,8 @@ def split_adjusted(trades: list[dict], prices: dict[str, Series], fx: Series, us
     inside) never change, so cash, cost and realized P/L stay as recorded.
     `overrides` (orig_key -> buy factor, trade_db.load_split_factors: what
     the KIS balance settled, portfolio.split_calc) win over the buy-side price test.
-    Returns copies; a lot that needs nothing is passed through as it is."""
+    A sold lot keeps its factors only when they leave it sold out
+    (`_consistent_factors`). Returns copies; a lot that needs nothing is passed through as it is."""
     overrides = overrides or {}
     out = []
     for t in trades:
@@ -121,6 +122,7 @@ def split_adjusted(trades: list[dict], prices: dict[str, Series], fx: Series, us
         if t.get("sell_date"):
             fs = split_factor(float(t.get("sell_price") or 0.0),
                               _series_close(t, t["sell_date"], prices, fx, us_tickers))
+            fb, fs = _consistent_factors(t, fb, fs)
         if fb == 1.0 and fs == 1.0:
             out.append(t)
             continue
@@ -133,6 +135,27 @@ def split_adjusted(trades: list[dict], prices: dict[str, Series], fx: Series, us
         a["split_factor"] = (fb, fs)
         out.append(a)
     return out
+
+
+def _consistent_factors(t: dict, fb: float, fs: float) -> tuple[float, float]:
+    """The buy / sell factors of a sold lot, kept only when they leave it
+    sold out: qty x fb must equal sell_qty x fs. A fill far from its day's
+    close without a split (an IPO day, a US fill) made the price test invent
+    one on one side only, so a lot bought at 30,000 on a day that closed at
+    20,000 and sold whole at 21,000 kept 5 phantom shares for ever (code
+    review 2026-12-09). The pair is narrowed to the side that fits -- (fb, 1),
+    then (1, fs) -- else 1 / 1. A row without a sell quantity is left as it is."""
+    qty, sell_qty = float(t.get("qty") or 0.0), float(t.get("sell_qty") or 0.0)
+    if qty <= 0 or sell_qty <= 0:
+        return fb, fs
+
+    def fits(b: float, s: float) -> bool:
+        return abs(qty * b - sell_qty * s) <= 1e-6 * max(1.0, sell_qty * s)
+
+    for b, s in ((fb, fs), (fb, 1.0), (1.0, fs)):
+        if fits(b, s):
+            return b, s
+    return 1.0, 1.0
 
 
 def _series_close(t: dict, day: str, prices: dict, fx: Series, us_tickers: set[str]) -> float | None:
@@ -252,7 +275,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
                  days: list[str], us_tickers: set[str]) -> list[dict]:
     """One dict per day: cash, stocks, cma, securities, principal, withdrawal,
     cma_principal (money moved into the CMA - out of it), stock_cost (what the
-    lots held that day cost, fees included), total, flow (external, that day), stale (lots valued at their buy price).
+    lots held that day cost, fees included), total, flow (external, that day), stale (lots valued at their buy price),
+    accrued (the deposit interest in `cash` not paid yet).
     Deposit interest is in `cash` as it builds up over its period
     (accrual_periods, docs/ui.md 8.61), not on the day it was paid."""
     replay_rows, _ = replay(flows)
@@ -295,7 +319,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             stale += not ok
             stocks += qty * close
             stock_cost += _cost(t, qty)
-        day_cash = cash + accrued(periods, day)
+        day_accrued = accrued(periods, day)
+        day_cash = cash + day_accrued
         securities = day_cash + stocks + cma
         rate = fx.at(day) if fx else None
         # A day without a rate keeps its new principal waiting: it is added at
@@ -308,18 +333,27 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
         out.append({"date": day, "cash": day_cash, "stocks": stocks, "cma": cma, "securities": securities,
                     "principal": principal, "withdrawal": withdrawal, "total": securities + withdrawal,
                     "flow": flow, "stale": stale, "fx": rate, "principal_usd": principal_usd,
-                    "cma_principal": cma_principal, "stock_cost": stock_cost})
+                    "cma_principal": cma_principal, "stock_cost": stock_cost, "accrued": day_accrued})
     return out
+
+
+# A day is chained only when the day before held more than this, leaving out
+# the deposit interest still accruing: an emptied account holds nothing but
+# that accrual, and day over day it grew by whole multiples (deposit
+# 1,000,000, everything withdrawn, 900 of interest paid two months later
+# showed a TWR of +207%; code review 2026-12-09).
+_TWR_MIN_BASE = 1.0
 
 
 def chain_twr(daily: list[dict]) -> list[dict]:
     """Add `twr` (cumulative growth - 1 since the first day with money) and
     `twr_usd` (the same on USD values; a day without a rate carries the
-    growth over) to each day."""
+    growth over) to each day. A day after one whose securities, the accruing
+    deposit interest left out, were not above _TWR_MIN_BASE adds nothing."""
     growth = growth_usd = 1.0
     prev = None
     for row in daily:
-        if prev is not None and prev["securities"] > 0:
+        if prev is not None and prev["securities"] - prev.get("accrued", 0.0) > _TWR_MIN_BASE:
             growth *= (row["securities"] - row["flow"]) / prev["securities"]
             if row.get("fx") and prev.get("fx"):
                 growth_usd *= ((row["securities"] - row["flow"]) / row["fx"]) / (prev["securities"] / prev["fx"])
