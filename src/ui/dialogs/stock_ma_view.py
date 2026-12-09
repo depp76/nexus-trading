@@ -23,6 +23,9 @@ from PyQt6.QtCore import Qt
 from ui.dialogs.stock_ma_consts import _PERIODS, _SCROLL_MAX
 from ui.colors import MA_DIV_NEUTRAL_PCT
 
+# Wheel zoom: the factor per notch and the fewest bars a zoom-in may leave in view.
+_WHEEL_ZOOM = 1.15
+_MIN_VIEW_BARS = 5
 
 
 class _ViewMixin:
@@ -46,10 +49,29 @@ class _ViewMixin:
     def _chart_axes(self) -> list:
         return [ax for ax in self._panel_axes.values() if ax.get_visible()]
 
+    def _min_view_width(self) -> float:
+        """The narrowest X range zoom may reach: _MIN_VIEW_BARS bars at the
+        data's typical spacing, or the whole range when the data is shorter.
+        Without a floor ~42 wheel steps from 1Y left no bar in view and ~120
+        made every matplotlib draw fail."""
+        full = self._x_hi - self._x_lo
+        x = np.asarray(self._x, dtype=float)
+        if len(x) < 2:
+            return full
+        gaps = np.diff(x)
+        gaps = gaps[np.isfinite(gaps) & (gaps > 0)]
+        if not len(gaps):
+            return full
+        return min(full, float(np.median(gaps)) * _MIN_VIEW_BARS)
+
     def _clamp_xlim(self, new_xmin: float, new_xmax: float) -> tuple:
         w = new_xmax - new_xmin
         if w > (self._x_hi - self._x_lo):
             return self._x_lo, self._x_hi
+        floor = self._min_view_width()
+        if w < floor:                       # widen about the centre
+            mid = (new_xmin + new_xmax) / 2
+            new_xmin, new_xmax, w = mid - floor / 2, mid + floor / 2, floor
         if new_xmin < self._x_lo:
             new_xmin = self._x_lo
             new_xmax = new_xmin + w
@@ -151,15 +173,19 @@ class _ViewMixin:
     def _on_scroll(self, event) -> None:
         if event.inaxes not in self._chart_axes() or event.xdata is None:
             return
-        scale = 1.15
-        if event.button == 'up':
-            factor = 1 / scale        # zoom in
-        elif event.button == 'down':
-            factor = scale            # zoom out
-        else:
+        # 15% per wheel notch; `step` (+ up, - down) carries the notch count, a
+        # fraction of one on a high-resolution wheel or touchpad.
+        step = getattr(event, "step", 0) or 0
+        if not step:
+            step = {'up': 1, 'down': -1}.get(event.button, 0)
+        if not step:
             return
+        factor = _WHEEL_ZOOM ** (-float(step))      # < 1 zooms in
         x_min, x_max = self._panel_axes["price"].get_xlim()
         x_focus = event.xdata
+        floor = self._min_view_width()
+        if (x_max - x_min) * factor < floor:
+            factor = floor / (x_max - x_min) if x_max > x_min else 1.0   # stop at the floor, focus kept
         self._set_xlim(x_focus - (x_focus - x_min) * factor, x_focus + (x_max - x_focus) * factor)
 
     def _on_press(self, event) -> None:
@@ -178,7 +204,9 @@ class _ViewMixin:
 
     def _zoom_y(self, factor: float) -> None:
         """Scale the price panel's Y range around the midpoint of the visible closes."""
-        ax = self._panel_axes["price"]
+        ax = getattr(self, "_panel_axes", {}).get("price")
+        if ax is None:          # no data: nothing plotted (the notice only)
+            return
         ymin, ymax = ax.get_ylim()
         try:
             close = np.asarray(self._col("Close"), dtype=float)[self._visible_mask()]

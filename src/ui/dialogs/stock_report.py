@@ -1,11 +1,23 @@
 """ui/dialogs/stock_report.py — Gemini per-stock AI report popup (roadmap 2-1,
 review.md 2-1)."""
+import html
+import re
+
 from i18n import tr
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QTextEdit
 from PyQt6.QtGui import QFont
 
 from ui.common import create_font, FONT_HEADING, FONT_BODY, FONT_CAPTION, make_button, button_row, fit_to_screen
 from ui.theme import ACCENT_TEXT, TEXT_MUTED, LINE, ZEBRA
+
+
+def report_html(text: str) -> str:
+    """Gemini's plain text as the dialog's HTML: escaped first, so a reply
+    like "PER<10 ... ROE>15%" is shown as written instead of being read as a
+    tag, then **bold** -> <b> and line breaks -> <br>."""
+    html_text = html.escape(text or "", quote=False)
+    html_text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html_text)
+    return html_text.replace("\n", "<br>")
 
 
 def show_stock_report_result(parent, ticker: str, name: str, result_text: str):
@@ -28,10 +40,7 @@ def show_stock_report_result(parent, ticker: str, name: str, result_text: str):
     text_edit.setStyleSheet(
         f"QTextEdit {{ border:1px solid {LINE}; border-radius:6px; padding:8px; background:{ZEBRA}; }}"
     )
-    import re
-    html_text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", result_text)
-    html_text = html_text.replace("\n", "<br>")
-    text_edit.setHtml(html_text)
+    text_edit.setHtml(report_html(result_text))
     v.addWidget(text_edit, 1)
 
     disclaimer_lbl = QLabel(tr("※ 이 분석은 참고용이며 투자 권유가 아닙니다.", "※ This analysis is for reference only and does not constitute investment advice."))
