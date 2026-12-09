@@ -25,9 +25,13 @@ _USD_KRW_HEADERS = {"user-agent": "Mozilla/5.0 AppleWebKit/537.36"}
 _USD_KRW_START = datetime(1980, 1, 1)
 _USD_KRW_TIMEOUT = (10, 15)  # (connect, read) seconds; connect covers three SYN retransmits
 _USD_KRW_FALLBACK = 1450.0
-# After a failed fetch with no series cached yet (a cold start while offline), how long
-# the fallback rate is served before the next call tries the network again.
+# After a failed fetch, how long the cached rate (or, on a cold start while offline, the
+# fallback rate) is served before the next call tries the network again.
 _USD_KRW_RETRY_AFTER = timedelta(seconds=60)
+# How long a fetched rate is served on a weekday. FX trades around the clock, so the
+# daily-bar rule of _hist_df_is_stale (one refetch after the day's close) would serve the
+# first fetch of the day until the evening.
+_USD_KRW_RATE_TTL = timedelta(minutes=10)
 
 
 def _fetch_usd_krw_history() -> pd.DataFrame:
@@ -41,12 +45,30 @@ def _fetch_usd_krw_history() -> pd.DataFrame:
     res = requests.get(_USD_KRW_URL, params=params, headers=_USD_KRW_HEADERS, timeout=_USD_KRW_TIMEOUT)
     res.raise_for_status()
     result = res.json()["chart"]["result"][0]
-    index = pd.to_datetime(result["timestamp"], unit="s").normalize()
+    index = _bar_dates(result["timestamp"], result.get("meta") or {})
     values = {**result["indicators"]["quote"][0], **result["indicators"]["adjclose"][0]}
     col_map = {"open": "Open", "high": "High", "low": "Low", "close": "Close",
                "volume": "Volume", "adjclose": "Adj Close"}
     df = pd.DataFrame(data=values, index=index).rename(columns=col_map)
     return df[list(col_map.values())]
+
+
+def _bar_dates(timestamps, meta: dict) -> pd.DatetimeIndex:
+    """The bars' trading days. KRW=X daily bars start at London midnight, so a UTC date
+    labels each bar one day early in British summer time; the stamps are read in the
+    exchange's time zone (meta.exchangeTimezoneName, else meta.gmtoffset) before the date
+    is taken. Without either the UTC date is used, as before."""
+    stamps = pd.to_datetime(timestamps, unit="s")
+    tz_name = meta.get("exchangeTimezoneName")
+    if tz_name:
+        try:
+            return stamps.tz_localize("UTC").tz_convert(tz_name).tz_localize(None).normalize()
+        except (KeyError, ValueError, TypeError):   # an unknown zone name (ZoneInfo/pytz raise KeyError subclasses)
+            logger.debug("USD/KRW: unknown exchange time zone %r", tz_name, exc_info=True)
+    offset = meta.get("gmtoffset")
+    if isinstance(offset, (int, float)) and not isinstance(offset, bool) and offset:
+        return (stamps + pd.Timedelta(seconds=offset)).normalize()
+    return stamps.normalize()
 
 
 def get_usd_krw_rate():
@@ -83,16 +105,26 @@ def get_usd_krw_rate():
 
 
 def _usd_krw_refetch_due(usd_cache: dict) -> bool:
-    """True when get_usd_krw_rate must try the network although a rate is cached:
-    the cached series is stale, or there is no series at all because the last
-    fetch failed and _USD_KRW_RETRY_AFTER has passed since (review_agy.md C1).
-    A rate without a series and without a failure stamp was seeded by a caller
-    (tests) and counts as fresh."""
+    """True when get_usd_krw_rate must try the network although a rate is cached.
+
+    - Within _USD_KRW_RETRY_AFTER of a failed fetch: never, with or without a series
+      (a stale series and a timing-out host used to retry on every call, each up to
+      the request timeout under _USD_KRW_LOCK).
+    - No series: only after a failure (review_agy.md C1). A rate without a series and
+      without a failure stamp was seeded by a caller (tests) and counts as fresh.
+    - A series: on a weekday once _USD_KRW_RATE_TTL has passed since the fetch, else
+      by the daily-bar rule of _hist_df_is_stale (weekends; no fetch stamp)."""
+    now = datetime.now()
+    failed_at = usd_cache.get("failed_at")
+    if failed_at is not None and now - failed_at < _USD_KRW_RETRY_AFTER:
+        return False
     df = usd_cache.get("df")
     if df is None:
-        failed_at = usd_cache.get("failed_at")
-        return failed_at is not None and datetime.now() - failed_at >= _USD_KRW_RETRY_AFTER
-    return _hist_df_is_stale(df, usd_cache.get("fetched_at"))
+        return failed_at is not None
+    fetched_at = usd_cache.get("fetched_at")
+    if now.weekday() < 5 and fetched_at is not None and now - fetched_at >= _USD_KRW_RATE_TTL:
+        return True
+    return _hist_df_is_stale(df, fetched_at)
 
 
 def get_usd_krw_history() -> pl.DataFrame:

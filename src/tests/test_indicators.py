@@ -155,8 +155,10 @@ class TestFetchHistoricalChanges(unittest.TestCase):
         self.assertAlmostEqual(ch["5d"], (cp - old_5d) / old_5d * 100)
         self.assertAlmostEqual(ch["52w_high"], max(self.closes))
         self.assertAlmostEqual(ch["52w_high_diff"], (cp - max(self.closes)) / max(self.closes) * 100)
-        self.assertAlmostEqual(ch["ma20_div"], cp / (sum(self.closes[-20:]) / 20) * 100)
-        self.assertAlmostEqual(ch["ma60_div"], cp / (sum(self.closes[-60:]) / 60) * 100)   # MA50 until 2026-11-18
+        # The last bar is the current session: its close in the MA windows is cp, not the
+        # bar's (possibly stale intraday) close (fable data-layer review 2026-12-09, fix 9).
+        self.assertAlmostEqual(ch["ma20_div"], cp / ((sum(self.closes[-20:-1]) + cp) / 20) * 100)
+        self.assertAlmostEqual(ch["ma60_div"], cp / ((sum(self.closes[-60:-1]) + cp) / 60) * 100)   # MA50 until 2026-11-18
         self.assertNotIn("ma50_div", ch)
         self.assertNotEqual(ch["ma20_roc_1w"], 0.0)
 

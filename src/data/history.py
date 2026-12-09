@@ -194,7 +194,7 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
         if df_pd is None or (hasattr(df_pd, 'empty') and df_pd.empty):
             try:
                 from yahooquery import Ticker as YQTicker
-                _yq = YQTicker(ticker, asynchronous=False)
+                _yq = YQTicker(yf_ticker, asynchronous=False)   # Yahoo's spelling (BRK.B -> BRK-B), as above
                 _yq_df = _yq.history(start=start)
                 if isinstance(_yq_df, pd.DataFrame) and not _yq_df.empty:
                     _yq_df = _yq_df.reset_index()

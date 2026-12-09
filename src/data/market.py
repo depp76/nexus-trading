@@ -340,7 +340,11 @@ def _fetch_single_kr(market, ticker):
         logger.warning("KRX search error for ticker='%s'", ticker, exc_info=True)
 
     if is_kr_code(ticker):
-        return _build_kr_stock_res(ticker, "", market, 0), None
+        res = _build_kr_stock_res(ticker, "", market, 0)
+        # A code no source knows builds a row with no name and price 0: that is
+        # "not found", not a stock (the listing lookup below is the last chance).
+        if res.get("name") or safe_float(res.get("price")) > 0:
+            return res, None
 
     df_listing = get_stock_listing(market)
     row = df_listing[df_listing['Code'] == ticker]
