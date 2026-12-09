@@ -192,3 +192,19 @@ def test_attach_puts_the_futures_on_the_kospi_pulse_and_keeps_them(monkeypatch):
     monkeypatch.setattr(mp, "fetch_futures_flows", lambda: None)
     assert mp.attach_market_pulse(rows)
     assert rows[0]["pulse"] == {"market": "KOSPI", "futures": {"foreign": -6238}}
+
+
+def test_a_failed_pulse_does_not_change_the_shared_dict(monkeypatch):
+    # The 60 s tick copies rows shallowly: row["pulse"] is the UI thread's dict
+    # (code review 2026-12-09). A failed pulse with new futures gets a new dict.
+    shared = {"market": "KOSPI", "futures": {"foreign": 1}}
+    ui_row = {"ticker": "^KS11", "is_index": True, "pulse": shared}
+    rows = [dict(ui_row)]
+    monkeypatch.setattr(mp, "fetch_market_pulse", lambda m: None)
+    monkeypatch.setattr(mp, "fetch_futures_flows", lambda: {"foreign": 2})
+    monkeypatch.setattr(mp, "get_hy_oas", lambda: None)
+    assert not mp.attach_market_pulse(rows)
+    assert shared == {"market": "KOSPI", "futures": {"foreign": 1}}          # untouched
+    assert ui_row["pulse"] is shared
+    assert rows[0]["pulse"] is not shared                                    # the tick's copy sees a change
+    assert rows[0]["pulse"] == {"market": "KOSPI", "futures": {"foreign": 2}}

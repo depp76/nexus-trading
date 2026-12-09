@@ -79,6 +79,7 @@ class TestHistoryCatchUp(unittest.TestCase):
             self.saved = dict(cache)
         with patch.object(krx, "_load_vkospi_cache", return_value=dict(self.cache)), \
                 patch.object(krx, "_save_vkospi_cache", side_effect=save), \
+                patch.object(krx, "_get_krx_auth_key", return_value="KEY"), \
                 patch.object(krx, "fetch_krx_derivative_index_day", side_effect=fetch):
             df = krx.fetch_vkospi_history(self.start.isoformat(), request_delay=0)
         return df, asked
@@ -123,6 +124,98 @@ class TestHistoryCatchUp(unittest.TestCase):
         _df, asked = self._run({self.last: _item(self.last, 51.27)})
         self.assertIn(self.last, asked)
         self.assertEqual(self.saved[self.last]["CLSPRC_IDX"], "51.27")
+
+
+class TestRefusedBatch(unittest.TestCase):
+    """A missing or refused key fails once, not once per date (code review 2026-12-09)."""
+
+    def setUp(self):
+        self._fail_ts = krx._VKOSPI_LAST_FAIL_TS["ts"]
+        krx._VKOSPI_LAST_FAIL_TS["ts"] = 0.0
+        self.addCleanup(krx._VKOSPI_LAST_FAIL_TS.__setitem__, "ts", self._fail_ts)
+        self._key = dict(krx._KRX_KEY_CACHE)
+        krx._KRX_KEY_CACHE.clear()
+        self.addCleanup(krx._KRX_KEY_CACHE.update, self._key)
+        self.start = (datetime.now().date() - timedelta(days=60)).isoformat()
+
+    def _patches(self):
+        return (patch.object(krx, "_load_vkospi_cache", return_value={}),
+                patch.object(krx, "_save_vkospi_cache"))
+
+    def test_no_key_asks_nothing_and_logs_one_line(self):
+        load, save = self._patches()
+        with load, save, patch.dict("os.environ", {"KRX_AUTH_KEY": ""}), \
+                patch.object(krx._KRX_SESSION, "get") as get, \
+                self.assertLogs("data.collectors.krx", level="WARNING") as logs:
+            df = krx.fetch_vkospi_history(self.start, request_delay=0)
+        self.assertTrue(df.is_empty())
+        get.assert_not_called()
+        self.assertEqual(len(logs.records), 1)
+        self.assertGreater(krx._VKOSPI_LAST_FAIL_TS["ts"], 0)               # the cooldown holds the retries
+
+    def test_a_refused_reply_stops_the_batch(self):
+        refused = MagicMock(status_code=401, text="unauthorized")
+        refused.json.return_value = {"respCode": "401", "respMsg": "Unauthorized Key"}
+        load, save = self._patches()
+        with load, save, patch.dict("os.environ", {"KRX_AUTH_KEY": "BAD"}), \
+                patch.object(krx._KRX_SESSION, "get", return_value=refused) as get, \
+                self.assertLogs("data.collectors.krx", level="WARNING") as logs:
+            krx.fetch_vkospi_history(self.start, max_workers=1, request_delay=0)
+        dates = len(_bdays(datetime.fromisoformat(self.start).date(), datetime.now().date()))
+        self.assertGreater(dates, 30)
+        self.assertLessEqual(get.call_count, 2)                             # not one per date
+        self.assertEqual(len(logs.records), 1)
+        self.assertGreater(krx._VKOSPI_LAST_FAIL_TS["ts"], 0)
+
+
+class TestTickPicksUpTheNewSession(unittest.TestCase):
+    """KRX publishes a session the next morning, after the day's first full
+    refresh: the 60 s tick brings the row up (code review 2026-12-09)."""
+
+    ROW = {"ticker": "VKOSPI", "is_index": True, "price": 50.80, "usd_price": 50.80,
+           "changes": {"1d": 2.09}, "change_mode": "abs", "as_of": "2026-12-07"}
+
+    @staticmethod
+    def _pdf(days, closes):
+        return pd.DataFrame({"Close": closes, "Open": closes, "High": closes, "Low": closes, "Volume": 0},
+                            index=pd.DatetimeIndex(pd.to_datetime(days), name="Date"))
+
+    def test_new_session_moves_the_row(self):
+        rows = [dict(self.ROW)]
+        pdf = self._pdf(["2026-12-04", "2026-12-07", "2026-12-08"], [48.71, 50.80, 51.27])
+        with patch.object(market, "_get_vkospi_pdf", return_value=pdf):
+            self.assertTrue(market.refresh_close_only_rows(rows))
+        self.assertEqual(rows[0]["as_of"], "2026-12-08")
+        self.assertAlmostEqual(rows[0]["price"], 51.27)
+        self.assertAlmostEqual(rows[0]["usd_price"], 51.27)
+        self.assertAlmostEqual(rows[0]["changes"]["1d"], 0.47, places=6)
+
+    def test_same_session_or_no_series_leaves_the_row(self):
+        rows = [dict(self.ROW)]
+        same = self._pdf(["2026-12-04", "2026-12-07"], [48.71, 50.80])
+        with patch.object(market, "_get_vkospi_pdf", return_value=same):
+            self.assertFalse(market.refresh_close_only_rows(rows))
+        with patch.object(market, "_get_vkospi_pdf", return_value=None):
+            self.assertFalse(market.refresh_close_only_rows(rows))
+        self.assertEqual(rows[0], self.ROW)
+        with patch.object(market, "_get_vkospi_pdf") as get:
+            self.assertFalse(market.refresh_close_only_rows([{"ticker": "^KS11", "is_index": True}]))
+        get.assert_not_called()
+
+    def test_the_tick_carries_the_session_to_the_universe_rows(self):
+        from threads.universe_threads import UniverseLightweightFetchThread
+        from ui.universe_tab import UniverseTab
+        self.assertIn("as_of", UniverseTab._LW_FIELDS)
+        out = []
+        moved = {"price": 51.27, "usd_price": 51.27, "changes": {"1d": 0.47}, "as_of": "2026-12-08"}
+        with patch("data_fetcher.refresh_close_only_rows",
+                   side_effect=lambda rows: rows[0].update(moved) or True) as refresh, \
+                patch("data_fetcher.attach_market_pulse", return_value=False):
+            t = UniverseLightweightFetchThread([dict(self.ROW)])
+            t.finished_all.connect(out.append)
+            t.run()
+        refresh.assert_called_once()
+        self.assertEqual(out[0][0]["as_of"], "2026-12-08")
 
 
 class TestDashboardSession(unittest.TestCase):

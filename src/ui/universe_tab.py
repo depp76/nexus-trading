@@ -1146,9 +1146,12 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     # data.cache.refresh_row_per); everything else on the row is left alone.
     # "pulse" / "hy_oas": the index rows' market pulse the tick attaches
     # (data.market_pulse, docs/ui.md 8.108) -- copied too, or the Dashboard
-    # kept the full refresh's figures all day.
+    # kept the full refresh's figures all day. "as_of": a close-only index's
+    # session (VKOSPI, data.market.refresh_close_only_rows, 8.122). "quote_day":
+    # the day the row's quote traded, so a new session at an unchanged price
+    # still gets its change recomputed (threads.universe_threads._new_quote_day).
     _LW_FIELDS = ("price", "usd_price", "changes", "trailing_per", "forward_per",
-                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas")
+                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas", "as_of", "quote_day")
 
     def _on_universe_lightweight_loaded(self, updated_data):
         if stale_sender(self, "_lw_fetch_thread"):

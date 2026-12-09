@@ -50,13 +50,14 @@ class TestKr3yQuote(unittest.TestCase):
             naver.get_kr3y_quote()
         df = cache._KR3Y_CACHE["df"]
         self.assertEqual(list(df["Close"]), [3.702, 3.683, 3.656])
-        # A series without today's row gets it appended.
-        cache._KR3Y_CACHE["df"] = df.iloc[:2]
+        # A series without today's row gets none (code review 2026-12-09): it stays
+        # stale, so _get_kr3y_df reads the daily pages again and fills a missed day.
+        short = df.iloc[:2]
+        cache._KR3Y_CACHE["df"] = short
         with patch.object(naver._NAVER_SESSION, "get", return_value=_reply(DETAIL)):
-            naver.get_kr3y_quote()
-        df = cache._KR3Y_CACHE["df"]
-        self.assertEqual([str(d.date()) for d in df.index], ["2026-12-07", "2026-12-08", "2026-12-09"])
-        self.assertEqual(df["Close"].iloc[-1], 3.656)
+            self.assertEqual(naver.get_kr3y_quote(), (3.656, date(2026, 12, 9)))
+        self.assertIs(cache._KR3Y_CACHE["df"], short)
+        self.assertEqual([str(d.date()) for d in short.index], ["2026-12-07", "2026-12-08"])
 
     def test_an_older_quote_leaves_a_newer_series_alone(self):
         cache._KR3Y_CACHE["df"] = pd.DataFrame({"Close": [3.683, 3.70]},
@@ -64,6 +65,18 @@ class TestKr3yQuote(unittest.TestCase):
         with patch.object(naver._NAVER_SESSION, "get", return_value=_reply(DETAIL)):
             naver.get_kr3y_quote()
         self.assertEqual(list(cache._KR3Y_CACHE["df"]["Close"]), [3.683, 3.70])
+
+    def test_an_item_without_a_date_or_a_finite_close_is_skipped(self):
+        # pd.Timestamp("") is NaT, not an error (code review 2026-12-09).
+        rows = naver._kr3y_rows([{"localTradedAt": "", "closePrice": "3.65"},
+                                 {"closePrice": "3.65"},
+                                 {"localTradedAt": "2026-12-09T15:00:00+09:00", "closePrice": "NaN"},
+                                 {"localTradedAt": "2026-12-08T16:00:00+09:00", "closePrice": "3.683"}])
+        self.assertEqual(rows, {pd.Timestamp("2026-12-08"): 3.683})
+        cache._KR3Y_CACHE["df"] = None
+        with patch.object(naver._NAVER_SESSION, "get",
+                          return_value=_reply({"result": {"localTradedAt": "", "closePrice": "3.656"}})):
+            self.assertIsNone(naver.get_kr3y_quote())
 
     def test_failure_or_no_figure_is_none(self):
         gone = MagicMock()
@@ -120,6 +133,51 @@ class TestLightweightTick(unittest.TestCase):
         rows, _q = self._run([dict(self.ROW)], (3.656, date(2026, 12, 9)),
                              _history(date(2026, 12, 9), [3.683, 3.690]))
         self.assertAlmostEqual(rows[0]["changes"]["1d"], -2.7, places=6)
+
+    def test_kr3y_alone_does_not_hide_a_total_quote_failure(self):
+        # Every stock / index quote failed; only Naver's bond quote answered.
+        rows = [{"ticker": "005930", "market": "KOSPI", "price": 100.0, "changes": {}}, dict(self.ROW)]
+        failures, out = [], []
+        with patch("data_fetcher.get_kr_quotes", return_value={}), \
+                patch("data_fetcher.get_kr3y_quote", return_value=(3.656, date(2026, 12, 9))), \
+                patch("data_fetcher.attach_market_pulse", return_value=False), \
+                patch("data.indicators.get_historical_data", return_value=_history(date(2026, 12, 8), [3.7, 3.683])):
+            t = UniverseLightweightFetchThread(rows)
+            t.failed.connect(failures.append)
+            t.finished_all.connect(out.append)
+            t.run()
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(out[0][1]["price"], 3.656)                          # the yield still moves
+
+    def test_a_new_session_at_the_last_close_recomputes_the_change(self):
+        # 12-09 ended at 3.656 (-2.7 bp); 12-10 opens at 3.656: the price is the same,
+        # the session is not, so 1d is 0 bp, not the last session's -2.7 (code review 2026-12-09).
+        row = dict(self.ROW, price=3.656, usd_price=3.656, changes={"1d": -2.7}, quote_day="2026-12-09")
+        history = _history(date(2026, 12, 9), [3.683, 3.656])
+        out = []
+        with patch("data_fetcher.get_kr3y_quote", return_value=(3.656, date(2026, 12, 10))), \
+                patch("data_fetcher.attach_market_pulse", return_value=False), \
+                patch("data.indicators.get_historical_data", return_value=history), \
+                patch("data.indicators.datetime") as mdt:
+            mdt.now.return_value = datetime(2026, 12, 10, 9, 1)
+            t = UniverseLightweightFetchThread([row])
+            t.finished_all.connect(out.append)
+            t.run()
+        new = out[0][0]
+        self.assertEqual(new["quote_day"], "2026-12-10")
+        self.assertAlmostEqual(new["changes"]["1d"], 0.0, places=6)
+
+    def test_the_first_quote_only_stores_its_day(self):
+        from threads.universe_threads import _new_quote_day
+        row = {}
+        self.assertFalse(_new_quote_day(row, date(2026, 12, 9)))
+        self.assertEqual(row["quote_day"], "2026-12-09")
+        self.assertFalse(_new_quote_day(row, date(2026, 12, 9)))
+        self.assertFalse(_new_quote_day(row, None))
+        self.assertEqual(row["quote_day"], "2026-12-09")
+        self.assertTrue(_new_quote_day(row, date(2026, 12, 10)))
+        from ui.universe_tab import UniverseTab
+        self.assertIn("quote_day", UniverseTab._LW_FIELDS)
 
     def test_no_kr3y_row_no_call_and_a_failed_quote_keeps_the_row(self):
         kr = [{"ticker": "^KS11", "is_index": True, "price": 1.0, "changes": {}}]

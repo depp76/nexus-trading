@@ -529,15 +529,20 @@ def _fetch_kr_listing_naver(market, top_n):
 
 
 def _kr3y_rows(items) -> dict:
-    """{Timestamp: close} of Naver market-index price items."""
+    """{Timestamp: close} of Naver market-index price items. An item without
+    a date (pd.Timestamp("") is NaT, not an error) or a finite close is
+    skipped: a NaT sorts last and broke _pdf_is_stale's date comparison."""
     out = {}
     for item in items or []:
         day = str(item.get("localTradedAt") or "")[:10]
         close = item.get("closePrice")
         try:
-            out[pd.Timestamp(day)] = float(str(close).replace(",", ""))
+            ts, value = pd.Timestamp(day), float(str(close).replace(",", ""))
         except (TypeError, ValueError):
             continue
+        if pd.isna(ts) or not math.isfinite(value):
+            continue
+        out[ts] = value
     return out
 
 
@@ -553,8 +558,10 @@ def _kr3y_detail() -> dict:
 def get_kr3y_quote() -> tuple[float, _date] | None:
     """The KR 3Y yield now (percent) and the day it traded, for the 60 s
     refresh (docs/ui.md 8.123); None when Naver gave nothing usable. The
-    day-cached series' row of that day takes the quote too, so the change
-    table and the MA chart read the same figure."""
+    day-cached series' row of that day, when it has one, takes the quote too,
+    so the change table and the MA chart read the same figure. No row is
+    added: a series without that day must stay stale for _get_kr3y_df, which
+    then reads the daily pages again (a failed or missed day is filled in)."""
     try:
         rows = _kr3y_rows([_kr3y_detail()])
     except PAYLOAD_ERRORS as e:
@@ -565,10 +572,10 @@ def get_kr3y_quote() -> tuple[float, _date] | None:
     day, value = next(iter(rows.items()))
     with _KR3Y_LOCK:
         cached = _KR3Y_CACHE["df"]
-        if cached is not None and not cached.empty and day >= cached.index[-1]:
+        if cached is not None and not cached.empty and cached.index[-1] == day:
             hist = cached.copy()
-            hist.loc[day, "Close"] = value
-            _KR3Y_CACHE["df"] = hist.sort_index()
+            hist.iloc[-1, hist.columns.get_loc("Close")] = value
+            _KR3Y_CACHE["df"] = hist
     return value, day.date()
 
 

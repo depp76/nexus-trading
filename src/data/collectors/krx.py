@@ -46,13 +46,18 @@ _VKOSPI_LAST_FAIL_TS: dict = {"ts": 0.0}
 _VKOSPI_RECENT_DAYS = 7
 
 
+class KrxApiError(ValueError):
+    """The KRX Open API refused the request (no key, an unapproved key, a
+    non-200 reply): every other date of the batch would fail the same way."""
+
+
 def _get_krx_auth_key() -> str:
     """Reads the KRX Open API auth key from the KRX_AUTH_KEY env var (.env)."""
     if "key" in _KRX_KEY_CACHE:
         return _KRX_KEY_CACHE["key"]
     key = os.getenv("KRX_AUTH_KEY")
     if not key:
-        raise ValueError(
+        raise KrxApiError(
             "KRX_AUTH_KEY is not set. Please add "
             "KRX_AUTH_KEY=your_issued_key to the .env file in the project root. "
             "(Sign up at data.krx.co.kr → apply for 'Derivative Index Market Price Info' API at openapi.krx.co.kr)"
@@ -82,7 +87,7 @@ def fetch_krx_derivative_index_day(bas_dd: str, index_name: str = VKOSPI_INDEX_N
             # AttributeError: an error body that decodes to a non-dict.
             logger.debug("Failed to parse KRX API error response as JSON, using raw text", exc_info=True)
             msg, code = res.text, res.status_code
-        raise ValueError(
+        raise KrxApiError(
             f"KRX Open API Error (Code: {code}): {msg}. "
             f"Please check the API approval status for 'Derivative Index Market Price Info' on the openapi.krx.co.kr my page."
         )
@@ -100,6 +105,9 @@ def _save_vkospi_cache(cache: dict):
     save_json_cache(_KRX_VKOSPI_CACHE_PATH, cache, log=logger, what="VKOSPI", ensure_ascii=False)
 
 
+_SKIPPED = object()     # a date fetch_vkospi_history did not ask (the batch was refused)
+
+
 def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, request_delay: float = 0.3) -> pl.DataFrame:
     """Builds daily VKOSPI OHLC history for [start, end] (default end: today).
 
@@ -114,9 +122,17 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
     end = end or datetime.now().strftime("%Y-%m-%d")
     bas_dds = [d.strftime("%Y%m%d") for d in pd.bdate_range(start, end)]
 
+    refused = threading.Event()     # set by the first KrxApiError: the other dates are not asked
+
     def _throttled_fetch(bd):
+        if refused.is_set():
+            return _SKIPPED
         time.sleep(request_delay)
-        return fetch_krx_derivative_index_day(bd)
+        try:
+            return fetch_krx_derivative_index_day(bd)
+        except KrxApiError:
+            refused.set()
+            raise
 
     with _VKOSPI_CACHE_LOCK:
         cache = _load_vkospi_cache()
@@ -130,15 +146,34 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
             missing = []
 
         if missing:
+            try:
+                _get_krx_auth_key()
+            except KrxApiError as e:
+                # One line, not one traceback per missing date (a fresh clone asks ~290).
+                logger.warning("KRX VKOSPI skipped: %s", e)
+                missing = []
+                _VKOSPI_LAST_FAIL_TS["ts"] = now_ts
+
+        if missing:
             any_success = False
+            refused_logged = False
             with ThreadPoolExecutor(max_workers=max_workers) as exe:
                 futures = {exe.submit(_throttled_fetch, bd): bd for bd in missing}
                 for fut in as_completed(futures):
                     bd = futures[fut]
                     try:
                         item = fut.result()
+                    except KrxApiError as e:
+                        # The key or the service refused: the rest of the batch would too
+                        # (the workers skip it). Each worker can have one call in flight.
+                        if not refused_logged:
+                            logger.warning("KRX VKOSPI refused (date=%s), batch stopped: %s", bd, e)
+                            refused_logged = True
+                        continue
                     except PAYLOAD_ERRORS:
                         logger.warning("KRX VKOSPI fetch error for date=%s", bd, exc_info=True)
+                        continue
+                    if item is _SKIPPED:
                         continue
                     any_success = True
                     if item:

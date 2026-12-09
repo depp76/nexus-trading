@@ -798,6 +798,26 @@ def fetch_indice_as_stock(label_ticker):
         return None
 
 
+def refresh_close_only_rows(rows: list) -> bool:
+    """Bring the close-only index rows (VKOSPI) of a Universe row list up to
+    their newest published session, in place: the 60 s tick calls it, since
+    KRX publishes a session the next morning -- after the day's first full
+    refresh -- and the series is asked again at most once per
+    _HIST_CACHE_STALE_TTL (krx._get_vkospi_pdf). True when a row moved."""
+    moved = False
+    for label in _CLOSE_ONLY_INDICES:
+        ticker = INDEX_TICKERS[label][0]
+        row = next((r for r in rows if r.get("is_index") and r.get("ticker") == ticker), None)
+        if row is None:
+            continue
+        new = fetch_indice_as_stock((label, INDEX_TICKERS[label]))
+        if new and new.get("as_of") and new["as_of"] != row.get("as_of"):
+            for key in ("price", "usd_price", "changes", "as_of"):
+                row[key] = new[key]
+            moved = True
+    return moved
+
+
 def fetch_major_indices_as_stocks():
     n = len(INDEX_TICKERS)
     results = []

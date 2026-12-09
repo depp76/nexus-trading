@@ -2561,7 +2561,11 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
     이전 캐시의 최근 `None`도 다시 묻는다.
   - 종가만 있는 지수(`market._CLOSE_ONLY_INDICES` = VKOSPI)의 행에 `as_of`(YYYY-MM-DD)를 싣고 `index_rows` → `market_cards` → Dashboard로 넘긴다.
     VKOSPI 칸 캡션이 `VKOSPI · 12/08`, 값 · 변화 툴팁에 "2026-12-08 종가 (KRX, 다음 영업일 아침 공개)". 칸 폭은 그대로(8.110).
-  - 60초 갱신에는 넣지 않는다 — 장중 값이 없는 일별 확정치라 전체 갱신(시작 · 날짜 바뀜)으로 충분하다.
+  - 60초 틱도 `market.refresh_close_only_rows`로 VKOSPI 행을 새 거래일로 올린다(`as_of`가 `_LW_FIELDS`에 있다). 날짜가 바뀐 뒤의 첫 전체 갱신은
+    자정 직후라 전 거래일이 아직 공개 전이므로, 전체 갱신만으로는 그날 내내 이틀 전 값이 남았다(코드 리뷰 2026-12-09). KRX에는 `_get_vkospi_pdf`의
+    30분 간격으로만 묻는다.
+  - 키가 없거나 KRX가 거절하면(`KrxApiError`) 날짜마다 묻고 traceback을 남기지 않는다: 키가 없으면 묻지 않고 한 줄, 거절 응답이면 나머지 날짜를 건너뛰고
+    한 줄, 이후 30분 쿨다운(코드 리뷰 2026-12-09 — 끄는 플래그가 없어져 새 클론에서 약 290번 실패할 수 있었다).
 - 실측(2026-12-09): 12-08 51.27, 1거래일 +0.47(KRX `CMPPREVDD_IDX`와 일치). 08-29 ~ 12-08 첫 보충 약 16초(전체 갱신 스레드에서 한 번).
 - 테스트: `test_vkospi_krx.py`.
 
@@ -2571,9 +2575,14 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
   티커가 `KR3YT`인 KR 3Y 행은 전체 갱신(시작 · 날짜 바뀜 · 실패 후 재시도) 때만 바뀌었다 — Dashboard의 KR 3Y 칸이 장중 내내 같은 값.
 - **변경**:
   - `data/collectors/naver.py` `get_kr3y_quote()`: Naver `productDetail`(장중 실시간, `delayTime` 0)의 금리와 거래일. 실패 · 값 없음은 `None`(행은 이전 값 유지).
-    일 캐시 시리즈(`_KR3Y_CACHE`)의 그날 행도 같은 값으로 바꾸거나 붙여, 변화 표와 이평 차트가 같은 숫자를 읽는다(더 새 시리즈는 건드리지 않음).
+    일 캐시 시리즈(`_KR3Y_CACHE`)의 마지막 행이 그날이면 같은 값으로 바꿔, 변화 표와 이평 차트가 같은 숫자를 읽는다. 행을 붙이지는 않는다 —
+    붙이면 시리즈가 최신으로 보여 `_get_kr3y_df`가 일별 페이지를 다시 읽지 않아, 실패하거나 빠진 날이 채워지지 않는다(코드 리뷰 2026-12-09).
   - 틱은 행 목록에 KR3YT 지수 행이 있으면 한 번 묻고, 거래일을 `fetch_historical_changes(quote_date=)`로 넘겨 1거래일 변화(bp)가 전 거래일 종가 기준.
-  - `data_fetcher`에 `get_kr3y_quote` 추가(49개).
-- VKOSPI(8.122)는 그대로 전체 갱신만 — 일별 확정치라 장중 값이 없다.
+    "시세를 받지 못함" 판정은 이 시세를 넣기 전에 한다 — 채권 시세 하나가 다른 시세 전부의 실패를 가리지 않게.
+  - 행이 시세의 거래일(`quote_day`, `_LW_FIELDS`)을 갖고, 가격이 같아도 거래일이 바뀌면 변화를 다시 계산한다(`_new_quote_day`) — 새 거래일이
+    전일 종가로 시작하면 `_apply_quote`가 변화 없음으로 보아 첫 변동까지 전날의 1d가 남았다. 거래일을 주는 국내 종목 시세(`Quote.traded_on`)도 같다.
+    행의 첫 시세는 날짜만 저장한다. `_kr3y_rows`는 날짜가 없거나(`pd.Timestamp("")`는 `NaT`) 값이 유한하지 않은 항목을 건너뛴다(코드 리뷰 2026-12-09).
+  - `data_fetcher`에 `get_kr3y_quote`, `refresh_close_only_rows`(8.122) 추가(50개).
+- VKOSPI(8.122)는 일별 확정치라 장중 값이 없다 — 틱은 새로 공개된 거래일만 반영한다.
 - 실측(2026-12-09 15:1x): 3.654 %, 1거래일 −2.9bp(12-08 3.683).
 - 테스트: `test_kr3y_live.py`.
