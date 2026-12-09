@@ -2586,3 +2586,14 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
 - VKOSPI(8.122)는 일별 확정치라 장중 값이 없다 — 틱은 새로 공개된 거래일만 반영한다.
 - 실측(2026-12-09 15:1x): 3.654 %, 1거래일 −2.9bp(12-08 3.683).
 - 테스트: `test_kr3y_live.py`.
+
+### 8.124 지수 행의 Yahoo 폴백, 24시간 종목의 일요일 저녁 (2026-12-09, 코드 리뷰)
+
+- **KOSPI / KOSDAQ 지수 행** (`data/market.py` `fetch_indice_as_stock`): Naver 일봉(`_fast_kr_history`)을 직접 불러, Naver가 비면
+  `get_historical_data`의 Yahoo 폴백(`^KS11` / `^KQ11`)을 타지 못하고 행이 빠졌다 — 그 행에 붙는 상승 비율 · 수급 칸(8.108)까지 "-".
+  이제 다른 지수처럼 `get_historical_data`(Naver 먼저, 비면 Yahoo)를 쓴다. 현재가는 그대로 `get_kr_index_prices`.
+- **24시간 종목의 일요일 저녁** (`data/indicators.py` `_current_session_index`): 미국 시각 기준인 `KRW=X` · `CL=F` · `DX-Y.NYB`(및 `=X` / `=F`,
+  `_ROUND_CLOCK_TICKERS`)는 일요일 18:00 ET(겨울 월요일 08:00 KST)에 월요일 거래가 시작되는데, `now.weekday() >= 5`가 일요일 전체를 휴장으로 보아
+  금요일 봉을 현재 거래일로 삼았다 — 금요일 봉까지만 캐시된 동안 1d가 목요일 대비(2거래일 변화). 이제 그 시각부터는 평일처럼 가격 규칙
+  (금요일 종가와 다르면 새 거래일)으로 정한다. 지수 · 주식의 주말은 그대로.
+- 테스트: `test_index_fallback_fx_weekend.py`.
