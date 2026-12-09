@@ -98,12 +98,40 @@ class PriceBook:
             cols = align_frame(frames[tk], calendar, _OHLCV)
             for c in _OHLCV:
                 arrays[c][:, j] = cols[c]
-        return cls(
+        book = cls(
             dates=list(calendar), tickers=tickers,
             open=arrays["Open"], high=arrays["High"], low=arrays["Low"],
             close=arrays["Close"], volume=arrays["Volume"],
             markets=dict(markets or {}), names=dict(names or {}),
         )
+        fix_halt_bars(book)
+        return book
+
+
+def fix_halt_bars(book: PriceBook) -> int:
+    """Replace a non-positive open / high / low on a bar with a positive close by
+    that close, in place; volume is left as it is. Returns the cells changed.
+
+    Naver writes a trading-halt session as O/H/L = 0, C = the previous close,
+    volume 0. Left as is, the 0 low sits in every rolling low / ATR window that
+    covers the day (the Donchian-10 exit cannot fire for 10 sessions, ATR20 is
+    inflated for 20, the 52-week low is 0 for a year). The bar becomes a flat
+    bar at the close, as ``dataset._fill_closed_days`` and the KIS path already
+    write a day without trading; volume 0 still marks it halted (``traded``,
+    the engine's fill check). Idempotent. Spec trend_following.md 9-31."""
+    close = book.close
+    good_close = np.isfinite(close) & (close > 0)
+    changed = 0
+    for arr in (book.open, book.high, book.low):
+        with np.errstate(invalid="ignore"):
+            bad = good_close & (arr <= 0)
+        n = int(bad.sum())
+        if n:
+            arr[bad] = close[bad]
+            changed += n
+    if changed:
+        logger.info("fixed %d halt-bar O/H/L cells (non-positive with a positive close)", changed)
+    return changed
 
 
 def _flow_arrays(stocks: PriceBook, calendar: list[date], flow_frames: dict[str, pl.DataFrame] | None
