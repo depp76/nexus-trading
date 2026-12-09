@@ -2564,3 +2564,16 @@ Fable 5.2 리뷰(data · portfolio/threads · ui · strategy · DART)의 1단계
   - 60초 갱신에는 넣지 않는다 — 장중 값이 없는 일별 확정치라 전체 갱신(시작 · 날짜 바뀜)으로 충분하다.
 - 실측(2026-12-09): 12-08 51.27, 1거래일 +0.47(KRX `CMPPREVDD_IDX`와 일치). 08-29 ~ 12-08 첫 보충 약 16초(전체 갱신 스레드에서 한 번).
 - 테스트: `test_vkospi_krx.py`.
+
+### 8.123 KR 3Y 60초 갱신 (2026-12-09, 사용자 지시)
+
+- **문제**: 60초 틱(`UniverseLightweightFetchThread`)의 `_quote_sources`가 `^`로 시작하는 티커와 `CL=F` · `KRW=X` · `DX-Y.NYB`만 골라,
+  티커가 `KR3YT`인 KR 3Y 행은 전체 갱신(시작 · 날짜 바뀜 · 실패 후 재시도) 때만 바뀌었다 — Dashboard의 KR 3Y 칸이 장중 내내 같은 값.
+- **변경**:
+  - `data/collectors/naver.py` `get_kr3y_quote()`: Naver `productDetail`(장중 실시간, `delayTime` 0)의 금리와 거래일. 실패 · 값 없음은 `None`(행은 이전 값 유지).
+    일 캐시 시리즈(`_KR3Y_CACHE`)의 그날 행도 같은 값으로 바꾸거나 붙여, 변화 표와 이평 차트가 같은 숫자를 읽는다(더 새 시리즈는 건드리지 않음).
+  - 틱은 행 목록에 KR3YT 지수 행이 있으면 한 번 묻고, 거래일을 `fetch_historical_changes(quote_date=)`로 넘겨 1거래일 변화(bp)가 전 거래일 종가 기준.
+  - `data_fetcher`에 `get_kr3y_quote` 추가(49개).
+- VKOSPI(8.122)는 그대로 전체 갱신만 — 일별 확정치라 장중 값이 없다.
+- 실측(2026-12-09 15:1x): 3.654 %, 1거래일 −2.9bp(12-08 3.683).
+- 테스트: `test_kr3y_live.py`.

@@ -27,7 +27,7 @@ from data.frames import _to_polars
 
 from data.indicators import fetch_historical_changes
 
-from data.collectors.naver import _fetch_naver_info
+from data.collectors.naver import _fetch_naver_info, get_kr3y_quote
 
 # Live KR quotes through the provider chain (Naver, then KIS; docs/ui.md 8.102).
 from data.quotes import get_kr_index_prices, get_kr_prices, get_kr_quotes, provider_status

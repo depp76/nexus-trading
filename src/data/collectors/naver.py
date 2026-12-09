@@ -541,6 +541,37 @@ def _kr3y_rows(items) -> dict:
     return out
 
 
+def _kr3y_detail() -> dict:
+    """Naver's productDetail of the KR 3Y yield: the live quote in the session
+    (``delayTime`` 0), the last close outside it."""
+    res = _NAVER_SESSION.get(f"{_KR3Y_BASE}/productDetail", timeout=5,
+                             params={"category": "bond", "reutersCode": _KR3Y_CODE})
+    res.raise_for_status()
+    return res.json().get("result") or {}
+
+
+def get_kr3y_quote() -> tuple[float, _date] | None:
+    """The KR 3Y yield now (percent) and the day it traded, for the 60 s
+    refresh (docs/ui.md 8.123); None when Naver gave nothing usable. The
+    day-cached series' row of that day takes the quote too, so the change
+    table and the MA chart read the same figure."""
+    try:
+        rows = _kr3y_rows([_kr3y_detail()])
+    except PAYLOAD_ERRORS as e:
+        logger.info("KR3Y quote failed: %s", e)
+        return None
+    if not rows:
+        return None
+    day, value = next(iter(rows.items()))
+    with _KR3Y_LOCK:
+        cached = _KR3Y_CACHE["df"]
+        if cached is not None and not cached.empty and day >= cached.index[-1]:
+            hist = cached.copy()
+            hist.loc[day, "Close"] = value
+            _KR3Y_CACHE["df"] = hist.sort_index()
+    return value, day.date()
+
+
 def _get_kr3y_df():
     """The KR 3-year treasury yield, daily (percent), as a pandas frame indexed
     by Date with a Close column; cached for the day (_pdf_is_stale), the last
@@ -560,10 +591,7 @@ def _get_kr3y_df():
                 pages = list(exe.map(fetch_page, range(1, _KR3Y_PAGES + 1)))
             rows = _kr3y_rows([item for page in pages for item in page])
             try:
-                res = _NAVER_SESSION.get(f"{_KR3Y_BASE}/productDetail", timeout=5,
-                                         params={"category": "bond", "reutersCode": _KR3Y_CODE})
-                res.raise_for_status()
-                rows.update(_kr3y_rows([res.json().get("result") or {}]))     # today's, in the session
+                rows.update(_kr3y_rows([_kr3y_detail()]))     # today's, in the session
             except PAYLOAD_ERRORS as e:
                 logger.info("KR3Y latest quote failed, daily closes only: %s", e)
             if not rows:
