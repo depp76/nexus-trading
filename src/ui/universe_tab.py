@@ -38,6 +38,7 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 
 import paths
 from paths import CUSTOM_SETTINGS_FILE
+from data_fetcher import INDEX_TICKERS
 from threads.fetch_threads import GeminiStockReportThread
 from threads.universe_threads import (
     SingleStockFetchThread,
@@ -1382,6 +1383,20 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 if x.get("market") in markets and x.get("ticker") not in have]
         return all_data + kept
 
+    def _with_previous_indices(self, all_data: list) -> list:
+        """all_data plus the previous row of each index this refresh brought no
+        row for: one index failing is no failed part, and its row used to go
+        missing until the next day's refresh (docs/ui.md 8.136). The 60 s tick
+        updates the kept row. An index that never had a row (VKOSPI without a
+        KRX key) is not a failure either, so nothing is retried for it."""
+        known = {ticker for ticker, _color in INDEX_TICKERS.values()}
+        have = {x.get("ticker") for x in all_data}
+        kept = [x for x in getattr(self, "_prev_data", [])
+                if x.get("is_index") and x.get("ticker") in known and x.get("ticker") not in have]
+        if kept:
+            logger.warning("Index rows kept from the previous refresh: %s", ", ".join(x["ticker"] for x in kept))
+        return all_data + kept
+
     def on_finished_all(self, all_data):
         if stale_sender(self, "fetch_thread"):
             return      # a refresh replaced by a newer one; that one clears _full_running
@@ -1395,6 +1410,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
             if failure:
                 all_data = self._with_previous_rows(all_data, failure[1])
+            all_data = self._with_previous_indices(all_data)
             # A market switched off while the refresh ran: its rows go
             # (user-added tickers stay, hidden by the market filter).
             filtered_data = self._rows_for_markets(

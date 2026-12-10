@@ -98,12 +98,14 @@ class NaverQuote(NamedTuple):
     traded_on: _date | None
 
 
-def _naver_number(value) -> float | None:
-    """A Naver price string ("186,900") as a float, None when unreadable."""
+def _naver_price(value) -> float | None:
+    """A Naver price string ("186,900") as a float; None when it is unreadable,
+    not finite or not positive."""
     try:
-        return float(str(value).replace(",", ""))
+        price = float(str(value).replace(",", ""))
     except ValueError:
         return None
+    return price if math.isfinite(price) and price > 0 else None
 
 
 def _naver_traded_on(source: dict) -> _date | None:
@@ -118,15 +120,17 @@ def _naver_quote(item: dict, nxt: bool) -> NaverQuote | None:
     """The quote of one polling item: closePrice (KRX), or with `nxt` the NXT
     price (overMarketPriceInfo.overPrice) while NXT's pre- / after-market
     is the newest trading. A stock not traded on NXT has no overMarketPriceInfo.
-    Only a finite positive NXT price is taken: "-", "0", "NaN" or a negative
-    number there (no NXT trade yet, a broken field) leaves the same reply's KRX
-    price, instead of dropping the stock or showing 0 (code review/codex.md
-    2026-12-07 P1 1). None when the KRX price is unreadable too."""
-    krx = _naver_number(item.get("closePrice", "0"))
+    Only a finite positive price is taken: "-", "0", "NaN" or a negative
+    number as the NXT price (no NXT trade yet, a broken field) leaves the same
+    reply's KRX price, instead of dropping the stock or showing 0 (code
+    review/codex.md 2026-12-07 P1 1); as the KRX price it leaves NXT's alone
+    (krx_price None). None when neither is usable: the row keeps its price
+    (docs/ui.md 8.136)."""
+    krx = _naver_price(item.get("closePrice"))
     over = item.get("overMarketPriceInfo") if nxt else None
     if isinstance(over, dict) and over.get("tradingSessionType") in _NXT_SESSIONS:
-        nxt_price = _naver_number(over.get("overPrice"))
-        if nxt_price is not None and math.isfinite(nxt_price) and nxt_price > 0:
+        nxt_price = _naver_price(over.get("overPrice"))
+        if nxt_price is not None:
             return NaverQuote(nxt_price, krx, _naver_traded_on(over))
     if krx is None:
         return None
@@ -202,7 +206,8 @@ def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
 
     Returns a dict mapping symbol aliases (e.g. 'KOSPI', '^KS11', 'KS11', 'KOSDAQ', '^KQ11', 'KQ11')
     to current index prices. Raises the first failure (a PAYLOAD_ERRORS member)
-    when no index was read and a request failed, as fetch_naver_realtime_quotes.
+    when no index was read and a request failed, as fetch_naver_realtime_quotes;
+    a level that is not a positive number counts as a failed request.
     """
     if not symbols:
         return {}
@@ -225,7 +230,9 @@ def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
                 item_code = str(item.get("itemCode") or "").strip().upper()
                 raw_val = item.get("closePriceRaw")
                 if item_code and raw_val is not None:
-                    val = float(str(raw_val).replace(",", ""))
+                    val = _naver_price(raw_val)
+                    if val is None:
+                        raise ValueError(f"unusable {item_code} level {raw_val!r}")
                     results[item_code] = val
                     if item_code == "KOSPI":
                         results["^KS11"] = val
@@ -497,40 +504,67 @@ def _listing_marcap(item: dict) -> int:
     return int(cleaned) * 100_000_000 if cleaned else 0
 
 
+class IncompleteListing(ValueError):
+    """Some pages of a market's listing could not be read, others could."""
+
+
+_LISTING_PAGE_SIZE = 100
+_LISTING_TRIES = 3          # per page, a second apart
+
+
+def _listing_page(market: str, pg: int) -> list:
+    """One page of the marketValue listing; raises a PAYLOAD_ERRORS member when
+    it was not read, so a failed page is told apart from one past the end."""
+    url = f"https://m.stock.naver.com/api/stocks/marketValue/{market}?page={pg}&pageSize={_LISTING_PAGE_SIZE}"
+    r = _NAVER_SESSION.get(url, timeout=8)
+    if r.status_code != 200:
+        raise requests.HTTPError(f"status {r.status_code}")
+    data = r.json()
+    stocks = data["stocks"]
+    if not stocks and int(data.get("totalCount") or 0) > (pg - 1) * _LISTING_PAGE_SIZE:
+        raise ValueError(f"empty page {pg} of {data['totalCount']} stocks")
+    rows = []
+    for s in stocks:
+        # zfill only after the emptiness test: "".zfill(6) is "000000" (M5).
+        code = str(s.get("itemCode") or "").strip()
+        name = str(s.get("stockName") or "").strip()
+        if not code or not name:
+            continue
+        rows.append({"Code": code.zfill(6), "Name": name, "Marcap": _listing_marcap(s)})
+    return rows
+
+
 def _fetch_kr_listing_naver(market, top_n):
     """Primary KR market-listing source: fetch top stocks sorted by market cap
-    via Naver Mobile JSON API. Returns list of dicts: [{'Code', 'Name', 'Marcap'}]."""
-    page_size = 100
-    needed_pages = (top_n + page_size - 1) // page_size
+    via Naver Mobile JSON API. Returns list of dicts: [{'Code', 'Name', 'Marcap'}],
+    one per code (a stock that changes rank between two requests is on both
+    pages). A page that fails is asked again. [] when no page was read; raises
+    IncompleteListing when only some were: the 100 stocks of one failed page
+    used to vanish from the Universe as if delisted (docs/ui.md 8.136)."""
+    needed_pages = (top_n + _LISTING_PAGE_SIZE - 1) // _LISTING_PAGE_SIZE
 
-    def _fetch_page(pg):
-        try:
-            url = f"https://m.stock.naver.com/api/stocks/marketValue/{market}?page={pg}&pageSize={page_size}"
-            r = _NAVER_SESSION.get(url, timeout=8)
-            if r.status_code != 200:
-                logger.warning("Naver marketValue API returned status %d for %s page %d", r.status_code, market, pg)
-                return []
-            data = r.json()
-            stocks = data.get("stocks", [])
-            rows = []
-            for s in stocks:
-                # zfill only after the emptiness test: "".zfill(6) is "000000" (M5).
-                code = str(s.get("itemCode") or "").strip()
-                name = str(s.get("stockName") or "").strip()
-                if not code or not name:
-                    continue
-                rows.append({"Code": code.zfill(6), "Name": name, "Marcap": _listing_marcap(s)})
-            return rows
-        except PAYLOAD_ERRORS:
-            logger.warning("Naver listing API fetch failed for market=%s page=%d", market, pg, exc_info=True)
-            return []
+    def _fetch_page(pg) -> list | None:
+        for attempt in range(1, _LISTING_TRIES + 1):
+            try:
+                return _listing_page(market, pg)
+            except PAYLOAD_ERRORS as e:
+                logger.warning("Naver listing: %s page %d failed (%d of %d): %s",
+                               market, pg, attempt, _LISTING_TRIES, e)
+                if attempt < _LISTING_TRIES:
+                    time.sleep(1)
+        return None
 
-    results_list = []
     with ThreadPoolExecutor(max_workers=min(needed_pages, 5)) as exe:
-        for rows in exe.map(_fetch_page, range(1, needed_pages + 1)):
-            results_list.extend(rows)
-
-    return results_list[:top_n]
+        pages = list(exe.map(_fetch_page, range(1, needed_pages + 1)))
+    failed = [i for i, rows in enumerate(pages, 1) if rows is None]
+    if len(failed) == len(pages):
+        return []
+    if failed:
+        raise IncompleteListing(f"{market} listing: pages {failed} of {needed_pages} not read")
+    by_code: dict = {}
+    for row in (r for rows in pages for r in rows):
+        by_code.setdefault(row["Code"], row)
+    return list(by_code.values())[:top_n]
 
 
 def _kr3y_rows(items) -> dict:
