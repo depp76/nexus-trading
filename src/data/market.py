@@ -16,6 +16,7 @@ from data.cache import (
     safe_float,
     per_from_eps,
     pbr_fields,
+    refresh_row_per,
     is_kr_code,
 )
 from data.frames import _to_polars
@@ -43,7 +44,7 @@ from data.collectors.naver import (
     _fetch_kr_listing_naver,
     _get_kr3y_df,
 )
-from data.collectors.yahoo import fetch_us_market_data, quote_current_year_eps
+from data.collectors.yahoo import fetch_us_market_data, quote_current_year_eps, quote_traded_on
 from data.quotes import get_kr_index_prices, get_kr_quotes
 from data.market_pulse import attach_market_pulse
 from data.collectors.krx import (
@@ -114,6 +115,7 @@ def _build_kr_stock_res(code, name, market, marcap):
     current_price = _kr_price_with_fallback(code, {code: quote.price} if quote else {})
     krx_price, quote_date = _krx_basis(quote, current_price)
     changes = fetch_historical_changes(code, current_price, quote_date=quote_date)
+    quote_day = {"quote_day": quote_date.isoformat()} if quote_date else {}
     _, per_vals = _fetch_naver_per_single(code)
     row = {
         "ticker": code,
@@ -123,6 +125,7 @@ def _build_kr_stock_res(code, name, market, marcap):
         "market_cap": int(marcap),
         "currency": "₩",
         "changes": changes,
+        **quote_day,
         **_kr_per_fields(per_vals, current_price),
     }
     row.update(pbr_fields(row, per_vals.get("bps"), fetch_naver_forward_bps_batch([code]).get(code),
@@ -174,7 +177,7 @@ def _krx_basis(quote, current_price):
 
 def _fetch_kr_rows(results_list, naver_quotes, progress_callback):
     """Price + historical changes for every listing row on a 20-worker pool:
-    {ticker: (name, marcap, price, changes, krx_price)}, reporting (done, total) as
+    {ticker: (name, marcap, price, changes, krx_price, quote_date)}, reporting (done, total) as
     rows finish. `naver_quotes`: {code: data.quotes.Quote}; the price is the quote's
     display price (NXT's in its sessions), `krx_price` what the book value is
     computed with (docs/ui.md 8.97, 8.107)."""
@@ -198,28 +201,28 @@ def _fetch_kr_rows(results_list, naver_quotes, progress_callback):
             count = done_count
         if progress_callback:
             progress_callback(min(count, total), total)
-        return ticker, str(name), marcap, current_price, changes, krx_price
+        return ticker, str(name), marcap, current_price, changes, krx_price, quote_date
 
     hist_data: dict = {}
     with ThreadPoolExecutor(max_workers=20) as exe:
         futures = [exe.submit(_process_one, item) for item in results_list]
         for f in as_completed(futures):
-            t, n, mc, cp, ch, krx = f.result()
-            hist_data[t] = (n, mc, cp, ch, krx)
+            ticker, *fields = f.result()
+            hist_data[ticker] = tuple(fields)
     return hist_data
 
 
 def _kr_per_fields(vals, price) -> dict:
-    """A KR row's PER/EPS fields from fetch_naver_per_batch's values: Naver's PERs,
-    a trailing PER Naver left empty (negative EPS, "N/A") computed as price / EPS,
-    and the EPS themselves for data.cache.refresh_row_per on the 60 s update."""
+    """A KR row's PER/EPS fields from fetch_naver_per_batch's values: the shown
+    price / EPS, the rule of the 60 s update (data.cache.refresh_row_per), and
+    the EPS themselves for it. Naver's own PER, which can be on the last
+    session's close, stands in only where there is no EPS (docs/ui.md 8.128)."""
     vals = vals or {}
-    tper = vals.get("tper")
-    if tper is None:
-        tper = per_from_eps(price, vals.get("eps"))
+    tper = per_from_eps(price, vals.get("eps"))
+    fper = per_from_eps(price, vals.get("feps"))
     return {
-        "trailing_per": tper,
-        "forward_per": vals.get("fper"),
+        "trailing_per": vals.get("tper") if tper is None else tper,
+        "forward_per": vals.get("fper") if fper is None else fper,
         "eps_trailing": vals.get("eps"),
         "eps_forward": vals.get("feps"),
     }
@@ -228,8 +231,10 @@ def _kr_per_fields(vals, price) -> dict:
 def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_code=None):
     """Universe rows in listing order; rows without fetched data are dropped.
     `fbps_by_code`: consensus BPS by code (fetch_naver_forward_bps_batch) for fPBR.
-    A `hist_data` value may end with the KRX price (_fetch_kr_rows): the book
-    value is computed with it, on the market cap's basis (docs/ui.md 8.97)."""
+    A `hist_data` value may end with the KRX price and the quote's day
+    (_fetch_kr_rows): the book value is computed with the first, on the market
+    cap's basis (docs/ui.md 8.97); the second is the row's "quote_day", so the
+    60 s tick sees the next session start even at an unchanged price (8.128)."""
     results = []
     for item in results_list:
         ticker = item['Code']
@@ -246,6 +251,8 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_c
             "changes": changes,
             **_kr_per_fields(per_by_code.get(ticker), current_price),
         }
+        if len(rest) > 1 and rest[1] is not None:
+            row["quote_day"] = rest[1].isoformat()
         row.update(pbr_fields(row, (per_by_code.get(ticker) or {}).get("bps"),
                               (fbps_by_code or {}).get(ticker), book_price=rest[0] if rest else None))
         results.append(row)
@@ -301,9 +308,21 @@ def _match_krx_rows(ticker, search_term):
     return row_krx
 
 
+def _listed_market(target, requested):
+    """The market a KRX listing row is on, KOSPI or KOSDAQ (the KOSDAQ GLOBAL
+    segment is KOSDAQ). `requested` where the app has no market for it (KONEX)
+    or the listing has no Market column (docs/ui.md 8.128)."""
+    listed = str(target.get('Market', '')).upper()
+    if 'KOSDAQ' in listed:
+        return 'KOSDAQ'
+    return 'KOSPI' if listed == 'KOSPI' else requested
+
+
 def _search_krx_and_etf(market, ticker):
     """First KR lookup: the KRX listing, then the KR ETF listing. Returns
-    fetch_single_stock's (result, None) on a match, else None."""
+    fetch_single_stock's (result, None) on a match, else None. A listed stock's
+    row is on its own market, whichever one was asked for; an ETF keeps the
+    requested one (the ETF listing names none)."""
     search_term = re.sub(r'[\s_]+', '', ticker.upper())
     row_krx = _match_krx_rows(ticker, search_term)
 
@@ -324,7 +343,7 @@ def _search_krx_and_etf(market, ticker):
         code = str(target.get('Code', ticker)).zfill(6)
         name = str(target.get('Name', ticker))
         marcap = safe_float(target.get('Marcap', 0))
-        return _build_kr_stock_res(code, name, market, marcap), None
+        return _build_kr_stock_res(code, name, _listed_market(target, market), marcap), None
     return None
 
 
@@ -340,7 +359,11 @@ def _fetch_single_kr(market, ticker):
         logger.warning("KRX search error for ticker='%s'", ticker, exc_info=True)
 
     if is_kr_code(ticker):
-        return _build_kr_stock_res(ticker, "", market, 0), None
+        res = _build_kr_stock_res(ticker, "", market, 0)
+        # A code no source knows builds a row with no name and price 0: that is
+        # "not found", not a stock (the listing lookup below is the last chance).
+        if res.get("name") or safe_float(res.get("price")) > 0:
+            return res, None
 
     df_listing = get_stock_listing(market)
     row = df_listing[df_listing['Code'] == ticker]
@@ -454,7 +477,13 @@ def _fetch_single_us(market, ticker):
     if usd_marcap == 0:
         name, usd_marcap = _yq_name_and_marcap(ticker, yf_symbol, name, usd_marcap)
 
-    changes = fetch_historical_changes(yf_symbol, usd_price, df_p)
+    # The live quote and its day when Yahoo gave one, else the last daily close:
+    # price, changes and PER are then on one price (docs/ui.md 8.128).
+    quote_date = None
+    live = safe_float(_info_price(inf), 0.0)
+    if live > 0:
+        usd_price, quote_date = live, quote_traded_on(inf)
+    changes = fetch_historical_changes(yf_symbol, usd_price, df_p, quote_date=quote_date)
     eps_cy = quote_current_year_eps({yf_symbol: inf}).get(yf_symbol) if inf else None
     trailing_per, forward_per = _per_from_info(inf, ticker, eps_cy)
 
@@ -472,6 +501,9 @@ def _fetch_single_us(market, ticker):
         "forward_per": forward_per,
         **_eps_from_info(inf, eps_cy),
     }
+    if quote_date is not None:
+        row["quote_day"] = quote_date.isoformat()
+    refresh_row_per(row)
     # tPBR from Naver's ratio (Yahoo's priceToBook is wrong for ADRs); no consensus BPS for US names.
     bps = fetch_naver_us_bps_batch([ticker], nasdaq_first="NASDAQ" in str(market).upper()).get(ticker)
     row.update(pbr_fields(row, bps, None))

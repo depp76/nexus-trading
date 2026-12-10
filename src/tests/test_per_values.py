@@ -62,9 +62,9 @@ class TestNaverPer(unittest.TestCase):
         rows = _assemble_kr_results(listing, hist, "KOSPI", per)
         by = {r["ticker"]: r for r in rows}
         self.assertEqual(by["293490"]["trailing_per"], -8.2)
-        self.assertEqual(by["293490"]["forward_per"], -9.8)
+        self.assertEqual(by["293490"]["forward_per"], -9.2)   # the shown price / EPS, not Naver's -9.8 (docs/ui.md 8.128)
         self.assertEqual(by["293490"]["eps_forward"], -1308.0)
-        self.assertEqual(by["005930"]["trailing_per"], 5.8)   # Naver's own value wins
+        self.assertEqual(by["005930"]["trailing_per"], 5.8)
         self.assertEqual(by["005930"]["eps_trailing"], 31809.0)
 
 
@@ -186,7 +186,7 @@ class TestPerFollowsPrice(unittest.TestCase):
         # The thread reads whole Naver quotes since 2026-12-07 (docs/ui.md 8.97): price, KRX price, day.
         from data.collectors.naver import NaverQuote
         quotes = {code: NaverQuote(price, price, None) for code, price in (kr or {}).items()}
-        with patch("data_fetcher.get_kr_quotes", return_value=quotes),              patch("data_fetcher.fetch_us_realtime_prices", return_value=us or {}),              patch("data_fetcher.fetch_historical_changes", return_value={}):
+        with patch("data_fetcher.get_kr_quotes", return_value=quotes),              patch("data_fetcher.fetch_us_quotes", return_value={t: (p, None) for t, p in (us or {}).items()}),              patch("data_fetcher.fetch_historical_changes", return_value={}):
             thread.run()
         return {r["ticker"]: r for r in done[0]}
 

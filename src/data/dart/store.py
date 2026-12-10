@@ -53,7 +53,13 @@ import sqlite3
 #   an owners' value emptied by the old rule is put back (_add_q_derived).
 # 18 (2026-12-07, docs/ui.md 8.96): receipts whose amounts are a unit off (financials.unit_suspect)
 #   lose their fin_std rows and get a unit_suspect issue; the quarters computed from them again.
-SCHEMA_VERSION = 18
+# 19 (2026-12-09, code review fable): seg_fetch.version -- the reader version a period was
+#   read with; periods read by another one are read again from their saved slices. Data
+#   fixes: statement rows stored under another period's receipt are taken out and their
+#   periods asked again, a half / Q3 three-month amount equal to its cumulative becomes
+#   the cumulative minus the quarter before, short fiscal years get their last quarter,
+#   the unit check runs again per currency with a level change kept.
+SCHEMA_VERSION = 19
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -192,7 +198,8 @@ CREATE TABLE IF NOT EXISTS seg_fetch (
   status TEXT NOT NULL,              -- ok / sum_mismatch / review / na (no revenue to check against)
   source TEXT,                       -- xbrl / tag_segment / tag_region / biz_segment / html_segment / html_product / single (product level: biz_product / tag_product / html_product)
   detail TEXT,
-  fetched_at TEXT
+  fetched_at TEXT,
+  version TEXT                       -- segments.versions.read_version() of the reading (schema 19)
 );
 CREATE INDEX IF NOT EXISTS ix_segment_rev_period ON segment_rev(corp_code, fiscal_year, fiscal_q);
 

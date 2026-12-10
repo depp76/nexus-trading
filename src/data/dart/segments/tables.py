@@ -176,19 +176,35 @@ def _marks(labels) -> tuple:
     return when, span, term, year
 
 
-def _periods(marks: dict, context=(None, None)) -> dict:
+def _periods(marks: dict, context=(None, None), first_year: int | None = None,
+             cur_term: int | None = None) -> dict:
     """{column: (when, span)} from each column's marks: a column of an older
     fiscal term or year than another column of the table is a prior period,
-    and a column that says nothing takes the caption's ("<전기>" above the table)."""
+    and a column that says nothing takes the caption's ("<전기>" above the table).
+
+    With the report's own period (code review fable 2026-12-09 #3: LB세미콘
+    2025's "제25기" column, the only full amount column of its table, was read
+    as 2025): `first_year`, the calendar year the report's period starts in,
+    and `cur_term`, the fiscal term the report is about (the highest term its
+    business section names). A column of an older term or of a year before
+    `first_year` is a prior period even with no newer column beside it; with
+    `first_year` known, one of the current term or year is the current
+    period ("cur")."""
     terms = [m[2] for m in marks.values() if m[2] is not None]
     years = [m[3] for m in marks.values() if m[3] is not None]
+    top_term = max(terms + ([cur_term] if cur_term is not None else []), default=None)
     out = {}
     for c, (when, span, term, year) in marks.items():
         if when is None:
-            if term is not None and term < max(terms):
+            if first_year is not None and year is not None and year < first_year:
+                when = "prev"
+            elif term is not None and term < top_term:
                 when = "prev"
             elif term is None and year is not None and year < max(years):
                 when = "prev"
+            elif first_year is not None and (year is not None
+                                             or (term is not None and cur_term is not None and term >= cur_term)):
+                when = "cur"
         out[c] = (when or context[0], span or context[1])
     return out
 

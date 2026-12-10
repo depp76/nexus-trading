@@ -56,7 +56,7 @@ from data.dart.client import (
     DAILY_LIMIT, DartApiError, DartBudgetExceeded, DartCancelled, DartClient, api_key_from_env, calls_today,
     is_fatal, kst_today,
 )
-from data.dart.lock import SyncLock
+from data.dart.lock import LockLost, SyncLock
 from data.dart.migrations import connect
 from data.dart.readonly import open_readonly
 from data.dart.store import get_state, now_iso, set_state
@@ -266,6 +266,11 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
                     conn.rollback()
                 except (DartCancelled, _Cancelled) as e:
                     status, error, stop_reason = "partial", str(e) or "cancelled", "cancelled"
+                    conn.rollback()
+                except LockLost as e:
+                    # Another collector took the lock over: stop at once rather
+                    # than collect beside it (code review fable 2026-12-09 #7).
+                    status, error, stop_reason = "partial", str(e), "lock_lost"
                     conn.rollback()
                 except Exception as e:
                     # boundary: a run records any failure in sync_run instead of raising into the caller's thread.
@@ -694,7 +699,14 @@ class _Job:
         fs_div, rows = None, []
         for api_year in years:
             fs_div, rows = fin.fetch_period(self.client, corp, api_year, reprt, cache_tag=None if fresh else latest)
-            if rows and (fm == 12 or self._period_matches(rows, corp, fy, reprt)):
+            # Every filer's reply is checked against the period asked for, a
+            # December one too: DART answers some periods with another period's
+            # receipt (웹케시 2022 Q1 with the 2023 Q1 report, an annual's
+            # correction with the next year's annual, 아시아종묘's transition
+            # year), and those amounts stored as this period gave Q4s of the
+            # wrong sign (code review fable 2026-12-09 #1). On a mismatch the
+            # rows are dropped and the receipts' own documents are read below.
+            if rows and self._period_matches(rows, corp, fy, reprt):
                 break
             fs_div, rows = None, []
         if rows:
@@ -788,7 +800,16 @@ class _Job:
             p["last_dt"] = max(p["last_dt"], r["rcept_dt"] or "")
             if p["pick"] is None or not _attachment_only(r["report_nm"]):
                 p["pick"] = r
-        done = {r[0] for r in self.conn.execute("SELECT rcept_no FROM seg_fetch")}
+        # A period read by an older reader version (seg_fetch.version) is read
+        # again when its document slice is saved -- no DART call; the stored
+        # rows stay shown until then. Before, only "review" / "sum_mismatch"
+        # periods were, by a schema migration, so a fix never reached a period
+        # stored "ok" (code review fable 2026-12-09 #5). "na" (no revenue to
+        # check against) has nothing to read again.
+        current = seg.versions.read_version()
+        cache = self._cache_dir()
+        done = {r[0] for r in self.conn.execute("SELECT rcept_no, status, version FROM seg_fetch")
+                if r[2] == current or r[1] == "na" or not seg.has_slice(cache, r[0])}
         q_of = fil.Q_BY_REPRT
         out = [{k: p["pick"][k] for k in ("corp_code", "bsns_year", "reprt_code", "rcept_no", "pos", "stock_code")}
                for p in periods.values()
@@ -832,7 +853,8 @@ class _Job:
         xc = seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache, period_end=period_end,
                             accept=lambda old: not old or seg.choose(old, rq, ry, q)[3] == "ok")
         self._check()
-        dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache)
+        dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache,
+                                                first_year=self._first_year(parsed, corp, fy, q))
         chosen, basis, residual, status, note_product = seg.choose_segments(xc, dc, single, bc, tc, rq, ry, q, reprt)
         product = seg.choose_products(bc, tc, note_product, rq, ry, q)
         source = chosen.source if chosen is not None else None
@@ -849,6 +871,19 @@ class _Job:
                            p_chosen.source if p_chosen is not None else "", level="product")
         seg.record_fetch(self.conn, rcept, status, source, seg.fetch_detail(chosen, basis, status, product))
         return True
+
+    def _first_year(self, parsed, corp, fy, q) -> int | None:
+        """The calendar year a report's period starts in (its name's period end
+        less the months it covers: 3 per quarter, a short fiscal year's own
+        length for its annual report), for the business section's columns."""
+        if not parsed:
+            return None
+        months = 3 * q
+        if q == 4:
+            row = self.conn.execute("SELECT months FROM fiscal_period WHERE corp_code = ? AND fiscal_year = ?",
+                                    (corp, fy)).fetchone()
+            months = row[0] if row and row[0] else 12
+        return (parsed[1] * 12 + parsed[2] - months) // 12
 
     def _segment_revenue(self, corp, fy, q, rcept) -> tuple:
         """("ok", the revenue row the receipt's segments are checked against),
@@ -887,8 +922,8 @@ class _Job:
         return getattr(self.client, "cache_dir", None) or paths.DART_CACHE_DIR
 
     def _period_matches(self, rows, corp, fy, reprt) -> bool:
-        """For a non-December filer: whether the reply's receipt belongs to the
-        wanted period (an unknown or missing receipt is accepted)."""
+        """Whether the reply's receipt belongs to the wanted period (an unknown
+        or missing receipt is accepted); asked for every filer."""
         src = fin.source_receipt(rows)
         if src is None:
             return True

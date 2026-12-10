@@ -248,13 +248,15 @@ class TrendDelegate(CellDelegate):
     readings (docs/ui.md 2.2's "1Y" sparkline) -- honest about what data
     backs it (four real change-% points, not a year of daily closes, which
     this app doesn't fetch per watchlist row), rather than faking a smooth
-    year-long chart."""
+    year-long chart. A missing reading (None, a listing younger than the
+    period) is left out; the others keep their place on the x axis."""
 
     def paint(self, painter, option, index):
         painter.save()
         self.paint_background(painter, option, index)
         data = index.data(Qt.ItemDataRole.UserRole)
-        if not data or len(data["points"]) < 2:
+        pts = [(i, v) for i, v in enumerate(data["points"]) if v is not None] if data else []
+        if len(pts) < 2:
             painter.restore()
             return
 
@@ -264,13 +266,13 @@ class TrendDelegate(CellDelegate):
         w = max(1, rect.width() - 2 * pad_x)
         h = max(1, rect.height() - 2 * pad_y)
 
-        pts = data["points"]
-        lo, hi = min(pts), max(pts)
+        values = [v for _, v in pts]
+        lo, hi = min(values), max(values)
         span = (hi - lo) or 1.0
-        n = len(pts)
+        n = len(data["points"])
         coords = [
             (x0 + w * i / (n - 1), y0 + h - (v - lo) / span * h)
-            for i, v in enumerate(pts)
+            for i, v in pts
         ]
 
         pen = QPen(QColor(data["color"]))

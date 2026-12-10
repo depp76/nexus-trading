@@ -46,12 +46,17 @@ class StockMaLauncherMixin:
         thread.start()
 
     def _on_stock_ma_loaded(self, ticker, name, df, error, investor_data, market, change_mode, overlays=None):
+        if df is None:
+            # No frame means nothing to draw, whether or not the thread gave a
+            # reason (an empty error used to open an empty dialog).
+            reason = error or tr("데이터가 없습니다.", "No data.")
+            self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트를 불러오지 못했습니다.",
+                                        f"Could not load the MA chart for {name} ({ticker})."))
+            QMessageBox.warning(self, "Trading Universe", tr(f"{ticker} 데이터를 불러오지 못했습니다:\n{reason}",
+                                                             f"Failed to load data for {ticker}:\n{reason}"))
+            return
         self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트를 불러왔습니다.",
                                     f"MA chart loaded for {name} ({ticker})."))
-        if error and df is None:
-            QMessageBox.warning(self, "Trading Universe", tr(f"{ticker} 데이터를 불러오지 못했습니다:\n{error}",
-                                                             f"Failed to load data for {ticker}:\n{error}"))
-            return
         ctx_fn = getattr(self, "_signal_context", None)
         dlg = StockMaDialog(ticker, name, market, df, investor_data=investor_data, parent=None, change_mode=change_mode,
                             signal_ctx=ctx_fn() if ctx_fn is not None else None, overlays=overlays)

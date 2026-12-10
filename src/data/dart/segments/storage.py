@@ -5,6 +5,7 @@ from __future__ import annotations
 
 
 from data.dart.store import now_iso
+from data.dart.segments import versions
 from data.dart.segments.base import (
     normalise,
 )
@@ -102,5 +103,6 @@ def single_segment(revenue_q, revenue_ytd, reprt_code: str) -> tuple[Candidate, 
 
 
 def record_fetch(conn, rcept_no: str, status: str, source: str | None, detail: str = "") -> None:
-    conn.execute("INSERT OR REPLACE INTO seg_fetch(rcept_no, status, source, detail, fetched_at) VALUES (?, ?, ?, ?, ?)",
-                 (rcept_no, status, source, detail, now_iso()))
+    """One seg_fetch row, with the reader version that read the period (versions.read_version)."""
+    conn.execute("INSERT OR REPLACE INTO seg_fetch(rcept_no, status, source, detail, fetched_at, version) "
+                 "VALUES (?, ?, ?, ?, ?, ?)", (rcept_no, status, source, detail, now_iso(), versions.read_version()))

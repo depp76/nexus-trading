@@ -118,6 +118,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._full_running = False        # a full refresh (refresh_data) is running
         self._full_ok_day = None          # the day of the last full refresh that had no failure
         self._full_started_at = None      # when the last full refresh started (the retry spacing)
+        self._added_refresh_failed = False    # the refresh that re-fetches the user-added tickers had a failure
         self._status_filter_idx = 0      # index into _STATUS_FILTER_STATES
         self._add_market = "KOSPI"       # last market picked in the Add Ticker dialog
         self._ranges = {}                # 전략 신호 panel, ticked conditions: column key -> [lo, hi] (docs/ui.md 8.9, 8.95)
@@ -156,7 +157,13 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             # Rows saved before a market-key rename (NASDAQ 100 -> 150) take
             # the current key; the next save writes it back.
             cached, _ = migrate_market_keys(cached)
-            self.all_data = cached
+            # A ticker deleted after the cache was written stays deleted, the
+            # rows take the default order and a Top/Bottom tag a pinned run
+            # left in the cache goes -- nothing is pinned at start; the sort
+            # strips signal_tag / signal_tip (code review 2026-12-09).
+            deleted = set(self.custom_settings.get("deleted", []))
+            self.all_data = [x for x in cached if x.get("ticker", "") not in deleted]
+            self._sort_all_data()
             self._reload_table()
             self.filter_table()
             self.update_total_status(prefix=tr("저장된 유니버스를 불러왔습니다. 데이터 갱신 중...",
@@ -521,6 +528,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.all_data = [x for x in self.all_data if x.get("ticker", "") != ticker]
         self._reload_table()
         self.filter_table()
+        self._save_universe_cache()     # the next start's instant table must not bring it back
         self.update_total_status(prefix=tr(f"'{ticker}'을(를) 삭제했습니다.", f"Deleted '{ticker}'."))
 
     def toggle_stock(self, ticker):
@@ -541,6 +549,14 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
         self.save_custom_settings()
         self.table.update_row_status(ticker, highlights.get(ticker, "-"))
+        self._refilter_by_status()
+
+    def _refilter_by_status(self) -> None:
+        """Re-apply the filters after a status change when the status filter
+        (보유 / 관심) is on: a row whose status no longer matches goes, one that
+        now matches comes (code review 2026-12-09)."""
+        if self._status_filter_idx:
+            self.filter_table()
 
     def sync_held_tickers(self, tickers):
         """Mark the open positions of Trading History 보유 ("On") and undo the
@@ -571,6 +587,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.save_custom_settings()
         for t in changed:
             self.table.update_row_status(t, highlights.get(t, "-"))
+        self._refilter_by_status()
 
     def _on_add_ticker_clicked(self):
         dlg = AddTickerDialog(self._add_market, self)
@@ -614,7 +631,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
     def _on_startup_stock_loaded(self, result, error, ticker=""):
         """SingleStockFetchThread.finished for user-added tickers re-fetched after a
-        full refresh (on_finished_all); a failure removes the ticker from settings."""
+        full refresh (on_finished_all); only a definite "not found" removes the
+        ticker from settings (_handle_single_stock_loaded)."""
         self._handle_single_stock_loaded(result, error, is_startup=True, ticker_hint=ticker)
 
     def _handle_single_stock_loaded(self, result, error, is_startup, ticker_hint):
@@ -627,6 +645,13 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             else:
                 label = ticker_hint or (result.get('ticker', '') if result else '?')
                 logger.warning("[Startup] Added ticker '%s' failed to load: %s", label, error or "No data returned")
+                # Only a definite "not found" (no result and no error text) in a
+                # refresh that reported no failure drops the ticker; a timeout or
+                # any other error keeps it, with its previous row, for the next
+                # refresh (code review 2026-12-09: a network error deleted it).
+                if error or self._added_refresh_failed:
+                    self._keep_previous_row(label)
+                    return
                 if label:
                     self.load_custom_settings()
                     added_list = self.custom_settings.get("added", [])
@@ -664,6 +689,19 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.update_total_status(prefix=tr(f"'{result.get('name', ticker)}' ({ticker})을(를) 추가했습니다.",
                                                    f"Added '{result.get('name', ticker)}' ({ticker})."))
         self._save_universe_cache()
+
+    def _keep_previous_row(self, ticker: str) -> None:
+        """Put back the row a user-added ticker had before this refresh
+        (`_prev_data`) when its re-fetch failed, so it does not vanish from
+        the table until the next refresh brings it."""
+        if not ticker or any(x.get("ticker") == ticker for x in self.all_data):
+            return
+        if ticker in self.custom_settings.get("deleted", []):
+            return
+        prev = next((x for x in getattr(self, "_prev_data", []) if x.get("ticker") == ticker), None)
+        if prev is not None:
+            self.all_data.append(prev)
+            self._startup_render_timer.start()
 
     def _render_startup_batch(self):
         self._sort_all_data()
@@ -756,7 +794,10 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 "picks": self._last_picks, "signal_cache": self._signal_cache,
                 "pinned": bool(self._signal_order), "signal_variant": self._signal_variant,
                 "ranges_off": dict(self._ranges_off), "add_market": self._add_market,
-                "refreshing": self._full_running}
+                "refreshing": self._full_running,
+                # The full refresh's day and retry spacing: without them the new
+                # window ran a full refresh on its first tick (code review 2026-12-09).
+                "full_ok_day": self._full_ok_day, "full_started_at": self._full_started_at}
 
     def import_state(self, state: dict) -> None:
         if state.get("all_data"):
@@ -769,6 +810,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             self._signal_cache = state["signal_cache"]
         self._signal_variant = state.get("signal_variant", self._signal_variant)
         self._add_market = state.get("add_market", self._add_market)
+        self._full_ok_day = state.get("full_ok_day", self._full_ok_day)
+        self._full_started_at = state.get("full_started_at", self._full_started_at)
         picks = state.get("picks")
         if picks is not None and state.get("pinned"):
             self._on_signals_finished(picks, "")   # re-pin with tags in the new language
@@ -1287,6 +1330,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             return      # a refresh replaced by a newer one; that one clears _full_running
         failure = getattr(self, "_full_failure", None)
         self._full_failure = None
+        self._added_refresh_failed = bool(failure)
         try:
             self.load_custom_settings()
             deleted = set(self.custom_settings.get("deleted", []))

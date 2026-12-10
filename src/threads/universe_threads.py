@@ -308,7 +308,7 @@ class UniverseLightweightFetchThread(QThread):
         from data_fetcher import (
             get_kr_quotes,
             get_kr_index_prices,
-            fetch_us_realtime_prices,
+            fetch_us_quotes,
             fetch_historical_changes,
             refresh_row_per,
             attach_market_pulse,
@@ -321,6 +321,7 @@ class UniverseLightweightFetchThread(QThread):
             kr_tickers, kr_index_tickers, us_yf_tickers = _quote_sources(self.current_data)
 
             prices_dict = {}
+            quote_days = {}      # {ticker: the day its quote traded} for a quote that is no Quote
             kr_quotes = {}       # {code: Quote}: the shown price, the KRX price, the quote's day
             if kr_tickers:
                 self.status_message.emit(tr(f"국내 시세 받는 중... ({len(kr_tickers)}종목)",
@@ -331,12 +332,12 @@ class UniverseLightweightFetchThread(QThread):
                 prices_dict.update(get_kr_index_prices(kr_index_tickers))
             if us_yf_tickers:
                 self.status_message.emit(tr("Yahoo Finance 응답 기다리는 중...", "Waiting for Yahoo Finance response..."))
-                prices_dict.update(fetch_us_realtime_prices(us_yf_tickers))
+                for ticker, (price, day) in fetch_us_quotes(us_yf_tickers).items():
+                    prices_dict[ticker], quote_days[ticker] = price, day
             if (kr_tickers or kr_index_tickers or us_yf_tickers) and not prices_dict:
                 error = tr("시세를 받지 못함 (Naver/KIS/Yahoo)", "no quotes received (Naver/KIS/Yahoo)")
             # The KR 3Y yield's live quote from Naver (docs/ui.md 8.123; a full refresh only before).
             # After the check above: one bond quote must not hide that every other quote failed.
-            quote_days = {}      # {ticker: the day its quote traded} for a quote that is no Quote
             if _has_kr3y(self.current_data):
                 kr3y = get_kr3y_quote()
                 if kr3y is not None:

@@ -555,7 +555,7 @@ class TestLevelMigration(_TmpMixin, unittest.TestCase):
             " fetched_at TEXT);"
             "CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);"
             "INSERT INTO sync_state VALUES ('schema_version', '10', '');"
-            "INSERT INTO seg_fetch VALUES ('r1', 'ok', 'xbrl', '', '');"
+            "INSERT INTO seg_fetch(rcept_no, status, source, detail, fetched_at) VALUES ('r1', 'ok', 'xbrl', '', '');"
             "INSERT INTO segment_rev VALUES ('C', 2025, 4, 'DX', 'DX', 1, NULL, 'ytd', 'xbrl', 'ok', 'r1', 'd');"
             "INSERT INTO segment_rev VALUES ('C', 2025, 4, '메모리', '메모리', 1, NULL, 'ytd', 'biz_product', 'ok', 'r1', 'd');")
         old.commit()
@@ -565,7 +565,7 @@ class TestLevelMigration(_TmpMixin, unittest.TestCase):
                          [("DX", "segment"), ("메모리", "product")])
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM seg_fetch").fetchone()[0], 0)
         # Schema 12 (review_codex 5): a DB already at 11 has its periods read again once more.
-        conn.execute("INSERT INTO seg_fetch VALUES ('r1', 'ok', 'xbrl', '', '')")
+        conn.execute("INSERT INTO seg_fetch(rcept_no, status, source, detail, fetched_at) VALUES ('r1', 'ok', 'xbrl', '', '')")
         conn.execute("UPDATE sync_state SET value = '11' WHERE key = 'schema_version'")
         conn.commit()
         conn.close()
@@ -584,7 +584,7 @@ class TestLevelMigration(_TmpMixin, unittest.TestCase):
         """2026-11-27 (기아): the note tables' new layouts and the document's
         XBRL-tagged cells may change any period's segment or product level."""
         conn = connect(self.db)
-        conn.executemany("INSERT INTO seg_fetch VALUES (?, ?, ?, '', '')",
+        conn.executemany("INSERT INTO seg_fetch(rcept_no, status, source, detail, fetched_at) VALUES (?, ?, ?, '', '')",
                          [("x", "ok", "xbrl"), ("b", "ok", "biz_segment"), ("n", "na", None), ("h", "ok", "html_segment"),
                           ("p", "ok", "html_product"), ("s", "ok", "single"), ("r", "review", None),
                           ("m", "sum_mismatch", "xbrl")])
@@ -647,6 +647,32 @@ class TestSegmentSync(_TmpMixin, unittest.TestCase):
         n = len(self.fake.requests)
         self._seg(tickers=["005930", "123450"])
         self.assertEqual([ep for ep, _ in self.fake.requests[n:] if ep in ("fnlttXbrl.xml", "document.xml")], [])
+
+    def test_an_old_reading_is_read_again_from_the_slice(self):
+        """Code review fable 2026-12-09 #5: a period read by an older reader
+        version is read again from its saved slice -- an "ok" one too -- and
+        nothing is asked from DART for it; one without a slice is kept."""
+        from data.dart.segments import versions
+        self.assertEqual(self._seg(tickers=["005930"]).status, "done")
+        conn = connect(self.db)
+        current = versions.read_version()
+        self.assertEqual({r[0] for r in conn.execute("SELECT version FROM seg_fetch")}, {current})
+        conn.execute("UPDATE seg_fetch SET version = 'x13.d20.c0', detail = 'old' WHERE rcept_no = '20251114000003'")
+        conn.execute("UPDATE seg_fetch SET version = NULL, detail = 'old' WHERE rcept_no = '20250515000001'")
+        conn.commit()
+        conn.close()
+        os.remove(os.path.join(self.cache, "seg_doc", "2025", "20250515000001.xml.gz"))      # no slice: kept
+        n = len(self.fake.requests)
+        self.assertEqual(self._seg(tickers=["005930"]).status, "done")
+        self.assertEqual([ep for ep, _ in self.fake.requests[n:] if ep in ("fnlttXbrl.xml", "document.xml")], [])
+        conn = connect(self.db)
+        self.addCleanup(conn.close)
+        got = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT rcept_no, version, detail FROM seg_fetch")}
+        self.assertEqual(got["20251114000003"][0], current)
+        self.assertNotEqual(got["20251114000003"][1], "old")
+        self.assertEqual(got["20250515000001"], (None, "old"))
+        self.assertEqual([(r["segment_raw"], r["source"]) for r in query.get_segments("005930", conn=conn)
+                          if (r["fiscal_year"], r["fiscal_q"]) == (2025, 3)], [("DX 부문", "xbrl"), ("DS 부문", "xbrl")])
 
     def test_tagged_regions_after_the_business_sections_segments(self):
         """The document's tagged regions fill a period without XBRL segments;
@@ -1333,7 +1359,7 @@ class TestReviewAgy2(_TmpMixin, unittest.TestCase):
         conn.execute("ALTER TABLE segment_rev DROP COLUMN axis")
         conn.execute("ALTER TABLE segment_rev DROP COLUMN op_source")
         conn.execute("UPDATE sync_state SET value = '12' WHERE key = 'schema_version'")
-        conn.execute("INSERT INTO seg_fetch VALUES ('r1', 'ok', 'html_product', '', '')")
+        conn.execute("INSERT INTO seg_fetch(rcept_no, status, source, detail, fetched_at) VALUES ('r1', 'ok', 'html_product', '', '')")
         conn.commit()
         conn.close()
         conn = connect(self.db)

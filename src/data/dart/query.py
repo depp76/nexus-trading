@@ -165,10 +165,18 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
     for row in latest.values():
         row["lookahead"] = row["derived"] == 2      # a Q4 restated by a Q3 received after the annual report
 
-    def base(key, row):
-        """(the base quarter's value, statement kind differs, currency differs)."""
+    def end_idx(fy, fq):
+        _end, year, _q = calendar_period(fy, fq, fiscal_month, periods.get(fy))
+        return year * 12 + int(_end[5:7]) - 1
+
+    def base(key, row, months):
+        """(the base quarter's value, statement kind differs, currency differs).
+        A base that does not end `months` before the row is none: across a
+        change of fiscal month the quarter before or the year-ago one by
+        fiscal number is another stretch of the calendar (code review fable
+        2026-12-09 #6)."""
         b = latest.get(key)
-        if b is None:
+        if b is None or end_idx(key[0], key[1]) != end_idx(row["fiscal_year"], row["fiscal_q"]) - months:
             return None, False, False
         fs, cur = b["fs_div"] != row["fs_div"], b["currency"] != row["currency"]
         return (None if (fs or cur) else b["value_q"]), fs, cur
@@ -178,8 +186,8 @@ def get_financials(code: str, as_of=None, *, metrics=None, conn: sqlite3.Connect
     for (fy, fq, metric), row in sorted(latest.items()):
         if wanted is not None and metric not in wanted:
             continue
-        prev_year, fs_changed, cur_changed = base((fy - 1, fq, metric), row)
-        prev_q, _, _ = base((fy, fq - 1, metric) if fq > 1 else (fy - 1, 4, metric), row)
+        prev_year, fs_changed, cur_changed = base((fy - 1, fq, metric), row, 12)
+        prev_q, _, _ = base((fy, fq - 1, metric) if fq > 1 else (fy - 1, 4, metric), row, 3)
         period_end, cal_year, cal_q = calendar_period(fy, fq, fiscal_month, periods.get(fy))
         row.update(corp_code=corp, yoy=_growth(row["value_q"], prev_year), qoq=_growth(row["value_q"], prev_q),
                    turn=_turn(metric, row["value_q"], prev_year), fs_div_changed=fs_changed,

@@ -197,9 +197,22 @@ def _fill_period_changes(changes, closes, current_i, current_price, mode):
                 changes[label] = _change_vs(current_price, old_price, mode)
 
 
-def _fill_ma_ratios(changes, closes, current_price):
+def _fill_ma_ratios(changes, closes, current_price, current_i=None):
     """MA20/MA60 divergence ratios (base = 100%) and the MA20 1-week rate of change
-    (pct mode only). MA60 replaced MA50 on 2026-11-18 (spec v07: the strategy's trend line)."""
+    (pct mode only). MA60 replaced MA50 on 2026-11-18 (spec v07: the strategy's trend line).
+
+    The current session's close in the windows is `current_price`: it replaces the
+    last bar when that bar is the current session (`current_i` == len(closes) - 1, per
+    _current_session_index; a same-day bar may be a stale intraday snapshot) and is
+    appended when the current session has no bar yet (`current_i` == len(closes)).
+    None leaves the closes as they are."""
+    closes = np.asarray(closes, dtype=float)
+    if current_i is not None and len(closes):
+        if current_i >= len(closes):
+            closes = np.append(closes, current_price)
+        else:
+            closes = closes.copy()
+            closes[-1] = current_price
     n = len(closes)
     if n >= 20:
         ma20 = float(np.mean(closes[-20:]))
@@ -280,7 +293,9 @@ def reversal_pattern(df, ticker: str, now: datetime | None = None) -> dict | Non
     if frame.height == 0:
         return None
     kr = is_kr_code(ticker)
-    tz, settled = _SETTLED_AT[kr]
+    # The settle clock follows _session_clock: KR codes and the Korean / Japanese day
+    # series (^KS11, ^KQ11, ...) are dated in KST, not on New York's day.
+    tz, settled = _SETTLED_AT[kr or ticker in _ASIAN_DAY_TICKERS]
     local = now or datetime.now(tz)
     local = local.astimezone(tz) if local.tzinfo else local.replace(tzinfo=tz)
     rows = frame.rows()
@@ -314,8 +329,13 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
     the MA20 / MA60 divergence takes the shown price too (8.107; until then it
     took a separate KRX price).
     `quote_date`: the day `current_price` was traded, see _current_session_index.
+
+    A period change (_CHANGE_KEYS) that cannot be computed -- no price, no
+    history, a listing younger than the period -- is None, never 0: 0 is a
+    price that did not move (docs/ui.md 8.128). The 52-week and MA figures
+    keep 0.0 for "none", which no real value of theirs is.
     """
-    changes = {k: 0.0 for k in _CHANGE_KEYS}
+    changes = dict.fromkeys(_CHANGE_KEYS)
     changes.update({
         "52w_high": 0.0, "52w_low": 0.0,
         "52w_high_diff": 0.0, "52w_low_diff": 0.0,
@@ -354,10 +374,10 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
         _fill_period_changes(changes, closes, current_i, current_price, mode)
 
         if mode == 'pct':
-            _fill_ma_ratios(changes, closes, current_price)
+            _fill_ma_ratios(changes, closes, current_price, current_i)
 
     except Exception:
-        # boundary: contract is the zero-filled changes dict on any failure (history fetch + numeric work for one ticker).
+        # boundary: contract is the changes dict with whatever was computed on any failure (history fetch + numeric work for one ticker).
         logger.error("fetch_historical_changes failed for ticker=%s", ticker, exc_info=True)
 
     return changes

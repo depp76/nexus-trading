@@ -73,6 +73,15 @@ def _price_value_and_text(item, mode):
     return price_raw, price_text
 
 
+def _fmt_range_end(v: float, item, mode: str) -> str:
+    """One end of the 52W range bar: whole won for a KRW stock; for yields,
+    levels, indices and USD prices two decimals below 100, one below 1,000 and
+    none above, which is what the 112 px cell has room for (docs/ui.md 8.128)."""
+    in_won = mode == 'pct' and not item.get('is_index') and item.get('currency') != '$'
+    digits = 0 if in_won or v >= 1000 else 1 if v >= 100 else 2
+    return f"{v:,.{digits}f}"
+
+
 def _usd_market_cap(item) -> float:
     """A US row's market cap in USD: `usd_market_cap`, else (rows cached before
     2026-11-18) the KRW cap converted back at the row's own price ratio."""
@@ -779,7 +788,7 @@ class StockTable(QTableWidget):
         self._set_identity_cell(row, item, highlights, mode)
         self._set_price_cells(row, price_text, price_raw, changes, mode)
         self._set_cap_cell(row, item)
-        self._set_range_cell(row, price_raw, changes)
+        self._set_range_cell(row, item, price_raw, changes, mode)
         self._set_per_cells(row, item)
         self._set_pbr_cells(row, item)
         self._set_ma_div_cell(row, COL_MA20DIV, changes.get("ma20_div"))
@@ -831,15 +840,25 @@ class StockTable(QTableWidget):
 
         # COL_CHG: Chg -- day-over-day change (data/cache.py's _TD_PERIODS has
         # a "1d" entry now, computed the same way as 3D/20D/60D/120D).
-        chg = float(changes.get("1d", 0.0) or 0.0)
-        chg_item = NumericItem(_fmt_change(chg, mode), chg)
-        chg_item.setTextAlignment(_RIGHT)
-        chg_item.setFont(self._numeric_font)
-        chg_item.setForeground(fg_for(chg))
-        bg = _change_bg(chg, COLUMNS[COL_CHG].scale, mode)
-        if bg is not None:
-            chg_item.setBackground(bg)
-        self.setItem(row, COL_CHG, chg_item)
+        self._set_change_cell(row, COL_CHG, changes.get("1d"), mode)
+
+    def _set_change_cell(self, row, col, val, mode):
+        """One change cell (Chg, 3D~120D); a muted "-" for a change that could
+        not be computed (None), which no range filter matches -- 0 is a price
+        that did not move (docs/ui.md 8.128)."""
+        if val is None:
+            cell = _empty_numeric_item()
+        else:
+            val = float(val)
+            cell = NumericItem(_fmt_change(val, mode), val)
+            cell.setTextAlignment(_RIGHT)
+            if val != 0 or col == COL_CHG:
+                cell.setForeground(fg_for(val))
+            bg = _change_bg(val, COLUMNS[col].scale, mode) if val != 0 else None
+            if bg is not None:
+                cell.setBackground(bg)
+        cell.setFont(self._numeric_font)
+        self.setItem(row, col, cell)
 
     def _set_cap_cell(self, row, item):
         """COL_CAP: Cap (market_cap is in KRW; 100,000,000 = 100M KRW). Index,
@@ -867,7 +886,7 @@ class StockTable(QTableWidget):
         cap_item.setFont(self._numeric_font)
         self.setItem(row, COL_CAP, cap_item)
 
-    def _set_range_cell(self, row, price_raw, changes):
+    def _set_range_cell(self, row, item, price_raw, changes, mode):
         """COL_RANGE52W: 52W Range bar (docs/ui.md 2.3) -- replaces the old separate
         52W High/High Diff/Low/Low Diff columns. UserRole is left unset
         (RangeBarDelegate paints nothing) when there's no valid range yet."""
@@ -878,7 +897,7 @@ class StockTable(QTableWidget):
             color = PROFIT if pos > 0.8 else LOSS if pos < 0.25 else FLAT
             range_item = NumericItem("", pos)
             range_item.setData(Qt.ItemDataRole.UserRole, {
-                "low": f"{low:,.0f}", "high": f"{high:,.0f}",
+                "low": _fmt_range_end(low, item, mode), "high": _fmt_range_end(high, item, mode),
                 "pos": pos, "pos_label": f"{pos * 100:.0f}%", "color": color,
             })
         else:
@@ -944,30 +963,25 @@ class StockTable(QTableWidget):
 
     def _set_momentum_cells(self, row, changes, mode) -> list:
         """momentum: 3D / 10D / 20D / 60D / 120D (5D dropped). Returns the
-        readings in column order for the Trend sparkline."""
+        readings in column order for the Trend sparkline, None where missing."""
         trend_points = []
         for col, key in _MOMENTUM_COLS:
-            val = float(changes.get(key, 0.0) or 0.0)
-            trend_points.append(val)
-            cell = NumericItem(_fmt_change(val, mode), val)
-            cell.setTextAlignment(_RIGHT)
-            cell.setFont(self._numeric_font)
-            if val != 0:
-                cell.setForeground(fg_for(val))
-                bg = _change_bg(val, COLUMNS[col].scale, mode)
-                if bg is not None:
-                    cell.setBackground(bg)
-            self.setItem(row, col, cell)
+            val = changes.get(key)
+            trend_points.append(None if val is None else float(val))
+            self._set_change_cell(row, col, val, mode)
         return trend_points
 
     def _set_trend_cell(self, row, trend_points):
         """COL_TREND: Trend -- a small chart of the five momentum readings
         (_MOMENTUM_COLS) (docs/ui.md's "1Y" sparkline, honestly relabeled:
-        see TrendDelegate)."""
-        trend_item = NumericItem("", trend_points[-1] if trend_points else 0.0)
+        see TrendDelegate). Sorts by the 120D reading, a row without one below
+        every other; colored by the longest reading it has."""
+        known = [p for p in trend_points if p is not None]
+        last = trend_points[-1] if trend_points else None
+        trend_item = NumericItem("", float('-inf') if last is None else last)
         trend_item.setData(Qt.ItemDataRole.UserRole, {
             "points": trend_points,
-            "color": PROFIT if trend_points and trend_points[-1] >= 0 else LOSS,
+            "color": PROFIT if known and known[-1] >= 0 else LOSS,
         })
         self.setItem(row, COL_TREND, trend_item)
 

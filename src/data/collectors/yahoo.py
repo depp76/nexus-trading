@@ -3,9 +3,10 @@ import time
 import re
 import threading
 import requests
-from datetime import datetime
+from datetime import date, datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import logging
@@ -19,12 +20,13 @@ from data.cache import (
     safe_float,
     per_from_eps,
     pbr_fields,
+    refresh_row_per,
     yahoo_symbol,
     yf_bulk_put,
     yf_bulk_release,
 )
 from data.frames import _to_polars
-from data.indicators import fetch_historical_changes
+from data.indicators import _round_clock, fetch_historical_changes
 from data.history import get_historical_data
 from data.listing import get_stock_listing
 from data.fx import get_usd_krw_rate
@@ -104,8 +106,21 @@ def yf_quote_batch(symbols: list, timeout: int = 15, chunk_size: int = 50, max_r
     return results
 
 
-def fetch_us_realtime_prices(tickers: list) -> dict:
-    """Batch-fetch real-time prices for US stocks using yf_quote_batch."""
+def quote_traded_on(item: dict) -> date | None:
+    """The day a Yahoo quote (a v7 quote item or a yfinance info dict) was
+    traded, on its exchange's clock: regularMarketTime in exchangeTimezoneName.
+    None when either is missing or unreadable."""
+    try:
+        return datetime.fromtimestamp(float(item["regularMarketTime"]), ZoneInfo(item["exchangeTimezoneName"])).date()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None     # ZoneInfoNotFoundError is a KeyError
+
+
+def fetch_us_quotes(tickers: list) -> dict:
+    """{ticker: (price, the day it was traded | None)} from one Yahoo quote
+    batch. The day is left None for round-the-clock instruments (FX, futures,
+    the dollar index): their daily bars are not dated by the exchange's
+    calendar day, so fetch_historical_changes keeps its price rule for them."""
     if not tickers:
         return {}
 
@@ -117,9 +132,15 @@ def fetch_us_realtime_prices(tickers: list) -> dict:
     for sym, item in quotes.items():
         price = item.get("regularMarketPrice")
         if price is not None:
-            results[orig_map.get(sym, sym)] = float(price)
+            ticker = orig_map.get(sym, sym)
+            results[ticker] = (float(price), None if _round_clock(ticker) else quote_traded_on(item))
 
     return results
+
+
+def fetch_us_realtime_prices(tickers: list) -> dict:
+    """{ticker: price} of fetch_us_quotes, for callers that need no trade day."""
+    return {t: price for t, (price, _day) in fetch_us_quotes(tickers).items()}
 
 
 def fetch_wti_futures_curve():
@@ -199,7 +220,10 @@ class _UsBulkRun:
 
 @dataclass
 class _UsChunkMeta:
-    """Per-chunk metadata keyed by Yahoo symbol: market cap, display name, trailing/forward PER."""
+    """Per-chunk metadata keyed by Yahoo symbol: live price and its trade day, market cap,
+    display name, trailing/forward PER."""
+    price: dict = field(default_factory=dict)          # USD
+    traded_on: dict = field(default_factory=dict)
     market_cap: dict = field(default_factory=dict)
     name: dict = field(default_factory=dict)
     trailing_per: dict = field(default_factory=dict)
@@ -284,6 +308,7 @@ def _apply_v7_quotes(yf_symbols: list, meta: _UsChunkMeta) -> None:
     try:
         quotes = yf_quote_batch(yf_symbols, timeout=25, chunk_size=len(yf_symbols) or 1)
         for sym, item in quotes.items():
+            _set_price(meta, sym, item.get("regularMarketPrice"), quote_traded_on(item))
             mc = item.get("marketCap") or item.get("totalAssets") or 0
             meta.market_cap[sym] = float(mc)
             n = item.get("longName") or item.get("shortName")
@@ -304,6 +329,15 @@ def _apply_v7_quotes(yf_symbols: list, meta: _UsChunkMeta) -> None:
             _set_forward(meta, sym, quotes[sym].get("regularMarketPrice"), eps)
     except PAYLOAD_ERRORS:
         logger.warning("YF v7 quote fetch error (chunk)", exc_info=True)
+
+
+def _set_price(meta: _UsChunkMeta, sym: str, price, traded_on=None) -> None:
+    """Store a symbol's live price and the day it was traded (no usable price: left out)."""
+    if not _is_valid_pe(price) or price <= 0:
+        return
+    meta.price[sym] = float(price)
+    if traded_on is not None:
+        meta.traded_on[sym] = traded_on
 
 
 def _set_forward(meta: _UsChunkMeta, sym: str, price, eps) -> None:
@@ -453,6 +487,8 @@ def _apply_yq_fallback(yf_symbols: list, meta: _UsChunkMeta) -> None:
                 meta.name.setdefault(sym, n)
             quote, trend = _yq_quote(data)
             price, eps, tpe = quote["regularMarketPrice"], quote["epsTrailingTwelveMonths"], quote["trailingPE"]
+            if sym not in meta.price:
+                _set_price(meta, sym, price)
             tper = round(float(tpe), 1) if _is_valid_pe(tpe) else per_from_eps(price, eps)
             if tper is not None:
                 meta.trailing_per.setdefault(sym, tper)
@@ -481,12 +517,16 @@ def _resolve_us_market_cap(symbol: str, yf_symbol: str, meta: _UsChunkMeta, run:
 
 
 def _process_us_symbol(symbol: str, name: str, meta: _UsChunkMeta, run: _UsBulkRun):
-    """One symbol's result row (prices in KRW via run.fx_rate), or None when it has no price."""
+    """One symbol's result row (prices in KRW via run.fx_rate), or None when it has no price.
+    The price is the chunk's live quote, the last daily close only without one:
+    the daily history may be a cached frame older than the quote the PERs come
+    from (docs/ui.md 8.128)."""
     yf_symbol = symbol.replace(".", "-")
     try:
         df_history = get_historical_data(symbol, run.start)
-        usd_price = 0.0
-        if not df_history.is_empty() and "Close" in df_history.columns:
+        usd_price = meta.price.get(yf_symbol, 0.0)
+        traded_on = meta.traded_on.get(yf_symbol)
+        if usd_price == 0 and not df_history.is_empty() and "Close" in df_history.columns:
             close_valid = df_history.get_column('Close').drop_nulls()
             if len(close_valid) > 0:
                 usd_price = safe_float(close_valid[-1])
@@ -497,8 +537,8 @@ def _process_us_symbol(symbol: str, name: str, meta: _UsChunkMeta, run: _UsBulkR
         usd_marcap = _resolve_us_market_cap(symbol, yf_symbol, meta, run)
 
         display_name = meta.name.get(yf_symbol) or name or symbol
-        changes = fetch_historical_changes(symbol, usd_price, df_history)
-        return {
+        changes = fetch_historical_changes(symbol, usd_price, df_history, quote_date=traded_on)
+        row = {
             "ticker": symbol,
             "name": display_name,
             "market": run.market_name,
@@ -513,6 +553,10 @@ def _process_us_symbol(symbol: str, name: str, meta: _UsChunkMeta, run: _UsBulkR
             "eps_trailing": meta.eps_trailing.get(yf_symbol),
             "eps_forward": meta.eps_forward.get(yf_symbol),
         }
+        if traded_on is not None:
+            row["quote_day"] = traded_on.isoformat()
+        refresh_row_per(row)
+        return row
     except Exception:
         # boundary: one bad symbol must not sink the chunk; logged with traceback.
         logger.error("US stock data fetch failed for symbol=%s", symbol, exc_info=True)

@@ -60,7 +60,8 @@ def _save(path, data) -> None:
 
 def _to_json(cands):
     return [{"source": c.source, "items": c.items, "adjust": c.adjust, "total": c.total, "label": c.label,
-             "ops": c.ops, "when": c.when, "span": c.span, "months": c.months, "hint": c.hint} for c in cands]
+             "ops": c.ops, "when": c.when, "span": c.span, "months": c.months, "hint": c.hint,
+             **({} if c.residual_ok else {"residual_ok": False})} for c in cands]
 
 
 def _from_json(data):
@@ -72,9 +73,10 @@ def _from_json(data):
             # bumped for it, so no package is asked for again): the label has the dates.
             m = _LABEL_DATES.match(d.get("label", ""))
             months = _months(m.group(1), m.group(2)) if m else None
-        out.append(Candidate(d["source"], [tuple(x) for x in d["items"]], [tuple(x) for x in d["adjust"]], d["total"],
-                             d.get("label", ""), d.get("ops") or {}, d.get("when"), d.get("span"), months,
-                             d.get("hint")))
+        c = Candidate(d["source"], [tuple(x) for x in d["items"]], [tuple(x) for x in d["adjust"]], d["total"],
+                      d.get("label", ""), d.get("ops") or {}, d.get("when"), d.get("span"), months, d.get("hint"))
+        c.residual_ok = d.get("residual_ok", True)
+        out.append(c)
     return out
 
 
@@ -141,14 +143,15 @@ def _single_elsewhere(doc: str) -> bool:
     return any(_SINGLE.search(_SPLIT.sub("", docs._text(doc[a:b]))) for a, b in biz_spans(doc))
 
 
-def fetch_document(client, rcept_no: str, fs_div: str, cache_dir: str) \
+def fetch_document(client, rcept_no: str, fs_div: str, cache_dir: str, first_year: int | None = None) \
         -> tuple[list[Candidate], bool, list[Candidate], list[Candidate]]:
     """Document candidates of a filing: the segment note's, the single-segment
     flag, the business section's (biz_candidates) and the XBRL-tagged cells'
     (tag_candidates). The parsed result is cached per parser version, and the
     slice of the document the readers use (slice_document) once: a result of
     another version is read again from the slice, DART is asked only for a
-    document that has none."""
+    document that has none. `first_year`: the calendar year the report's
+    period starts in (business.biz_candidates)."""
     path = _cache_path(cache_dir, f"doc_{fs_div}", rcept_no, versions.DOC_PARSER_VERSION)
     data = _cached(path)
     if data is None:
@@ -175,7 +178,7 @@ def fetch_document(client, rcept_no: str, fs_div: str, cache_dir: str) \
             single = single or rs
         if not cands and not single:
             single = _single_elsewhere(doc)
-        data = {"cands": _to_json(cands), "single": single, "biz": _to_json(biz_candidates(doc)),
+        data = {"cands": _to_json(cands), "single": single, "biz": _to_json(biz_candidates(doc, first_year)),
                 "tags": _to_json(tag_candidates(doc, fs_div))}
         _save(path, data)
     return (_from_json(data["cands"]), bool(data["single"]), _from_json(data.get("biz") or []),
