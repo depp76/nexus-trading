@@ -139,7 +139,7 @@ class TestUsRows(_Clock):
                 patch.object(market, "_fetch_us_close", return_value=(_frame([95, 100]), 100.0)), \
                 patch.object(market, "_yf_name_and_marcap", return_value=("X", 1e9, info)), \
                 patch.object(market, "quote_current_year_eps", return_value={"X": 10.0}), \
-                patch.object(market, "fetch_naver_us_bps_batch", return_value={}):
+                patch("data.collectors.yahoo.fetch_naver_us_bps_batch", return_value={}):
             row, err = market.fetch_single_stock("NASDAQ", "X")
         self.assertIsNone(err)
         self.assertEqual((row["usd_price"], row["trailing_per"], row["forward_per"]), (110.0, 22.0, 11.0))
@@ -256,7 +256,7 @@ class TestRangeEnds(unittest.TestCase):
 
     def test_ends_keep_the_unit_of_the_row(self):
         self.assertEqual(self._ends(3.10, 3.40, 3.2, is_index=True, change_mode="bp", currency="%"), ("3.10", "3.40"))
-        self.assertEqual(self._ends(0.61, 0.94, 900.0, usd_price=0.7, market="NASDAQ 150", currency="$"),
+        self.assertEqual(self._ends(0.61, 0.94, 900.0, usd_price=0.7, market="NASDAQ 100", currency="$"),
                          ("0.61", "0.94"))
         self.assertEqual(self._ends(96.22, 105.04, 104.6, is_index=True), ("96.22", "105.0"))
         self.assertEqual(self._ends(6343.72, 7818.93, 7258.0, is_index=True), ("6,344", "7,819"))

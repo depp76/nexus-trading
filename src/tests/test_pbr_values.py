@@ -170,7 +170,7 @@ class TestIndexPbr(unittest.TestCase):
     def test_also_in_rows_count_for_their_second_market(self):
         from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
         sp = {"ticker": "^GSPC", "is_index": True}
-        rows = [sp] + [_stock("NASDAQ 150", 10.0, 5.0, also_in=["S&P500"]) for _ in range(MIN_MEMBERS)]
+        rows = [sp] + [_stock("NASDAQ 100", 10.0, 5.0, also_in=["S&P500"]) for _ in range(MIN_MEMBERS)]
         apply_index_valuation(rows)
         self.assertEqual(sp["trailing_pbr"], 5.0)
         self.assertIsNone(sp["forward_pbr"])
@@ -211,9 +211,9 @@ class TestPbrCells(unittest.TestCase):
                          [QColor(OK), QColor(TEXT), QColor(WARN), QColor(WARN)])
         self.assertEqual(table.item(0, COL_FPBR).text(), "-")
         table._set_pbr_cells(0, {"is_index": True, "trailing_pbr": 1.2, "forward_pbr": 1.1,
-                                 "pbr_basis": {"market": "NASDAQ 150", "n": 148, "fn": 0}})
+                                 "pbr_basis": {"market": "NASDAQ 100", "n": 148, "fn": 0}})
         self.assertIn("148", table.item(0, COL_TPBR).toolTip())
-        self.assertIn("Nasdaq", table.item(0, COL_TPBR).toolTip())
+        self.assertIn("NASDAQ 100 148종목", table.item(0, COL_TPBR).toolTip())
 
 
 if __name__ == "__main__":

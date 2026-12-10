@@ -5,13 +5,13 @@ import io
 import threading
 import time
 from collections import OrderedDict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 import pandas as pd
 import requests
 from data.cache import fdr   # lazy: imported on first use (data.cache.LazyModule)
 
-from data.cache import KeyedLocks, load_json_cache, safe_float
+from data.cache import PAYLOAD_ERRORS, KeyedLocks, load_json_cache, safe_float, save_json_cache
 import paths
 
 logger = logging.getLogger(__name__)
@@ -131,6 +131,40 @@ def get_stock_listing(market: str) -> pd.DataFrame:
             return fallback
         logger.error("fdr.StockListing('%s') failed", market, exc_info=True)
         return pd.DataFrame(columns=['Symbol', 'Code', 'Name', 'Market'])
+
+
+# Nasdaq's own list of the index's constituents (docs/ui.md 8.133).
+_NASDAQ100_URL = "https://api.nasdaq.com/api/quote/list-type/nasdaq100"
+_NASDAQ100_HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+_NASDAQ100_MIN = 90     # a shorter reply is not the index (it has 100 companies, ~101 symbols)
+_NASDAQ100_LOCK = threading.Lock()
+
+
+def get_nasdaq100() -> list:
+    """[(symbol, name)] of the Nasdaq-100's constituents from Nasdaq's site, asked
+    once a day and kept in NASDAQ100_CACHE_FILE; the last list received when the
+    request fails (the index changes a few names a year), [] when there is none."""
+    with _NASDAQ100_LOCK:
+        day, kept = load_json_cache(
+            paths.NASDAQ100_CACHE_FILE, lambda raw: (raw["date"], [(str(s), str(n)) for s, n in raw["symbols"]]),
+            lambda: ("", []), log=logger, what="Nasdaq-100 list")
+        today = date.today().isoformat()
+        if day == today and kept:
+            return kept
+        try:
+            r = requests.get(_NASDAQ100_URL, headers=_NASDAQ100_HEADERS, timeout=10)
+            r.raise_for_status()
+            rows = r.json()["data"]["data"]["rows"]
+            symbols = [(str(x["symbol"]).strip().upper().replace("/", "."), str(x.get("companyName") or x["symbol"]))
+                       for x in rows]
+            if len(symbols) < _NASDAQ100_MIN:
+                raise ValueError(f"only {len(symbols)} constituents")
+        except PAYLOAD_ERRORS:
+            logger.warning("Nasdaq-100 constituents request failed; using the list of %s", day or "none", exc_info=True)
+            return kept
+        save_json_cache(paths.NASDAQ100_CACHE_FILE, {"date": today, "symbols": symbols},
+                        log=logger, what="Nasdaq-100 list")
+        return symbols
 
 
 def _earlier_krx_listing(market: str, today=None):

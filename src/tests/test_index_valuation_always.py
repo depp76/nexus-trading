@@ -29,13 +29,13 @@ def _index(ticker="^GSPC"):
 class TestApply(unittest.TestCase):
     def test_given_members_stand_in_for_an_off_market(self):
         index = _index()
-        overlap = [_row(f"N{i}", market="NASDAQ 150", eps=1.0, also_in=["S&P500"]) for i in range(MIN_MEMBERS)]
+        overlap = [_row(f"N{i}", market="NASDAQ 100", eps=1.0, also_in=["S&P500"]) for i in range(MIN_MEMBERS)]
         apply_index_valuation([index] + overlap, {"S&P500": _members()})
         self.assertEqual((index["trailing_per"], index["forward_per"], index["trailing_pbr"]), (10.0, 5.0, 2.0))
 
     def test_an_off_market_not_fetched_yet_is_empty(self):
         index = _index()
-        overlap = [_row(f"N{i}", market="NASDAQ 150", also_in=["S&P500"]) for i in range(MIN_MEMBERS)]
+        overlap = [_row(f"N{i}", market="NASDAQ 100", also_in=["S&P500"]) for i in range(MIN_MEMBERS)]
         apply_index_valuation([index] + overlap, {"S&P500": []})
         self.assertIsNone(index["trailing_per"])
 
@@ -77,13 +77,13 @@ class TestTab(unittest.TestCase):
         with patch("ui.universe_tab.IndexMembersThread") as thread:
             thread.return_value.isRunning.return_value = False
             self.tab._fetch_index_members()
-            self.assertEqual(thread.call_args.args[0], ["S&P500", "NASDAQ 150"])
+            self.assertEqual(thread.call_args.args[0], ["S&P500", "NASDAQ 100"])
             self.tab._fetch_index_members()
             self.assertEqual(thread.call_count, 1)                  # not due again yet
 
     def test_members_fill_the_cells_without_adding_rows_and_survive_a_failure(self):
         from ui.universe_columns import COL_TPER
-        self.tab._on_index_members({"S&P500": _members(), "NASDAQ 150": []})
+        self.tab._on_index_members({"S&P500": _members(), "NASDAQ 100": []})
         self.assertEqual(len(self.tab.all_data), 1)
         self.assertEqual(self.tab.table.item(0, COL_TPER).text(), "10.0")
         self.tab._on_index_members({"S&P500": []})
@@ -119,7 +119,7 @@ class TestFetch(unittest.TestCase):
         with patch.object(yahoo, "get_stock_listing", return_value=listing), \
                 patch.object(yahoo, "yf_quote_batch", return_value=quotes), \
                 patch.object(yahoo, "get_historical_data", side_effect=AssertionError("no daily bars")), \
-                patch.object(yahoo, "fetch_naver_us_bps_batch", return_value={"AAPL": 50.0, "BRK.B": None}):
+                patch.object(yahoo, "fetch_naver_us_bps_batch", return_value={"AAPL": 50.0, "BRK.B": None}):     # no bookValue
             rows = market.fetch_index_members("S&P500", 510)
         self.assertEqual([r["ticker"] for r in rows], ["AAPL", "BRK.B"])
         self.assertEqual((rows[0]["eps_trailing"], rows[0]["eps_forward"], rows[0]["trailing_pbr"]), (8.0, 10.0, 4.0))

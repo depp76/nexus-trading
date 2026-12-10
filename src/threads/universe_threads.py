@@ -119,8 +119,9 @@ class TickerValidateThread(QThread):
 # ---------------------------------------------------------------------------
 # The Trading Universe's markets and how many names each brings, in display
 # order (docs/ui.md 2.1). Only the markets switched on in the toolbar are
-# fetched; NASDAQ 150 and S&P500 are off by default.
-UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "NASDAQ 150": 150, "S&P500": 510}
+# fetched; NASDAQ 100 and S&P500 are off by default. Those two are an index's
+# constituents, so their number is only a ceiling above the list's length.
+UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "NASDAQ 100": 110, "S&P500": 510}
 DEFAULT_UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ")
 
 
@@ -128,7 +129,7 @@ def _merge_market_rows(all_data: list, market_results: dict, markets) -> list:
     """Append each market's rows to `all_data` (the index rows are already in
     it), in display order; returns the markets that came back empty.
 
-    A name in both NASDAQ 150 and S&P500 (AAPL, MSFT, ...) is one row, under
+    A name in both NASDAQ 100 and S&P500 (AAPL, MSFT, ...) is one row, under
     the first market in display order; `also_in` lists its other markets, so
     switching the first one off keeps the row under the other
     (UniverseTab._rows_for_markets)."""

@@ -6,10 +6,9 @@ No free source publishes an index PBR (KRX's index PER/PBR page needs a log-in,
 Yahoo's ETF priceToBook divides by a NAV figure: SPY 1.7x), so an index's PBR
 is its constituents' total market cap over their total book value -- KRX's own
 formula -- over the Universe rows of its market: KOSPI's top 500, KOSDAQ's top
-700, S&P500's 510 and, as an approximation of the Nasdaq Composite, the
-NASDAQ 150. An index whose market is switched off (fewer than MIN_MEMBERS rows
-with a value) shows no PBR; Nasdaq 100 and Dow Jones have no constituent list
-here and never do.
+700 and the constituents of the S&P 500 and the Nasdaq-100 (8.133). An index whose market is switched off (fewer than MIN_MEMBERS rows
+with a value) shows no PBR; the Nasdaq Composite and Dow Jones have no constituent
+list here and never do.
 
 An index's PER is the same kind of ratio, total market cap over total earnings
 (docs/ui.md 8.130): no source the app uses publishes one either.
@@ -34,10 +33,9 @@ from __future__ import annotations
 import math
 
 # Index row ticker -> the Universe market its PBR is summed over.
-INDEX_MEMBERS = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ", "^GSPC": "S&P500", "^IXIC": "NASDAQ 150"}
-# Markets that only approximate their index (the Nasdaq Composite has ~3,000 names).
-APPROXIMATE = {"^IXIC"}
+INDEX_MEMBERS = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ", "^GSPC": "S&P500", "^NDX": "NASDAQ 100"}
 MIN_MEMBERS = 50
+_RATIO_FIELDS = ("trailing_per", "forward_per", "per_basis", "trailing_pbr", "forward_pbr", "pbr_basis")
 
 
 def _members(rows: list, market: str) -> list:
@@ -129,6 +127,11 @@ def apply_index_valuation(rows: list, members_by_market: dict | None = None) -> 
     for i, row in enumerate(rows):
         market = INDEX_MEMBERS.get(row.get("ticker")) if row.get("is_index") else None
         if market is None:
+            # A saved Nasdaq Composite row still has the ratios it got from the
+            # 150 largest names until 2026-12-10 (docs/ui.md 8.133).
+            if row.get("is_index") and (row.get("per_basis") or row.get("pbr_basis")):
+                row.update(dict.fromkeys(_RATIO_FIELDS))
+                changed.append(i)
             continue
         members = _one_per_company(given[market] if market in given else _members(rows, market))
         tper, fper, per_basis = _pair(market, members, "eps_trailing", "eps_forward", 1)

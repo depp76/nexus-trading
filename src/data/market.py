@@ -38,13 +38,19 @@ from data.collectors.naver import (
     _fast_kr_history,
     fetch_naver_per_batch,
     fetch_naver_annual_consensus_batch,
-    fetch_naver_us_bps_batch,
     _fetch_naver_per_single,
     _fetch_naver_info,
     _fetch_kr_listing_naver,
     _get_kr3y_df,
 )
-from data.collectors.yahoo import fetch_us_index_members, fetch_us_market_data, quote_current_year_eps, quote_traded_on
+from data.collectors.yahoo import (
+    fetch_us_index_members,
+    fetch_us_market_data,
+    fill_missing_bps,
+    quote_bps,
+    quote_current_year_eps,
+    quote_traded_on,
+)
 from data.quotes import get_kr_index_prices, get_kr_quotes
 from data.market_pulse import attach_market_pulse
 from data.collectors.krx import (
@@ -541,8 +547,10 @@ def _fetch_single_us(market, ticker):
     if quote_date is not None:
         row["quote_day"] = quote_date.isoformat()
     refresh_row_per(row)
-    # tPBR from Naver's ratio (Yahoo's priceToBook is wrong for ADRs); no consensus BPS for US names.
-    bps = fetch_naver_us_bps_batch([ticker], nasdaq_first="NASDAQ" in str(market).upper()).get(ticker)
+    # Yahoo's book value for an American company, Naver's ratio for the rest: an ADR may be
+    # several ordinary shares (docs/ui.md 8.134). No consensus BPS for US names.
+    bps = quote_bps(inf) if isinstance(inf, dict) and inf.get("country") == "United States" else None
+    bps = fill_missing_bps({ticker: bps}, nasdaq_first="NASDAQ" in str(market).upper()).get(ticker)
     row.update(pbr_fields(row, bps, None))
     return row, None
 
@@ -766,9 +774,9 @@ def fetch_stock_ma_multi(ticker, market, windows=(10, 20, 60), days=3650, target
 
 
 # Stock markets whose MA chart can overlay the market's index (user direction
-# 2026-11-17): market key -> its INDEX_TICKERS label. The NASDAQ 150 list is
-# compared with the Nasdaq-100 index (^NDX).
-MARKET_INDEX_LABELS = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "NASDAQ 150": "NASDAQ 100", "S&P500": "S&P500"}
+# 2026-11-17): market key -> its INDEX_TICKERS label. The label is the
+# market key itself ("NASDAQ 100" is ^NDX).
+MARKET_INDEX_LABELS = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "NASDAQ 100": "NASDAQ 100", "S&P500": "S&P500"}
 MARKET_INDEX_MARKETS = tuple(MARKET_INDEX_LABELS)
 
 

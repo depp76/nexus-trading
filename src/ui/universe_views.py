@@ -78,16 +78,14 @@ def migrate_ranges(ranges: dict) -> tuple[dict, bool]:
 
 
 # The toolbar's markets in display order: key (stored in rows and settings)
-# -> display name (row meta, status lines, view summaries, tooltips). The
-# NASDAQ key was "NASDAQ 100" until 2026-11-26 (user direction: renamed to
-# match the 150 names it holds; LEGACY_MARKET_KEYS migrates saved values).
-# It shows as "NASDAQ" since 2026-11-18 (user direction, docs/ui.md 8.32): the
-# list is not the Nasdaq-100 index but the 150 largest NASDAQ-listed names
-# (ADRs included), the head of the FDR exchange listing. The toggle button reads "NASDAQ 150" (UniverseTab._MARKET_BUTTON_TEXT).
-MARKETS = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "NASDAQ 150": "NASDAQ", "S&P500": "S&P 500"}
+# -> display name (toggle buttons and their tooltips). "NASDAQ 100" is the
+# index's constituents since 2026-12-10 (user direction, docs/ui.md 8.133); from
+# 2026-11-18 the market was the 150 largest NASDAQ-listed names, stored as
+# "NASDAQ 150" (LEGACY_MARKET_KEYS migrates saved values).
+MARKETS = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "NASDAQ 100": "NASDAQ 100", "S&P500": "S&P 500"}
 
 # Market keys renamed since they were saved: old key -> current key.
-LEGACY_MARKET_KEYS = {"NASDAQ 100": "NASDAQ 150"}
+LEGACY_MARKET_KEYS = {"NASDAQ 150": "NASDAQ 100"}
 
 
 def migrate_market_keys(obj):
@@ -105,11 +103,6 @@ def migrate_market_keys(obj):
         pairs = {k: migrate_market_keys(v) for k, v in obj.items()}
         return {k: p[0] for k, p in pairs.items()}, any(p[1] for p in pairs.values())
     return obj, False
-
-
-def market_display(market: str) -> str:
-    """A stored market key as shown on screen ("NASDAQ 150" -> "NASDAQ"); other values as-is."""
-    return MARKETS.get(market, market) if market == "NASDAQ 150" else market
 
 
 def market_list(market) -> list | str:

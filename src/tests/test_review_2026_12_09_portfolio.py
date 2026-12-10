@@ -233,16 +233,16 @@ class _UniverseMixin:
 class TestUserAddedTickers(_UniverseMixin, unittest.TestCase):
 
     def test_a_network_error_keeps_the_ticker_and_its_row(self):
-        self._write_settings({"added": [{"market": "NASDAQ 150", "ticker": "ON"}]})
+        self._write_settings({"added": [{"market": "NASDAQ 100", "ticker": "ON"}]})
         tab = self._universe()
-        prev = {"ticker": "ON", "market": "NASDAQ 150", "name": "ON Semi"}
+        prev = {"ticker": "ON", "market": "NASDAQ 100", "name": "ON Semi"}
         tab._prev_data = [prev]
         tab._on_startup_stock_loaded(None, "Read timed out", "ON")
         self.assertEqual(self._added(tab), ["ON"])
         self.assertIn(prev, tab.all_data)
 
     def test_not_found_drops_it_unless_the_refresh_failed(self):
-        self._write_settings({"added": [{"market": "NASDAQ 150", "ticker": "ON"}]})
+        self._write_settings({"added": [{"market": "NASDAQ 100", "ticker": "ON"}]})
         tab = self._universe()
         tab._added_refresh_failed = True
         tab._on_startup_stock_loaded(None, "", "ON")
