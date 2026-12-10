@@ -329,8 +329,13 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
     the MA20 / MA60 divergence takes the shown price too (8.107; until then it
     took a separate KRX price).
     `quote_date`: the day `current_price` was traded, see _current_session_index.
+
+    A period change (_CHANGE_KEYS) that cannot be computed -- no price, no
+    history, a listing younger than the period -- is None, never 0: 0 is a
+    price that did not move (docs/ui.md 8.128). The 52-week and MA figures
+    keep 0.0 for "none", which no real value of theirs is.
     """
-    changes = {k: 0.0 for k in _CHANGE_KEYS}
+    changes = dict.fromkeys(_CHANGE_KEYS)
     changes.update({
         "52w_high": 0.0, "52w_low": 0.0,
         "52w_high_diff": 0.0, "52w_low_diff": 0.0,
@@ -372,7 +377,7 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
             _fill_ma_ratios(changes, closes, current_price, current_i)
 
     except Exception:
-        # boundary: contract is the zero-filled changes dict on any failure (history fetch + numeric work for one ticker).
+        # boundary: contract is the changes dict with whatever was computed on any failure (history fetch + numeric work for one ticker).
         logger.error("fetch_historical_changes failed for ticker=%s", ticker, exc_info=True)
 
     return changes

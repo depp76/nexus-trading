@@ -93,7 +93,7 @@ class TestFetchHistoricalChangesWithoutTodaysBar(unittest.TestCase):
         ch = fetch_historical_changes("T", closes[-1] + 1.0, df, mode="pct")
         self.assertNotEqual(ch["1d"], 0.0)
         self.assertNotEqual(ch["3d"], 0.0)      # closes[3 - 3] exists
-        self.assertEqual(ch["5d"], 0.0)
+        self.assertIsNone(ch["5d"])             # missing, not "did not move" (docs/ui.md 8.128)
 
 
 class TestUsSessionAfterKstMidnight(unittest.TestCase):
@@ -183,20 +183,23 @@ class TestFetchHistoricalChanges(unittest.TestCase):
         self.assertAlmostEqual(ch["52w_low_diff"], cp - min(self.closes))
         self.assertEqual(ch["ma20_div"], 0.0)
 
-    def test_non_positive_price_returns_zeros_without_fetch(self):
+    def test_non_positive_price_returns_nothing_without_fetch(self):
+        """The period changes are missing (None, docs/ui.md 8.128), the 52-week and MA figures 0."""
         ch = fetch_historical_changes("T", 0.0, self.df)
-        self.assertTrue(all(v == 0.0 for v in ch.values()))
+        periods = {"1d", "3d", "5d", "10d", "20d", "60d", "120d"}
+        self.assertTrue(all(ch[k] is None for k in periods))
+        self.assertTrue(all(v == 0.0 for k, v in ch.items() if k not in periods))
 
     def test_short_history_skips_unavailable_windows(self):
         df = _history(n=8)
         ch = fetch_historical_changes("T", 200.0, df, mode="pct")
         self.assertNotEqual(ch["5d"], 0.0)
-        self.assertEqual(ch["10d"], 0.0)
+        self.assertIsNone(ch["10d"])
         self.assertEqual(ch["ma20_div"], 0.0)
 
     def test_empty_history(self):
         ch = fetch_historical_changes("T", 100.0, pl.DataFrame())
-        self.assertEqual(ch["5d"], 0.0)
+        self.assertIsNone(ch["5d"])
         self.assertEqual(ch["52w_high"], 0.0)
 
 

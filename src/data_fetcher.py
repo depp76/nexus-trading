@@ -34,6 +34,7 @@ from data.quotes import get_kr_index_prices, get_kr_prices, get_kr_quotes, provi
 
 from data.collectors.yahoo import (
     yf_quote_batch,
+    fetch_us_quotes,
     fetch_us_realtime_prices,
     fetch_wti_futures_curve,
 )
