@@ -955,6 +955,10 @@ class StockTable(QTableWidget):
                 if col == COL_TPER and not item.get('is_index'):     # the scale is a stock's (8.131)
                     color = WARN if val < 0 or val > 60 else OK if val < 12 else TEXT
                     cell.setForeground(QColor(color))
+                year = item.get('eps_forward_annual')
+                if col == COL_FPER and year:
+                    cell.setToolTip(tr(f"추정 EPS: Naver 연간 재무의 {year} 추정치 (종목 요약에는 없음)",
+                                       f"EPS estimate: {year} in Naver's annual table (none on its summary page)"))
                 if basis:
                     cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0), per=True, forward=n_key == 'fn'))
             else:

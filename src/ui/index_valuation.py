@@ -11,25 +11,23 @@ NASDAQ 150. An index whose market is switched off (fewer than MIN_MEMBERS rows
 with a value) shows no PBR; Nasdaq 100 and Dow Jones have no constituent list
 here and never do.
 
-Each stock row carries its book totals in KRW (`book_krw` / `fbook_krw`,
-data.cache.pbr_fields, fixed at the full refresh) and its current PBR, so
-sum(book x PBR) / sum(book) follows the 60 s price update as the stock PBRs do.
-fPBR sums only the stocks with a consensus BPS (none of the US ones).
-
 An index's PER is the same kind of ratio, total market cap over total earnings
-(docs/ui.md 8.130): no source the app uses publishes one either. A row's shares
-are its cap over the price the cap stands at (`cap_price`, KRX's for a KR row),
-its earnings shares x EPS and its value shares x the shown price. Losses count
+(docs/ui.md 8.130): no source the app uses publishes one either.
+
+A row's shares are its cap over the price the cap stands at (`cap_price`, KRX's
+for a KR row), its value shares x the shown price, its book shares x BPS and its
+earnings shares x EPS, so both follow the 60 s price update (8.132). fPBR sums
+only the stocks with a consensus BPS (none of the US ones). Losses count
 (user decision 2026-12-10): leaving them out makes KOSDAQ 15x instead of 41x.
 Rows without an EPS (ETFs, no consensus for fPER) are left out of both sums.
 
 A US company with several share classes (GOOGL / GOOG, FOXA / FOX, NWSA / NWS)
 has a row per class, and Yahoo's marketCap on each is the whole company's, so
-each row's book (cap / PBR) is the whole company's book too: summing both rows
+each row's book and earnings are the whole company's too: summing both rows
 would count the company twice. US rows are therefore counted once per company
 (same name), the class with the largest market cap standing for it. KR rows
 keep one entry per listing: Naver's cap is per class, so a preferred share's
-cap / PBR is only its class's share of the book.
+shares x BPS is only its class's share of the book.
 """
 from __future__ import annotations
 
@@ -40,9 +38,6 @@ INDEX_MEMBERS = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ", "^GSPC": "S&P500", "^IXIC"
 # Markets that only approximate their index (the Nasdaq Composite has ~3,000 names).
 APPROXIMATE = {"^IXIC"}
 MIN_MEMBERS = 50
-
-_FIELDS = (("trailing_pbr", "book_krw"), ("forward_pbr", "fbook_krw"))
-_PER_FIELDS = ("eps_trailing", "eps_forward")
 
 
 def _members(rows: list, market: str) -> list:
@@ -69,49 +64,58 @@ def _one_per_company(members: list) -> list:
     return list(best.values())
 
 
-def summed_pbr(members: list, pbr_key: str, book_key: str) -> tuple:
-    """(sum of market caps / sum of book values rounded to 0.01, or None; members used)."""
-    pairs = [(r[book_key], r[pbr_key]) for r in members if r.get(book_key) and r.get(pbr_key)]
-    book = sum(b for b, _ in pairs)
-    if len(pairs) < MIN_MEMBERS or book <= 0:
-        return None, len(pairs)
-    return round(sum(b * p for b, p in pairs) / book, 2), len(pairs)
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and math.isfinite(v)
 
 
 def _positive(v) -> bool:
-    return isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+    return _number(v) and v > 0
 
 
-def summed_per(members: list, eps_key: str) -> tuple:
-    """(sum of market values / sum of earnings rounded to 0.1; members used). None
-    for too few members or when the market as a whole made no profit."""
-    value = earnings = 0.0
-    used = 0
-    for r in members:
-        eps, cap = r.get(eps_key), r.get("market_cap")
-        price = r.get("usd_price") if r.get("currency") == "$" else r.get("price")
-        base = r.get("cap_price") or price      # a row cached before 2026-12-10 has no cap_price
-        if not (isinstance(eps, (int, float)) and math.isfinite(eps) and all(map(_positive, (cap, price, base)))):
-            continue
-        value += cap * price / base
-        earnings += cap * eps / base
-        used += 1
-    if used < MIN_MEMBERS or earnings <= 0:
-        return None, used
-    return round(value / earnings, 1), used
+def _shares_and_price(row: dict):
+    """(shares, shown price) of a row, or None: its cap over the price the cap
+    stands at. A row cached before 2026-12-10 has no `cap_price`."""
+    cap, price = row.get("market_cap"), row.get("usd_price") if row.get("currency") == "$" else row.get("price")
+    base = row.get("cap_price") or price
+    return (cap / base, price) if all(map(_positive, (cap, price, base))) else None
 
 
-def _basis(market: str, trailing, n: int, forward, fn: int, forward_rows: list, rows: list, same) -> dict:
-    """What an index's pair of ratios is summed from: 0 rows for a missing one.
-    The forward ratio covers fewer companies than the trailing one, so it comes
-    with the trailing ratio of the same companies (`f_trailing`, from `same`) and
-    their share of the members' market cap (`f_share`, 0-1); both None without it."""
-    out = {"market": market, "n": n if trailing is not None else 0, "fn": 0, "f_trailing": None, "f_share": None}
+def _usable(members: list, key: str) -> list:
+    """The members a ratio over the per-share figure `key` is summed from."""
+    return [r for r in members if _number(r.get(key)) and r[key] != 0 and _shares_and_price(r)]
+
+
+def summed_ratio(members: list, key: str, digits: int) -> tuple:
+    """(sum of market values / sum of shares x `key`, an EPS or a BPS; members
+    used). Only the result is rounded: a row's own PBR is rounded to 0.01, which
+    cost a 0.004x company its place in the sum (docs/ui.md 8.132). None for too
+    few members or when the figures of the market as a whole are not positive."""
+    used = _usable(members, key)
+    value = total = 0.0
+    for r in used:
+        shares, price = _shares_and_price(r)
+        value += shares * price
+        total += shares * r[key]
+    if len(used) < MIN_MEMBERS or total <= 0:
+        return None, len(used)
+    return round(value / total, digits), len(used)
+
+
+def _pair(market: str, members: list, trailing_key: str, forward_key: str, digits: int) -> tuple:
+    """(trailing ratio, forward ratio, what they are summed from: 0 rows for a
+    missing one). The forward ratio covers fewer companies than the trailing
+    one, so it comes with the trailing ratio of exactly those companies
+    (`f_trailing`, None when one of them has no trailing figure -- the two would
+    be of different companies) and their share of the cap (`f_share`, 0-1)."""
+    (trailing, n), (forward, fn) = (summed_ratio(members, k, digits) for k in (trailing_key, forward_key))
+    basis = {"market": market, "n": n if trailing is not None else 0, "fn": 0, "f_trailing": None, "f_share": None}
     if forward is not None:
-        total = sum(r["market_cap"] for r in rows if _positive(r.get("market_cap")))
-        covered = sum(r["market_cap"] for r in forward_rows if _positive(r.get("market_cap")))
-        out.update(fn=fn, f_trailing=same(forward_rows)[0], f_share=round(covered / total, 3) if total else None)
-    return out
+        covered = _usable(members, forward_key)
+        same, same_n = summed_ratio(covered, trailing_key, digits)
+        total = sum(r["market_cap"] for r in members if _positive(r.get("market_cap")))
+        basis.update(fn=fn, f_trailing=same if same_n == fn else None,
+                     f_share=round(sum(r["market_cap"] for r in covered) / total, 3))
+    return trailing, forward, basis
 
 
 def apply_index_valuation(rows: list, members_by_market: dict | None = None) -> list:
@@ -127,14 +131,10 @@ def apply_index_valuation(rows: list, members_by_market: dict | None = None) -> 
         if market is None:
             continue
         members = _one_per_company(given[market] if market in given else _members(rows, market))
-        (tpbr, n), (fpbr, fn) = (summed_pbr(members, p, b) for p, b in _FIELDS)
-        (tper, en), (fper, efn) = (summed_per(members, k) for k in _PER_FIELDS)
-        new = {"trailing_per": tper, "forward_per": fper, "per_basis": _basis(market, tper, en, fper, efn,
-                                   [r for r in members if r.get("eps_forward") is not None], members,
-                                   lambda m: summed_per(m, "eps_trailing")),
-               "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": _basis(market, tpbr, n, fpbr, fn,
-                                   [r for r in members if r.get("fbook_krw") and r.get("forward_pbr")], members,
-                                   lambda m: summed_pbr(m, "trailing_pbr", "book_krw"))}
+        tper, fper, per_basis = _pair(market, members, "eps_trailing", "eps_forward", 1)
+        tpbr, fpbr, pbr_basis = _pair(market, members, "bps_trailing", "bps_forward", 2)
+        new = {"trailing_per": tper, "forward_per": fper, "per_basis": per_basis,
+               "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": pbr_basis}
         if any(row.get(k) != v for k, v in new.items()):
             row.update(new)
             changed.append(i)

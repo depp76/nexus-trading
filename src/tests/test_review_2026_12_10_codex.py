@@ -55,14 +55,14 @@ class TestKrRows(_Clock):
         with patch.object(market, "_kr_listing", return_value=items), \
                 patch.object(market, "get_kr_quotes", return_value={"005930": self.QUOTE}), \
                 patch.object(market, "fetch_naver_per_batch", return_value={"005930": self.PER}), \
-                patch.object(market, "fetch_naver_forward_bps_batch", return_value={}), \
+                patch.object(market, "fetch_naver_annual_consensus_batch", return_value={}), \
                 patch.object(indicators, "get_historical_data", return_value=_frame([90, 100])):
             return market.fetch_kr_market_data("KOSPI", 1)[0]
 
     def _single(self):
         with patch.object(market, "get_kr_quotes", return_value={"005930": self.QUOTE}), \
                 patch.object(market, "_fetch_naver_per_single", return_value=("005930", self.PER)), \
-                patch.object(market, "fetch_naver_forward_bps_batch", return_value={}), \
+                patch.object(market, "fetch_naver_annual_consensus_batch", return_value={}), \
                 patch.object(indicators, "get_historical_data", return_value=_frame([90, 100])):
             return market._build_kr_stock_res("005930", "A", "KOSPI", 1e12)
 

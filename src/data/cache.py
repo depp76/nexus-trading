@@ -520,29 +520,13 @@ def row_quote_price(item: dict):
     return item.get("usd_price") if item.get("currency") == "$" else item.get("price")
 
 
-def pbr_fields(item: dict, bps_trailing, bps_forward, book_price=None) -> dict:
+def pbr_fields(item: dict, bps_trailing, bps_forward) -> dict:
     """A stock row's PBR fields from its book values per share (quote currency):
-    tPBR / fPBR and the BPS themselves for refresh_row_per, plus the KRW book
-    totals (market cap / PBR) the index rows' PBR is summed from
-    (ui.index_valuation). (2026-11-30)
-
-    `book_price`: the price the row's market cap was taken at, when that is not
-    the row's price -- a KR row's cap is KRX's while its price may be NXT's
-    (docs/ui.md 8.97). The book total is cap / (that price / BPS), i.e. shares x
-    BPS, so it does not move with the NXT price (code review/codex.md 2026-12-07
-    P1 6); the PBR shown is still the row's price / BPS."""
+    tPBR / fPBR at the row's price, and the BPS themselves for refresh_row_per and
+    the index rows' PBR (ui.index_valuation). (2026-11-30)"""
     price = row_quote_price(item)
-    cap_price = safe_float(book_price, 0.0) if book_price is not None else 0.0
-    if not (0 < cap_price < math.inf):
-        cap_price = safe_float(price, 0.0)
-    out = {"bps_trailing": bps_trailing, "bps_forward": bps_forward}
-    cap = safe_float(item.get("market_cap"), 0.0)
-    for pbr_key, book_key, bps in (("trailing_pbr", "book_krw", bps_trailing),
-                                   ("forward_pbr", "fbook_krw", bps_forward)):
-        pbr = pbr_from_bps(price, bps)
-        out[pbr_key] = pbr
-        out[book_key] = cap / (cap_price / bps) if pbr is not None and 0 < cap < math.inf else None
-    return out
+    return {"bps_trailing": bps_trailing, "bps_forward": bps_forward,
+            "trailing_pbr": pbr_from_bps(price, bps_trailing), "forward_pbr": pbr_from_bps(price, bps_forward)}
 
 
 def refresh_row_cap(item: dict, price) -> None:

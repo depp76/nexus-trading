@@ -37,7 +37,7 @@ from data.fx import get_usd_krw_rate
 from data.collectors.naver import (
     _fast_kr_history,
     fetch_naver_per_batch,
-    fetch_naver_forward_bps_batch,
+    fetch_naver_annual_consensus_batch,
     fetch_naver_us_bps_batch,
     _fetch_naver_per_single,
     _fetch_naver_info,
@@ -117,6 +117,7 @@ def _build_kr_stock_res(code, name, market, marcap):
     changes = fetch_historical_changes(code, current_price, quote_date=quote_date)
     quote_day = {"quote_day": quote_date.isoformat()} if quote_date else {}
     _, per_vals = _fetch_naver_per_single(code)
+    annual = fetch_naver_annual_consensus_batch([code]).get(code) or {}
     row = {
         "ticker": code,
         "name": name,
@@ -127,10 +128,9 @@ def _build_kr_stock_res(code, name, market, marcap):
         "currency": "₩",
         "changes": changes,
         **quote_day,
-        **_kr_per_fields(per_vals, current_price),
+        **_kr_per_fields(per_vals, current_price, annual),
     }
-    row.update(pbr_fields(row, per_vals.get("bps"), fetch_naver_forward_bps_batch([code]).get(code),
-                          book_price=krx_price))
+    row.update(pbr_fields(row, per_vals.get("bps"), annual.get("bps")))
     return row
 
 
@@ -213,25 +213,32 @@ def _fetch_kr_rows(results_list, naver_quotes, progress_callback):
     return hist_data
 
 
-def _kr_per_fields(vals, price) -> dict:
+def _kr_per_fields(vals, price, annual=None) -> dict:
     """A KR row's PER/EPS fields from fetch_naver_per_batch's values: the shown
     price / EPS, the rule of the 60 s update (data.cache.refresh_row_per), and
     the EPS themselves for it. Naver's own PER, which can be on the last
-    session's close, stands in only where there is no EPS (docs/ui.md 8.128)."""
-    vals = vals or {}
+    session's close, stands in only where there is no EPS (docs/ui.md 8.128).
+    `annual` (fetch_naver_annual_consensus_batch): its EPS, for the same fiscal
+    year, where the summary page has no 추정EPS; `eps_forward_annual` then names
+    that year for the cell's tooltip (docs/ui.md 8.132)."""
+    vals, annual = vals or {}, annual or {}
+    feps, from_annual = vals.get("feps"), None
+    if feps is None and annual.get("eps") is not None:
+        feps, from_annual = annual["eps"], annual.get("period") or "-"
     tper = per_from_eps(price, vals.get("eps"))
-    fper = per_from_eps(price, vals.get("feps"))
+    fper = per_from_eps(price, feps)
     return {
         "trailing_per": vals.get("tper") if tper is None else tper,
         "forward_per": vals.get("fper") if fper is None else fper,
         "eps_trailing": vals.get("eps"),
-        "eps_forward": vals.get("feps"),
+        "eps_forward": feps,
+        "eps_forward_annual": from_annual,
     }
 
 
-def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_code=None):
+def _assemble_kr_results(results_list, hist_data, market, per_by_code, annual_by_code=None):
     """Universe rows in listing order; rows without fetched data are dropped.
-    `fbps_by_code`: consensus BPS by code (fetch_naver_forward_bps_batch) for fPBR.
+    `annual_by_code`: the first estimate year by code (fetch_naver_annual_consensus_batch).
     A `hist_data` value may end with the KRX price and the quote's day
     (_fetch_kr_rows): the book value is computed with the first, on the market
     cap's basis (docs/ui.md 8.97); the second is the row's "quote_day", so the
@@ -242,6 +249,7 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_c
         if ticker not in hist_data:
             continue
         name, marcap, current_price, changes, *rest = hist_data[ticker]
+        annual = (annual_by_code or {}).get(ticker) or {}
         row = {
             "ticker": ticker,
             "name": name,
@@ -250,14 +258,14 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_c
             "market_cap": marcap,
             "currency": "₩",
             "changes": changes,
-            **_kr_per_fields(per_by_code.get(ticker), current_price),
+            **_kr_per_fields(per_by_code.get(ticker), current_price, annual),
         }
         if rest:
             row["cap_price"] = rest[0]
         if len(rest) > 1 and rest[1] is not None:
             row["quote_day"] = rest[1].isoformat()
         row.update(pbr_fields(row, (per_by_code.get(ticker) or {}).get("bps"),
-                              (fbps_by_code or {}).get(ticker), book_price=rest[0] if rest else None))
+                              annual.get("bps")))
         results.append(row)
     return results
 
@@ -274,15 +282,15 @@ def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
         try:
             _f_prices = _bg_exe.submit(get_kr_quotes, all_codes, nxt=True)   # Universe rows (8.97, 8.102)
             _f_per    = _bg_exe.submit(fetch_naver_per_batch, all_codes)
-            _f_fbps   = _bg_exe.submit(fetch_naver_forward_bps_batch, all_codes)
+            _f_annual = _bg_exe.submit(fetch_naver_annual_consensus_batch, all_codes)
             naver_quotes = _f_prices.result()
             hist_data = _fetch_kr_rows(results_list, naver_quotes, progress_callback)
             per_by_code = _f_per.result()
-            fbps_by_code = _f_fbps.result()
+            annual_by_code = _f_annual.result()
         finally:
             _bg_exe.shutdown(wait=False)
 
-        return _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_code)
+        return _assemble_kr_results(results_list, hist_data, market, per_by_code, annual_by_code)
     except Exception:
         # boundary: contract is [] on any failure; one market's build must not take the refresh down.
         logger.error("fetch_kr_market_data failed for market=%s", market, exc_info=True)
@@ -313,7 +321,7 @@ def fetch_index_members(market: str, top_n: int) -> list:
                 krx_price, _day = _krx_basis(quote, quote.price)
                 hist[r['Code']] = (r['Name'], r['Marcap'], quote.price, {}, krx_price)
         return _assemble_kr_results(listing, hist, market, fetch_naver_per_batch(codes),
-                                    fetch_naver_forward_bps_batch(codes))
+                                    fetch_naver_annual_consensus_batch(codes))
     except Exception:
         # boundary: contract is [] on any failure; the index cells keep their last members.
         logger.warning("fetch_index_members failed for market=%s", market, exc_info=True)
