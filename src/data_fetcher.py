@@ -17,6 +17,7 @@ from data.cache import (
     is_kr_code,
     is_us_market,
     safe_float,
+    refresh_row_cap,
     refresh_row_per,
     _USD_KRW_CACHE,       # tests reset the FX session cache through the facade
     _HIST_CACHE_STATS,    # tests assert the counters are shared with data.cache
@@ -25,7 +26,7 @@ from data.cache import (
 
 from data.frames import _to_polars
 
-from data.indicators import fetch_historical_changes
+from data.indicators import fetch_historical_changes, session_settled
 
 from data.collectors.naver import _fetch_naver_info, get_kr3y_quote
 

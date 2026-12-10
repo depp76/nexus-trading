@@ -387,8 +387,10 @@ def _fetch_us_bps_uncached(symbol: str, nasdaq_first: bool):
     for code in [known] if known else _naver_us_code_candidates(symbol, nasdaq_first):
         try:
             r = _NAVER_SESSION.get(f"https://api.stock.naver.com/stock/{code}/basic", timeout=5)
+            if r.status_code in (404, 409):
+                continue          # no such code, try the next suffix
             if r.status_code != 200:
-                continue          # 409: no such code, try the next suffix
+                return _NO_ANSWER     # 429 / 5xx says nothing about the stock: not kept for the day
             data = r.json() or {}
             _NAVER_US_CODES[symbol] = code
             pbr = next((_naver_signed_number(i.get("value")) for i in data.get("stockItemTotalInfos", [])

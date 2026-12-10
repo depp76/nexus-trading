@@ -238,13 +238,15 @@ def _is_valid_pe(v) -> bool:
 
 
 def _prefetch_naver_us_market_caps(market_name: str, total: int) -> dict:
-    """Naver market caps (USD) by bare symbol, fetched IN PARALLEL across pages; partial on failure."""
+    """Naver market caps (USD) by bare symbol, fetched IN PARALLEL across pages; partial on failure.
+    An exchange's own market asks that exchange; S&P500 is listed on both NYSE and NASDAQ."""
     naver_mcaps = {}
     try:
-        nm = "NASDAQ" if "NASDAQ" in market_name.upper() else ("NYSE" if "NYSE" in market_name.upper() else "AMEX")
-        num_pages = max(3, (total // 100) + 2)
+        exchanges = [ex for ex in ("NASDAQ", "NYSE") if ex in market_name.upper()] or ["NYSE", "NASDAQ"]
+        pages = [(ex, p) for ex in exchanges for p in range(1, max(3, (total // 100) + 2) + 1)]
 
-        def _fetch_naver_mcap_page(p):
+        def _fetch_naver_mcap_page(page):
+            nm, p = page
             r = _NAVER_SESSION.get(
                 f"https://api.stock.naver.com/stock/exchange/{nm}/marketValue?page={p}&pageSize=100",
                 timeout=5
@@ -256,8 +258,8 @@ def _prefetch_naver_us_market_caps(market_name: str, total: int) -> dict:
                     page_data[s.get('reutersCode', '').split('.')[0]] = float(s.get('marketValueRaw') or 0)
             return page_data
 
-        with ThreadPoolExecutor(max_workers=min(num_pages, 8)) as exe:
-            for page_result in exe.map(_fetch_naver_mcap_page, range(1, num_pages + 1)):
+        with ThreadPoolExecutor(max_workers=min(len(pages), 8)) as exe:
+            for page_result in exe.map(_fetch_naver_mcap_page, pages):
                 naver_mcaps.update(page_result)
     except PAYLOAD_ERRORS:
         logger.warning("Naver market cap prefetch failed, market caps may be incomplete", exc_info=True)
@@ -546,6 +548,7 @@ def _process_us_symbol(symbol: str, name: str, meta: _UsChunkMeta, run: _UsBulkR
             "market_cap": usd_marcap * run.fx_rate,
             "usd_market_cap": usd_marcap,
             "usd_price": usd_price,
+            "cap_price": usd_price,
             "currency": "$",
             "changes": changes,
             "trailing_per": meta.trailing_per.get(yf_symbol),
@@ -630,6 +633,11 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
     return results
 
 
+# Class shares the S&P 500 listing spells without their separator; no rule tells
+# them from a plain symbol (FOXA), so they are named (docs/ui.md 8.129).
+_LISTING_CLASS_SHARES = {"BRKB": "BRK.B", "BFB": "BF.B"}
+
+
 def fetch_us_market_data(market="NASDAQ 150", top_n=200, progress_callback=None):
     """The `top_n` names of a US universe market. "NASDAQ 150" is the head of the
     NASDAQ exchange listing, not the Nasdaq-100 index (its Wikipedia
@@ -647,7 +655,7 @@ def fetch_us_market_data(market="NASDAQ 150", top_n=200, progress_callback=None)
 
         raw_list = df_list[['Symbol', 'Name']].head(top_n).values.tolist()
         symbols_with_names = [
-            (str(sym), str(nm))
+            (_LISTING_CLASS_SHARES.get(str(sym), str(sym)), str(nm))
             for sym, nm in raw_list
         ]
         fx_rate = get_usd_krw_rate()

@@ -142,53 +142,53 @@ def _stock(market, book, pbr, fbook=None, fpbr=None, also_in=None):
 
 class TestIndexPbr(unittest.TestCase):
     def test_total_cap_over_total_book(self):
-        from ui.index_valuation import apply_index_pbr, MIN_MEMBERS
+        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
         stocks = [_stock("KOSPI", 100.0, 1.0, 100.0, 0.5) for _ in range(MIN_MEMBERS)]
         stocks += [_stock("KOSPI", 100.0, 3.0)]                           # no consensus: tPBR only
         stocks += [_stock("KOSDAQ", 100.0, 9.0)]                          # another market
         index = {"ticker": "^KS11", "is_index": True}
         rows = [index] + stocks
-        self.assertEqual(apply_index_pbr(rows), [0])
+        self.assertEqual(apply_index_valuation(rows), [0])
         n = MIN_MEMBERS
         self.assertEqual(index["trailing_pbr"], round((n * 100 + 300) / ((n + 1) * 100), 2))
         self.assertEqual(index["forward_pbr"], 0.5)
         self.assertEqual(index["pbr_basis"], {"market": "KOSPI", "n": n + 1, "fn": n})
-        self.assertEqual(apply_index_pbr(rows), [])                       # unchanged: not reported
+        self.assertEqual(apply_index_valuation(rows), [])                       # unchanged: not reported
 
     def test_too_few_members_or_unmapped_index_is_empty(self):
-        from ui.index_valuation import apply_index_pbr
+        from ui.index_valuation import apply_index_valuation
         sp = {"ticker": "^GSPC", "is_index": True, "trailing_pbr": 4.0}
         dow = {"ticker": "^DJI", "is_index": True}
         rows = [sp, dow] + [_stock("S&P500", 10.0, 5.0) for _ in range(3)]
-        apply_index_pbr(rows)
+        apply_index_valuation(rows)
         self.assertIsNone(sp["trailing_pbr"])                             # S&P500 switched off: 3 user-added rows
         self.assertNotIn("trailing_pbr", dow)
 
     def test_also_in_rows_count_for_their_second_market(self):
-        from ui.index_valuation import apply_index_pbr, MIN_MEMBERS
+        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
         sp = {"ticker": "^GSPC", "is_index": True}
         rows = [sp] + [_stock("NASDAQ 150", 10.0, 5.0, also_in=["S&P500"]) for _ in range(MIN_MEMBERS)]
-        apply_index_pbr(rows)
+        apply_index_valuation(rows)
         self.assertEqual(sp["trailing_pbr"], 5.0)
         self.assertIsNone(sp["forward_pbr"])
 
     def test_share_classes_of_one_us_company_count_once(self):
-        from ui.index_valuation import apply_index_pbr, MIN_MEMBERS
+        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
         sp = {"ticker": "^GSPC", "is_index": True}
         others = [dict(_stock("S&P500", 10.0, 2.0), currency="$", name=f"Co {i}", market_cap=20.0)
                   for i in range(MIN_MEMBERS)]
         googl = dict(_stock("S&P500", 1000.0, 5.0), currency="$", name="Alphabet Inc.", market_cap=5000.0)
         goog = dict(_stock("S&P500", 1000.0, 4.9), currency="$", name="Alphabet Inc.", market_cap=4900.0)
-        apply_index_pbr([sp] + others + [goog, googl])
+        apply_index_valuation([sp] + others + [goog, googl])
         n = MIN_MEMBERS
         self.assertEqual(sp["trailing_pbr"], round((n * 20 + 5000) / (n * 10 + 1000), 2))   # GOOGL only
         self.assertEqual(sp["pbr_basis"]["n"], n + 1)
 
     def test_kr_rows_with_one_name_are_not_merged(self):
-        from ui.index_valuation import apply_index_pbr, MIN_MEMBERS
+        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
         ks = {"ticker": "^KS11", "is_index": True}
         stocks = [dict(_stock("KOSPI", 10.0, 2.0), name="Same", currency="₩") for _ in range(MIN_MEMBERS)]
-        apply_index_pbr([ks] + stocks)
+        apply_index_valuation([ks] + stocks)
         self.assertEqual(ks["pbr_basis"]["n"], MIN_MEMBERS)
 
 

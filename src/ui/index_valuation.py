@@ -1,5 +1,6 @@
-"""ui/index_valuation.py — tPBR / fPBR of the Trading Universe's index rows,
-summed from the stock rows already in the table (2026-11-30). Pure, no Qt.
+"""ui/index_valuation.py — tPER / fPER and tPBR / fPBR of the Trading Universe's
+index rows, summed from the stock rows already in the table (PBR 2026-11-30,
+PER 2026-12-10). Pure, no Qt.
 
 No free source publishes an index PBR (KRX's index PER/PBR page needs a log-in,
 Yahoo's ETF priceToBook divides by a NAV figure: SPY 1.7x), so an index's PBR
@@ -15,6 +16,13 @@ data.cache.pbr_fields, fixed at the full refresh) and its current PBR, so
 sum(book x PBR) / sum(book) follows the 60 s price update as the stock PBRs do.
 fPBR sums only the stocks with a consensus BPS (none of the US ones).
 
+An index's PER is the same kind of ratio, total market cap over total earnings
+(docs/ui.md 8.130): no source the app uses publishes one either. A row's shares
+are its cap over the price the cap stands at (`cap_price`, KRX's for a KR row),
+its earnings shares x EPS and its value shares x the shown price. Losses count
+(user decision 2026-12-10): leaving them out makes KOSDAQ 15x instead of 41x.
+Rows without an EPS (ETFs, no consensus for fPER) are left out of both sums.
+
 A US company with several share classes (GOOGL / GOOG, FOXA / FOX, NWSA / NWS)
 has a row per class, and Yahoo's marketCap on each is the whole company's, so
 each row's book (cap / PBR) is the whole company's book too: summing both rows
@@ -25,6 +33,8 @@ cap / PBR is only its class's share of the book.
 """
 from __future__ import annotations
 
+import math
+
 # Index row ticker -> the Universe market its PBR is summed over.
 INDEX_MEMBERS = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ", "^GSPC": "S&P500", "^IXIC": "NASDAQ 150"}
 # Markets that only approximate their index (the Nasdaq Composite has ~3,000 names).
@@ -32,6 +42,7 @@ APPROXIMATE = {"^IXIC"}
 MIN_MEMBERS = 50
 
 _FIELDS = (("trailing_pbr", "book_krw"), ("forward_pbr", "fbook_krw"))
+_PER_FIELDS = ("eps_trailing", "eps_forward")
 
 
 def _members(rows: list, market: str) -> list:
@@ -67,9 +78,38 @@ def summed_pbr(members: list, pbr_key: str, book_key: str) -> tuple:
     return round(sum(b * p for b, p in pairs) / book, 2), len(pairs)
 
 
-def apply_index_pbr(rows: list) -> list:
-    """Set `trailing_pbr` / `forward_pbr` and `pbr_basis` ({"market", "n", "fn"})
-    on the index rows of `rows` in place; the positions of the rows that changed."""
+def _positive(v) -> bool:
+    return isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+
+
+def summed_per(members: list, eps_key: str) -> tuple:
+    """(sum of market values / sum of earnings rounded to 0.1; members used). None
+    for too few members or when the market as a whole made no profit."""
+    value = earnings = 0.0
+    used = 0
+    for r in members:
+        eps, cap = r.get(eps_key), r.get("market_cap")
+        price = r.get("usd_price") if r.get("currency") == "$" else r.get("price")
+        base = r.get("cap_price") or price      # a row cached before 2026-12-10 has no cap_price
+        if not (isinstance(eps, (int, float)) and math.isfinite(eps) and all(map(_positive, (cap, price, base)))):
+            continue
+        value += cap * price / base
+        earnings += cap * eps / base
+        used += 1
+    if used < MIN_MEMBERS or earnings <= 0:
+        return None, used
+    return round(value / earnings, 1), used
+
+
+def _basis(market: str, trailing, n: int, forward, fn: int) -> dict:
+    """What an index's pair of ratios is summed from: 0 rows for a missing one."""
+    return {"market": market, "n": n if trailing is not None else 0, "fn": fn if forward is not None else 0}
+
+
+def apply_index_valuation(rows: list) -> list:
+    """Set `trailing_per` / `forward_per`, `trailing_pbr` / `forward_pbr` and what
+    they are summed from, `per_basis` / `pbr_basis` ({"market", "n", "fn"}), on the
+    index rows of `rows` in place; the positions of the rows that changed."""
     changed = []
     for i, row in enumerate(rows):
         market = INDEX_MEMBERS.get(row.get("ticker")) if row.get("is_index") else None
@@ -77,8 +117,9 @@ def apply_index_pbr(rows: list) -> list:
             continue
         members = _one_per_company(_members(rows, market))
         (tpbr, n), (fpbr, fn) = (summed_pbr(members, p, b) for p, b in _FIELDS)
-        basis = {"market": market, "n": n if tpbr is not None else 0, "fn": fn if fpbr is not None else 0}
-        new = {"trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": basis}
+        (tper, en), (fper, efn) = (summed_per(members, k) for k in _PER_FIELDS)
+        new = {"trailing_per": tper, "forward_per": fper, "per_basis": _basis(market, tper, en, fper, efn),
+               "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": _basis(market, tpbr, n, fpbr, fn)}
         if any(row.get(k) != v for k, v in new.items()):
             row.update(new)
             changed.append(i)

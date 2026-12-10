@@ -123,6 +123,7 @@ def _build_kr_stock_res(code, name, market, marcap):
         "market": market,
         "price": current_price,
         "market_cap": int(marcap),
+        "cap_price": krx_price,
         "currency": "₩",
         "changes": changes,
         **quote_day,
@@ -251,6 +252,8 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code, fbps_by_c
             "changes": changes,
             **_kr_per_fields(per_by_code.get(ticker), current_price),
         }
+        if rest:
+            row["cap_price"] = rest[0]
         if len(rest) > 1 and rest[1] is not None:
             row["quote_day"] = rest[1].isoformat()
         row.update(pbr_fields(row, (per_by_code.get(ticker) or {}).get("bps"),
@@ -495,6 +498,7 @@ def _fetch_single_us(market, ticker):
         "market_cap": usd_marcap * fx_rate,
         "usd_market_cap": usd_marcap,
         "usd_price": usd_price,
+        "cap_price": usd_price,
         "currency": "$",
         "changes": changes,
         "trailing_per": trailing_per,
