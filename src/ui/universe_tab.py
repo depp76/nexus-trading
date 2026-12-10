@@ -29,7 +29,7 @@ Cross-tab communication (mirrors the TradingHistoryTab pattern from Phase 4):
 """
 import logging
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QMessageBox,
@@ -42,6 +42,7 @@ from threads.fetch_threads import GeminiStockReportThread
 from threads.universe_threads import (
     SingleStockFetchThread,
     AllDataFetchThread,
+    IndexMembersThread,
     DEFAULT_UNIVERSE_MARKETS,
     UNIVERSE_MARKET_SIZES,
     UniverseLightweightFetchThread,
@@ -49,7 +50,7 @@ from threads.universe_threads import (
 from threads.strategy_threads import SignalPicksThread, CANCELLED_MESSAGE
 from strategy import signal_api
 from ui.universe_table import StockTable
-from ui.index_valuation import apply_index_valuation
+from ui.index_valuation import INDEX_MEMBERS, MIN_MEMBERS, apply_index_valuation
 from ui.heat_legend import HeatLegend
 from ui.filter_popups import SignalPanel
 from ui.universe_views import (
@@ -119,6 +120,10 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._full_ok_day = None          # the day of the last full refresh that had no failure
         self._full_started_at = None      # when the last full refresh started (the retry spacing)
         self._added_refresh_failed = False    # the refresh that re-fetches the user-added tickers had a failure
+        # Members of the index markets that are switched off, for the index
+        # rows' PER / PBR only (docs/ui.md 8.131), and when each is next due.
+        self._index_members = {}
+        self._index_members_due = {}
         self._status_filter_idx = 0      # index into _STATUS_FILTER_STATES
         self._add_market = "KOSPI"       # last market picked in the Add Ticker dialog
         self._ranges = {}                # 전략 신호 panel, ticked conditions: column key -> [lo, hi] (docs/ui.md 8.9, 8.95)
@@ -358,6 +363,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if refilter:
             self.filter_table()
         self._fetch_missing_markets()
+        self._fetch_index_members()
 
     def _fetch_missing_markets(self, only=None):
         """Fetch the switched-on markets that have no rows yet (only those
@@ -495,6 +501,56 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         except Exception:  # kept broad: best-effort save; atomic_save_json re-raises whatever failed
             logger.warning("Failed to save custom_settings.json", exc_info=True)
 
+    # ---Index PER / PBR of switched-off markets (docs/ui.md 8.131) ---
+    _INDEX_MEMBERS_S = 3600         # members are fetched again after an hour,
+    _INDEX_MEMBERS_RETRY_S = 600    # or after ten minutes when that failed
+
+    def _value_indices(self) -> list:
+        """apply_index_valuation over the rows here; a market that is switched
+        off -- or on with its rows still loading -- counts by the members
+        fetched for it. A leftover of an off market (a user-added ticker, a
+        NASDAQ 150 name that is also in the S&P 500) never stands for the index."""
+        counts = Counter(r.get("market") for r in self.all_data)
+        members = {}
+        for m in INDEX_MEMBERS.values():
+            if m not in self._markets:
+                members[m] = self._index_members.get(m, [])
+            elif counts[m] < MIN_MEMBERS and self._index_members.get(m):
+                members[m] = self._index_members[m]
+        return apply_index_valuation(self.all_data, members)
+
+    def _fetch_index_members(self):
+        """Fetch the members of the switched-off index markets that are due."""
+        running = getattr(self, "_index_members_thread", None)
+        if running is not None and running.isRunning():
+            return          # the next tick picks up what is still due
+        now = datetime.now()
+        due = [m for m in INDEX_MEMBERS.values()
+               if m not in self._markets and now >= self._index_members_due.get(m, now)]
+        if not due:
+            return
+        for m in due:
+            self._index_members_due[m] = now + timedelta(seconds=self._INDEX_MEMBERS_RETRY_S)
+        thread = IndexMembersThread(due)
+        self._track_thread(thread, "_index_members_thread")
+        thread.finished_all.connect(self._on_index_members)
+        thread.start()
+
+    def _on_index_members(self, fetched: dict):
+        if stale_sender(self, "_index_members_thread"):
+            return
+        self._index_members_thread = None       # over, even if run() has not quite returned
+        for m, rows in fetched.items():
+            if rows:                            # a failed market keeps its last members
+                self._index_members[m] = rows
+                self._index_members_due[m] = datetime.now() + timedelta(seconds=self._INDEX_MEMBERS_S)
+        changed = self._value_indices()
+        if changed:
+            self.table.update_changed_rows(self.all_data, set(changed), self.custom_settings.get("highlights", {}))
+            self.filter_table()
+            self._save_universe_cache()
+        self._fetch_index_members()             # a market switched off meanwhile
+
     # ---Table reload ---
     def _reload_table(self):
         """Rebuild the table from self.all_data. Call after anything that
@@ -504,7 +560,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         rows are ordinary rows here (user direction 2026-09-19; the
         docs/ui.md 2.4 Market rail they used to live in is gone). The index
         rows' PER and PBR are summed again from the rows now here (ui.index_valuation)."""
-        apply_index_valuation(self.all_data)
+        self._value_indices()
         self.table.load_data(self.all_data, self.custom_settings.get("highlights", {}))
 
     def delete_stock(self, ticker):
@@ -795,11 +851,14 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 "pinned": bool(self._signal_order), "signal_variant": self._signal_variant,
                 "ranges_off": dict(self._ranges_off), "add_market": self._add_market,
                 "refreshing": self._full_running,
+                "index_members": (dict(self._index_members), dict(self._index_members_due)),
                 # The full refresh's day and retry spacing: without them the new
                 # window ran a full refresh on its first tick (code review 2026-12-09).
                 "full_ok_day": self._full_ok_day, "full_started_at": self._full_started_at}
 
     def import_state(self, state: dict) -> None:
+        members, due = state.get("index_members") or ({}, {})
+        self._index_members, self._index_members_due = dict(members), dict(due)
         if state.get("all_data"):
             self.all_data = list(state["all_data"])
             self._sort_all_data()            # also drops the old Top/Bottom tags
@@ -1147,6 +1206,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.fetch_thread.failed.connect(self._on_full_refresh_failed)
         self.fetch_thread.finished_all.connect(self.on_finished_all)
         self.fetch_thread.start()
+        self._fetch_index_members()
 
         self.refresh_started.emit()
 
@@ -1174,6 +1234,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             self._lw_fetch_thread.finished_all.connect(self._on_universe_lightweight_loaded)
             self._lw_fetch_thread.status_message.connect(self.progress_message)
             self._lw_fetch_thread.start()
+            self._fetch_index_members()
 
             self.auto_lightweight_tick.emit()
         else:
@@ -1233,7 +1294,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 if key in new:
                     row[key] = new[key]
         # The index rows' PER and PBR follow their members' new prices.
-        changed_rows.update(apply_index_valuation(self.all_data))
+        changed_rows.update(self._value_indices())
         highlights = self.custom_settings.get("highlights", {})
 
         # Save current scroll position

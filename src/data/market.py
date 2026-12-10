@@ -44,7 +44,7 @@ from data.collectors.naver import (
     _fetch_kr_listing_naver,
     _get_kr3y_df,
 )
-from data.collectors.yahoo import fetch_us_market_data, quote_current_year_eps, quote_traded_on
+from data.collectors.yahoo import fetch_us_index_members, fetch_us_market_data, quote_current_year_eps, quote_traded_on
 from data.quotes import get_kr_index_prices, get_kr_quotes
 from data.market_pulse import attach_market_pulse
 from data.collectors.krx import (
@@ -293,6 +293,31 @@ def fetch_market_data(market, top_n, progress_callback=None):
     if market in ("KOSPI", "KOSDAQ"):
         return fetch_kr_market_data(market, top_n, progress_callback)
     return fetch_us_market_data(market, top_n, progress_callback)
+
+
+def fetch_index_members(market: str, top_n: int) -> list:
+    """The stock rows of a Universe market with only what its index's PER / PBR is
+    summed from (price, cap, EPS, BPS; ui.index_valuation), for a market switched
+    off in the table (docs/ui.md 8.131). No daily bars, so seconds instead of a
+    full build. [] on failure."""
+    try:
+        if market not in ("KOSPI", "KOSDAQ"):
+            return fetch_us_index_members(market, top_n)
+        listing = _kr_listing(market, top_n)
+        codes = [r['Code'] for r in listing]
+        quotes = get_kr_quotes(codes, nxt=True)
+        hist = {}
+        for r in listing:
+            quote = quotes.get(r['Code'])
+            if quote is not None:
+                krx_price, _day = _krx_basis(quote, quote.price)
+                hist[r['Code']] = (r['Name'], r['Marcap'], quote.price, {}, krx_price)
+        return _assemble_kr_results(listing, hist, market, fetch_naver_per_batch(codes),
+                                    fetch_naver_forward_bps_batch(codes))
+    except Exception:
+        # boundary: contract is [] on any failure; the index cells keep their last members.
+        logger.warning("fetch_index_members failed for market=%s", market, exc_info=True)
+        return []
 
 
 def _match_krx_rows(ticker, search_term):

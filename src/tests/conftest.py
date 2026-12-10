@@ -146,6 +146,9 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # flow is tested by calling _on_cash_checked with a made-up result.
     import ui.assets_tab as assets_tab
     monkeypatch.setattr(assets_tab.KisCashThread, "start", lambda self: None)
+    # A Universe refresh or market toggle also fetches the switched-off index
+    # markets' members (docs/ui.md 8.131); tests feed _on_index_members instead.
+    monkeypatch.setattr(universe_tab.IndexMembersThread, "start", lambda self: None)
     # Total Assets loads its inputs (every traded ticker's closes) on the first
     # show; tests feed show_result instead (docs/ui.md 8.44).
     import ui.assets_tab as assets_tab

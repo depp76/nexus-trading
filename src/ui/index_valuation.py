@@ -101,25 +101,40 @@ def summed_per(members: list, eps_key: str) -> tuple:
     return round(value / earnings, 1), used
 
 
-def _basis(market: str, trailing, n: int, forward, fn: int) -> dict:
-    """What an index's pair of ratios is summed from: 0 rows for a missing one."""
-    return {"market": market, "n": n if trailing is not None else 0, "fn": fn if forward is not None else 0}
+def _basis(market: str, trailing, n: int, forward, fn: int, forward_rows: list, rows: list, same) -> dict:
+    """What an index's pair of ratios is summed from: 0 rows for a missing one.
+    The forward ratio covers fewer companies than the trailing one, so it comes
+    with the trailing ratio of the same companies (`f_trailing`, from `same`) and
+    their share of the members' market cap (`f_share`, 0-1); both None without it."""
+    out = {"market": market, "n": n if trailing is not None else 0, "fn": 0, "f_trailing": None, "f_share": None}
+    if forward is not None:
+        total = sum(r["market_cap"] for r in rows if _positive(r.get("market_cap")))
+        covered = sum(r["market_cap"] for r in forward_rows if _positive(r.get("market_cap")))
+        out.update(fn=fn, f_trailing=same(forward_rows)[0], f_share=round(covered / total, 3) if total else None)
+    return out
 
 
-def apply_index_valuation(rows: list) -> list:
+def apply_index_valuation(rows: list, members_by_market: dict | None = None) -> list:
     """Set `trailing_per` / `forward_per`, `trailing_pbr` / `forward_pbr` and what
     they are summed from, `per_basis` / `pbr_basis` ({"market", "n", "fn"}), on the
-    index rows of `rows` in place; the positions of the rows that changed."""
+    index rows of `rows` in place; the positions of the rows that changed.
+    `members_by_market`: the members of markets whose rows are not in `rows`
+    (switched off, docs/ui.md 8.131); they stand in for the ones found there."""
+    given = members_by_market or {}
     changed = []
     for i, row in enumerate(rows):
         market = INDEX_MEMBERS.get(row.get("ticker")) if row.get("is_index") else None
         if market is None:
             continue
-        members = _one_per_company(_members(rows, market))
+        members = _one_per_company(given[market] if market in given else _members(rows, market))
         (tpbr, n), (fpbr, fn) = (summed_pbr(members, p, b) for p, b in _FIELDS)
         (tper, en), (fper, efn) = (summed_per(members, k) for k in _PER_FIELDS)
-        new = {"trailing_per": tper, "forward_per": fper, "per_basis": _basis(market, tper, en, fper, efn),
-               "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": _basis(market, tpbr, n, fpbr, fn)}
+        new = {"trailing_per": tper, "forward_per": fper, "per_basis": _basis(market, tper, en, fper, efn,
+                                   [r for r in members if r.get("eps_forward") is not None], members,
+                                   lambda m: summed_per(m, "eps_trailing")),
+               "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": _basis(market, tpbr, n, fpbr, fn,
+                                   [r for r in members if r.get("fbook_krw") and r.get("forward_pbr")], members,
+                                   lambda m: summed_pbr(m, "trailing_pbr", "book_krw"))}
         if any(row.get(k) != v for k, v in new.items()):
             row.update(new)
             changed.append(i)

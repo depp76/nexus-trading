@@ -153,8 +153,10 @@ def _fmt_pbr(val: float) -> str:
     return f"{val:.2f}" if a < 10 else f"{val:.1f}" if a < 100 else f"{val:.0f}"
 
 
-def _index_ratio_tip(basis: dict, n: int, per: bool = False) -> str:
-    """An index row's PBR (`per`: PER) tooltip: what the value is summed from."""
+def _index_ratio_tip(basis: dict, n: int, per: bool = False, forward: bool = False) -> str:
+    """An index row's PBR (`per`: PER) tooltip: what the value is summed from.
+    A `forward` one adds how much of the market its companies are and their
+    trailing ratio, the one it compares with (docs/ui.md 8.131)."""
     market = market_display(basis.get("market", ""))
     approx = basis.get("market") == "NASDAQ 150"
     if per:
@@ -164,6 +166,12 @@ def _index_ratio_tip(basis: dict, n: int, per: bool = False) -> str:
         text = tr(f"{market} {n}종목의 시총 합 ÷ 자본 합", f"Total market cap / total book value of {n} {market} rows")
     if approx:
         text += tr(" (Nasdaq 종합지수 근사)", " (approximates the Nasdaq Composite)")
+    share, same = basis.get("f_share"), basis.get("f_trailing")
+    if forward and share is not None:
+        text += tr(f"\n추정치가 있는 종목만: 시총의 {share:.0%}", f"\nOnly rows with an estimate: {share:.0%} of the cap")
+        if same is not None:
+            name, shown = ("tPER", f"{same:.1f}") if per else ("tPBR", _fmt_pbr(same))
+            text += tr(f" · 같은 종목의 {name} {shown}", f" · {name} of the same rows {shown}")
     return text
 
 
@@ -944,11 +952,11 @@ class StockTable(QTableWidget):
                 cell = NumericItem(f"{val:.1f}", float(val))
                 cell.setTextAlignment(_RIGHT)
                 cell.setFont(self._numeric_font)
-                if col == COL_TPER:
+                if col == COL_TPER and not item.get('is_index'):     # the scale is a stock's (8.131)
                     color = WARN if val < 0 or val > 60 else OK if val < 12 else TEXT
                     cell.setForeground(QColor(color))
                 if basis:
-                    cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0), per=True))
+                    cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0), per=True, forward=n_key == 'fn'))
             else:
                 cell = _empty_numeric_item()
             self.setItem(row, col, cell)
@@ -965,10 +973,10 @@ class StockTable(QTableWidget):
                 cell = NumericItem(_fmt_pbr(val), float(val))
                 cell.setTextAlignment(_RIGHT)
                 cell.setFont(self._numeric_font)
-                if col == COL_TPBR:
+                if col == COL_TPBR and not item.get('is_index'):
                     cell.setForeground(QColor(WARN if val < 0 or val > 5 else OK if val < 1 else TEXT))
                 if basis:
-                    cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0)))
+                    cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0), forward=n_key == 'fn'))
             else:
                 cell = _empty_numeric_item()
             self.setItem(row, col, cell)
