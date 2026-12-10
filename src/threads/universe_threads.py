@@ -7,6 +7,7 @@ Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
 """
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date as _date
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -287,6 +288,29 @@ def _apply_quote(item: dict, new_price: float) -> bool:
     return True
 
 
+# Rows whose reversal one tick brings up to a settled session: their daily
+# history is read again then, so a whole Universe is spread over several ticks.
+REVERSAL_ROWS_PER_TICK = 100
+
+
+def _reversal_due(item: dict, settled) -> bool:
+    """True when the session the row's quote traded in (`quote_day`) has settled
+    (`settled`: data.indicators.session_settled) and the row's reversal pattern
+    is still an older session's -- the price no longer moves after the close, so
+    nothing else would recompute it (docs/ui.md 8.129). `reversal_day` marks a
+    session already done, whatever it gave: once per session."""
+    day = item.get("quote_day")
+    if not day or item.get("is_index") or item.get("change_mode", "pct") != "pct" or item.get("reversal_day") == day:
+        return False
+    found = (item.get("changes") or {}).get("reversal")
+    if isinstance(found, dict) and str(found.get("date") or "") >= day:
+        return False
+    try:
+        return settled(item.get("ticker", ""), _date.fromisoformat(day))
+    except ValueError:
+        return False
+
+
 class UniverseLightweightFetchThread(QThread):
     finished_all = pyqtSignal(list)
     status_message = pyqtSignal(str)  # short progress text for the shown tab's footer row
@@ -310,7 +334,9 @@ class UniverseLightweightFetchThread(QThread):
             get_kr_index_prices,
             fetch_us_quotes,
             fetch_historical_changes,
+            refresh_row_cap,
             refresh_row_per,
+            session_settled,
             attach_market_pulse,
             get_kr3y_quote,
             refresh_close_only_rows,
@@ -343,6 +369,7 @@ class UniverseLightweightFetchThread(QThread):
                 if kr3y is not None:
                     prices_dict[_KR3Y], quote_days[_KR3Y] = kr3y
 
+            reversals = 0
             for item in self.current_data:
                 ticker = item.get("ticker", "")
                 if not ticker or ticker not in prices_dict:
@@ -352,7 +379,15 @@ class UniverseLightweightFetchThread(QThread):
                 quote = kr_quotes.get(ticker)
                 day = quote.traded_on if quote else quote_days.get(ticker)
                 # `|`, not `or`: both run, so the quote's day is stored even when the price moved.
-                if _apply_quote(item, new_price) | _new_quote_day(item, day):
+                moved = _apply_quote(item, new_price) | _new_quote_day(item, day)
+                if not item.get("is_index", False):
+                    # Outside `moved`: the KRX price can move while the shown one (NXT's) does not.
+                    refresh_row_cap(item, quote.krx_price if quote else new_price)
+                if not moved and reversals < REVERSAL_ROWS_PER_TICK and _reversal_due(item, session_settled):
+                    moved = True
+                    reversals += 1
+                    item["reversal_day"] = item["quote_day"]
+                if moved:
                     try:
                         chg_mode = item.get("change_mode", "pct")
                         # Every change follows the shown quote (NXT's in its sessions; the

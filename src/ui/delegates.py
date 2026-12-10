@@ -244,11 +244,12 @@ class RangeBarDelegate(CellDelegate):
 
 
 class TrendDelegate(CellDelegate):
-    """Trend column: a small polyline of the 3D/20D/60D/120D momentum
-    readings (docs/ui.md 2.2's "1Y" sparkline) -- honest about what data
-    backs it (four real change-% points, not a year of daily closes, which
-    this app doesn't fetch per watchlist row), rather than faking a smooth
-    year-long chart. A missing reading (None, a listing younger than the
+    """Trend column: a small polyline of the price 120, 60, 20, 10 and 3
+    sessions ago and now, oldest on the left (universe_table.trend_path;
+    docs/ui.md 8.129 -- until then it drew the changes themselves, 3D first,
+    so a recent fall could look like a rise). Six points worked back from the
+    momentum readings, evenly spaced, not a chart of daily closes. A price that
+    did not move is a line at mid-height. A missing reading (None, a listing younger than the
     period) is left out; the others keep their place on the x axis."""
 
     def paint(self, painter, option, index):
@@ -268,10 +269,10 @@ class TrendDelegate(CellDelegate):
 
         values = [v for _, v in pts]
         lo, hi = min(values), max(values)
-        span = (hi - lo) or 1.0
+        span = hi - lo
         n = len(data["points"])
         coords = [
-            (x0 + w * i / (n - 1), y0 + h - (v - lo) / span * h)
+            (x0 + w * i / (n - 1), y0 + h - ((v - lo) / span if span else 0.5) * h)
             for i, v in pts
         ]
 

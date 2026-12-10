@@ -82,6 +82,24 @@ def _fmt_range_end(v: float, item, mode: str) -> str:
     return f"{v:,.{digits}f}"
 
 
+def trend_path(readings: list, mode: str) -> list:
+    """The Trend cell's points: where the price stood 120 / 60 / 20 / 10 / 3
+    sessions ago and now, left to right, against the price now (docs/ui.md
+    8.129). `readings`: the changes in _MOMENTUM_COLS order (3D .. 120D). A %
+    change r puts the old price at 1 / (1 + r/100) of the current one; a bp or
+    level change is the difference itself. None where there is no reading; a
+    row without any has no "now" either."""
+    def back(r):
+        if r is None:
+            return None
+        if mode != 'pct':
+            return -r
+        return 1 / (1 + r / 100) if r > -100 else None
+    past = [back(r) for r in reversed(readings)]
+    now = 1.0 if mode == 'pct' else 0.0
+    return past + [now if any(p is not None for p in past) else None]
+
+
 def _usd_market_cap(item) -> float:
     """A US row's market cap in USD: `usd_market_cap`, else (rows cached before
     2026-11-18) the KRW cap converted back at the row's own price ratio."""
@@ -135,11 +153,15 @@ def _fmt_pbr(val: float) -> str:
     return f"{val:.2f}" if a < 10 else f"{val:.1f}" if a < 100 else f"{val:.0f}"
 
 
-def _index_pbr_tip(basis: dict, n: int) -> str:
-    """An index row's PBR tooltip: what the value is summed from."""
+def _index_ratio_tip(basis: dict, n: int, per: bool = False) -> str:
+    """An index row's PBR (`per`: PER) tooltip: what the value is summed from."""
     market = market_display(basis.get("market", ""))
     approx = basis.get("market") == "NASDAQ 150"
-    text = tr(f"{market} {n}종목의 시총 합 ÷ 자본 합", f"Total market cap / total book value of {n} {market} rows")
+    if per:
+        text = tr(f"{market} {n}종목의 시총 합 ÷ 순이익 합 (적자 포함)",
+                  f"Total market cap / total earnings of {n} {market} rows (losses included)")
+    else:
+        text = tr(f"{market} {n}종목의 시총 합 ÷ 자본 합", f"Total market cap / total book value of {n} {market} rows")
     if approx:
         text += tr(" (Nasdaq 종합지수 근사)", " (approximates the Nasdaq Composite)")
     return text
@@ -780,7 +802,7 @@ class StockTable(QTableWidget):
         (docs/ui.md 2.2). Index/yield/commodity rows share the table with
         equities; change_mode picks the price/change formatting and the
         cap/PER/PBR cells show "-" where the concept does not apply (an equity
-        index row has a PBR summed from its market's rows, ui.index_valuation)."""
+        index row has a PER and PBR summed from its market's rows, ui.index_valuation)."""
         mode = item.get('change_mode', 'pct')       # 'pct' | 'bp' (yields) | 'abs' (VIX/WTI levels)
         price_raw, price_text = _price_value_and_text(item, mode)
         changes = item.get('changes', {})
@@ -797,7 +819,7 @@ class StockTable(QTableWidget):
         # has no "ma60_div" and shows "-" until the refresh recomputes it.
         self._set_ma_div_cell(row, COL_MA60DIV, changes.get("ma60_div"))
         trend_points = self._set_momentum_cells(row, changes, mode)
-        self._set_trend_cell(row, trend_points)
+        self._set_trend_cell(row, trend_points, mode)
 
     def _set_identity_cell(self, row, item, highlights, mode):
         """col 0: identity (name + "ticker · market" meta + status badge) --
@@ -862,16 +884,19 @@ class StockTable(QTableWidget):
 
     def _set_cap_cell(self, row, item):
         """COL_CAP: Cap (market_cap is in KRW; 100,000,000 = 100M KRW). Index,
-        yield and commodity rows have no market cap. US rows show their cap in
+        yield and commodity rows have no market cap, and one the sources gave
+        none for (0: an added ETF) shows the same "-", which no range filter
+        matches (docs/ui.md 8.129). US rows show their cap in
         dollars ($3,410.0B, user direction 2026-11-18, docs/ui.md 8.31) with the
         KRW figure on the tooltip and sort by it, as a block after the Korean
         rows (_MarketCapItem); the 시총 range filter stays in KRW 억 for all."""
         cap_eok = None
         if not item.get('is_index'):
             try:
-                cap_eok = int(item.get('market_cap', 0)) // 100_000_000
+                cap = int(item.get('market_cap', 0))
+                cap_eok = cap // 100_000_000 if cap > 0 else None
             except (TypeError, ValueError, OverflowError):
-                cap_eok = 0
+                pass
         if cap_eok is None:
             cap_item = _empty_numeric_item()
         else:
@@ -910,8 +935,10 @@ class StockTable(QTableWidget):
         different axis from the PROFIT/LOSS up/down convention, so it
         intentionally does not reuse those two colors. A negative PER (a
         loss-making company, shown as is since 2026-11-20) is warning-red too,
-        never the "cheap" green."""
-        for col, key in ((COL_TPER, 'trailing_per'), (COL_FPER, 'forward_per')):
+        never the "cheap" green. An index row's cells say in a tooltip how many
+        of its market's rows the value is summed from (docs/ui.md 8.130)."""
+        basis = item.get('per_basis') if item.get('is_index') else None
+        for col, key, n_key in ((COL_TPER, 'trailing_per', 'n'), (COL_FPER, 'forward_per', 'fn')):
             val = item.get(key)
             if val is not None:
                 cell = NumericItem(f"{val:.1f}", float(val))
@@ -920,6 +947,8 @@ class StockTable(QTableWidget):
                 if col == COL_TPER:
                     color = WARN if val < 0 or val > 60 else OK if val < 12 else TEXT
                     cell.setForeground(QColor(color))
+                if basis:
+                    cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0), per=True))
             else:
                 cell = _empty_numeric_item()
             self.setItem(row, col, cell)
@@ -939,7 +968,7 @@ class StockTable(QTableWidget):
                 if col == COL_TPBR:
                     cell.setForeground(QColor(WARN if val < 0 or val > 5 else OK if val < 1 else TEXT))
                 if basis:
-                    cell.setToolTip(_index_pbr_tip(basis, basis.get(n_key, 0)))
+                    cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0)))
             else:
                 cell = _empty_numeric_item()
             self.setItem(row, col, cell)
@@ -971,16 +1000,16 @@ class StockTable(QTableWidget):
             self._set_change_cell(row, col, val, mode)
         return trend_points
 
-    def _set_trend_cell(self, row, trend_points):
-        """COL_TREND: Trend -- a small chart of the five momentum readings
-        (_MOMENTUM_COLS) (docs/ui.md's "1Y" sparkline, honestly relabeled:
-        see TrendDelegate). Sorts by the 120D reading, a row without one below
-        every other; colored by the longest reading it has."""
+    def _set_trend_cell(self, row, trend_points, mode):
+        """COL_TREND: Trend -- the price path the five momentum readings
+        (_MOMENTUM_COLS) tell of, oldest to now (trend_path, TrendDelegate).
+        Sorts by the 120D reading, a row without one below every other; colored
+        by the longest reading it has."""
         known = [p for p in trend_points if p is not None]
         last = trend_points[-1] if trend_points else None
         trend_item = NumericItem("", float('-inf') if last is None else last)
         trend_item.setData(Qt.ItemDataRole.UserRole, {
-            "points": trend_points,
+            "points": trend_path(trend_points, mode),
             "color": PROFIT if known and known[-1] >= 0 else LOSS,
         })
         self.setItem(row, COL_TREND, trend_item)

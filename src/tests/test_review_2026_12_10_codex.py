@@ -221,8 +221,9 @@ class TestMissingChanges(_Clock):
         self.assertEqual((text("NEW", COL_CHG), text("NEW", COL_D120)), ("+0.0%", "-"))
         self.assertEqual((text("HALT", COL_CHG), text("HALT", COL_D120)), ("+0.0%", "+0.0%"))
         self.assertEqual((text("FAIL", COL_CHG), text("FAIL", COL_D120)), ("-", "-"))
+        # Oldest to now (docs/ui.md 8.129): only the price 3 sessions ago and now are known.
         self.assertEqual(table.item(at["NEW"], COL_TREND).data(Qt.ItemDataRole.UserRole)["points"],
-                         [2.0, None, None, None, None])
+                         [None, None, None, None, 1 / 1.02, 1.0])
         flat = {"market": "ALL", "ranges": {"d120": [-1, 1]}}
         self.assertEqual([t for t in at if matches(table.row_values(at[t]), flat)], ["HALT"])
 

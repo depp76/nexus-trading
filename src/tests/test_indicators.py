@@ -153,8 +153,13 @@ class TestFetchHistoricalChanges(unittest.TestCase):
         ch = fetch_historical_changes("T", cp, self.df, mode="pct")
         old_5d = self.closes[self.n - 1 - 5]
         self.assertAlmostEqual(ch["5d"], (cp - old_5d) / old_5d * 100)
-        self.assertAlmostEqual(ch["52w_high"], max(self.closes))
-        self.assertAlmostEqual(ch["52w_high_diff"], (cp - max(self.closes)) / max(self.closes) * 100)
+        # cp is above every close: the new high is the end of the range (docs/ui.md 8.129).
+        self.assertAlmostEqual(ch["52w_high"], cp)
+        self.assertEqual(ch["52w_high_diff"], 0.0)
+        self.assertAlmostEqual(ch["52w_low_diff"], (cp - min(self.closes)) / min(self.closes) * 100)
+        below = fetch_historical_changes("T", self.closes[-1] - 10.0, self.df, mode="pct")
+        self.assertAlmostEqual(below["52w_high"], max(self.closes))
+        self.assertAlmostEqual(below["52w_high_diff"], (self.closes[-1] - 10.0 - max(self.closes)) / max(self.closes) * 100)
         # The last bar is the current session: its close in the MA windows is cp, not the
         # bar's (possibly stale intraday) close (fable data-layer review 2026-12-09, fix 9).
         self.assertAlmostEqual(ch["ma20_div"], cp / ((sum(self.closes[-20:-1]) + cp) / 20) * 100)
@@ -167,7 +172,7 @@ class TestFetchHistoricalChanges(unittest.TestCase):
         ch = fetch_historical_changes("KR3YT", cp, self.df, mode="bp")
         old_5d = self.closes[self.n - 1 - 5]
         self.assertAlmostEqual(ch["5d"], (cp - old_5d) * 100)
-        self.assertAlmostEqual(ch["52w_high_diff"], (cp - max(self.closes)) * 100)
+        self.assertEqual(ch["52w_high_diff"], 0.0)      # a new high (docs/ui.md 8.129)
         self.assertAlmostEqual(ch["52w_low_diff"], (cp - min(self.closes)) * 100)
         # MA divergence is a pct-mode-only concept
         self.assertEqual(ch["ma20_div"], 0.0)
@@ -179,7 +184,7 @@ class TestFetchHistoricalChanges(unittest.TestCase):
         ch = fetch_historical_changes("VIX", cp, self.df, mode="abs")
         # abs mode: period columns are the change in the instrument's own unit
         self.assertAlmostEqual(ch["5d"], cp - self.closes[self.n - 1 - 5])
-        self.assertAlmostEqual(ch["52w_high_diff"], cp - max(self.closes))
+        self.assertEqual(ch["52w_high_diff"], 0.0)      # a new high (docs/ui.md 8.129)
         self.assertAlmostEqual(ch["52w_low_diff"], cp - min(self.closes))
         self.assertEqual(ch["ma20_div"], 0.0)
 

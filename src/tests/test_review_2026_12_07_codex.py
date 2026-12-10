@@ -266,9 +266,10 @@ class TestFinding5IndicatorsFollowTheShownPrice(_UniverseBuild):
         self.assertAlmostEqual(row["changes"]["ma20_div"], _DIV20)
         self.assertAlmostEqual(row["changes"]["ma60_div"], _DIV60)
         # What describes the shown price moves with it: the change against the
-        # session before, the distance from the 52-week high, the price multiples.
+        # session before, the 52-week range (105 is its new high, docs/ui.md 8.129), the price multiples.
         self.assertAlmostEqual(row["changes"]["1d"], 5.0)
-        self.assertAlmostEqual(row["changes"]["52w_high_diff"], 5.0)
+        self.assertEqual((row["changes"]["52w_high"], row["changes"]["52w_high_diff"]), (105.0, 0.0))
+        self.assertAlmostEqual(row["changes"]["52w_low_diff"], 5.0)
         self.assertAlmostEqual(row["trailing_pbr"], 2.1)
 
     def test_full_refresh(self):

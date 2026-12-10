@@ -7,7 +7,7 @@ import polars as pl
 import numpy as np
 import logging
 
-from data.cache import start_date, is_kr_code, _CHANGE_KEYS, _TD_PERIODS
+from data.cache import start_date, is_kr_code, _CHANGE_KEYS, _HIST_CACHE_STALE_TTL, _TD_PERIODS
 from data.frames import _to_polars
 from data.history import get_historical_data
 
@@ -168,7 +168,10 @@ def _change_vs(current_price, ref, mode):
 
 
 def _fill_52w(changes, df, current_price, mode, today):
-    """52-week high/low (closing prices) and the current price's distance from each."""
+    """52-week high/low and the current price's distance from each: closing
+    prices and the current price itself, so a new high or low made today is the
+    end of the range, not a price outside it (docs/ui.md 8.129). `today`: now on
+    the clock the bars are dated by (_session_clock)."""
     cutoff_52w = (today - timedelta(days=365)).date()
     df_52w = df.filter(pl.col("Date") >= cutoff_52w)
     if df_52w.is_empty():
@@ -177,6 +180,10 @@ def _fill_52w(changes, df, current_price, mode, today):
     low_val  = df_52w.select(pl.col("Close").min()).item()
     high_52w = float(high_val) if high_val is not None else 0.0
     low_52w  = float(low_val)  if low_val  is not None else 0.0
+    if high_52w > 0:
+        high_52w = max(high_52w, current_price)
+    if low_52w > 0:
+        low_52w = min(low_52w, current_price)
     changes["52w_high"] = high_52w
     changes["52w_low"]  = low_52w
 
@@ -269,6 +276,16 @@ def _session_clock(ticker: str) -> datetime:
 _KR_LIMIT = 0.30
 
 
+def session_settled(ticker: str, day: date, now: datetime | None = None) -> bool:
+    """True once a daily history read now has the final bar of the session `day`:
+    _SETTLED_AT on the ticker's exchange clock plus _HIST_CACHE_STALE_TTL, for
+    which a frame cached just before that time is still served."""
+    tz, settled = _SETTLED_AT[is_kr_code(ticker) or ticker in _ASIAN_DAY_TICKERS]
+    local = now or datetime.now(tz)
+    local = (local.astimezone(tz) if local.tzinfo else local) - _HIST_CACHE_STALE_TTL
+    return local.date() > day or (local.date() == day and local.time() >= settled)
+
+
 def reversal_pattern(df, ticker: str, now: datetime | None = None) -> dict | None:
     """The one-day reversal on the latest settled session of `df` (a daily
     OHLCV frame of `ticker`), or None when it cannot be judged: fewer than two
@@ -353,8 +370,7 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
         if df.is_empty():
             return changes
 
-        today = datetime.now()
-        _fill_52w(changes, df, current_price, mode, today)
+        _fill_52w(changes, df, current_price, mode, _session_clock(ticker))
         if mode == 'pct':
             changes["reversal"] = reversal_pattern(df, ticker)
 

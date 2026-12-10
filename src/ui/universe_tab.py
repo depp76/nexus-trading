@@ -49,7 +49,7 @@ from threads.universe_threads import (
 from threads.strategy_threads import SignalPicksThread, CANCELLED_MESSAGE
 from strategy import signal_api
 from ui.universe_table import StockTable
-from ui.index_valuation import apply_index_pbr
+from ui.index_valuation import apply_index_valuation
 from ui.heat_legend import HeatLegend
 from ui.filter_popups import SignalPanel
 from ui.universe_views import (
@@ -503,8 +503,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         version in _on_universe_lightweight_loaded. Index/yield/commodity
         rows are ordinary rows here (user direction 2026-09-19; the
         docs/ui.md 2.4 Market rail they used to live in is gone). The index
-        rows' PBR is summed again from the rows now here (ui.index_valuation)."""
-        apply_index_pbr(self.all_data)
+        rows' PER and PBR are summed again from the rows now here (ui.index_valuation)."""
+        apply_index_valuation(self.all_data)
         self.table.load_data(self.all_data, self.custom_settings.get("highlights", {}))
 
     def delete_stock(self, ticker):
@@ -1193,8 +1193,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     # session (VKOSPI, data.market.refresh_close_only_rows, 8.122). "quote_day":
     # the day the row's quote traded, so a new session at an unchanged price
     # still gets its change recomputed (threads.universe_threads._new_quote_day).
+    # "cap_price": the price the market cap stands at (data.cache.refresh_row_cap);
+    # "reversal_day": the settled session the reversal was brought up to (8.129).
     _LW_FIELDS = ("price", "usd_price", "changes", "trailing_per", "forward_per",
-                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas", "as_of", "quote_day")
+                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas", "as_of", "quote_day",
+                  "market_cap", "usd_market_cap", "cap_price", "reversal_day")
 
     def _on_universe_lightweight_loaded(self, updated_data):
         if stale_sender(self, "_lw_fetch_thread"):
@@ -1229,8 +1232,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             for key in self._LW_FIELDS:
                 if key in new:
                     row[key] = new[key]
-        # The index rows' PBR follows their members' new PBRs.
-        changed_rows.update(apply_index_pbr(self.all_data))
+        # The index rows' PER and PBR follow their members' new prices.
+        changed_rows.update(apply_index_valuation(self.all_data))
         highlights = self.custom_settings.get("highlights", {})
 
         # Save current scroll position

@@ -147,7 +147,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Universe tab passes a `SignalContext` (its rows, its `SignalCache`, the pinned variant) through
   `StockMaDialog(signal_ctx=...)`),
   `table_items.py` `ColSpec`/`NumericItem`,
-  `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `index_valuation.py` (pure: the index rows' tPBR/fPBR as
+  `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `index_valuation.py` (pure: the index rows' tPER/fPER (docs/ui.md 8.130) and tPBR/fPBR as
   their market's Universe rows' total cap / total book, docs/ui.md 8.36), `universe_table.py` `StockTable`,
   `filter_popups.py` `SignalPanel` (the 전략 신호 panel since 2026-12-06, docs/ui.md 8.95: strategy radios that pin a variant's lists + the range conditions that filter; it replaced the 신호 포착 button's `SignalScanPopup` and the 전략 신호 `QMenu`; the unused column `FilterPopup` was removed on 2026-12-03), `table_headers.py` `GroupedHeaderView`,
   `heat_legend.py` `HeatLegend` (the old `widgets.py` re-export of these was removed on 2026-11-26), `delegates.py`
@@ -304,7 +304,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so UI and thread code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (52 as of 2026-12-10; trimmed from 79 on
+  lists only the names callers outside `data/` use (54 as of 2026-12-10; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash

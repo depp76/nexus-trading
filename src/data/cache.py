@@ -545,6 +545,29 @@ def pbr_fields(item: dict, bps_trailing, bps_forward, book_price=None) -> dict:
     return out
 
 
+def refresh_row_cap(item: dict, price) -> None:
+    """Move a Universe row's market cap with `price`, from the price it was
+    taken at (`cap_price`, set by the full refresh) -- for a KR row the KRX
+    price, not NXT's, the basis of Naver's cap (docs/ui.md 8.97, 8.129); for a
+    US row the USD price, its KRW cap at the row's own rate. A row without a
+    cap or `cap_price` (cached before 2026-12-10) and an unusable price leave
+    it as it is."""
+    new, base = safe_float(price, 0.0), safe_float(item.get("cap_price"), 0.0)
+    if not (0 < new < math.inf and 0 < base < math.inf) or new == base:
+        return
+    usd = item.get("currency") == "$"
+    key = "usd_market_cap" if usd else "market_cap"
+    cap = safe_float(item.get(key), 0.0)
+    if not 0 < cap < math.inf:
+        return
+    item["cap_price"] = new
+    item[key] = cap * new / base
+    if usd:
+        usd_price = safe_float(item.get("usd_price"), 0.0)
+        if usd_price > 0:
+            item["market_cap"] = item[key] * safe_float(item.get("price"), 0.0) / usd_price
+
+
 def refresh_row_per(item: dict) -> None:
     """Recompute a Universe row's tPER / fPER and tPBR / fPBR from its current
     price and the EPS / BPS the full refresh stored (`eps_trailing` /
