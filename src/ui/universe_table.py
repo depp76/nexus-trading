@@ -17,7 +17,7 @@ from PyQt6 import sip
 from i18n import tr
 from ui.common import create_font, FONT_BODY, _EmptyHint
 from ui.delegates import IdentityDelegate, NoFocusDelegate, RangeBarDelegate, TrendDelegate
-from ui.universe_views import matches as view_matches, market_display
+from ui.universe_views import matches as view_matches
 from ui.colors import fg_for, heatmap_bg, PROFIT, LOSS, FLAT, OK, WARN
 from ui.theme import TEXT, TEXT_EMPTY, LINE_GROUP
 from ui.table_items import NumericItem
@@ -157,15 +157,12 @@ def _index_ratio_tip(basis: dict, n: int, per: bool = False, forward: bool = Fal
     """An index row's PBR (`per`: PER) tooltip: what the value is summed from.
     A `forward` one adds how much of the market its companies are and their
     trailing ratio, the one it compares with (docs/ui.md 8.131)."""
-    market = market_display(basis.get("market", ""))
-    approx = basis.get("market") == "NASDAQ 150"
+    market = basis.get("market", "")
     if per:
         text = tr(f"{market} {n}종목의 시총 합 ÷ 순이익 합 (적자 포함)",
                   f"Total market cap / total earnings of {n} {market} rows (losses included)")
     else:
         text = tr(f"{market} {n}종목의 시총 합 ÷ 자본 합", f"Total market cap / total book value of {n} {market} rows")
-    if approx:
-        text += tr(" (Nasdaq 종합지수 근사)", " (approximates the Nasdaq Composite)")
     share, same = basis.get("f_share"), basis.get("f_trailing")
     if forward and share is not None:
         text += tr(f"\n추정치가 있는 종목만: 시총의 {share:.0%}", f"\nOnly rows with an estimate: {share:.0%} of the cap")
@@ -983,6 +980,10 @@ class StockTable(QTableWidget):
                     cell.setToolTip(_index_ratio_tip(basis, basis.get(n_key, 0), forward=n_key == 'fn'))
             else:
                 cell = _empty_numeric_item()
+                us_index = bool(basis) and basis.get("market") in ("NASDAQ 100", "S&P500")
+                if col == COL_FPBR and (us_index or item.get("currency") == "$" and not item.get("is_index")):
+                    cell.setToolTip(tr("미국 종목은 추정 BPS를 주는 곳이 없어 계산하지 않습니다",
+                                       "Not calculated: no source gives a book value estimate for US stocks"))
             self.setItem(row, col, cell)
 
     def _set_ma_div_cell(self, row, col, raw):

@@ -28,7 +28,7 @@ from data.cache import (
 from data.frames import _to_polars
 from data.indicators import _round_clock, fetch_historical_changes
 from data.history import get_historical_data
-from data.listing import get_stock_listing
+from data.listing import get_nasdaq100, get_stock_listing
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import fetch_naver_us_bps_batch
 
@@ -230,6 +230,7 @@ class _UsChunkMeta:
     forward_per: dict = field(default_factory=dict)
     eps_trailing: dict = field(default_factory=dict)   # USD, for data.cache.refresh_row_per
     eps_forward: dict = field(default_factory=dict)
+    bps: dict = field(default_factory=dict)            # USD, quote_bps
 
 
 def _is_valid_pe(v) -> bool:
@@ -311,6 +312,7 @@ def _apply_v7_quotes(yf_symbols: list, meta: _UsChunkMeta) -> None:
         quotes = yf_quote_batch(yf_symbols, timeout=25, chunk_size=len(yf_symbols) or 1)
         for sym, item in quotes.items():
             _set_price(meta, sym, item.get("regularMarketPrice"), quote_traded_on(item))
+            meta.bps[sym] = quote_bps(item)
             mc = item.get("marketCap") or item.get("totalAssets") or 0
             meta.market_cap[sym] = float(mc)
             n = item.get("longName") or item.get("shortName")
@@ -331,6 +333,38 @@ def _apply_v7_quotes(yf_symbols: list, meta: _UsChunkMeta) -> None:
             _set_forward(meta, sym, quotes[sym].get("regularMarketPrice"), eps)
     except PAYLOAD_ERRORS:
         logger.warning("YF v7 quote fetch error (chunk)", exc_info=True)
+
+
+# Below this price / book the two are of different share classes: Yahoo gives
+# BRK-B the book value of a BRK-A share (0.001x).
+_MIN_YAHOO_PBR = 0.02
+
+
+def quote_bps(quote: dict):
+    """Yahoo's book value per share (USD) from a v7 quote or yfinance info, or None
+    where it is not the traded share's. It is common equity per share, where
+    Naver's PBR also counts preferred stock (VST 12.0x against 7.3x; docs/ui.md
+    8.134). A company reporting in another currency has it in that currency per
+    ordinary share (ASML 1,124x, TSM 66x). A dollar-reporting ADR of several
+    ordinary shares (HSBC, BP, DEO) cannot be told from a quote: callers ask
+    only for index constituents, or for a company known to be American."""
+    price, bps = quote.get("regularMarketPrice") or quote.get("currentPrice"), quote.get("bookValue")
+    if quote.get("currency") != "USD" or quote.get("financialCurrency") != "USD":
+        return None
+    if not (_is_valid_pe(price) and _is_valid_pe(bps)) or price <= 0 or bps == 0 or abs(price / bps) < _MIN_YAHOO_PBR:
+        return None
+    return float(bps)
+
+
+def fill_missing_bps(bps: dict, nasdaq_first: bool) -> dict:
+    """`bps` ({symbol: Yahoo's BPS or None}) with Naver's where Yahoo has none."""
+    missing = [s for s, v in bps.items() if v is None]
+    try:
+        return {**bps, **fetch_naver_us_bps_batch(missing, nasdaq_first)}
+    except Exception:
+        # boundary: tPBR is optional; a failed batch leaves those cells empty, the rows stay.
+        logger.warning("Naver US book values failed for %d symbols", len(missing), exc_info=True)
+        return bps
 
 
 def _set_price(meta: _UsChunkMeta, sym: str, price, traded_on=None) -> None:
@@ -555,6 +589,7 @@ def _process_us_symbol(symbol: str, name: str, meta: _UsChunkMeta, run: _UsBulkR
             "forward_per": meta.forward_per.get(yf_symbol),
             "eps_trailing": meta.eps_trailing.get(yf_symbol),
             "eps_forward": meta.eps_forward.get(yf_symbol),
+            "bps_trailing": meta.bps.get(yf_symbol),
         }
         if traded_on is not None:
             row["quote_day"] = traded_on.isoformat()
@@ -608,10 +643,6 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
     )
 
     results = []
-    # tPBR (2026-11-30): Naver's book value per share, fetched next to the chunks.
-    book_exe = ThreadPoolExecutor(max_workers=1)
-    f_bps = book_exe.submit(fetch_naver_us_bps_batch, [s for s, _ in symbols_with_names],
-                            "NASDAQ" in market_name.upper())
     try:
         with ThreadPoolExecutor(max_workers=min(num_chunks, 6)) as executor:
             for rs in executor.map(lambda c: _process_us_chunk(c, run), chunks):
@@ -620,13 +651,7 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
         # Release this run's staged frames even when a chunk raised; a key an
         # overlapping run (NASDAQ + S&P 500) still holds stays until it finishes.
         yf_bulk_release(run.yf_bulk_keys_added)
-        book_exe.shutdown(wait=False)
-    try:
-        bps_by_symbol = f_bps.result()
-    except Exception:
-        # boundary: tPBR is optional; a failed batch leaves the cells empty, the rows stay.
-        logger.warning("Naver US book values failed for %s", market_name, exc_info=True)
-        bps_by_symbol = {}
+    bps_by_symbol = fill_missing_bps({r["ticker"]: r["bps_trailing"] for r in results}, "NASDAQ" in market_name.upper())
     for row in results:
         # No consensus book value is published for US names: fPBR stays empty.
         row.update(pbr_fields(row, bps_by_symbol.get(row["ticker"]), None))
@@ -639,8 +664,11 @@ _LISTING_CLASS_SHARES = {"BRKB": "BRK.B", "BFB": "BF.B"}
 
 
 def _us_listing_symbols(market: str, top_n: int) -> list:
-    """[(symbol, listing name)] of the `top_n` names of a US universe market, [] without a listing."""
-    df_list = get_stock_listing("NASDAQ" if market == "NASDAQ 150" else market)
+    """[(symbol, listing name)] of a US universe market, at most `top_n`: the Nasdaq-100's
+    constituents (docs/ui.md 8.133) or the head of `market`'s listing. [] without a list."""
+    if market == "NASDAQ 100":
+        return get_nasdaq100()[:top_n]
+    df_list = get_stock_listing(market)
     if df_list.empty:
         return []
     _VALID_SYM = re.compile(r'^[A-Z]{1,5}(\.[A-Z]{1,2})?$')
@@ -651,7 +679,7 @@ def _us_listing_symbols(market: str, top_n: int) -> list:
 
 def fetch_us_index_members(market: str, top_n: int) -> list:
     """The rows an index's PER / PBR is summed from (ui.index_valuation) for a US
-    market that is switched off: Yahoo quotes and Naver's book values only, no
+    market that is switched off: Yahoo quotes, and Naver's book value where Yahoo has none; no
     daily bars (docs/ui.md 8.131). Caps and books are in USD here -- the sums are
     ratios -- so no exchange rate is asked. Raises on a failed quote request."""
     names = dict(_us_listing_symbols(market, top_n))
@@ -659,7 +687,7 @@ def fetch_us_index_members(market: str, top_n: int) -> list:
         return []
     quotes = yf_quote_batch([s.replace(".", "-") for s in names])
     forward = quote_current_year_eps(quotes)
-    bps = fetch_naver_us_bps_batch(list(names), "NASDAQ" in market)
+    bps = fill_missing_bps({s: quote_bps(quotes.get(s.replace(".", "-")) or {}) for s in names}, "NASDAQ" in market)
     rows = []
     for sym, name in names.items():
         yf_sym = sym.replace(".", "-")
@@ -676,11 +704,8 @@ def fetch_us_index_members(market: str, top_n: int) -> list:
     return rows
 
 
-def fetch_us_market_data(market="NASDAQ 150", top_n=200, progress_callback=None):
-    """The `top_n` names of a US universe market. "NASDAQ 150" is the head of the
-    NASDAQ exchange listing, not the Nasdaq-100 index (its Wikipedia
-    constituents table, unreachable for a while, was dropped with the key
-    rename on 2026-11-26, docs/ui.md 8.32); any other market its own listing."""
+def fetch_us_market_data(market="NASDAQ 100", top_n=200, progress_callback=None):
+    """The rows of a US universe market (_us_listing_symbols)."""
     try:
         symbols_with_names = _us_listing_symbols(market, top_n)
         if not symbols_with_names:

@@ -9,13 +9,13 @@ class TestMergeMarketRows(unittest.TestCase):
     def test_duplicate_ticker_is_one_row_under_the_first_market(self):
         all_data = [{"ticker": "^IXIC", "is_index": True}]
         results = {
-            "NASDAQ 150": [{"ticker": "AAPL", "market": "NASDAQ 150"}],
+            "NASDAQ 100": [{"ticker": "AAPL", "market": "NASDAQ 100"}],
             "S&P500": [{"ticker": "AAPL", "market": "S&P500"}, {"ticker": "XOM", "market": "S&P500"}],
         }
-        empty = _merge_market_rows(all_data, results, ("NASDAQ 150", "S&P500"))
+        empty = _merge_market_rows(all_data, results, ("NASDAQ 100", "S&P500"))
         self.assertEqual(empty, [])
         self.assertEqual([r["ticker"] for r in all_data], ["^IXIC", "AAPL", "XOM"])
-        self.assertEqual(all_data[1]["market"], "NASDAQ 150")
+        self.assertEqual(all_data[1]["market"], "NASDAQ 100")
         self.assertEqual(all_data[1]["also_in"], ["S&P500"])
 
     def test_empty_or_missing_market_is_reported(self):
@@ -31,7 +31,7 @@ class TestQuoteSources(unittest.TestCase):
         rows = [
             {"ticker": "005930", "market": "KOSPI"},
             {"ticker": "247540", "market": "KOSDAQ"},
-            {"ticker": "AAPL", "market": "NASDAQ 150"},
+            {"ticker": "AAPL", "market": "NASDAQ 100"},
             {"ticker": "^KS11", "is_index": True},
             {"ticker": "^GSPC", "is_index": True},
             {"ticker": "CL=F", "is_index": True},

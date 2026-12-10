@@ -646,7 +646,7 @@ class TestTab(unittest.TestCase):
         from ui.dialogs.stock_ma import StockMaDialog
         df = pl.DataFrame({"Date": [dt.date(2025, 1, 2)], "Close": [1.0]})
         kr = StockMaDialog("005930", "삼성전자", "KOSPI", df)
-        us = StockMaDialog("AAPL", "Apple", "NASDAQ 150", df)
+        us = StockMaDialog("AAPL", "Apple", "NASDAQ 100", df)
         self.addCleanup(kr.close)
         self.addCleanup(us.close)
         self.assertEqual([kr.tabs.tabText(i) for i in range(kr.tabs.count())], ["차트", "기업 정보"])

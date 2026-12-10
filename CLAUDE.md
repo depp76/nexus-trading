@@ -8,7 +8,7 @@ A single-user PyQt6 desktop app for tracking a Korean/US equity portfolio, with 
 top-level tabs: "Dashboard" (first, the tab the app opens on; read-only: the Universe's KOSPI/KOSDAQ/S&P500/Nasdaq
 index rows (two market strips since 8.108, with the KOSPI/KOSDAQ breadth and foreign flows, SOX, USD/KRW; DXY, KR 3Y and the PBR / S&P 500 equal-weight tooltips since 8.110; one strip a country since 8.116 -- Korea (indices, breadth, VKOSPI, USD/KRW, KR 3Y, the foreign / institutional / KOSPI 200 futures / program flows), the US (indices, VIX, DXY, US 10Y, WTI)) and Total Asset's result, with an invested-money donut, the weekly wealth (securities + withdrawn) and a TWR vs KOSPI chart; docs/ui.md 8.76, 8.88), "Trading Universe" (KOSPI/KOSDAQ watchlist with live prices and indicators;
 NASDAQ and S&P500 can be switched on in its market toggles, off by default; docs/ui.md 2.1. The NASDAQ toggle
-("NASDAQ 150", stored key `NASDAQ 150` since 2026-11-26, `NASDAQ 100` before and migrated on load) is the 150 largest NASDAQ-listed names, ADRs included, not the Nasdaq-100 index; docs/ui.md 8.32), "Trading History"
+("NASDAQ 100", stored key `NASDAQ 100`; `NASDAQ 150` from 2026-11-26 to 2026-12-10, migrated on load) is the Nasdaq-100's constituents from Nasdaq's site (`data.listing.get_nasdaq100`; docs/ui.md 8.133), "Trading History"
 (manually-entered trade log backed by SQLite), "Total Asset" ("Total Assets" until 2026-12-04, docs/ui.md 8.65; older notes keep the old name) (total assets rebuilt day by day from the
 cash-flow ledger, the trades and daily closes, weekly vs. KOSPI in KRW or USD; docs/ui.md 8.44) and "Strategy" (research backtests; one sub-tab per strategy package, currently
 only Trend Following). Nothing places orders. Since 2026-12-04 (docs/ui.md 8.66) Trading History is the stock
@@ -365,7 +365,7 @@ plus the legacy `trading_record.json` (read once by
 `_migrate_asset_records_json`, which skips it when absent; the file was deleted on 2026-11-26 — the import records completion in
 `portfolio.db`'s `migrations` table so deleted rows are never re-imported), and
 the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `cd91.json`,
-`krx_calendar.json`, and
+`krx_calendar.json`, `nasdaq100.json` (the Nasdaq-100 constituents, served when the request fails), and
 `jp10y.json`, the last MOF JP 10Y series, served when the download fails), and `dart.db`
 (DART filings and financials collected over days within the API's daily limit -- rebuildable only
 slowly, so treat it as data, not a cache) with its raw replies and lock under `cache/dart/`.

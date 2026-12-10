@@ -48,6 +48,8 @@ KRX_CALENDAR_CACHE_FILE = root_path("cache", "krx_calendar.json")
 USD_KRW_BASE_CACHE_FILE = root_path("cache", "usd_krw_base.json")
 # KIS dividend schedules per stock (data/dividend_schedule.py; the 입출금 장부's dividend memo).
 KSD_DIVIDEND_CACHE_FILE = root_path("cache", "ksd_dividends.json")
+# The Nasdaq-100's constituents, last list received (data/listing.py get_nasdaq100).
+NASDAQ100_CACHE_FILE = root_path("cache", "nasdaq100.json")
 
 # DART financial statements (src/data/dart/, docs/dart_db_plan_2026-11-26.md):
 # the SQLite DB at the root (not a cache: it holds years of collected filings),

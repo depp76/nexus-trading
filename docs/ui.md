@@ -1167,7 +1167,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **범위 필터**(단위 억원)는 모든 행이 원화 시총(억) 그대로(`_filter_value`): 입력 한 칸이 시장마다 다른 단위가 되지 않게.
 - 데이터: 미국 종목 행에 `usd_market_cap`(달러, Yahoo → Naver → yfinance 순) 추가. 그 전에 저장된 캐시 행은 원화 시총을 그 행의 가격 비율(`usd_price / price`)로 되돌려 표시.
 
-### 8.32 Universe 'NASDAQ 100' → 표시 NASDAQ, 토글 NASDAQ 150 (2026-11-18)
+### 8.32 Universe 'NASDAQ 100' → 표시 NASDAQ, 토글 NASDAQ 150 (2026-11-18, 2026-12-10에 8.133으로 대체)
 
 - **이유**: 미국 NASDAQ 토글의 목록은 나스닥100 지수 구성이 아니다. `data.collectors.yahoo.fetch_us_market_data`는 위키백과 'Nasdaq-100' 문서의
   구성 종목 표를 먼저 찾는데, 그 표가 문서에서 빠져(표 18개 중 Ticker/Symbol 열 없음, 2026-11-18 확인) 조용히 대체 경로 — FDR NASDAQ 거래소 전체 상장 목록
@@ -2658,17 +2658,17 @@ gemini.md 14건 중 실제로 일어나는 6건과 검토 중 찾은 1건(클래
 - **왜 비어 있었나**: Yahoo · Naver의 지수 응답에 PER이 없고, 지수 PBR(8.36)과 달리 종목에서 합산하는 계산도 없었다.
 - **계산**(`ui/index_valuation.py` `summed_ratio`): 시총 합 ÷ 순이익 합. 주식 수 = 시총 ÷ 시총의 기준 가격(`cap_price`), 순이익 = 주식 수 × EPS, 시총 = 주식 수 × 표시 가격. 종목 집합 · 최소 50종목 · 미국 복수 클래스 한 번만은 지수 PBR과 같고, 60초 갱신을 따른다.
 - **적자 포함**(사용자 결정): 적자 기업의 순손실도 더한다(2026-12-10 KOSDAQ tPER 약 41배, 흑자만이면 약 15배). 순이익 합이 0 이하면 `-`. EPS가 없는 종목(ETF, fPER은 컨센서스 없는 종목)은 시총 · 순이익 양쪽에서 뺀다 — KOSDAQ fPER은 시총의 약 35%만 대상(8.132 뒤 약 63%).
-- 셀 툴팁에 몇 종목으로 계산했는지 표시. S&P500 · Nasdaq은 시장을 꺼도 나온다(8.131, Nasdaq은 NASDAQ 150 근사), Nasdaq 100 · Dow Jones는 항상 `-`.
+- 셀 툴팁에 몇 종목으로 계산했는지 표시. S&P500 · Nasdaq 100은 시장을 꺼도 나온다(8.131, 8.133), Nasdaq 종합 · Dow Jones는 항상 `-`.
 - 테스트: `test_review_2026_12_10_gemini.py` `TestIndexPer`.
 
 ### 8.131 Trading Universe: 꺼진 시장의 지수 PER · PBR, 지수 셀 색 · 툴팁 (2026-12-10, 사용자 결정)
 
-- **시장이 꺼져 있어도 지수 PER · PBR을 보여준다**: S&P500 · Nasdaq(및 끈 KOSPI · KOSDAQ)의 구성 종목을 배경에서 따로 받는다(`IndexMembersThread` -> `data.market.fetch_index_members`). 시세 · 시총 · EPS · BPS만 받고 일봉은 받지 않으며, 표 · 종목 수 · 필터 · 저장 파일에는 들어가지 않는다(`UniverseTab._index_members`).
+- **시장이 꺼져 있어도 지수 PER · PBR을 보여준다**: S&P500 · Nasdaq 100(및 끈 KOSPI · KOSDAQ)의 구성 종목을 배경에서 따로 받는다(`IndexMembersThread` -> `data.market.fetch_index_members`). 시세 · 시총 · EPS · BPS만 받고 일봉은 받지 않으며, 표 · 종목 수 · 필터 · 저장 파일에는 들어가지 않는다(`UniverseTab._index_members`).
 - **시점**: 전체 갱신과 함께, 시장을 끌 때, 그 뒤 60초 틱이 1시간마다(실패하면 10분 뒤, 그동안 이전 값 유지). 켠 시장은 전처럼 60초마다 표의 종목으로 계산하고, 켠 직후 행이 올 때까지는 받아 둔 종목을 쓴다.
-- 꺼진 시장의 일부만 표에 남은 행(직접 추가한 종목, NASDAQ 150과 S&P500에 함께 든 종목)으로는 지수를 계산하지 않는다.
+- 꺼진 시장의 일부만 표에 남은 행(직접 추가한 종목, NASDAQ 100과 S&P500에 함께 든 종목)으로는 지수를 계산하지 않는다.
 - **색 없음**: tPER <12 · tPBR <1 초록 등은 개별 종목의 기준이라 지수 행은 기본 글자색이다.
 - **fPER · fPBR 툴팁**: 추정치가 있는 종목의 시총 비중과 같은 종목의 tPER · tPBR을 함께 보여준다 — t 값과 f 값의 대상 종목이 달라서다.
-- 여전히 `-`: Nasdaq 100 · Dow Jones · S&P500 동일가중 · SOX(구성 종목 목록 없음), 미국 지수의 fPBR(추정 BPS 제공처 없음).
+- 여전히 `-`: Nasdaq 종합 · Dow Jones · S&P500 동일가중 · SOX(구성 종목 목록 없음), 미국 지수의 fPBR(추정 BPS 제공처 없음).
 - 테스트: `test_index_valuation_always.py`.
 
 ### 8.132 Trading Universe: 추정 EPS 보완, 지수 PER · PBR 합산 정밀도 (2026-12-10, 코드 리뷰 codex.md · 사용자 결정)
@@ -2677,3 +2677,21 @@ gemini.md 14건 중 실제로 일어나는 6건과 검토 중 찾은 1건(클래
 - **툴팁의 같은 종목 비교**: fPER · fPBR 종목 중 하나라도 실적 값이 없으면 표본이 달라지므로 tPER · tPBR 비교값을 숨긴다.
 - **지수 PBR**: 종목의 반올림된 PBR × 자본이 아니라 PER처럼 주식 수 × 가격 ÷ (주식 수 × BPS)를 합산하고 결과만 반올림한다(`index_valuation.summed_ratio`). 쓰는 곳이 없어진 `book_krw` · `fbook_krw`는 없앴다. 2026-12-10 값은 그대로(KOSPI 1.39 · KOSDAQ 2.00 · S&P500 5.25 · Nasdaq 7.75).
 - 테스트: `test_review_2026_12_10_codex_index.py`.
+
+### 8.133 Trading Universe: NASDAQ 150 → NASDAQ 100 (2026-12-10, 사용자 결정)
+
+- **목록**: NASDAQ 시장은 Nasdaq-100 지수의 구성 종목(약 101개)이다. 전에는 NASDAQ 상장 시총 상위 150개(8.32)라 지수 행의 Nasdaq 100(^NDX)과 다른 대상이었다.
+  Nasdaq 공식 사이트의 목록을 하루 한 번 받아 `cache/nasdaq100.json`에 저장하고, 실패하거나 90개 미만이면 마지막 목록을 쓴다(`data.listing.get_nasdaq100`).
+- **이름**: 저장 키 · 버튼 · 행 정보 · 상태 줄이 모두 `NASDAQ 100`. 저장된 `NASDAQ 150`은 읽을 때 바뀐다(`LEGACY_MARKET_KEYS`).
+- **지수 PER · PBR**: Nasdaq 100 행에 나온다. Nasdaq 종합은 100종목이 대표하지 않으므로 `-`(전에는 150종목 근사값).
+- **빠진 종목**: 51개(SKHY · COIN · HOOD · GM · JD 등). 종목 추가로 따로 넣을 수 있다.
+- **미국 fPBR의 `-`**: 추정 BPS를 주는 곳이 없다(Naver 해외 재무 · Yahoo 모두 실적만). 셀 툴팁에 이유를 적는다.
+- 테스트: `test_nasdaq100.py`.
+
+### 8.134 Trading Universe: 미국 종목의 tPBR을 Yahoo BPS로 (2026-12-10, 사용자 결정)
+
+- **출처**: S&P500 · NASDAQ 100 종목 중 달러로 결산하는 회사는 Yahoo의 BPS(이미 받는 시세 응답의 `bookValue`, `collectors.yahoo.quote_bps`)를 쓰고, 나머지와 값이 없거나 비정상인 종목만 Naver에 묻는다(`fill_missing_bps`). 8.36의 "해외 종목은 Naver"를 대체한다.
+- **이유**: 달러 결산 514종목 중 401개는 두 값의 차이가 1% 미만이고, 차이가 가장 큰 22개는 대차대조표(Yahoo)로 다시 계산하면 20개가 Yahoo 쪽이었다. Naver의 PBR은 우선주 자본을 포함하는 경우가 많다(VST 7.3배, 보통주 기준 12.0배).
+- **Naver를 계속 쓰는 종목**: 다른 통화로 결산하는 회사(ASML 1,124배 · TSM 66배로 틀림). 종목 추가로 넣은 종목은 미국 회사(`country`)일 때만 Yahoo — HSBC · BP · DEO처럼 달러로 결산해도 ADR 1주가 원주 여러 주면 Yahoo 값이 틀린다.
+- BRK.B는 Yahoo가 A주의 BPS를 주므로(0.001배) 쓰지 않고, Naver에도 없어 `-`다.
+- 테스트: `test_us_book_value.py`.

@@ -55,7 +55,7 @@ class TestNaverCapExchanges(unittest.TestCase):
 
     def test_each_market_asks_its_exchanges(self):
         self.assertEqual(self._asked("S&P500"), {"NYSE", "NASDAQ"})
-        self.assertEqual(self._asked("NASDAQ 150"), {"NASDAQ"})
+        self.assertEqual(self._asked("NASDAQ 100"), {"NASDAQ"})
 
 
 class TestUsBookAnswers(unittest.TestCase):
