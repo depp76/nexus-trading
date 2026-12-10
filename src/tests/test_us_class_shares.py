@@ -1,0 +1,43 @@
+"""docs/ui.md 8.135: a US class share (BRK.B) reaches FinanceDataReader, which asks
+Yahoo, in Yahoo's spelling -- adding one and opening its MA chart both failed."""
+import unittest
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+
+from data import market
+
+
+def _frame():
+    return pd.DataFrame({"Open": [1.0], "High": [1.0], "Low": [1.0], "Close": [571.5], "Volume": [1]},
+                        index=pd.DatetimeIndex(["2026-12-09"], name="Date"))
+
+
+class TestClassShares(unittest.TestCase):
+    def setUp(self):
+        self.fdr = MagicMock()
+        self.fdr.DataReader.return_value = _frame()
+        p = patch.object(market, "fdr", self.fdr)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _asked(self):
+        return self.fdr.DataReader.call_args.args[0]
+
+    def test_added_stock_price(self):
+        self.assertEqual(market._fetch_us_close("BRK.B")[1], 571.5)
+        self.assertEqual(self._asked(), "BRK-B")
+
+    def test_chart_window(self):
+        for end in (None, "2026-12-09"):
+            self.assertFalse(market._load_ohlcv_window("BF.B", "2026-12-01", end).is_empty())
+            self.assertEqual(self._asked(), "BF-B")
+
+    def test_other_symbols_are_unchanged(self):
+        for ticker in ("AAPL", "^GSPC", "CL=F", "DX-Y.NYB", "KRW=X"):
+            market._load_ohlcv_window(ticker, "2026-12-01")
+            self.assertEqual(self._asked(), ticker)
+
+
+if __name__ == "__main__":
+    unittest.main()

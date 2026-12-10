@@ -18,6 +18,7 @@ from data.cache import (
     pbr_fields,
     refresh_row_per,
     is_kr_code,
+    yahoo_symbol,
 )
 from data.frames import _to_polars
 from data.indicators import (
@@ -427,7 +428,7 @@ def _fetch_us_close(ticker):
     df_p = pl.DataFrame()
     usd_price = 0.0
     try:
-        df_pd = fdr.DataReader(ticker, start_date())
+        df_pd = fdr.DataReader(yahoo_symbol(ticker), start_date())     # BRK.B -> BRK-B (8.135)
         df_p = _to_polars(df_pd)
         if not df_p.is_empty():
             close_s = df_p.get_column("Close").drop_nulls()
@@ -687,7 +688,8 @@ def _load_ohlcv_window(ticker: str, start: str, end: str = None) -> pl.DataFrame
                 df_kr = df_kr.filter(pl.col("Date") <= end_dt)
             return df_kr
 
-    df_pd = fdr.DataReader(ticker, start, end) if end else fdr.DataReader(ticker, start)
+    symbol = yahoo_symbol(ticker)     # FDR asks Yahoo, which spells BRK.B as BRK-B (docs/ui.md 8.135)
+    df_pd = fdr.DataReader(symbol, start, end) if end else fdr.DataReader(symbol, start)
     return _to_polars(df_pd)
 
 

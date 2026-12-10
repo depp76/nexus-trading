@@ -2695,3 +2695,8 @@ gemini.md 14건 중 실제로 일어나는 6건과 검토 중 찾은 1건(클래
 - **Naver를 계속 쓰는 종목**: 다른 통화로 결산하는 회사(ASML 1,124배 · TSM 66배로 틀림). 종목 추가로 넣은 종목은 미국 회사(`country`)일 때만 Yahoo — HSBC · BP · DEO처럼 달러로 결산해도 ADR 1주가 원주 여러 주면 Yahoo 값이 틀린다.
 - BRK.B는 Yahoo가 A주의 BPS를 주므로(0.001배) 쓰지 않고, Naver에도 없어 `-`다.
 - 테스트: `test_us_book_value.py`.
+
+### 8.135 미국 클래스 주식(BRK.B · BF.B): 종목 추가와 MA 차트 (2026-12-10)
+
+- 종목 추가와 MA 차트가 일봉을 `BRK.B`로 요청해 404로 실패했다(FDR은 Yahoo에 묻고 Yahoo 표기는 `BRK-B`). 두 곳 모두 `data.cache.yahoo_symbol`로 바꿔 요청한다. 지수 · 환율 · 원자재 기호는 그대로다.
+- 테스트: `test_us_class_shares.py`.
