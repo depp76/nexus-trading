@@ -272,7 +272,7 @@ def _fetch_naver_per_single(code: str) -> tuple:
     PER is the live price over that EPS (trailing: the latest four quarters);
     it reads "N/A" when the trailing EPS is negative, so tper is None there and
     callers fill it from the EPS (data.cache.per_from_eps). Signs are kept.
-    The consensus BPS is not on this page: fetch_naver_forward_bps_batch.
+    The consensus BPS is not on this page: fetch_naver_annual_consensus_batch.
     """
     out = {"tper": None, "fper": None, "eps": None, "feps": None, "bps": None}
     try:
@@ -335,33 +335,36 @@ def _book_cached(key, fetch):
     return value
 
 
-def _fetch_forward_bps_uncached(code: str):
-    """The consensus BPS (KRW) of the first estimate column of Naver's annual table,
-    the same fiscal year as integration's 추정EPS / fPER; None when no analyst covers
-    the stock (no consensus column), _NO_ANSWER on a failed request."""
+def _fetch_annual_consensus_uncached(code: str):
+    """{"period": "2026.12", "eps", "bps"}: the first estimate column of Naver's annual
+    table (KRW, a missing figure None), the same fiscal year as integration's 추정EPS;
+    {} when no analyst covers the stock (no consensus column), _NO_ANSWER on a failed
+    request. Its EPS is there for many stocks whose 추정EPS reads "N/A", and is the same
+    figure wherever both are given (2026-12-10: 303 of 303; docs/ui.md 8.132)."""
     try:
         r = _NAVER_SESSION.get(f"https://m.stock.naver.com/api/stock/{code}/finance/annual", timeout=5)
         if r.status_code != 200:
             return _NO_ANSWER
         info = (r.json() or {}).get("financeInfo") or {}
-        keys = [t.get("key") for t in info.get("trTitleList", []) if t.get("isConsensus") == "Y"]
-        if not keys:
-            return None
-        for row in info.get("rowList", []):
-            if row.get("title") == "BPS":
-                return _naver_signed_number(((row.get("columns") or {}).get(keys[0]) or {}).get("value"))
-        return None
+        column = next((t for t in info.get("trTitleList", []) if t.get("isConsensus") == "Y"), None)
+        if column is None:
+            return {}
+        values = {row.get("title"): ((row.get("columns") or {}).get(column.get("key")) or {}).get("value")
+                  for row in info.get("rowList", [])}
+        return {"period": str(column.get("title") or column.get("key") or "").rstrip("."),
+                "eps": _naver_signed_number(values.get("EPS")), "bps": _naver_signed_number(values.get("BPS"))}
     except PAYLOAD_ERRORS:
-        logger.debug("Naver forward BPS fetch failed for code=%s", code, exc_info=True)
+        logger.debug("Naver annual consensus fetch failed for code=%s", code, exc_info=True)
         return _NO_ANSWER
 
 
-def fetch_naver_forward_bps_batch(codes: list, max_workers: int = 16) -> dict:
-    """{code: consensus BPS in KRW or None} for Korean stock codes (fPBR = price / it)."""
+def fetch_naver_annual_consensus_batch(codes: list, max_workers: int = 16) -> dict:
+    """{code: {"period", "eps", "bps"}} of Korean stock codes' first estimate year, {}
+    for a stock without one: the BPS for fPBR, the EPS where 추정EPS is missing."""
     if not codes:
         return {}
     def one(code):
-        return _book_cached(("kr_fbps", code), lambda: _fetch_forward_bps_uncached(code))
+        return _book_cached(("kr_annual", code), lambda: _fetch_annual_consensus_uncached(code)) or {}
     with ThreadPoolExecutor(max_workers=max_workers) as exe:
         return dict(zip(codes, exe.map(one, codes)))
 

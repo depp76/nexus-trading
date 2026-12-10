@@ -8,7 +8,6 @@ import polars as pl
 import requests
 
 from data import krx_calendar, market
-from data.cache import pbr_fields
 from data.collectors import kis, naver
 from data.collectors.naver import NaverQuote, _naver_quote, _naver_quote_price, fetch_naver_realtime_quotes
 from data.indicators import _current_session_index, fetch_historical_changes
@@ -223,7 +222,7 @@ class _UniverseBuild(unittest.TestCase):
         with a, b, c, \
                 mock.patch.object(market, "_kr_listing", return_value=[{"Code": "005930", "Name": "S", "Marcap": 1000}]), \
                 mock.patch.object(market, "fetch_naver_per_batch", return_value={"005930": {"tper": 5.0, "bps": 50.0}}), \
-                mock.patch.object(market, "fetch_naver_forward_bps_batch", return_value={"005930": 40.0}):
+                mock.patch.object(market, "fetch_naver_annual_consensus_batch", return_value={"005930": {"bps": 40.0}}):
             rows = market.fetch_kr_market_data("KOSPI", 1)
         self.assertEqual(len(rows), 1)
         return rows[0]
@@ -232,15 +231,14 @@ class _UniverseBuild(unittest.TestCase):
         a, b, c = self._patches(nxt_price)
         with a, b, c, \
                 mock.patch.object(market, "_fetch_naver_per_single", return_value=(None, {"tper": 5.0, "bps": 50.0})), \
-                mock.patch.object(market, "fetch_naver_forward_bps_batch", return_value={"005930": 40.0}):
+                mock.patch.object(market, "fetch_naver_annual_consensus_batch", return_value={"005930": {"bps": 40.0}}):
             return market._build_kr_stock_res("005930", "S", "KOSPI", 1000)
 
     def _tick(self, nxt_price: str) -> dict:
         from threads.universe_threads import UniverseLightweightFetchThread
         a, b, c = self._patches(nxt_price)
         rows = [{"ticker": "005930", "market": "KOSPI", "price": 100.0, "currency": "₩", "changes": {},
-                 "bps_trailing": 50.0, "bps_forward": 40.0, "market_cap": 1000, "book_krw": 500.0,
-                 "fbook_krw": 400.0}]
+                 "bps_trailing": 50.0, "bps_forward": 40.0, "market_cap": 1000}]
         out = []
         with a, b, c:
             t = UniverseLightweightFetchThread(rows)
@@ -287,35 +285,30 @@ class TestFinding5IndicatorsFollowTheShownPrice(_UniverseBuild):
 
 
 class TestFinding6BookValueOnTheKrxBasis(_UniverseBuild):
-    """market.py / cache.pbr_fields: the book value behind the index PBR is
-    market cap / (KRX price / BPS), whatever NXT trades at."""
+    """market.py: the book value behind the index PBR is market cap / KRX price
+    x BPS (ui.index_valuation; docs/ui.md 8.132), whatever NXT trades at."""
 
-    def test_pbr_fields_book_price(self):
-        row = {"price": 125.0, "market_cap": 1000, "currency": "₩"}
-        moved = pbr_fields(row, 50.0, 40.0)                       # the old arithmetic: 400 / 320
-        self.assertEqual((moved["book_krw"], moved["fbook_krw"]), (400.0, 320.0))
-        out = pbr_fields(row, 50.0, 40.0, book_price=100.0)
-        self.assertEqual((out["book_krw"], out["fbook_krw"]), (500.0, 400.0))
-        self.assertEqual((out["trailing_pbr"], out["forward_pbr"]), (2.5, 3.12))    # the shown price / BPS
-        self.assertEqual(pbr_fields(row, 50.0, 40.0, book_price=0)["book_krw"], 400.0)   # unusable: the row's price
+    @staticmethod
+    def _books(row):
+        shares = row["market_cap"] / row["cap_price"]
+        return shares * row["bps_trailing"], shares * row["bps_forward"]
 
     def test_full_refresh_book_value_does_not_move_with_the_nxt_price(self):
         for nxt_price in ("100", "125", "80"):
             with self.subTest(nxt=nxt_price):
                 row = self._full(nxt_price)
                 self.assertEqual(row["price"], float(nxt_price))
-                self.assertEqual((row["book_krw"], row["fbook_krw"]), (500.0, 400.0))
+                self.assertEqual(self._books(row), (500.0, 400.0))
 
     def test_added_stock_book_value(self):
         row = self._single("125")
-        self.assertEqual((row["price"], row["book_krw"], row["fbook_krw"]), (125.0, 500.0, 400.0))
+        self.assertEqual((row["price"], *self._books(row)), (125.0, 500.0, 400.0))
 
     def test_index_pbr_weights_are_shares_times_bps(self):
-        """ui.index_valuation sums book x the row's current PBR back into a cap:
-        with the book on the KRX basis that is shares x the shown price."""
-        from ui.index_valuation import MIN_MEMBERS, summed_pbr
+        """With the shares on the KRX basis the value is shares x the shown price."""
+        from ui.index_valuation import MIN_MEMBERS, summed_ratio
         row = self._full("125")
-        pbr, used = summed_pbr([row] * MIN_MEMBERS, "trailing_pbr", "book_krw")
+        pbr, used = summed_ratio([row] * MIN_MEMBERS, "bps_trailing", 2)
         self.assertEqual((pbr, used), (2.5, MIN_MEMBERS))                      # 10 shares x 125 / 500
 
 

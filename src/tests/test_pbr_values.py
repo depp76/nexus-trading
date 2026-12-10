@@ -40,18 +40,16 @@ class TestPbrFromBps(unittest.TestCase):
         for price, bps in ((None, 1.0), (10.0, None), (10.0, 0), (0, 1.0), (float("nan"), 1.0)):
             self.assertIsNone(pbr_from_bps(price, bps), (price, bps))
 
-    def test_fields_carry_the_krw_book_totals(self):
+    def test_fields_are_the_price_over_each_bps(self):
         from data.cache import pbr_fields
         kr = {"price": 200.0, "market_cap": 1000.0, "currency": "₩"}
         out = pbr_fields(kr, 100.0, 50.0)
         self.assertEqual((out["trailing_pbr"], out["forward_pbr"]), (2.0, 4.0))
-        self.assertEqual((out["book_krw"], out["fbook_krw"]), (500.0, 250.0))
+        self.assertEqual((out["bps_trailing"], out["bps_forward"]), (100.0, 50.0))
         us = {"price": 1400.0 * 10, "usd_price": 10.0, "market_cap": 1e6, "currency": "$"}
         out = pbr_fields(us, -5.0, None)
         self.assertEqual(out["trailing_pbr"], -2.0)
-        self.assertEqual(out["book_krw"], -5e5)                  # negative equity stays negative
         self.assertIsNone(out["forward_pbr"])
-        self.assertIsNone(out["fbook_krw"])
 
 
 class TestNaverKrBook(_CacheReset):
@@ -61,25 +59,26 @@ class TestNaverKrBook(_CacheReset):
         with patch.object(naver._NAVER_SESSION, "get", return_value=_reply(payload=infos)):
             self.assertEqual(naver._fetch_naver_per_single("005930")[1]["bps"], 92903.0)
 
-    def test_forward_bps_is_the_first_consensus_column(self):
+    def test_forward_figures_are_the_first_consensus_column(self):
         from data.collectors import naver
         reply = _reply(payload=_annual({"202512": "63,997", "202612": "108,332"}))
         with patch.object(naver._NAVER_SESSION, "get", return_value=reply):
-            self.assertEqual(naver.fetch_naver_forward_bps_batch(["005930"]), {"005930": 108332.0})
+            self.assertEqual(naver.fetch_naver_annual_consensus_batch(["005930"]), {"005930": {"period": "202612", "eps": 1.0, "bps": 108332.0}})
 
     def test_no_consensus_column_is_none(self):
         from data.collectors import naver
         reply = _reply(payload=_annual({"202512": "63,997"}, consensus_key=None))
         with patch.object(naver._NAVER_SESSION, "get", return_value=reply):
-            self.assertEqual(naver.fetch_naver_forward_bps_batch(["000001"]), {"000001": None})
+            self.assertEqual(naver.fetch_naver_annual_consensus_batch(["000001"]), {"000001": {}})
 
     def test_answers_are_kept_for_the_day_failures_are_not(self):
         from data.collectors import naver
         get = MagicMock(side_effect=[_reply(status=500), _reply(payload=_annual({"202612": "1,000"})), ])
+        one = {"period": "202612", "eps": 1.0, "bps": 1000.0}
         with patch.object(naver._NAVER_SESSION, "get", get):
-            self.assertEqual(naver.fetch_naver_forward_bps_batch(["A"]), {"A": None})     # failed: asked again
-            self.assertEqual(naver.fetch_naver_forward_bps_batch(["A"]), {"A": 1000.0})
-            self.assertEqual(naver.fetch_naver_forward_bps_batch(["A"]), {"A": 1000.0})   # from the day cache
+            self.assertEqual(naver.fetch_naver_annual_consensus_batch(["A"]), {"A": {}})     # failed: asked again
+            self.assertEqual(naver.fetch_naver_annual_consensus_batch(["A"]), {"A": one})
+            self.assertEqual(naver.fetch_naver_annual_consensus_batch(["A"]), {"A": one})   # from the day cache
         self.assertEqual(get.call_count, 2)
 
 
@@ -117,7 +116,7 @@ class TestRowsAndRefresh(unittest.TestCase):
     def test_assembled_kr_row_has_both_pbrs(self):
         from data.market import _assemble_kr_results
         rows = _assemble_kr_results([{"Code": "005930"}], {"005930": ("S", 1_000_000, 186600.0, {})}, "KOSPI",
-                                    {"005930": {"tper": 5.8, "bps": 92903.0}}, {"005930": 108332.0})
+                                    {"005930": {"tper": 5.8, "bps": 92903.0}}, {"005930": {"period": "202612", "eps": 1.0, "bps": 108332.0}})
         self.assertEqual((rows[0]["trailing_pbr"], rows[0]["forward_pbr"]), (2.01, 1.72))
         self.assertEqual(rows[0]["bps_forward"], 108332.0)
 
@@ -133,8 +132,11 @@ class TestRowsAndRefresh(unittest.TestCase):
         self.assertNotIn("forward_pbr", us)
 
 
-def _stock(market, book, pbr, fbook=None, fpbr=None, also_in=None):
-    row = {"market": market, "book_krw": book, "trailing_pbr": pbr, "fbook_krw": fbook, "forward_pbr": fpbr}
+def _stock(market, book, pbr, fpbr=None, also_in=None):
+    """One share whose BPS is `book`, at `pbr` times it; `fpbr` gives its consensus BPS."""
+    price = book * pbr
+    row = {"market": market, "price": price, "usd_price": price, "cap_price": price, "market_cap": price,
+           "bps_trailing": book, "bps_forward": price / fpbr if fpbr else None}
     if also_in:
         row["also_in"] = also_in
     return row
@@ -143,7 +145,7 @@ def _stock(market, book, pbr, fbook=None, fpbr=None, also_in=None):
 class TestIndexPbr(unittest.TestCase):
     def test_total_cap_over_total_book(self):
         from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
-        stocks = [_stock("KOSPI", 100.0, 1.0, 100.0, 0.5) for _ in range(MIN_MEMBERS)]
+        stocks = [_stock("KOSPI", 100.0, 1.0, 0.5) for _ in range(MIN_MEMBERS)]
         stocks += [_stock("KOSPI", 100.0, 3.0)]                           # no consensus: tPBR only
         stocks += [_stock("KOSDAQ", 100.0, 9.0)]                          # another market
         index = {"ticker": "^KS11", "is_index": True}
@@ -153,7 +155,7 @@ class TestIndexPbr(unittest.TestCase):
         self.assertEqual(index["trailing_pbr"], round((n * 100 + 300) / ((n + 1) * 100), 2))
         self.assertEqual(index["forward_pbr"], 0.5)
         self.assertEqual(index["pbr_basis"], {"market": "KOSPI", "n": n + 1, "fn": n, "f_trailing": 1.0,
-                                              "f_share": None})         # the fixture rows have no cap
+                                              "f_share": round(n * 100 / (n * 100 + 300), 3)})
         self.assertEqual(apply_index_valuation(rows), [])                       # unchanged: not reported
 
     def test_too_few_members_or_unmapped_index_is_empty(self):

@@ -15,7 +15,7 @@ _app = QApplication.instance() or QApplication([])
 def _row(ticker, market="S&P500", cap=1000.0, eps=10.0, feps=20.0, pbr=2.0, **kw):
     return {"ticker": ticker, "name": ticker, "market": market, "currency": "$", "price": 100.0, "usd_price": 100.0,
             "cap_price": 100.0, "market_cap": cap, "eps_trailing": eps, "eps_forward": feps,
-            "trailing_pbr": pbr, "book_krw": cap / pbr, "changes": {}, **kw}
+            "bps_trailing": 100.0 / pbr, "changes": {}, **kw}
 
 
 def _members(n=MIN_MEMBERS, **kw):
@@ -123,7 +123,6 @@ class TestFetch(unittest.TestCase):
             rows = market.fetch_index_members("S&P500", 510)
         self.assertEqual([r["ticker"] for r in rows], ["AAPL", "BRK.B"])
         self.assertEqual((rows[0]["eps_trailing"], rows[0]["eps_forward"], rows[0]["trailing_pbr"]), (8.0, 10.0, 4.0))
-        self.assertEqual(rows[0]["book_krw"], 750.0)
         self.assertIsNone(rows[1]["eps_trailing"])
 
     def test_kr_members_and_a_failure(self):
@@ -133,9 +132,9 @@ class TestFetch(unittest.TestCase):
                 patch.object(market, "get_kr_quotes", return_value={"005930": Quote(110.0, 100.0, None, "naver")}), \
                 patch.object(market, "fetch_historical_changes", side_effect=AssertionError("no daily bars")), \
                 patch.object(market, "fetch_naver_per_batch", return_value={"005930": {"eps": 10.0, "bps": 50.0}}), \
-                patch.object(market, "fetch_naver_forward_bps_batch", return_value={}):
+                patch.object(market, "fetch_naver_annual_consensus_batch", return_value={}):
             (row,) = market.fetch_index_members("KOSPI", 500)
-        self.assertEqual((row["cap_price"], row["eps_trailing"], row["book_krw"]), (100.0, 10.0, 500.0))
+        self.assertEqual((row["cap_price"], row["eps_trailing"], row["bps_trailing"]), (100.0, 10.0, 50.0))
         with patch.object(market, "fetch_us_index_members", side_effect=OSError("down")):
             self.assertEqual(market.fetch_index_members("S&P500", 510), [])
 
