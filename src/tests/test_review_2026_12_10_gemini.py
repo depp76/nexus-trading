@@ -218,7 +218,7 @@ class TestIndexPer(unittest.TestCase):
         # 51 caps of 1,000 over 50 x 100 - 1,000 of earnings.
         self.assertEqual(index["trailing_per"], round(51 * 1000 / 4000, 1))
         self.assertIsNone(index["forward_per"])
-        self.assertEqual(index["per_basis"], {"market": "KOSPI", "n": 51, "fn": 0})
+        self.assertEqual(index["per_basis"], {"market": "KOSPI", "n": 51, "fn": 0, "f_trailing": None, "f_share": None})
 
     def test_the_shown_price_moves_the_value_not_the_earnings(self):
         stocks = [self._stock(feps=20.0) for _ in range(50)]

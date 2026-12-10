@@ -198,7 +198,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   all three rules). `ui/dart_financials_model.py` and `ui/index_valuation.py` are Qt-free too but no portfolio maths,
   and no worker uses them: they stay in `ui/`.
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
-  (`AllDataFetchThread`, `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
+  (`AllDataFetchThread`, `IndexMembersThread` (a switched-off market's members for the index PER / PBR, docs/ui.md 8.131), `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
   `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and
   the held stocks' dividend schedule, docs/ui.md 8.42, 8.43), `AssetTrendThread` (Total Assets' ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
   `TickerValidateThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
@@ -304,7 +304,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so UI and thread code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (54 as of 2026-12-10; trimmed from 79 on
+  lists only the names callers outside `data/` use (55 as of 2026-12-10; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash

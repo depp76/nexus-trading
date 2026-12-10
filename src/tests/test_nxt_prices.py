@@ -69,7 +69,8 @@ class TestCallersAskForNxt(unittest.TestCase):
         # holiday-aware session check; both still ask for NXT (test_review_2026_12_07_codex).
         # Since 8.102 all of them go through data.quotes (Naver, then KIS).
         self.assertIn("get_kr_quotes(kr_tickers, nxt=True)", inspect.getsource(universe_threads))
-        self.assertEqual(inspect.getsource(market).count("nxt=True"), 2)
+        # The universe build, a single added stock and an off market's index members (8.131).
+        self.assertEqual(inspect.getsource(market).count("nxt=True"), 3)
         self.assertIn("get_kr_prices(self.kr_tickers, nxt=True)", inspect.getsource(realtime))
 
 

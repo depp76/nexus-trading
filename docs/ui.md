@@ -2658,5 +2658,15 @@ gemini.md 14건 중 실제로 일어나는 6건과 검토 중 찾은 1건(클래
 - **왜 비어 있었나**: Yahoo · Naver의 지수 응답에 PER이 없고, 지수 PBR(8.36)과 달리 종목에서 합산하는 계산도 없었다.
 - **계산**(`ui/index_valuation.py` `summed_per`): 시총 합 ÷ 순이익 합. 주식 수 = 시총 ÷ 시총의 기준 가격(`cap_price`), 순이익 = 주식 수 × EPS, 시총 = 주식 수 × 표시 가격. 종목 집합 · 최소 50종목 · 미국 복수 클래스 한 번만은 지수 PBR과 같고, 60초 갱신을 따른다.
 - **적자 포함**(사용자 결정): 적자 기업의 순손실도 더한다(2026-12-10 KOSDAQ tPER 약 41배, 흑자만이면 약 15배). 순이익 합이 0 이하면 `-`. EPS가 없는 종목(ETF, fPER은 컨센서스 없는 종목)은 시총 · 순이익 양쪽에서 뺀다 — KOSDAQ fPER은 시총의 약 35%만 대상.
-- 셀 툴팁에 몇 종목으로 계산했는지 표시. S&P500 · Nasdaq은 그 시장을 켰을 때만(Nasdaq은 NASDAQ 150 근사), Nasdaq 100 · Dow Jones는 항상 `-`.
+- 셀 툴팁에 몇 종목으로 계산했는지 표시. S&P500 · Nasdaq은 시장을 꺼도 나온다(8.131, Nasdaq은 NASDAQ 150 근사), Nasdaq 100 · Dow Jones는 항상 `-`.
 - 테스트: `test_review_2026_12_10_gemini.py` `TestIndexPer`.
+
+### 8.131 Trading Universe: 꺼진 시장의 지수 PER · PBR, 지수 셀 색 · 툴팁 (2026-12-10, 사용자 결정)
+
+- **시장이 꺼져 있어도 지수 PER · PBR을 보여준다**: S&P500 · Nasdaq(및 끈 KOSPI · KOSDAQ)의 구성 종목을 배경에서 따로 받는다(`IndexMembersThread` -> `data.market.fetch_index_members`). 시세 · 시총 · EPS · BPS만 받고 일봉은 받지 않으며, 표 · 종목 수 · 필터 · 저장 파일에는 들어가지 않는다(`UniverseTab._index_members`).
+- **시점**: 전체 갱신과 함께, 시장을 끌 때, 그 뒤 60초 틱이 1시간마다(실패하면 10분 뒤, 그동안 이전 값 유지). 켠 시장은 전처럼 60초마다 표의 종목으로 계산하고, 켠 직후 행이 올 때까지는 받아 둔 종목을 쓴다.
+- 꺼진 시장의 일부만 표에 남은 행(직접 추가한 종목, NASDAQ 150과 S&P500에 함께 든 종목)으로는 지수를 계산하지 않는다.
+- **색 없음**: tPER <12 · tPBR <1 초록 등은 개별 종목의 기준이라 지수 행은 기본 글자색이다.
+- **fPER · fPBR 툴팁**: 추정치가 있는 종목의 시총 비중과 같은 종목의 tPER · tPBR을 함께 보여준다 — t 값과 f 값의 대상 종목이 달라서다.
+- 여전히 `-`: Nasdaq 100 · Dow Jones · S&P500 동일가중 · SOX(구성 종목 목록 없음), 미국 지수의 fPBR(추정 BPS 제공처 없음).
+- 테스트: `test_index_valuation_always.py`.

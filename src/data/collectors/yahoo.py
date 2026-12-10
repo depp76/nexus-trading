@@ -638,26 +638,53 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
 _LISTING_CLASS_SHARES = {"BRKB": "BRK.B", "BFB": "BF.B"}
 
 
+def _us_listing_symbols(market: str, top_n: int) -> list:
+    """[(symbol, listing name)] of the `top_n` names of a US universe market, [] without a listing."""
+    df_list = get_stock_listing("NASDAQ" if market == "NASDAQ 150" else market)
+    if df_list.empty:
+        return []
+    _VALID_SYM = re.compile(r'^[A-Z]{1,5}(\.[A-Z]{1,2})?$')
+    mask = df_list['Symbol'].astype(str).str.strip().str.upper().str.match(_VALID_SYM)
+    raw_list = df_list[mask][['Symbol', 'Name']].head(top_n).values.tolist()
+    return [(_LISTING_CLASS_SHARES.get(str(sym), str(sym)), str(nm)) for sym, nm in raw_list]
+
+
+def fetch_us_index_members(market: str, top_n: int) -> list:
+    """The rows an index's PER / PBR is summed from (ui.index_valuation) for a US
+    market that is switched off: Yahoo quotes and Naver's book values only, no
+    daily bars (docs/ui.md 8.131). Caps and books are in USD here -- the sums are
+    ratios -- so no exchange rate is asked. Raises on a failed quote request."""
+    names = dict(_us_listing_symbols(market, top_n))
+    if not names:
+        return []
+    quotes = yf_quote_batch([s.replace(".", "-") for s in names])
+    forward = quote_current_year_eps(quotes)
+    bps = fetch_naver_us_bps_batch(list(names), "NASDAQ" in market)
+    rows = []
+    for sym, name in names.items():
+        yf_sym = sym.replace(".", "-")
+        q = quotes.get(yf_sym) or {}
+        price, cap, eps = q.get("regularMarketPrice"), q.get("marketCap"), q.get("epsTrailingTwelveMonths")
+        if not (_is_valid_pe(price) and price > 0 and _is_valid_pe(cap) and cap > 0):
+            continue
+        row = {"ticker": sym, "name": q.get("longName") or q.get("shortName") or name, "market": market,
+               "currency": "$", "price": float(price), "usd_price": float(price), "cap_price": float(price),
+               "market_cap": float(cap), "eps_trailing": float(eps) if _is_valid_pe(eps) else None,
+               "eps_forward": forward.get(yf_sym)}
+        row.update(pbr_fields(row, bps.get(sym), None))
+        rows.append(row)
+    return rows
+
+
 def fetch_us_market_data(market="NASDAQ 150", top_n=200, progress_callback=None):
     """The `top_n` names of a US universe market. "NASDAQ 150" is the head of the
     NASDAQ exchange listing, not the Nasdaq-100 index (its Wikipedia
     constituents table, unreachable for a while, was dropped with the key
     rename on 2026-11-26, docs/ui.md 8.32); any other market its own listing."""
     try:
-        df_list = get_stock_listing("NASDAQ" if market == "NASDAQ 150" else market)
-
-        if df_list.empty:
+        symbols_with_names = _us_listing_symbols(market, top_n)
+        if not symbols_with_names:
             return []
-
-        _VALID_SYM = re.compile(r'^[A-Z]{1,5}(\.[A-Z]{1,2})?$')
-        mask = df_list['Symbol'].astype(str).str.strip().str.upper().str.match(_VALID_SYM)
-        df_list = df_list[mask]
-
-        raw_list = df_list[['Symbol', 'Name']].head(top_n).values.tolist()
-        symbols_with_names = [
-            (_LISTING_CLASS_SHARES.get(str(sym), str(sym)), str(nm))
-            for sym, nm in raw_list
-        ]
         fx_rate = get_usd_krw_rate()
         return fetch_us_stock_data_bulk(symbols_with_names, market, fx_rate, progress_callback)
     except Exception:

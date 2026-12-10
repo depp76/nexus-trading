@@ -13,6 +13,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from i18n import tr
 from data_fetcher import (
+    fetch_index_members,
     fetch_market_data,
     fetch_single_stock,
     _fetch_naver_info,
@@ -222,6 +223,27 @@ class AllDataFetchThread(QThread):
                 parts = list(dict.fromkeys(failed_parts))
                 self.failed.emit(tr(f"데이터 없음: {', '.join(parts)}", f"no data for {', '.join(parts)}"), parts)
             self.finished_all.emit(all_data)
+
+
+class IndexMembersThread(QThread):
+    """The members behind the index rows' PER / PBR for markets that are switched
+    off (docs/ui.md 8.131). finished_all({market: rows}): [] for a market that failed."""
+    finished_all = pyqtSignal(dict)
+
+    def __init__(self, markets):
+        super().__init__()
+        self.markets = tuple(markets)
+
+    def run(self):
+        out = {}
+        for market in self.markets:
+            try:
+                out[market] = fetch_index_members(market, UNIVERSE_MARKET_SIZES[market])
+            except Exception:
+                # boundary: QThread.run; one market must not lose the others.
+                logger.warning("Index members failed for %s", market, exc_info=True)
+                out[market] = []
+        self.finished_all.emit(out)
 
 
 # ---------------------------------------------------------------------------

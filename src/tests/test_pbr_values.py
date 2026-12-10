@@ -152,7 +152,8 @@ class TestIndexPbr(unittest.TestCase):
         n = MIN_MEMBERS
         self.assertEqual(index["trailing_pbr"], round((n * 100 + 300) / ((n + 1) * 100), 2))
         self.assertEqual(index["forward_pbr"], 0.5)
-        self.assertEqual(index["pbr_basis"], {"market": "KOSPI", "n": n + 1, "fn": n})
+        self.assertEqual(index["pbr_basis"], {"market": "KOSPI", "n": n + 1, "fn": n, "f_trailing": 1.0,
+                                              "f_share": None})         # the fixture rows have no cap
         self.assertEqual(apply_index_valuation(rows), [])                       # unchanged: not reported
 
     def test_too_few_members_or_unmapped_index_is_empty(self):
