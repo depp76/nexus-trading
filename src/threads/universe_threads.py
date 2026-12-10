@@ -6,6 +6,7 @@ the ticker check of the trade-edit dialog (TickerValidateThread).
 Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
 """
 import logging
+import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date as _date
 
@@ -293,6 +294,14 @@ def _new_quote_day(item: dict, day) -> bool:
     return old is not None and old != iso
 
 
+def _usable_price(item: dict, price) -> bool:
+    """Whether a quote may be written into the row: a finite number, positive for
+    a stock (an index row's WTI can be negative). The collectors drop the rest
+    already; a 0 in a US row would lose its KRW rate until the next full
+    refresh (docs/ui.md 8.136)."""
+    return math.isfinite(price) and price != 0 and (price > 0 or bool(item.get("is_index")))
+
+
 def _apply_quote(item: dict, new_price: float) -> bool:
     """Write a new quote into a Universe row; False when the price is unchanged.
 
@@ -395,7 +404,7 @@ class UniverseLightweightFetchThread(QThread):
             reversals = 0
             for item in self.current_data:
                 ticker = item.get("ticker", "")
-                if not ticker or ticker not in prices_dict:
+                if not ticker or ticker not in prices_dict or not _usable_price(item, prices_dict[ticker]):
                     continue
 
                 new_price = prices_dict[ticker]

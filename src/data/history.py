@@ -206,7 +206,7 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
                 logger.debug("yahooquery history fetch failed for %s", ticker, exc_info=True)
 
         if df_pd is None or (hasattr(df_pd, 'empty') and df_pd.empty):
-            df_pd = fdr.DataReader(ticker, start)
+            df_pd = fdr.DataReader(yf_ticker, start)     # FDR asks Yahoo too (8.135)
 
         return _to_polars(df_pd)
     except Exception:

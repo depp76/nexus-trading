@@ -1,4 +1,5 @@
 """data/collectors/yahoo.py — Yahoo Finance batch quotes, US market data, and futures curves."""
+import math
 import time
 import re
 import threading
@@ -120,7 +121,10 @@ def fetch_us_quotes(tickers: list) -> dict:
     """{ticker: (price, the day it was traded | None)} from one Yahoo quote
     batch. The day is left None for round-the-clock instruments (FX, futures,
     the dollar index): their daily bars are not dated by the exchange's
-    calendar day, so fetch_historical_changes keeps its price rule for them."""
+    calendar day, so fetch_historical_changes keeps its price rule for them.
+    A symbol whose price is not a usable number is left out on its own: one
+    "N/A" used to fail the whole batch, and a 0 wiped a row's KRW rate
+    (docs/ui.md 8.136)."""
     if not tickers:
         return {}
 
@@ -130,10 +134,14 @@ def fetch_us_quotes(tickers: list) -> dict:
     quotes = yf_quote_batch(yf_symbols, timeout=15)
     results = {}
     for sym, item in quotes.items():
-        price = item.get("regularMarketPrice")
-        if price is not None:
-            ticker = orig_map.get(sym, sym)
-            results[ticker] = (float(price), None if _round_clock(ticker) else quote_traded_on(item))
+        ticker = orig_map.get(sym, sym)
+        try:
+            price = float(item.get("regularMarketPrice"))
+        except (TypeError, ValueError):
+            continue
+        # A futures price can be negative (WTI, 2020-04-20).
+        if math.isfinite(price) and (price > 0 or (price < 0 and _round_clock(ticker))):
+            results[ticker] = (price, None if _round_clock(ticker) else quote_traded_on(item))
 
     return results
 
@@ -677,15 +685,25 @@ def _us_listing_symbols(market: str, top_n: int) -> list:
     return [(_LISTING_CLASS_SHARES.get(str(sym), str(sym)), str(nm)) for sym, nm in raw_list]
 
 
+# A quote batch answering for less than this share of an index's members is a
+# failed one: each 50-symbol chunk that fails is only logged by yf_quote_batch,
+# and one is 10% of the S&P 500.
+_MEMBERS_MIN_SHARE = 0.95
+
+
 def fetch_us_index_members(market: str, top_n: int) -> list:
     """The rows an index's PER / PBR is summed from (ui.index_valuation) for a US
     market that is switched off: Yahoo quotes, and Naver's book value where Yahoo has none; no
     daily bars (docs/ui.md 8.131). Caps and books are in USD here -- the sums are
-    ratios -- so no exchange rate is asked. Raises on a failed quote request."""
+    ratios -- so no exchange rate is asked. Raises ValueError when the quotes
+    came back for too few of them (_MEMBERS_MIN_SHARE), so the caller keeps its
+    last members instead of summing a part of the index (docs/ui.md 8.136)."""
     names = dict(_us_listing_symbols(market, top_n))
     if not names:
         return []
     quotes = yf_quote_batch([s.replace(".", "-") for s in names])
+    if len(quotes) < _MEMBERS_MIN_SHARE * len(names):
+        raise ValueError(f"{market}: quotes for {len(quotes)} of {len(names)} members")
     forward = quote_current_year_eps(quotes)
     bps = fill_missing_bps({s: quote_bps(quotes.get(s.replace(".", "-")) or {}) for s in names}, "NASDAQ" in market)
     rows = []

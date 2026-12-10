@@ -171,7 +171,9 @@ def _earlier_krx_listing(market: str, today=None):
     """A KRX listing (`KRX`/`KOSPI`/... or `*-DESC`) read from the newest file of
     an earlier day in FDR's cache repo, processed as FinanceDataReader does
     (FDR 0.9.202 KrxMarcapListingCache / KrxStockListingCache); None for other
-    markets or when no file is found. The frame is marked with _FALLBACK_ATTR, so
+    markets or when no file is found. An empty or unreadable file is passed over
+    for the day before; a failed request ends the search, since it would fail
+    (and time out) for every day. The frame is marked with _FALLBACK_ATTR, so
     the cache keeps it only _PROVISIONAL_TTL and today's file is tried again."""
     market = market.upper()
     if market in _MARCAP_MARKET_IDS:
@@ -199,12 +201,15 @@ def _earlier_krx_listing(market: str, today=None):
                 df['ListingDate'] = pd.to_datetime(df['ListingDate'], errors='coerce')
                 if market != 'KRX-DESC':
                     df = df[df['Market'] == market.replace('-DESC', '')].reset_index(drop=True)
-        except (requests.RequestException, ValueError, KeyError):
-            # pandas CSV errors are ValueErrors; KeyError: a file without the expected column.
+        except requests.RequestException:
             logger.warning("Could not read the %s listing file of %s", market, day, exc_info=True)
             return None
+        except (ValueError, KeyError):
+            # pandas CSV errors are ValueErrors; KeyError: a file without the expected column.
+            logger.warning("Unusable %s listing file of %s", market, day, exc_info=True)
+            continue
         if df.empty:
-            return None
+            continue
         df.attrs = {'exchange': 'KRX', 'source': 'KRX', 'data': 'LISTINGS', _FALLBACK_ATTR: day}
         return df
     return None
@@ -281,10 +286,13 @@ def _fetch_recent_marcaps(today=None) -> tuple:
                 continue
             r.raise_for_status()
             df = pd.read_csv(io.StringIO(r.text), usecols=['Code', 'Marcap'], dtype={'Code': str})
-        except (requests.RequestException, ValueError):
-            # pandas CSV errors (ParserError, EmptyDataError, a missing usecols column) are ValueErrors.
+        except requests.RequestException:
             logger.warning("Could not read the market-cap file of %s", day, exc_info=True)
             return None, {}
+        except ValueError:
+            # pandas CSV errors (ParserError, EmptyDataError, a missing usecols column) are ValueErrors.
+            logger.warning("Unusable market-cap file of %s", day, exc_info=True)
+            continue
         df = df.dropna(subset=['Marcap'])
         if not df.empty:
             return day, {str(c).zfill(6): safe_float(m) for c, m in zip(df['Code'], df['Marcap'])}

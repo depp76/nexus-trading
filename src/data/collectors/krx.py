@@ -247,15 +247,17 @@ def _read_mof_csv(path: str) -> pd.DataFrame:
 
 
 def _load_jp10y_disk_cache():
-    """Last downloaded series from JP10Y_CACHE_FILE ({YYYY-MM-DD: yield %}), or None."""
-    rows = load_json_cache(JP10Y_CACHE_FILE, default=lambda: None, log=logger, what="JP10Y disk",
+    """Last downloaded series from JP10Y_CACHE_FILE ({YYYY-MM-DD: yield %}), or
+    None -- for a file of another shape too, so the series is downloaded again."""
+    def parse(rows):
+        if not rows:
+            return None
+        df = pd.DataFrame({"Close": [float(v) for v in rows.values()]},
+                          index=pd.to_datetime(list(rows.keys())))
+        df.index.name = "Date"
+        return df.sort_index()
+    return load_json_cache(JP10Y_CACHE_FILE, parse, lambda: None, log=logger, what="JP10Y disk",
                            level=logging.WARNING)
-    if not rows:
-        return None
-    df = pd.DataFrame({"Close": [float(v) for v in rows.values()]},
-                      index=pd.to_datetime(list(rows.keys())))
-    df.index.name = "Date"
-    return df.sort_index()
 
 
 def _save_jp10y_disk_cache(df: pd.DataFrame) -> None:

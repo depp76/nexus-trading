@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
-from data import market
+from data import history, market
 
 
 def _frame():
@@ -25,8 +25,16 @@ class TestClassShares(unittest.TestCase):
         return self.fdr.DataReader.call_args.args[0]
 
     def test_added_stock_price(self):
-        self.assertEqual(market._fetch_us_close("BRK.B")[1], 571.5)
-        self.assertEqual(self._asked(), "BRK-B")
+        """The bars come from data.history since 8.136: Yahoo, then FinanceDataReader,
+        each asked in Yahoo's spelling."""
+        yf, yq = MagicMock(), MagicMock()
+        yf.Ticker.return_value.history.return_value = pd.DataFrame()
+        yq.Ticker.return_value.history.return_value = pd.DataFrame()
+        with patch.dict("sys.modules", {"yfinance": yf, "yahooquery": yq}), \
+                patch.object(history, "fdr", self.fdr), \
+                patch.object(market, "get_historical_data", side_effect=history._fetch_historical_uncached):
+            self.assertEqual(market._fetch_us_close("BRK.B")[1], 571.5)
+        self.assertEqual((yf.Ticker.call_args.args[0], yq.Ticker.call_args.args[0], self._asked()), ("BRK-B",) * 3)
 
     def test_chart_window(self):
         for end in (None, "2026-12-09"):

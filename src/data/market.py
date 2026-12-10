@@ -42,6 +42,7 @@ from data.collectors.naver import (
     _fetch_naver_per_single,
     _fetch_naver_info,
     _fetch_kr_listing_naver,
+    IncompleteListing,
     _get_kr3y_df,
 )
 from data.collectors.yahoo import (
@@ -142,9 +143,14 @@ def _build_kr_stock_res(code, name, market, marcap):
 
 
 def _kr_listing(market, top_n):
-    """Top-`top_n` listing rows for `market`: the Naver scrape, else the FDR fallback ([] if both fail)."""
+    """Top-`top_n` listing rows for `market`: the Naver scrape, else the FDR fallback ([] if both fail).
+    A listing read in part raises IncompleteListing: the market counts as failed, so the
+    screen keeps its previous rows and retries. FDR's listing is no stand-in then -- it has
+    no ETFs, a third of Naver's KOSPI top 500 (docs/ui.md 8.136)."""
     try:
         results_list = _fetch_kr_listing_naver(market, top_n)
+    except IncompleteListing:
+        raise
     except PAYLOAD_ERRORS:
         logger.warning("Naver market-listing scrape failed for market=%s", market, exc_info=True)
         results_list = []
@@ -423,20 +429,13 @@ def _fetch_single_kr(market, ticker):
 
 
 def _fetch_us_close(ticker):
-    """Daily history from FinanceDataReader and its last non-null close in USD
-    (0.0 when there is none)."""
-    df_p = pl.DataFrame()
-    usd_price = 0.0
-    try:
-        df_pd = fdr.DataReader(yahoo_symbol(ticker), start_date())     # BRK.B -> BRK-B (8.135)
-        df_p = _to_polars(df_pd)
-        if not df_p.is_empty():
-            close_s = df_p.get_column("Close").drop_nulls()
-            usd_price = float(close_s[-1]) if len(close_s) > 0 else 0.0
-    except Exception:
-        # kept broad: FinanceDataReader raises arbitrary third-party exception types.
-        logger.debug("fdr.DataReader failed for ticker=%s", ticker, exc_info=True)
-    return df_p, usd_price
+    """The daily history the 60 s update reads too (data.history: Yahoo, then
+    FinanceDataReader) and its last non-null close in USD (0.0 when there is none)."""
+    df_p = get_historical_data(ticker, start_date())
+    if df_p.is_empty():
+        return df_p, 0.0
+    close_s = df_p.get_column("Close").drop_nulls()
+    return df_p, (float(close_s[-1]) if len(close_s) > 0 else 0.0)
 
 
 def _yf_name_and_marcap(ticker, yf_symbol):
@@ -507,23 +506,24 @@ def _eps_from_info(inf, eps_current_year=None) -> dict:
 
 
 def _fetch_single_us(market, ticker):
-    """fetch_single_stock for a US market: FDR price history, name and market cap
-    from yfinance (yahooquery when the cap is missing), changes and PER."""
+    """fetch_single_stock for a US market: price history, name and market cap
+    from yfinance (yahooquery when the cap is missing), changes and PER. Without
+    daily bars the live quote alone makes the row, as in the bulk build; its
+    period changes are then empty (docs/ui.md 8.136)."""
     fx_rate = get_usd_krw_rate()
     yf_symbol = ticker.replace(".", "-")
 
     df_p, usd_price = _fetch_us_close(ticker)
-    if usd_price == 0:
-        return None, f"Could not fetch price for '{ticker}'"
-
     name, usd_marcap, inf = _yf_name_and_marcap(ticker, yf_symbol)
+    live = safe_float(_info_price(inf), 0.0)
+    if usd_price == 0 and not live > 0:
+        return None, f"Could not fetch price for '{ticker}'"
     if usd_marcap == 0:
         name, usd_marcap = _yq_name_and_marcap(ticker, yf_symbol, name, usd_marcap)
 
     # The live quote and its day when Yahoo gave one, else the last daily close:
     # price, changes and PER are then on one price (docs/ui.md 8.128).
     quote_date = None
-    live = safe_float(_info_price(inf), 0.0)
     if live > 0:
         usd_price, quote_date = live, quote_traded_on(inf)
     changes = fetch_historical_changes(yf_symbol, usd_price, df_p, quote_date=quote_date)
@@ -825,6 +825,7 @@ def fetch_indice_as_stock(label_ticker):
             df = get_historical_data(fdr_ticker, start_date())
 
         if df.is_empty():
+            logger.info("Index %s: no daily history; its row is left out", label)
             return None
         close_series = df.get_column("Close").drop_nulls()
         val = close_series[-1] if len(close_series) > 0 else None
