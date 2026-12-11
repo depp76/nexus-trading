@@ -50,12 +50,12 @@ _KPI_PAIR = "-00,000 · -0,000"    # a KOSPI · KOSDAQ pair cell (8.108)
 # 8.115, three since 8.114, two since 8.108): each is groups of cells
 # divided like the asset strips (8.100), a key being a MARKET_INDICES ticker
 # or a data.market_pulse cell. Korea: the indices, breadth and VKOSPI | the
-# won and the 3Y yield | the flows; the US: the indices and VIX | the dollar
-# index, the 10Y yield and WTI. Every cell has one width (8.110), so the
+# won and the 3Y yield | the flows; the US: the indices | VIX, the dollar
+# index, the 10Y yield and WTI (VIX moved over when the Dow came, 8.139). Every cell has one width (8.110), so the
 # first two groups' columns and dividers line up.
 _MARKET_ROWS = ((("^KS11", "^KQ11", "breadth", "VKOSPI"), ("KRW=X", "KR3YT"),
                  ("foreign", "institutional", "futures", "program")),
-                (("^GSPC", "^IXIC", "^SOX", "^VIX"), ("DX-Y.NYB", "^TNX", "CL=F")))
+                (("^GSPC", "^IXIC", "^DJI", "^SOX"), ("^VIX", "DX-Y.NYB", "^TNX", "CL=F")))
 # The pulse cells (8.108, 8.114): key, caption.
 _PULSE_LABELS = {"breadth": tr("상승 비율 KS · KQ", "Advancers KS · KQ"),
                  "foreign": tr("외국인 억 KS · KQ", "Foreign KRW 100M KS · KQ"),
