@@ -438,10 +438,10 @@ class TestDashboardTab(unittest.TestCase):
             g = strip.geometry()
             self.assertEqual((g.x(), g.width(), g.height()), (kpi.x(), kpi.width(), kpi.height()))
         self.assertEqual(list(self.tab._market.cells),
-                         ["^KS11", "^KQ11", "breadth", "VKOSPI", "KRW=X", "KR3YT",
-                          "foreign", "institutional", "futures", "program"])
+                         ["^KS11", "^KQ11", "VKOSPI", "KRW=X", "KR3YT",
+                          "breadth", "foreign", "institutional", "futures", "program"])
         self.assertEqual(list(self.tab._us.cells),                                  # the Dow since 8.139
-                         ["^GSPC", "^IXIC", "^DJI", "^SOX", "^VIX", "DX-Y.NYB", "^TNX", "CL=F"])
+                         ["^GSPC", "^IXIC", "^DJI", "^VIX", "DX-Y.NYB", "^TNX", "^SOX", "CL=F"])
         # Every market card is on a strip, once.
         from portfolio.dashboard_calc import MARKET_INDICES
         from portfolio.dashboard_calc import PULSE_CARDS
@@ -450,10 +450,21 @@ class TestDashboardTab(unittest.TestCase):
         # 8.110: one cell width over both market strips, so their columns line up.
         widths = {w.width() for s in (self.tab._market, self.tab._us) for w in s.cell_widgets.values()}
         self.assertEqual(len(widths), 1)
-        # The columns line up, the divider after the fourth cell too.
+        # The columns line up, the dividers too; 8.140: the same kind of figure in both countries.
         def xs(strip):
             return [w.mapTo(self.tab, w.rect().topLeft()).x() for w in strip.cell_widgets.values()]
-        self.assertEqual(xs(self.tab._market)[:6], xs(self.tab._us)[:6])
+        kr, us = xs(self.tab._market), xs(self.tab._us)
+        self.assertEqual(kr[:7], us[:2] + us[3:])                    # a blank cell over the Dow
+        self.assertEqual(len(self.tab._market.blanks), 1)
+        for kr, us in (("^KS11", "^GSPC"), ("^KQ11", "^IXIC"), ("VKOSPI", "^VIX"), ("KRW=X", "DX-Y.NYB"),
+                       ("KR3YT", "^TNX")):
+            a, b = self.tab._market.cell_widgets[kr], self.tab._us.cell_widgets[us]
+            self.assertEqual(a.mapTo(self.tab, a.rect().topLeft()).x(), b.mapTo(self.tab, b.rect().topLeft()).x(), kr)
+        # 8.140: a pair cell holds two five-digit figures whole.
+        from PyQt6.QtGui import QFontMetrics
+        value = self.tab._market.cells["futures"][0]
+        self.assertGreaterEqual(value.parentWidget().width(),
+                                QFontMetrics(value.font()).horizontalAdvance("-12,345 · +12,345"))
         widths = {w.width() for s in (self.tab._kpi, self.tab._perf) for w in s.cell_widgets.values()}
         self.assertEqual(len(widths), 1)
 

@@ -689,6 +689,7 @@ class KpiStrip(QFrame):
         self.cells: dict = {}
         self.cell_widgets: dict[str, QWidget] = {}
         self.captions: dict[str, QLabel] = {}
+        self.blanks: list[QWidget] = []          # add_blank's empty cells
 
     def add(self, key: str, label: str, sub: str = "", widget: QWidget | None = None,
             primary: bool = True, sample: str = "", inline_sub: str = ""):
@@ -740,6 +741,12 @@ class KpiStrip(QFrame):
         cell_widget.setLayout(box)
         self.cell_widgets[key] = cell_widget
         self._layout.addWidget(cell_widget, 1)
+
+    def add_blank(self) -> None:
+        """An empty cell: holds a column another strip fills (docs/ui.md 8.140)."""
+        blank = QWidget()
+        self.blanks.append(blank)
+        self._layout.addWidget(blank, 1)
 
     def add_divider(self):
         """A thin vertical line between the headline cells and the rest."""

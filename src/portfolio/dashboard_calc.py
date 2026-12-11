@@ -22,9 +22,8 @@ from portfolio.assets_calc import mwr
 # (with the KOSPI / KOSDAQ breadth and foreign flows, PULSE_CARDS, between
 # Korea and the US), then the dollar, rates, volatility and oil. 8.110 added the
 # dollar index (DXY) and the Korean 3-year yield to the second row. Since
-# 8.116 one strip a country (ui/dashboard_tab.py _MARKET_ROWS): Korea's
-# indices, VKOSPI, the won, the 3Y yield and the flows, then the US indices,
-# VIX, the dollar index, the 10Y yield and WTI. The Dow joined them in 8.139.
+# 8.116 one strip a country, laid out by ui/dashboard_tab.py _MARKET_ROWS
+# (8.140). The Dow joined in 8.139.
 MARKET_INDICES = (
     ("KOSPI", "^KS11"),
     ("KOSDAQ", "^KQ11"),
