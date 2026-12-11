@@ -2728,3 +2728,10 @@ code review/codex.md · gemini.md(2026-12-10) 가운데 재현된 것만 고쳤�
 - **여는 곳**: `ma_chart_requested` → `UniverseTab.open_held_chart`. Universe에 그 종목이 있으면 그 행으로, 없으면 거래 기록의 이름 · 시장으로 연다(국내 ETF는 KOSPI로).
 - **셀 입력창**: 8.54에서 수정 기능은 없앴지만 Qt 기본 입력창이 더블클릭에 열렸다. 입력한 값은 저장되지 않았고 화면에만 남았다. 표에 `NoEditTriggers`를 걸어 막았다.
 - 테스트: `test_history_prices.py`, `test_dashboard.py`.
+
+### 8.139 Dashboard 시장 지표에 DOW (2026-12-11, 사용자 지시)
+
+- **추가**: 미국 줄의 NASDAQ 옆에 `DOW`(다우존스 산업평균, `^DJI`). Universe가 이미 받던 지수 행을 그대로 쓰므로 조회는 늘지 않는다. 누르면 이평 차트가 열린다(8.119).
+- **배치** (8.116의 2줄을 대체, 8칸): `S&P500 · NASDAQ · DOW · SOX` | `VIX · DXY · US 10Y · WTI`
+  - VIX가 구분선 뒤로 옮겨 앞은 주가지수, 뒤는 변동성 · 달러 · 금리 · 유가다. 앞 여섯 칸과 넷째 칸 뒤의 구분선은 한국 줄과 그대로 맞는다. 한국 줄이 10칸으로 더 길어 화면 폭은 그대로다.
+- 테스트: `test_dashboard.py`.

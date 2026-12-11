@@ -27,8 +27,8 @@ class TestDashboardCalc(unittest.TestCase):
     def test_market_cards_by_ticker_in_a_fixed_order(self):
         cards = market_cards(ROWS)
         self.assertEqual([c["label"] for c in cards],
-                         ["KOSPI", "KOSDAQ", "S&P500", "NASDAQ", "SOX", "USD/KRW", "DXY", "US 10Y", "KR 3Y",
-                          "VIX", "VKOSPI", "WTI"])                                        # 8.108, 8.110
+                         ["KOSPI", "KOSDAQ", "S&P500", "NASDAQ", "DOW", "SOX", "USD/KRW", "DXY", "US 10Y", "KR 3Y",
+                          "VIX", "VKOSPI", "WTI"])                                        # 8.108, 8.110, 8.139
         self.assertEqual((cards[0]["price"], cards[0]["change"]), (2612.35, 0.83))
         self.assertEqual((cards[1]["price"], cards[1]["change"]), (None, None))     # missing row
         self.assertEqual(cards[3]["price"], 19812.1)                                 # ^IXIC, not ^NDX
@@ -440,7 +440,8 @@ class TestDashboardTab(unittest.TestCase):
         self.assertEqual(list(self.tab._market.cells),
                          ["^KS11", "^KQ11", "breadth", "VKOSPI", "KRW=X", "KR3YT",
                           "foreign", "institutional", "futures", "program"])
-        self.assertEqual(list(self.tab._us.cells), ["^GSPC", "^IXIC", "^SOX", "^VIX", "DX-Y.NYB", "^TNX", "CL=F"])
+        self.assertEqual(list(self.tab._us.cells),                                  # the Dow since 8.139
+                         ["^GSPC", "^IXIC", "^DJI", "^SOX", "^VIX", "DX-Y.NYB", "^TNX", "CL=F"])
         # Every market card is on a strip, once.
         from portfolio.dashboard_calc import MARKET_INDICES
         from portfolio.dashboard_calc import PULSE_CARDS
