@@ -192,7 +192,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `cash_flow_calc.py` (the `cash_flows` ledger's re-deposit rule, the KIS check's gaps, dividend estimates and
   `split_auto`; docs/ui.md 8.39, 8.42, 8.43), `history_calc.py` (Trading History's P/L: `compute_pl_fields`,
   `build_monthly_rows`, `summarize_positions`), `kis_sync.py` (plans History's KIS import), `dashboard_calc.py`
-  (the Dashboard's picks, docs/ui.md 8.76). They import `data_fetcher`, `i18n` and each other, nothing from
+  (the Dashboard's picks, docs/ui.md 8.76), `chart_buys.py` (the MA chart's stars: the buys still held, in the chart's
+  units, docs/ui.md 8.137; read by `chart_threads.held_buys`). They import `data_fetcher`, `i18n` and each other, nothing from
   `ui`/`threads`/Qt/matplotlib; the language switch does not reload them, so `tr()` is called inside functions only
   and labels that are `tr()` constants stay with their screen (`tests/test_review_2026_12_04_gemini.py` checks
   all three rules). `ui/dart_financials_model.py` and `ui/index_valuation.py` are Qt-free too but no portfolio maths,

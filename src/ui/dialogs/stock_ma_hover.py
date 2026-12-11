@@ -8,7 +8,7 @@ drives a left-drag pan started by _ViewMixin._on_press.
 
 Dialog state it uses
 --------------------
-reads   _x, _dates, _lines, _panel_axes, _crosshairs, _fig, _canvas,
+reads   _x, _dates, _buys, _buy_bars, _buy_stars, _lines, _panel_axes, _crosshairs, _fig, _canvas,
         _fmt_str, _pan_start; _col() (dialog), _visible_panels /
         _place_end_labels / _fit_margins (_PlotMixin), _chart_axes /
         _set_xlim (_ViewMixin)
@@ -21,7 +21,7 @@ import pandas as pd
 from matplotlib.colors import to_rgb
 
 from i18n import tr
-from ui.dialogs.stock_ma_consts import _SERIES, _TICK_PT
+from ui.dialogs.stock_ma_consts import _BUY_COLOR, _BUY_STAR_PT, _SERIES, _TICK_PT
 from ui.dialogs.stock_ma_helpers import _compact
 from ui.colors import PROFIT, LOSS
 from ui.theme import ACCENT, TEXT, SURFACE, INK_ON_LIGHT
@@ -64,6 +64,10 @@ class _HoverMixin:
         self._canvas.draw_idle()
 
     def _hover_text(self, key: str, v: float) -> str:
+        if key.startswith("BUY"):
+            b = self._buys[int(key[3:])]
+            price, qty = self._fmt_price(b.price), f"{b.qty:,.4f}".rstrip("0").rstrip(".")
+            return tr(f"매입 {b.date} · {price} · {qty}주", f"Bought {b.date} · {price} · {qty} sh")
         if key in ("Div(20)", "Div(60)"):
             return tr(f"{key.replace('Div', '이격도')} {v:.1f}", f"{key} {v:.1f}")
         if key == "RSI":
@@ -89,6 +93,7 @@ class _HoverMixin:
             y = line.get_ydata()[idx]
             if y is not None and np.isfinite(y):
                 out.append((key, line.axes, float(y), line.get_color()))
+        out.extend(self._hover_buys(idx))
         ax_vol = self._panel_axes.get("vol")
         vol = self._col("Volume")
         if ax_vol is not None and ax_vol.get_visible() and vol is not None:
@@ -98,6 +103,21 @@ class _HoverMixin:
                 up = opens is None or self._col("Close")[idx] >= opens[idx]
                 out.append(("Vol", ax_vol, v, PROFIT if up else LOSS))
         return out
+
+    def _hover_buys(self, idx: int) -> list:
+        """The purchases whose star the crosshair at bar `idx` touches (a star
+        is wider than a bar), as _hover_series entries "BUY<n>"."""
+        ax = self._panel_axes["price"]
+        if self._buy_stars is None or not ax.get_visible():
+            return []
+        in_view = self._visible_mask()
+        radius = _BUY_STAR_PT / 2 * self._fig.dpi / 72
+
+        def px(i):
+            return ax.transData.transform((self._x[i], 0))[0]
+
+        return [(f"BUY{n}", ax, b.price, _BUY_COLOR) for n, (b, i) in enumerate(zip(self._buys, self._buy_bars))
+                if i is not None and in_view[i] and abs(px(i) - px(idx)) <= radius]
 
     def _update_hover(self, idx) -> None:
         """A dot on every visible series at the cursor bar with its value next
@@ -132,7 +152,7 @@ class _HoverMixin:
                     r, g, b = to_rgb(color)
                     ann.set_color(INK_ON_LIGHT if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 else TEXT)
                     ann.get_bbox_patch().set_facecolor(color)
-                    marker.set_visible(True)
+                    marker.set_visible(not key.startswith("BUY"))      # the star is the marker
                     ann.set_visible(True)
                     shown.add(key)
         for key, (marker, ann) in self._hover.items():

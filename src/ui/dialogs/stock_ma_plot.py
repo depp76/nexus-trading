@@ -8,12 +8,12 @@ right-edge value labels (_place_end_labels / _end_label_style).
 
 Dialog state it uses
 --------------------
-reads   _df, _is_simple_chart, _fmt_str, _unit_suffix, _fig, _canvas,
+reads   _buys, _df, _is_simple_chart, _fmt_str, _unit_suffix, _fig, _canvas,
         _series_buttons, _panel_buttons, _cursor_idx, _x_lo, _x_hi;
         _col() / _sync_ma_button() (dialog), _autofit_y / _install_pan_zoom / _apply_period
         (_ViewMixin), _install_crosshair / _update_hover (_HoverMixin)
 writes  _x, _dates, _panel_axes, _panel_on, _series_on, _lines,
-        _end_labels, _crosshairs, _div_bands, _margins
+        _end_labels, _crosshairs, _div_bands, _margins, _buy_stars, _buy_bars
 
 Moved out of ui/dialogs/stock_ma.py (2026-11-15); method names unchanged.
 """
@@ -27,7 +27,7 @@ from i18n import tr
 from ui.dialogs.stock_ma_consts import (
     _DEFAULT_MARGINS, _DEFAULT_PERIOD, _DEFAULT_SERIES, _MARGIN_PAD_PX, _MIN_RIGHT_PX, _PRICE_SERIES, _MA_KEYS, _MA_COLUMNS,
     _CHANNEL_KEYS, _CHANNEL_COLOR, _LINE_TOGGLE, _PRICE_TOGGLES,
-    _SLOT_RATIOS, _TICK_PT, _INDEX_COLOR,
+    _SLOT_RATIOS, _TICK_PT, _INDEX_COLOR, _BUY_COLOR, _BUY_STAR_PT,
 )
 from ui.dialogs.stock_ma_axis import install_month_axis
 from ui.dialogs.stock_ma_helpers import _make_bars, _compact
@@ -123,11 +123,34 @@ class _PlotMixin:
             if self._has_market_index():
                 add("IDX", self._col("MarketIndex"), color=_INDEX_COLOR, linewidth=1.3, zorder=3, visible=False)
             self._plot_channel(ax, add)
+        self._plot_buys(ax)
         self._rescale_price_lines(np.ones(len(x), dtype=bool))
         ax.set_ylabel(tr("가격", "Price") + (f" ({self._unit_suffix})" if self._unit_suffix else ""),
                       fontsize=_TICK_PT, color=TEXT_MUTED)
         ax.yaxis.set_major_formatter(lambda v, _pos: self._fmt_str.format(v))
         ax.tick_params(labelbottom=False)
+
+    def _plot_buys(self, ax) -> None:
+        """A star per purchase still held, at its day and price (docs/ui.md
+        8.137). A day without a bar (a holiday, today before the first
+        trade) takes the last bar before it; a purchase older than the chart
+        has none. Not clipped, so a buy on the last bar keeps its right half;
+        _sync_buy_stars leaves out the ones outside the view instead."""
+        if not self._buys:
+            return
+        days = pd.to_datetime(self._dates).strftime("%Y-%m-%d").to_numpy()
+        bars = [int(np.searchsorted(days, b.date, side="right")) - 1 for b in self._buys]
+        self._buy_bars = [i if i >= 0 else None for i in bars]
+        self._buy_stars, = ax.plot([], [], linestyle="none", marker="*", markersize=_BUY_STAR_PT,
+                                   color=_BUY_COLOR, markeredgecolor=INK_ON_LIGHT, markeredgewidth=0.8,
+                                   clip_on=False, zorder=6.5)
+
+    def _sync_buy_stars(self, mask) -> None:
+        """Keep only the stars on the bars of `mask` (the bars in view)."""
+        if self._buy_stars is None:
+            return
+        shown = [(self._x[i], b.price) for b, i in zip(self._buys, self._buy_bars) if i is not None and mask[i]]
+        self._buy_stars.set_data([x for x, _y in shown], [y for _x, y in shown])
 
     def _plot_channel(self, ax, add) -> None:
         """The strategy's breakout channel (docs/ma60_unification_2026-11-18.md
@@ -225,10 +248,11 @@ class _PlotMixin:
         the close at its first bar. _rebase keeps each multiplier for the
         labels. (A % axis toggle was tried and dropped on 2026-11-17: on a
         linear axis it is the same picture with other tick labels.)"""
+        mask = np.asarray(mask, dtype=bool)
+        self._sync_buy_stars(mask)
         close = self._price_raw.get("Close")
         if close is None:
             return
-        mask = np.asarray(mask, dtype=bool)
         has_close = np.isfinite(close)
 
         def first_bar(valid, in_view=True):

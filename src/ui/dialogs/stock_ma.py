@@ -128,8 +128,10 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
     pan/zoom live in the mixins (see the module docstring)."""
 
     def __init__(self, ticker, name, market, df, investor_data=None, parent=None, change_mode='pct',
-                 signal_ctx=None, overlays=None):
+                 signal_ctx=None, overlays=None, buys=None):
         super().__init__(parent)
+        # The purchases still held (portfolio.chart_buys.ChartBuy), drawn as stars (docs/ui.md 8.137).
+        self._buys = list(buys or [])
         # The strategy's chart lines (strategy.signal_api.ChartLine; the breakout
         # channel), computed by StockMaThread; only the keys this dialog draws.
         self._overlays = [o for o in (overlays or []) if o.key in _CHANNEL_KEYS]
@@ -183,6 +185,8 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         self._overlay_short = {}  # same keys -> its short label (end label)
         self._overlay_prov = {}   # same keys -> first bar index of provisional values
         self._overlay_prov_artists = []   # faded markers on the provisional bars
+        self._buy_stars = None    # Line2D of the held purchases' stars, the ones in view
+        self._buy_bars = []       # per purchase: its bar index, None before the first bar
         self._x = None
         self._pan_start = None
         self._cursor_idx = None

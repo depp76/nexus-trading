@@ -122,6 +122,37 @@ def stock_chart_overlays(ticker: str, market: str, df, variant: str | None = Non
         return []
 
 
+def held_buys(ticker: str, df) -> list:
+    """The buys of `ticker` still held, for the chart's stars
+    (portfolio.chart_buys.ChartBuy, docs/ui.md 8.137); [] when none is held
+    or on failure. A US lot is read against the dividend-unadjusted closes
+    (as in Total Asset) and its day's USD/KRW; both are fetched for a held
+    US stock only."""
+    if df is None or df.is_empty():
+        return []
+    import trade_db
+    from data_fetcher import get_usd_krw_base_history, get_valuation_history, is_us_market
+    from portfolio.chart_buys import chart_buys, open_lots
+    try:
+        lots = open_lots(trade_db.load_all_trades(), ticker)
+        if not lots:
+            return []
+        fx = {}
+        if any(is_us_market(t.get("market")) for t in lots):
+            first = _dt.date.fromisoformat(min(t["buy_date"] for t in lots)[:10])
+            start = (first - _dt.timedelta(days=10)).isoformat()      # a close and a rate for a holiday buy
+            df = get_valuation_history(ticker, start)
+            fx = get_usd_krw_base_history(start)
+        closes = {}
+        if not df.is_empty():
+            closes = {str(d)[:10]: float(c) for d, c in zip(df["Date"], df["Close"]) if c is not None}
+        return chart_buys(lots, closes, fx, trade_db.load_split_factors())
+    except Exception:
+        # boundary: the DB and third-party history sources; the chart opens without the stars.
+        logger.warning("held buys failed for %s", ticker, exc_info=True)
+        return []
+
+
 # ---------------------------------------------------------------------------
 # Stock MA fetch thread
 # ---------------------------------------------------------------------------
@@ -129,11 +160,12 @@ class StockMaThread(QThread):
     """Background thread: one stock's daily frame for the MA chart -- RSI,
     the divergence ratios and the chart's strict SMA20/50/60/200 (with their
     warm-up history, data.market.fetch_stock_ma_multi) in one call."""
-    # ticker, name, df|None, error, investor_data, market, change_mode, overlays --
+    # ticker, name, df|None, error, investor_data, market, change_mode, overlays, buys --
     # market / change_mode echo the constructor args so slots can be plain bound
     # methods instead of closures capturing per-request context (CLAUDE.md threads
-    # rule); overlays are the strategy's chart lines (stock_chart_overlays).
-    finished = pyqtSignal(str, str, object, str, list, str, str, object)
+    # rule); overlays are the strategy's chart lines (stock_chart_overlays), buys
+    # the purchases still held (held_buys).
+    finished = pyqtSignal(str, str, object, str, list, str, str, object, object)
 
     def __init__(self, ticker, name, market, change_mode='pct', variant=None):
         super().__init__()
@@ -152,7 +184,7 @@ class StockMaThread(QThread):
             # boundary: QThread.run; always emit so the caller's loading state ends (review_agy H7).
             logger.error("StockMaThread failed for %s", self.ticker, exc_info=True)
             self.finished.emit(self.ticker, self.name, None, str(e) or type(e).__name__, [],
-                               self.market, self.change_mode, [])
+                               self.market, self.change_mode, [], [])
 
     def _run(self):
         # MA20 feeds the MA20 divergence ratio; the chart's lines are the SMA columns.
@@ -189,4 +221,4 @@ class StockMaThread(QThread):
             investor_data = fetch_wti_futures_curve()
         overlays = stock_chart_overlays(self.ticker, self.market, df, self.variant)
         self.finished.emit(self.ticker, self.name, df, err or "", investor_data, self.market, self.change_mode,
-                           overlays)
+                           overlays, held_buys(self.ticker, df))

@@ -8,7 +8,7 @@ Y zoom (_zoom_y).
 
 Dialog state it uses
 --------------------
-reads   _x, _dates, _panel_axes, _period_combo, _canvas; _col() (dialog),
+reads   _x, _dates, _buy_stars, _panel_axes, _period_combo, _canvas; _col() (dialog),
         _price_series_visible / _place_end_labels / _fit_margins (_PlotMixin)
 writes  _x_lo, _x_hi, scrollbar, _pan_start
 
@@ -100,11 +100,11 @@ class _ViewMixin:
             return
         self._rescale_price_lines(mask)
 
-        def span(arrays, pad):
+        def span(arrays, pad, extra=()):
             arrays = [np.asarray(a, dtype=float)[mask] for a in arrays if a is not None]
             if not arrays:
                 return None
-            vals = np.concatenate(arrays)
+            vals = np.concatenate([*arrays, np.asarray(extra, dtype=float)])
             vals = vals[np.isfinite(vals)]
             if len(vals) == 0:
                 return None
@@ -113,7 +113,9 @@ class _ViewMixin:
             return lo - margin, hi + margin
 
         price_arrays = [line.get_ydata() for _k, line in self._price_series_visible()]
-        rng = span(price_arrays, 0.04)
+        # The stars in view count too: a fill can lie outside the closes' range.
+        stars = self._buy_stars.get_ydata() if self._buy_stars is not None else ()
+        rng = span(price_arrays, 0.04, stars)
         if rng:
             self._panel_axes["price"].set_ylim(*rng)
 
