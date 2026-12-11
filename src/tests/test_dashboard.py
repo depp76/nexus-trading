@@ -579,6 +579,21 @@ class TestMainWindowWiring(unittest.TestCase):
             show.assert_called_once()
         self.assertIn("차트", w.dashboard_tab._message.text())
 
+    def test_history_row_opens_the_chart(self):
+        """8.138: a held stock's chart opens from its Universe row, or from the
+        trade's own name and market when the Universe does not list it."""
+        import main
+        w = main.MainWindow(initial_refresh=False, run_backup=False)
+        self.addCleanup(w.close)
+        w.universe_tab.all_data = [{"ticker": "005930", "name": "Samsung", "market": "KOSPI"}]
+        ask = w.trading_history_tab.ma_chart_requested.emit
+        with patch.object(w.universe_tab, "_show_stock_ma") as show:
+            ask("005930", "Other name", "KOSPI")
+            ask("360750", "An ETF", "ETF")
+            ask("QQQM", "Invesco", "US")
+        self.assertEqual([c.args[:3] for c in show.call_args_list],
+                         [("005930", "Samsung", "KOSPI"), ("360750", "An ETF", "KOSPI"), ("QQQM", "Invesco", "US")])
+
 
 if __name__ == "__main__":
     unittest.main()
