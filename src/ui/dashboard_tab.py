@@ -45,23 +45,25 @@ from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfCh
 
 _KPI_PRICE = "00,000.00"
 _KPI_CHANGE = "-$00.00"           # the widest change a market cell reserves (8.79)
-_KPI_PAIR = "-00,000 · -0,000"    # a KOSPI · KOSDAQ pair cell (8.108)
+_KPI_PAIR = "-00,000 · -00,000"   # a pair cell: KOSPI · KOSDAQ, foreign · institutions (8.108, 8.140)
 # The market strips, one a country (8.116; by country on three strips in
 # 8.115, three since 8.114, two since 8.108): each is groups of cells
 # divided like the asset strips (8.100), a key being a MARKET_INDICES ticker
-# or a data.market_pulse cell. Korea: the indices, breadth and VKOSPI | the
-# won and the 3Y yield | the flows; the US: the indices | VIX, the dollar
-# index, the 10Y yield and WTI (VIX moved over when the Dow came, 8.139). Every cell has one width (8.110), so the
-# first two groups' columns and dividers line up.
-_MARKET_ROWS = ((("^KS11", "^KQ11", "breadth", "VKOSPI"), ("KRW=X", "KR3YT"),
-                 ("foreign", "institutional", "futures", "program")),
-                (("^GSPC", "^IXIC", "^DJI", "^SOX"), ("^VIX", "DX-Y.NYB", "^TNX", "CL=F")))
-# The pulse cells (8.108, 8.114): key, caption.
+# or a data.market_pulse cell, None an empty cell. Since 8.140 a column holds
+# the same kind of figure in both countries: the headline indices (Korea has
+# two, so a blank sits over the Dow) | volatility, currency, rate | each
+# market's own (Korea's breadth and flows; SOX and WTI). Every cell has one
+# width (8.110), so the columns and both dividers line up.
+_MARKET_ROWS = ((("^KS11", "^KQ11", None), ("VKOSPI", "KRW=X", "KR3YT"),
+                 ("breadth", "foreign", "institutional", "futures", "program")),
+                (("^GSPC", "^IXIC", "^DJI"), ("^VIX", "DX-Y.NYB", "^TNX"), ("^SOX", "CL=F")))
+# The pulse cells (8.108, 8.114): key, caption. The English ones leave the unit
+# to the tooltip: with it they set every cell's width (8.140).
 _PULSE_LABELS = {"breadth": tr("상승 비율 KS · KQ", "Advancers KS · KQ"),
-                 "foreign": tr("외국인 억 KS · KQ", "Foreign KRW 100M KS · KQ"),
-                 "institutional": tr("기관 억 KS · KQ", "Institutions KRW 100M KS · KQ"),
-                 "futures": tr("K200 선물 억 외 · 기", "K200 futures KRW 100M F · I"),
-                 "program": tr("프로그램 억 KS · KQ", "Program KRW 100M KS · KQ")}
+                 "foreign": tr("외국인 억 KS · KQ", "Foreign KS · KQ"),
+                 "institutional": tr("기관 억 KS · KQ", "Institutions KS · KQ"),
+                 "futures": tr("K200 선물 억 외 · 기", "K200 futures F · I"),
+                 "program": tr("프로그램 억 KS · KQ", "Program KS · KQ")}
 
 
 def _equal_cells(*strips: KpiStrip, width: int | None = None) -> int:
@@ -72,7 +74,7 @@ def _equal_cells(*strips: KpiStrip, width: int | None = None) -> int:
     cells = [c for s in strips for c in s.cell_widgets.values()]
     if width is None:
         width = max(c.sizeHint().width() for c in cells)
-    for c in cells:
+    for c in (*cells, *(b for s in strips for b in s.blanks)):
         c.setFixedWidth(width)
     return width
 
@@ -154,15 +156,24 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
                 if i:
                     strip.add_divider()
                 for key in group:
-                    if key in labels:
+                    if key is None:
+                        strip.add_blank()
+                    elif key in labels:
                         strip.add(key, labels[key], sample=_KPI_PRICE, inline_sub=_KPI_CHANGE)
                         plain = plain or strip.cells[key][0].sizeHint().height()
                     else:
-                        # Built like the index cells (an empty inline sub-label), so the strip keeps their height;
+                        # Built like the index cells (an inline sub-label, hidden: it took 11px of a
+                        # figure that is wider than theirs, 8.140), so the strip keeps their height;
                         # their two colored numbers are rich text, whose line is a few pixels taller than a
                         # plain figure's: held to the index figures' height.
                         strip.add(key, _PULSE_LABELS[key], sample=_KPI_PAIR, inline_sub=" ")
-                        strip.cells[key][0].setFixedHeight(plain)
+                        value, unused = strip.cells[key]
+                        value.setFixedHeight(plain)
+                        unused.hide()
+                        value.parentWidget().setMinimumWidth(value.fontMetrics().horizontalAdvance(_KPI_PAIR))
+                        margins = strip.cell_widgets[key].layout().contentsMargins()
+                        margins.setRight(2)               # the next cell's left margin is gap enough
+                        strip.cell_widgets[key].layout().setContentsMargins(margins)
             strip.layout().addStretch(1)         # a shorter strip's cells at the left of a full-width frame
             strip.setCursor(Qt.CursorShape.PointingHandCursor)
             strip.setToolTip(tr("Trading Universe에서 보기", "Open in Trading Universe"))
@@ -212,10 +223,13 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         # cells of the strip with fewer of them apart.
         market_w = _equal_cells(*self._market_strips)
         asset_w = _equal_cells(self._kpi, self._perf)
-        widest = max(self._market_strips, key=lambda s: len(s.cell_widgets))
+
+        def columns(strip: KpiStrip) -> int:
+            return len(strip.cell_widgets) + len(strip.blanks)
+        widest = max(self._market_strips, key=columns)
         gap = self._kpi.sizeHint().width() - widest.sizeHint().width()
         if gap > 0:
-            n = len(widest.cell_widgets)
+            n = columns(widest)
             _equal_cells(*self._market_strips, width=market_w + -(-gap // n))
         elif gap < 0:
             n = len(self._kpi.cell_widgets)
