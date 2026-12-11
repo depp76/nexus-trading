@@ -68,6 +68,9 @@ _PRICE_SERIES = ("Close", *_MA_KEYS, "EW", "IDX", "CH_HI", "CH_LO")
 # channel's two, which share "CH".
 _PRICE_TOGGLES = (*[k for k in _PRICE_SERIES if k not in _LINE_TOGGLE], "CH")
 _INDEX_COLOR = SERIES_PALETTE[1]     # teal: apart from the violet MA ramp
+# The held purchases' stars (docs/ui.md 8.137): gold, no line's color and neither PROFIT nor LOSS.
+_BUY_COLOR = SERIES_PALETTE[5]
+_BUY_STAR_PT = 14
 # What the dialog opens with: close price plus the divergence panel, no moving
 # averages (user direction 2026-09-29: close only on the price panel).
 _DEFAULT_SERIES = frozenset({"Close", "Div"})

@@ -114,7 +114,7 @@ class TestThreadsAlwaysEmit(unittest.TestCase):
         t.finished.connect(lambda *a: got.append(a))
         with patch("threads.chart_threads.fetch_stock_ma_multi", side_effect=ValueError("boom")):
             t.run()
-        self.assertEqual(got, [("005930", "Samsung", None, "boom", [], "KOSPI", "pct", [])])
+        self.assertEqual(got, [("005930", "Samsung", None, "boom", [], "KOSPI", "pct", [], [])])
 
     def test_index_ma(self):
         from threads.chart_threads import IndexMaThread

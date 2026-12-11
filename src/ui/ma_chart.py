@@ -45,7 +45,8 @@ class StockMaLauncherMixin:
         thread.finished.connect(self._on_stock_ma_loaded)
         thread.start()
 
-    def _on_stock_ma_loaded(self, ticker, name, df, error, investor_data, market, change_mode, overlays=None):
+    def _on_stock_ma_loaded(self, ticker, name, df, error, investor_data, market, change_mode, overlays=None,
+                            buys=None):
         if df is None:
             # No frame means nothing to draw, whether or not the thread gave a
             # reason (an empty error used to open an empty dialog).
@@ -59,7 +60,7 @@ class StockMaLauncherMixin:
                                     f"MA chart loaded for {name} ({ticker})."))
         ctx_fn = getattr(self, "_signal_context", None)
         dlg = StockMaDialog(ticker, name, market, df, investor_data=investor_data, parent=None, change_mode=change_mode,
-                            signal_ctx=ctx_fn() if ctx_fn is not None else None, overlays=overlays)
+                            signal_ctx=ctx_fn() if ctx_fn is not None else None, overlays=overlays, buys=buys)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         alive = []
         for d in getattr(self, "_open_dialogs", []):
