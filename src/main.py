@@ -387,6 +387,8 @@ class MainWindow(QMainWindow):
         # load above ran before this connection, so sync once by hand.
         self.trading_history_tab.held_tickers_changed.connect(self.universe_tab.sync_held_tickers)
         self.universe_tab.sync_held_tickers(self.trading_history_tab.held_tickers())
+        # A held stock's row in Trading History opens its MA chart (docs/ui.md 8.138).
+        self.trading_history_tab.ma_chart_requested.connect(self.universe_tab.open_held_chart)
         self._wire_dashboard()
 
     def _wire_dashboard(self) -> None:

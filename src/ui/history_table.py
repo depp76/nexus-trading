@@ -192,7 +192,7 @@ def _monthly_summary_label(rec: dict) -> QLabel:
 
 def fill_table_rows(tbl, rows: list, *, hide_stale_closed: bool = True) -> list:
     """Render (kind, rec) rows into the unified history table; returns the
-    per-row (kind, rec) list the tab keeps for double-click editing.
+    per-row (kind, rec) list the tab keeps for a row's double-click.
 
     hide_stale_closed: docs/ui.md 3.5 -- when True, a closed position's
     Position/Past columns go blank once curr_days > 30 (a toolbar toggle in
@@ -208,7 +208,7 @@ def fill_table_rows(tbl, rows: list, *, hide_stale_closed: bool = True) -> list:
 
     row_data = []
     for r, (kind, rec) in enumerate(rows):
-        row_data.append((kind, rec))  # preserve reference for double-click editing
+        row_data.append((kind, rec))  # the tab looks a double-clicked row up here
 
         if kind == "monthly":
             _fill_monthly_row(tbl, r, rec, n_cols)

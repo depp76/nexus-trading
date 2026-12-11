@@ -124,13 +124,17 @@ class TestPriceResultsFollowTheRecord(_TabCase):
 
 class TestTradesAreReadOnly(_TabCase):
     """docs/ui.md 8.54 (user decision 2026-12-03): a double-click or Enter on a
-    trade edits nothing and says so; no menu entry or key deletes a trade."""
+    trade edits nothing; no menu entry or key deletes a trade. 8.138 (user
+    direction 2026-12-11): on a stock still held it opens the MA chart, on
+    any other it says that trades are read-only."""
 
     def setUp(self):
         super().setUp()
-        self.rec = _rec("K", "Before", "005930")
-        self.tab._open_data = [self.rec]
-        self.tab._row_data = [("open", self.rec), ("monthly", {})]
+        self.rec = _rec("K", "Before", "005930", sell_date="2026-02-01", sell_price=110.0)
+        self.tab._closed_data = [self.rec]
+        self.tab._row_data = [("closed", self.rec), ("monthly", {})]
+        self.charts = []
+        self.tab.ma_chart_requested.connect(lambda *a: self.charts.append(a))
 
     def test_double_click_on_any_column_changes_nothing_and_says_why(self):
         before = dict(self.rec)
@@ -146,6 +150,43 @@ class TestTradesAreReadOnly(_TabCase):
         self.assertEqual(self.rec, before)
         self.assertEqual(len(msgs), self.tab._table.columnCount())
         self.assertIn("수정할 수 없습니다", msgs[0])
+        self.assertEqual(self.charts, [])
+
+    def test_double_click_on_a_held_stock_opens_its_chart(self):
+        held = _rec("H", "Held", "005930")
+        before = dict(held)
+        self.tab._open_data = [held]
+        self.tab._row_data = [("open", held), ("monthly", {}), ("closed", self.rec)]
+        msgs = []
+        self.tab.status_message.connect(msgs.append)
+        self.tab._on_cell_double_clicked(0, 5)
+        self.tab._on_cell_double_clicked(1, 0)                     # a month row: nothing
+        self.assertEqual(self.charts, [("005930", "Held", "KOSPI")])
+        self.assertIn("이평 차트", msgs[0])
+        self.tab._on_cell_double_clicked(2, 0)                     # a sold lot of the held stock
+        self.assertEqual(self.charts[1:], [("005930", "Before", "KOSPI")])
+        self.assertEqual(held, before)
+
+    def test_no_cell_editor_opens(self):
+        """Qt's own in-place editor: the table must have no edit trigger, and a
+        real double-click must leave no editor behind."""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QAbstractItemView, QLineEdit
+        from ui.history_table import fill_table_rows
+        held = _rec("H", "Held", "005930", wk1=0.0, wk2=0.0, mth1=0.0)
+        self.tab._open_data, self.tab._closed_data = [held], []
+        tbl = self.tab._table
+        self.tab._row_data = fill_table_rows(tbl, [("open", held)])     # _TabCase stubs _apply_filter
+        self.assertEqual(tbl.editTriggers(), QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tab.resize(1600, 600)
+        self.tab.show()
+        app.processEvents()
+        pos = tbl.visualItemRect(tbl.item(0, 2)).center()
+        QTest.mouseClick(tbl.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        QTest.mouseDClick(tbl.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        self.assertEqual(tbl.viewport().findChildren(QLineEdit), [])
+        self.assertEqual(self.charts, [("005930", "Held", "KOSPI")])
 
     def test_no_delete_in_the_menu_or_on_the_delete_key(self):
         import trade_db

@@ -137,6 +137,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # The tickers of the open positions, sorted, sent when that set changes:
     # Trading Universe marks them 보유 (docs/ui.md 8.48).
     held_tickers_changed = pyqtSignal(list)
+    # A held stock's row double-clicked (docs/ui.md 8.138): ticker, name, market.
+    # The Universe opens its MA chart.
+    ma_chart_requested = pyqtSignal(str, str, str)
     trades_changed = pyqtSignal()      # a KIS import saved trades: Total Asset recomputes
 
     # Column headers/widths/section grouping all come from history_table.COLUMNS
@@ -416,6 +419,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         tbl.setColumnCount(len(self._COLS))
         # Zebra off: fill_table_rows paints its own stripes per item.
         setup_table(tbl, zebra=False, empty_text=tr("거래가 없습니다 -- 거래 추가로 기록하세요", "No trades yet -- Add Trade records one"))
+        # Without this Qt opened its own cell editor on a double-click; what was
+        # typed was never saved but stayed on screen (docs/ui.md 8.138).
+        tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         tbl.setSortingEnabled(False)
         tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         # Vertical bar always shown: with AsNeeded it came and went as the
@@ -1254,12 +1260,22 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # ---Trades are read-only (user decision 2026-12-03, docs/ui.md 8.54) ---
     # The Kiwoom-era rows were reconciled with the Kiwoom statements
     # (2026-11-24) and every trade since comes from the KIS 조회 with its real
-    # fees and taxes, so a double-click or Enter no longer edits a cell: it
-    # only says so. Rows are never deleted either (the trade log keeps
+    # fees and taxes, so a double-click or Enter no longer edits a cell: on a
+    # stock still held it opens the MA chart (docs/ui.md 8.138), else it says
+    # that trades are read-only. Rows are never deleted either (the trade log keeps
     # everything); a new trade the KIS 조회 cannot bring (a US stock) is still
     # added with 거래 추가.
     def _on_cell_double_clicked(self, row: int, col: int):
         if row >= len(self._row_data) or self._row_data[row][0] == "monthly":
+            return
+        rec = self._row_data[row][1]
+        ticker = str(rec.get("ticker") or "").strip().upper()
+        # By stock, not by lot: a sold lot of a stock still held opens it too.
+        if ticker and ticker in self.held_tickers():
+            name = rec.get("company") or ticker
+            self.status_message.emit(tr(f"{name} ({ticker}) 이평 차트를 불러오는 중...",
+                                        f"Loading the MA chart for {name} ({ticker})..."))
+            self.ma_chart_requested.emit(ticker, name, rec.get("market") or "")
             return
         self.status_message.emit(tr(
             "거래 기록은 수정할 수 없습니다 (키움 거래내역 대조 완료 · 이후는 KIS 조회로 기록)",

@@ -38,7 +38,7 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 
 import paths
 from paths import CUSTOM_SETTINGS_FILE
-from data_fetcher import INDEX_TICKERS
+from data_fetcher import INDEX_TICKERS, is_kr_code
 from threads.fetch_threads import GeminiStockReportThread
 from threads.universe_threads import (
     SingleStockFetchThread,
@@ -966,6 +966,17 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             return False
         self._on_ma_chart_requested(ticker)
         return True
+
+    def open_held_chart(self, ticker: str, name: str, market: str) -> None:
+        """The MA chart of a stock held in Trading History (docs/ui.md 8.138):
+        its Universe row's when there is one, else opened from the trade's
+        own name and market. A KR code whose market is not a stock market's
+        (ETF, blank) is charted as KOSPI, as the Universe lists KR ETFs."""
+        if self.open_ma_chart(ticker):
+            return
+        if is_kr_code(ticker) and market not in ("KOSPI", "KOSDAQ"):
+            market = "KOSPI"
+        self._show_stock_ma(ticker, name, market)
 
     def _on_stock_ma_status(self, msg: str):
         self.status_text_changed.emit(msg)
