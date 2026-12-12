@@ -430,6 +430,27 @@ def kis_check_key(row: dict) -> str:
     return f"kis_check:{row['date']}:{row['kind']}:{round(float(row['amount']))}:{row.get('name') or ''}"
 
 
+def kis_check_keys(rows: list[dict], taken) -> list[str]:
+    """The ext_keys of KIS-check rows that a check on the current ledger
+    still proposes (the unattended rows, or the confirm window's rows after
+    `still_proposed`): `kis_check_key`, with ":2", ":3", ... when that key is
+    already in the ledger (`taken`) or earlier in `rows`. Such a row is money
+    the ledger does not explain yet -- a second deposit of the same amount on
+    the same day is its own row (user decision 2026-12-12, "KIS 입금은 모두
+    처리"); a row saved twice is kept out by `still_proposed`, not by the key."""
+    used = set(taken)
+    out = []
+    for r in rows:
+        base = kis_check_key(r)
+        key, n = base, 1
+        while key in used:
+            n += 1
+            key = f"{base}:{n}"
+        used.add(key)
+        out.append(key)
+    return out
+
+
 PROPOSED_KEY = "proposed"
 
 
