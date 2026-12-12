@@ -251,5 +251,63 @@ class TestMaChartRequestedOnce(unittest.TestCase):
             self.assertEqual(thread_cls.call_count, 2)
 
 
+class TestOpenMaChartIsRaised(unittest.TestCase):
+    """User decision 2026-12-12: the same chart requested again brings the
+    open window to the front instead of opening a second one."""
+
+    def _request(self, tab, *args):
+        with patch("ui.ma_chart.StockMaThread") as thread_cls, \
+                patch.object(tab, "_track_thread", side_effect=lambda t, *_a: t):
+            tab._show_stock_ma(*args)
+        return thread_cls.call_count
+
+    def _open_chart(self, tab):
+        dlg = MagicMock()
+        with patch("ui.ma_chart.StockMaDialog", return_value=dlg):
+            tab._on_stock_ma_loaded("005930", "S", object(), "", [], "KOSPI", "pct")
+        dlg.show.assert_called_once()
+        return dlg
+
+    def test_same_chart_raises_the_open_window(self):
+        tab = _universe()
+        dlg = self._open_chart(tab)
+        dlg.isVisible.return_value, dlg.isMinimized.return_value = True, True
+        self.assertEqual(self._request(tab, "005930", "S", "KOSPI", "pct"), 0)
+        dlg.showNormal.assert_called_once()
+        dlg.raise_.assert_called_once()
+        dlg.activateWindow.assert_called_once()
+
+    def test_other_market_or_mode_opens_its_own_chart(self):
+        tab = _universe()
+        dlg = self._open_chart(tab)
+        dlg.isVisible.return_value = True
+        self.assertEqual(self._request(tab, "005930", "S", "KOSPI", "abs"), 1)
+        self.assertEqual(self._request(tab, "005930", "S", "KOSDAQ", "pct"), 1)
+        dlg.raise_.assert_not_called()
+
+    def test_closed_chart_is_forgotten(self):
+        tab = _universe()
+        dlg = self._open_chart(tab)
+        dlg.isVisible.return_value = False             # closed (WA_DeleteOnClose)
+        self.assertEqual(self._request(tab, "005930", "S", "KOSPI", "pct"), 1)
+        self.assertNotIn(dlg, tab._open_dialogs)
+
+    def test_a_chart_loaded_while_one_is_open_is_not_shown_twice(self):
+        tab = _universe()
+        first = self._open_chart(tab)
+        first.isVisible.return_value = True
+        with patch("ui.ma_chart.StockMaDialog") as dialog_cls:
+            tab._on_stock_ma_loaded("005930", "S", object(), "", [], "KOSPI", "pct")
+        dialog_cls.assert_not_called()
+        first.raise_.assert_called_once()
+
+    def test_language_switch_starts_with_no_open_chart(self):
+        tab = _universe()
+        dlg = self._open_chart(tab)
+        tab.close_chart_dialogs()                      # what main.switch_language does first
+        dlg.close.assert_called_once()
+        self.assertEqual(tab._open_dialogs, [])
+
+
 if __name__ == "__main__":
     unittest.main()
