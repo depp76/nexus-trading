@@ -23,7 +23,7 @@ from data.dart import filings as fil
 from data.dart.filings import is_attachment_only
 from data.dart.financials import (
     derive_q4, derive_short_years, drop_foreign_period_rows, drop_unit_suspects, fix_cumulative_quarters,
-    release_unit_suspects,
+    has_fin_raw, release_unit_suspects,
 )
 from data.dart.segments.candidates import Candidate
 from data.dart.store import (
@@ -82,9 +82,11 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
     _add_segment_axis(conn)
     if "currency" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
         conn.execute("ALTER TABLE fin_std ADD COLUMN currency TEXT DEFAULT 'KRW'")
-        conn.execute(
-            "UPDATE fin_std SET currency = COALESCE((SELECT r.currency FROM fin_raw r "
-            "WHERE r.rcept_no = fin_std.rcept_no AND r.currency IS NOT NULL AND r.currency <> '' LIMIT 1), 'KRW')")
+        # A file this old still has fin_raw (dropped at the end of this migration).
+        if has_fin_raw(conn):
+            conn.execute(
+                "UPDATE fin_std SET currency = COALESCE((SELECT r.currency FROM fin_raw r "
+                "WHERE r.rcept_no = fin_std.rcept_no AND r.currency IS NOT NULL AND r.currency <> '' LIMIT 1), 'KRW')")
     if "avail_dt" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
         conn.execute("ALTER TABLE fin_std ADD COLUMN avail_dt TEXT")
     if "ytd_derived" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
@@ -187,6 +189,11 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
     if old is not None and old < 3:
         conn.execute("DELETE FROM fin_fetch WHERE status = 'unmapped'")
         conn.execute("DELETE FROM fin_unmapped")
+    # 22 (user decision 2026-12-12): fin_raw out, after every step above that
+    # read it. Its pages go to the free list; sync.ensure_schema (or
+    # `tools/dart_sync.py --vacuum`) gives them back to the disk after the
+    # commit (VACUUM cannot run in this transaction).
+    conn.execute("DROP TABLE IF EXISTS fin_raw")
     run_script(conn, _VIEWS)
     set_state(conn, "schema_version", str(SCHEMA_VERSION))
 

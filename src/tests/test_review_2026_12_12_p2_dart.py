@@ -1,7 +1,8 @@
 """The DART P2 findings of reviews/review_fable_2026-12-12.md that were fixed:
 a given-up correction counted as still to fetch, a short fiscal year's annual
-XBRL segments, a manual run taken for the evening run, and the fin_std
-rcept_no index."""
+XBRL segments, a manual run taken for the evening run, the fin_std rcept_no
+index; and the two the user decided on: the originals of periods corrected
+before they were collected, and fin_raw dropped (schema 22)."""
 import datetime as dt
 import os
 import sqlite3
@@ -14,7 +15,8 @@ from data.dart import segments as seg
 from data.dart import sync as dart_sync
 from data.dart.segments.candidates import Candidate
 
-from tests.test_dart import _TmpMixin
+from data.dart import query
+from tests.test_dart import _TmpMixin, _table
 
 TODAY = dt.date(2025, 11, 26)
 
@@ -163,6 +165,144 @@ class TestFinStdReceiptIndex(_Db):
         detail = " ".join(r[-1] for r in plan.execute(
             "EXPLAIN QUERY PLAN DELETE FROM fin_std WHERE rcept_no = 'x'"))
         self.assertIn("ix_fin_std_rcept", detail)
+
+
+# ---- originals of periods corrected before they were collected ----
+
+ORIGINAL, CORRECTION = "20250814000002", "20250901000004"     # Samsung 2025 H1 in the fake OpenDART
+
+
+class TestOriginalsOfCorrectedPeriods(_TmpMixin, unittest.TestCase):
+    def _h1(self, as_of=None):
+        return {r["metric"]: (r["value_q"], r["value_ytd"], r["rcept_no"])
+                for r in query.get_financials("005930", as_of, db_path=self.db) if r["fiscal_q"] == 2}
+
+    def _document_requests(self, rcept):
+        return [p for ep, p in self.fake.requests if ep == "document.xml" and p.get("rcept_no") == rcept]
+
+    def _db(self):
+        conn = migrations.connect(self.db)
+        self.addCleanup(conn.close)
+        return conn
+
+    def test_the_original_is_read_from_its_document_and_kept_under_its_own_date(self):
+        self.fake.documents[ORIGINAL] = _table(
+            [["매출액", "110", "210", "100", "200"], ["영업이익", "11", "21", "9", "19"],
+             ["당기순이익", "8", "16", "7", "15"], ["지배기업 소유주지분", "7", "14", "6", "13"]], unit="원")
+        res = self.sync("backfill")
+        self.assertEqual((res.status, res.originals_filled), ("done", 1), res.error)
+        # Before the correction: the original's figures, from the original's date.
+        self.assertEqual(self._h1("2025-08-14")["revenue"], (110.0, 210.0, ORIGINAL))
+        self.assertEqual(self._h1("2025-08-13"), {})                     # no look-ahead
+        # From the correction on, and without a date: the correction's.
+        self.assertEqual(self._h1("2025-09-01")["revenue"], (120.0, 220.0, CORRECTION))
+        self.assertEqual(self._h1()["revenue"], (120.0, 220.0, CORRECTION))
+        conn = self._db()
+        self.assertEqual(tuple(conn.execute("SELECT status, src_rcept_no FROM fin_fetch WHERE rcept_no = ?",
+                                            (ORIGINAL,)).fetchone()), ("document", ORIGINAL))
+        self.assertIn("from_document", {r[0] for r in conn.execute(
+            "SELECT kind FROM fin_issue WHERE rcept_no = ?", (ORIGINAL,))})
+        # Idempotent: the next run asks for nothing more.
+        self.assertEqual(len(self._document_requests(ORIGINAL)), 1)
+        res = self.sync("backfill")
+        self.assertEqual((res.status, res.originals_filled), ("done", 0))
+        self.assertEqual(len(self._document_requests(ORIGINAL)), 1)
+
+    def test_an_unreadable_original_is_recorded_and_not_asked_again(self):
+        res = self.sync("auto")                                  # the fake has no document for it
+        self.assertEqual((res.status, res.originals_filled), ("done", 0), res.error)
+        conn = self._db()
+        self.assertEqual([r[0] for r in conn.execute("SELECT kind FROM fin_issue WHERE rcept_no = ?", (ORIGINAL,))],
+                         ["original_unreadable"])
+        self.assertEqual(self._h1("2025-08-20"), {})
+        self.sync("auto")
+        self.assertEqual(len(self._document_requests(ORIGINAL)), 1)
+
+    def test_a_failed_request_is_asked_again_next_run(self):
+        calls = {"n": 0}
+
+        def hook(ep, params):
+            from tests.test_dart import FakeResp
+            if ep == "document.xml" and params.get("rcept_no") == ORIGINAL and calls["n"] == 0:
+                calls["n"] += 1
+                return FakeResp(content=b"not a zip")            # a broken reply, not "no file"
+            return None
+        self.fake.hook = hook
+        res = self.sync("backfill")
+        self.assertEqual(res.status, "partial")
+        conn = self._db()
+        self.assertIsNone(conn.execute("SELECT 1 FROM fin_issue WHERE rcept_no = ? AND kind = 'original_unreadable'",
+                                       (ORIGINAL,)).fetchone())
+        conn.close()
+        self.fake.documents[ORIGINAL] = _table([["매출액", "110", "210", "100", "200"]], unit="원")
+        res = self.sync("backfill")
+        self.assertEqual(res.originals_filled, 1, res.error)
+
+
+# ---- fin_raw dropped (schema 22) ----
+
+class TestFinRawDropped(_Db):
+    def _tables(self):
+        check = sqlite3.connect(self.db)
+        try:
+            return {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        finally:
+            check.close()
+
+    def test_a_schema_21_file_loses_fin_raw_and_a_new_one_never_has_it(self):
+        conn = self._connect()
+        self.assertNotIn("fin_raw", self._tables())
+        conn.execute("CREATE TABLE fin_raw (rcept_no TEXT, fs_div TEXT, sj_div TEXT, ord INTEGER, currency TEXT)")
+        conn.executemany("INSERT INTO fin_raw VALUES (?, 'CFS', 'IS', ?, 'KRW')", [("r1", i) for i in range(500)])
+        store.set_state(conn, "schema_version", "21")
+        conn.commit()
+        conn.close()
+        self.assertTrue(dart_sync.ensure_schema(self.db))
+        self.assertNotIn("fin_raw", self._tables())
+
+    def test_the_unit_check_reads_the_currency_without_fin_raw(self):
+        from data.dart import financials as fin
+        conn = self._connect()
+        conn.execute("INSERT INTO fin_std(corp_code, fiscal_year, fiscal_q, fs_div, metric, value_q, value_ytd, "
+                     "rcept_no, rcept_dt, currency) VALUES ('C1', 2025, 1, 'CFS', 'revenue', 1, 1, 'r1', "
+                     "'2025-05-15', 'USD')")
+        self.assertEqual((fin.receipt_currency(conn, "r1"), fin.receipt_currency(conn, "r2")), ("USD", "KRW"))
+        conn.execute("CREATE TABLE fin_raw (rcept_no TEXT, currency TEXT)")      # an old file mid-migration
+        conn.execute("INSERT INTO fin_raw VALUES ('r2', 'JPY')")
+        self.assertEqual(fin.receipt_currency(conn, "r2"), "JPY")
+
+    def test_vacuum_gives_the_pages_back_and_respects_the_lock(self):
+        conn = self._connect()
+        conn.execute("CREATE TABLE fin_raw (rcept_no TEXT, pad TEXT)")
+        conn.executemany("INSERT INTO fin_raw VALUES (?, ?)", [(str(i), "x" * 2000) for i in range(2000)])
+        store.set_state(conn, "schema_version", "21")
+        conn.commit()
+        conn.close()
+        lock = os.path.join(self._tmp.name, "sync.lock")
+        from data.dart.lock import SyncLock
+        held = SyncLock(lock)
+        self.assertTrue(held.acquire())
+        self.assertIsNone(dart_sync.vacuum(self.db, lock_path=lock))      # another collector: not touched
+        held.release()
+        before, after = dart_sync.vacuum(self.db, lock_path=lock)
+        self.assertLess(after, before / 4)
+        self.assertNotIn("fin_raw", self._tables())
+        self.assertIsNone(dart_sync.vacuum(os.path.join(self._tmp.name, "none.db"), lock_path=lock))
+
+    def test_ensure_schema_compacts_a_file_left_mostly_free(self):
+        conn = self._connect()
+        conn.execute("CREATE TABLE fin_raw (rcept_no TEXT, pad TEXT)")
+        conn.executemany("INSERT INTO fin_raw VALUES (?, ?)", [(str(i), "x" * 2000) for i in range(2000)])
+        store.set_state(conn, "schema_version", "21")
+        conn.commit()
+        conn.close()
+        before = os.path.getsize(self.db)
+        with patch.object(dart_sync, "COMPACT_FREE_BYTES", 1024 * 1024):
+            self.assertTrue(dart_sync.ensure_schema(self.db))
+        self.assertLess(os.path.getsize(self.db), before / 4)
+        with patch.object(dart_sync, "vacuum") as vac:                  # nothing left to free: not again
+            self.assertTrue(dart_sync.ensure_schema(self.db))
+        vac.assert_not_called()
 
 
 if __name__ == "__main__":
