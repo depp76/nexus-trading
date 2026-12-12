@@ -143,7 +143,7 @@ class TestCashLedgerDbErrors(TempDBMixin, unittest.TestCase):
         dlg._table.selectRow(0)
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
                 patch.object(QMessageBox, "warning") as warn, \
-                patch.object(trade_db, "delete_cash_flow", side_effect=self.locked):
+                patch.object(trade_db, "delete_cash_flows", side_effect=self.locked):
             dlg._delete_selected()
         self.assertEqual(warn.call_count, 1)
         self.assertIn("locked", warn.call_args[0][2])

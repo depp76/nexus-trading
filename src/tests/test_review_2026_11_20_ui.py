@@ -116,14 +116,6 @@ class TestThreadsAlwaysEmit(unittest.TestCase):
             t.run()
         self.assertEqual(got, [("005930", "Samsung", None, "boom", [], "KOSPI", "pct", [], [])])
 
-    def test_index_ma(self):
-        from threads.chart_threads import IndexMaThread
-        t, got = IndexMaThread(), []
-        t.finished.connect(lambda *a: got.append(a))
-        with patch("threads.chart_threads.fetch_all_indices_mas", side_effect=ValueError("boom")):
-            t.run()
-        self.assertEqual(got, [({}, None)])
-
     def test_position_prices(self):
         from threads.account_threads import PositionPriceFetchThread
         t = PositionPriceFetchThread(["A"], ["1"], ["KOSPI"], [1.0], [1.0], [1.0], request_id=7)

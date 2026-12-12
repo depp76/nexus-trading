@@ -187,6 +187,10 @@ class StrategyTradesView(QWidget):
                 cells[COL_ENTRY].setTextAlignment(_CENTER)
                 cells[COL_EXIT].setTextAlignment(_CENTER)
                 cells[COL_REASON].setData(Qt.ItemDataRole.UserRole, t.reason)
+                # The trade's index in self._trades, so a (re-sorted) row finds
+                # its Trade in O(1) (code review 2026-12-12 P2: the text-key
+                # search made the filter O(n^2)).
+                cells[COL_TICKER].setData(Qt.ItemDataRole.UserRole, i)
                 for c, item in enumerate(cells):
                     self.table.setItem(i, c, item)
         finally:
@@ -213,10 +217,9 @@ class StrategyTradesView(QWidget):
     # ---------------------------------------------------------------- filter
     def _row_trade(self, row: int):
         """The Trade a (possibly re-sorted) table row shows."""
-        key = (self.table.item(row, COL_TICKER).text(), self.table.item(row, COL_ENTRY).text(),
-               self.table.item(row, COL_EXIT).text())
-        return next((t for t in self._trades
-                     if (t.ticker, f"{t.entry_date:%Y-%m-%d}", f"{t.exit_date:%Y-%m-%d}") == key), None)
+        item = self.table.item(row, COL_TICKER)
+        i = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        return self._trades[i] if isinstance(i, int) and 0 <= i < len(self._trades) else None
 
     def _apply_filter(self, *_):
         text = self.search.search_text().strip().lower()

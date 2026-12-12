@@ -1,8 +1,9 @@
 """tests/test_chart_ma_warmup.py — docs/ma60_unification_2026-11-18.md step
 [1a]: the MA chart's MA20 / MA60 / MA200 (MA10 gone; MA50 too since spec v07), strict chart
 averages (min_samples=window) with warm-up history loaded ahead of the first
-shown day, the divergence / RSI values unchanged, and the major-index window's
-60 / 200-day lines. Synthetic prices only; the loader is patched."""
+shown day, the divergence / RSI values unchanged, and the major-index series'
+60 / 200-day lines (data.market.fetch_index_mas; the index window that drew
+them, IndexMaDialog, was removed on 2026-12-12). Synthetic prices only; the loader is patched."""
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -16,8 +17,6 @@ app = QApplication.instance() or QApplication([])
 import i18n  # noqa: E402
 from data import market  # noqa: E402
 from data.indicators import _compute_indicators, add_chart_mas  # noqa: E402
-from ui.colors import MA_RAMP  # noqa: E402
-from ui.dialogs.index_ma import IndexMaDialog, missing_mas  # noqa: E402
 from ui.dialogs.stock_ma import StockMaDialog  # noqa: E402
 from ui.dialogs.stock_ma_consts import _MA_KEYS, _SERIES  # noqa: E402
 
@@ -159,7 +158,7 @@ class TestIndexMas(unittest.TestCase):
         self.assertEqual(df.columns, ["Date", "Close", "SMA60", "SMA200"])
         self.assertGreaterEqual(df.get_column("Date")[0], datetime.now().date() - timedelta(days=365))
         self.assertEqual(df.get_column("SMA200").null_count(), 0)
-        self.assertEqual(missing_mas(df), [])
+        self.assertEqual(df.get_column("SMA60").null_count(), 0)
         # same values as over the whole history: the cut never changes a day
         whole = add_chart_mas(hist, (60, 200)).join(df.select(["Date", "SMA200"]), on="Date", suffix="_shown")
         self.assertTrue(_frame_equal(whole.get_column("SMA200"), whole.get_column("SMA200_shown")))
@@ -167,20 +166,7 @@ class TestIndexMas(unittest.TestCase):
     def test_short_history_stays_missing_and_is_labelled(self):
         df, _ = self._fetch(_history(datetime.now().date() - timedelta(days=520)))   # ~110 sessions before
         self.assertGreater(df.get_column("SMA200").null_count(), 0)
-        self.assertEqual(missing_mas(df), [200])
-        dlg = IndexMaDialog({"KOSPI": (df, None)})
-        ax = dlg.findChild(type(dlg.layout().itemAt(0).widget())).figure.axes[0]
-        labels = [t.get_text() for t in ax.get_legend().get_texts()]
-        self.assertEqual(labels, ["종가", "60일 이평", "200일 이평 (데이터 부족)"])
-        dlg.close()
-
-    def test_dialog_draws_close_60_200_only(self):
-        df, _ = self._fetch(_history(date(2015, 1, 1)))
-        dlg = IndexMaDialog({"KOSPI": (df, None)})
-        ax = dlg.layout().itemAt(0).widget().figure.axes[0]
-        self.assertEqual([t.get_text() for t in ax.get_legend().get_texts()], ["종가", "60일 이평", "200일 이평"])
-        self.assertEqual([ln.get_color() for ln in ax.get_lines()[1:]], [MA_RAMP["MA60"], MA_RAMP["MA200"]])
-        dlg.close()
+        self.assertEqual(df.get_column("SMA60").null_count(), 0)
 
 
 class TestStockChartMenu(unittest.TestCase):

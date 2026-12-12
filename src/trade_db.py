@@ -379,6 +379,18 @@ def delete_cash_flow(row_id: int) -> bool:
             return conn.execute("DELETE FROM cash_flows WHERE id = ?", (row_id,)).rowcount > 0
 
 
+def delete_cash_flows(row_ids) -> int:
+    """Delete ledger rows `row_ids` in one transaction (all or none); returns
+    how many were deleted (code review 2026-12-12 P2: one transaction per row
+    left part of a selection deleted after a failure)."""
+    ids = [(int(i),) for i in row_ids]
+    with _open() as conn:
+        with conn:
+            before = conn.total_changes
+            conn.executemany("DELETE FROM cash_flows WHERE id = ?", ids)
+            return conn.total_changes - before
+
+
 # ── CRUD helpers ───────────────────────────────────────────────────────────────
 
 def _row_to_dict(row: sqlite3.Row) -> dict:

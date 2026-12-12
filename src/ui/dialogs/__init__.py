@@ -1,7 +1,6 @@
 """ui/dialogs — Dialog windows, one module per dialog group (split from the former
 single ui/dialogs.py on 2026-09-17). Import from this package, e.g.
 `from ui.dialogs import StockMaDialog`."""
-from ui.dialogs.index_ma import IndexMaDialog
 from ui.dialogs.stock_ma import StockMaDialog
 from ui.dialogs.trade_edit import TradeEntryDialog
 from ui.dialogs.trade_history import StockTradeHistoryDialog
@@ -16,7 +15,7 @@ from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
 
 __all__ = [
-    "IndexMaDialog", "StockMaDialog",
+    "StockMaDialog",
     "TradeEntryDialog",
     "StockTradeHistoryDialog",
     "VariantPickerDialog", "TrendConditions", "TrendConditionsDialog", "StrategyTradesDialog",

@@ -167,7 +167,10 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMaximizeButtonHint | Qt.WindowType.WindowMinimizeButtonHint)
         self.setWindowTitle(tr(f"{name} ({ticker}) — 이동평균", f"{name} ({ticker}) — Moving Averages"))
         fit_to_screen(self, 1200, 720)
-        self.showMaximized()
+        # Maximized when shown; the constructor itself shows nothing (code
+        # review 2026-12-12 P2: showMaximized() here opened the window before
+        # the caller had set it up). The caller's show() opens it maximized.
+        self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
 
     def _init_chart_state(self) -> None:
         """Artists / state the interaction handlers refer to."""
@@ -376,8 +379,12 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         row.addStretch(1)
 
         as_of = ""
-        if self._has_data:
-            last_day = pd.to_datetime(self._df.get_column('Date')[-1]).strftime('%Y-%m-%d')
+        # The day of the close the header shows: the last bar with a close, not
+        # the last bar (code review 2026-12-12 P2: a trailing bar without a
+        # close dated the header's price a day it does not belong to).
+        last_i = self._last_close_index()
+        if self._has_data and last_i is not None:
+            last_day = pd.to_datetime(self._df.get_column('Date')[last_i]).strftime('%Y-%m-%d')
             as_of = tr(f"{last_day} 기준", f"as of {last_day}")
         self._as_of_lbl = QLabel(as_of)
         self._as_of_lbl.setFont(create_font(FONT_CAPTION, style_name="Semilight"))
@@ -647,12 +654,20 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
             return f"{chg * 100:+.0f}bp"
         return f"{chg:+.2f}%"
 
+    def _last_close_index(self):
+        """The index of the last bar with a finite close (None without one)."""
+        if not self._has_data:
+            return None
+        ok = np.flatnonzero(np.isfinite(np.asarray(self._col("Close"), dtype=float)))
+        return int(ok[-1]) if len(ok) else None
+
     def _last_close_and_change(self):
         """(last close, change vs the previous close) -- % for stocks, the raw
         yield difference for bonds (formatted as bp by _fmt_change)."""
         if not self._has_data:
             return None, None
-        closes = self._df.get_column("Close").drop_nulls()
+        closes = np.asarray(self._col("Close"), dtype=float)
+        closes = closes[np.isfinite(closes)]       # the bars _last_close_index counts
         if len(closes) == 0:
             return None, None
         last = float(closes[-1])
