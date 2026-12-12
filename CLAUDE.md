@@ -354,6 +354,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   (`data-dbg.krx.co.kr/svc/apis/idx/drvprod_dd_trd`, `KRX_AUTH_KEY`), cached per day in `vkospi_cache.json`; a
   session is published the next morning, so the Dashboard card names its date (docs/ui.md 8.122). From 2026-08-28 to
   2026-12-09 it was switched off: the code asked the portal page, whose 403 was taken for a block on the key.
+  Since 2026-12-12 (8.141) KIS fills the days KRX has not published or failed on (index code `0503`,
+  `kis.fetch_kis_index_daily`; KRX's row replaces a `_src: "kis"` one) and gives the live figure from 09:00 on a KRX
+  day (`market._vkospi_live`, called directly -- never through `data.quotes`' Naver -> KIS chain, Naver has no VKOSPI).
 
 ### Local state / cache files (gitignored)
 

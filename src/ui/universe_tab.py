@@ -1256,13 +1256,14 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     # "pulse" / "hy_oas": the index rows' market pulse the tick attaches
     # (data.market_pulse, docs/ui.md 8.108) -- copied too, or the Dashboard
     # kept the full refresh's figures all day. "as_of": a close-only index's
-    # session (VKOSPI, data.market.refresh_close_only_rows, 8.122). "quote_day":
+    # session (VKOSPI, data.market.refresh_close_only_rows, 8.122), "live" whether
+    # that figure is KIS's live one rather than a published close (8.141). "quote_day":
     # the day the row's quote traded, so a new session at an unchanged price
     # still gets its change recomputed (threads.universe_threads._new_quote_day).
     # "cap_price": the price the market cap stands at (data.cache.refresh_row_cap);
     # "reversal_day": the settled session the reversal was brought up to (8.129).
     _LW_FIELDS = ("price", "usd_price", "changes", "trailing_per", "forward_per",
-                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas", "as_of", "quote_day",
+                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas", "as_of", "live", "quote_day",
                   "market_cap", "usd_market_cap", "cap_price", "reversal_day")
 
     def _on_universe_lightweight_loaded(self, updated_data):
@@ -1352,8 +1353,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                  # Dashboard's tooltip (docs/ui.md 8.110).
                  "trailing_pbr": r.get("trailing_pbr"), "forward_pbr": r.get("forward_pbr"),
                  "pbr_basis": dict(r["pbr_basis"]) if r.get("pbr_basis") else None,
-                 # A close-only index's session (VKOSPI; docs/ui.md 8.122).
-                 "as_of": r.get("as_of")}
+                 # A close-only index's session (VKOSPI; docs/ui.md 8.122), and whether its
+                 # figure is the live one (8.141).
+                 "as_of": r.get("as_of"), "live": bool(r.get("live"))}
                 for r in self.all_data if r.get("is_index")]
 
     def update_total_status(self, prefix=None):

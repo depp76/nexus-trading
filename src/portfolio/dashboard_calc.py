@@ -58,7 +58,7 @@ def market_cards(rows: list[dict]) -> list[dict]:
     one-session change in percent. price/change are None when the Universe
     has no usable row for that index (missing, or a price <= 0). "as_of"
     (YYYY-MM-DD) is the session of a close-only index (VKOSPI, docs/ui.md
-    8.122), else None."""
+    8.122), else None; "live" whether that figure is KIS's live one (8.141)."""
     by_ticker = {r.get("ticker"): r for r in rows or []}
     out = []
     for label, ticker in MARKET_INDICES:
@@ -70,13 +70,17 @@ def market_cards(rows: list[dict]) -> list[dict]:
                     "change": change if ok and _finite(change) else None,
                     "mode": row.get("change_mode") or _DEFAULT_MODE.get(ticker, "pct"),
                     "currency": row.get("currency") or _DEFAULT_CURRENCY.get(ticker, ""),
-                    "as_of": row.get("as_of") if ok else None})
+                    "as_of": row.get("as_of") if ok else None,
+                    "live": bool(row.get("live")) if ok else False})
     return out
 
 
 def as_of_label(card: dict) -> str:
     """"12/08" for a close-only card's session (VKOSPI, docs/ui.md 8.122);
-    "" for a live quote or a card without a usable date."""
+    "" for a live quote -- VKOSPI's from KIS too (8.141) -- or a card without a
+    usable date."""
+    if card.get("live"):
+        return ""
     d = str(card.get("as_of") or "")
     return f"{d[5:7]}/{d[8:10]}" if len(d) >= 10 and d[4] == "-" and d[7] == "-" else ""
 

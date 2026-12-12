@@ -437,8 +437,14 @@ def fetch_kis_multi_quotes(codes: list, nxt: bool = False) -> dict:
     return out
 
 
-# KIS 업종 현재지수 (inquire-index-price, FHPUP02100000) codes.
-_KIS_INDEX_CODES = {"KOSPI": "0001", "KOSDAQ": "1001"}
+# KIS 업종 현재지수 (inquire-index-price, FHPUP02100000) codes. VKOSPI is 0503 in
+# KIS's index master (idxcode.mst); its figures match KRX's derivative-index
+# service to the cent (docs/ui.md 8.141). Naver has no VKOSPI, so data.quotes'
+# Naver -> KIS index chain is never asked for it: callers call KIS directly.
+_KIS_INDEX_CODES = {"KOSPI": "0001", "KOSDAQ": "1001", "VKOSPI": "0503"}
+# inquire-daily-indexchartprice answers at most this many bars a call, newest first.
+_KIS_INDEX_DAILY_PAGE = 50
+_KIS_INDEX_DAILY_MAX_PAGES = 20
 
 
 def fetch_kis_index_prices(names=("KOSPI", "KOSDAQ")) -> dict:
@@ -468,6 +474,49 @@ def fetch_kis_index_prices(names=("KOSPI", "KOSDAQ")) -> dict:
             out[name] = level
     if first_error is not None and not out:
         raise first_error
+    return out
+
+
+def fetch_kis_index_daily(name: str, start: str, end: str) -> dict:
+    """{YYYYMMDD: (open, high, low, close)} of the KIS index `name`
+    (_KIS_INDEX_CODES) for the sessions in [start, end] (YYYYMMDD), from
+    inquire-daily-indexchartprice (FHKUP03500100). The service answers the
+    newest _KIS_INDEX_DAILY_PAGE bars up to its end date, so older ones are
+    asked page by page. A bar without a close is left out. Raises KIS_ERRORS
+    (RuntimeError for a refused call) when the first page fails; a later page's
+    failure keeps what was read."""
+    code = _KIS_INDEX_CODES[name]
+    out: dict = {}
+    page_end = end
+    for page in range(_KIS_INDEX_DAILY_MAX_PAGES):
+        try:
+            r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice", "FHKUP03500100",
+                         {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": start,
+                          "FID_INPUT_DATE_2": page_end, "FID_PERIOD_DIV_CODE": "D"}, timeout=10)
+            r.raise_for_status()
+            d = r.json()
+            if d.get("rt_cd") != "0":
+                raise RuntimeError(f"[inquire-daily-indexchartprice] KIS API error: {d.get('msg1', d)}")
+        except KIS_ERRORS:
+            if page == 0:
+                raise
+            logger.warning("[inquire-daily-indexchartprice] %s: page ending %s failed; keeping %d bars",
+                           name, page_end, len(out), exc_info=True)
+            break
+        days = []
+        for row in d.get("output2") or []:
+            day = str(row.get("stck_bsop_date") or "")
+            close = _to_float_or_none(row.get("bstp_nmix_prpr"))
+            if len(day) != 8 or not day.isdigit() or close is None or close <= 0:
+                continue
+            days.append(day)
+            if start <= day <= end:
+                out[day] = (_to_float_or_none(row.get("bstp_nmix_oprc")), _to_float_or_none(row.get("bstp_nmix_hgpr")),
+                            _to_float_or_none(row.get("bstp_nmix_lwpr")), close)
+        oldest = min(days, default=None)
+        if oldest is None or oldest <= start or len(days) < _KIS_INDEX_DAILY_PAGE:
+            break
+        page_end = (datetime.strptime(oldest, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
     return out
 
 
