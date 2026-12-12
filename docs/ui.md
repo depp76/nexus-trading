@@ -2971,3 +2971,14 @@ TWR의 0원 처리는 같은 날 사용자 결정으로). 고친 것은 모두
     `test_review_2026_12_09_portfolio`(두 번째 입금), `test_review_2026_11_20_ui`(공유 마감 시각), `test_universe_feed_guards`(목록 전체 실패), `test_dart`(fin_raw 없음)
   - 시그니처나 patch 대상만 맞춘 기존 테스트: `test_review_codex_2026_11_18`, `test_universe_tab`, `test_markets`, `test_review_fixes`, `test_review_2026_12_02`, `test_chart_ma_warmup`, `test_nxt_prices`, `test_review_2026_12_07_codex`, `test_universe_feed_guards`, `test_assets_calc`, `conftest`
   - 삭제한 테스트: 지운 `IndexMaDialog` / `index_regimes`를 검사하던 것
+
+### 8.147 이평 차트 오른쪽 표: 제목을 표 바로 위로 (2026-12-12, 사용자 지시)
+
+WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 (최근 n일)" 제목은 2026-12-02부터 머리 행(종목명 · 가격) 높이에 있었고, 표 윗선은
+차트 윗선에 맞춰 둘 사이가 벌어져 있었다(기업 정보 탭 막대가 있는 KR 창에서 약 40px). 이제 두 제목 모두 표 바로 위에 8px(`TITLE_TABLE_GAP`)
+띄워 붙는다 — 간격(spacer)을 제목 위로 옮기고 패널 위 여백은 0(`StockMaSidePanel.title_on_table`). 표 윗선은 그대로 차트 윗선.
+처음엔 WTI만 바짝 붙였다가 "너무 붙어 있다"(사용자)로 간격을 두고, 같은 증상인 투자자별 순매수 제목에도 같은 규칙을 적용했다.
+표가 없는 종목의 "전략 점검" 제목은 종전대로 첫 버튼 줄 높이.
+
+- 테스트: `test_stock_ma_dialog.py` `TestWtiTitleOnTable`(제목 아랫선 + 8px = 표 윗선 = 차트 윗선),
+  `test_right_panel_lines_up_with_the_buttons_and_the_chart`(투자자 표 제목: 머리 행 높이 → 표 위 8px, 사용자 결정으로 기대값 변경).

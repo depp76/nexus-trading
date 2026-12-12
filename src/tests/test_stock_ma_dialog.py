@@ -344,9 +344,9 @@ class TestStockChart(unittest.TestCase):
 
     def test_right_panel_lines_up_with_the_buttons_and_the_chart(self):
         """2026-11-15: the as-of date ends the button row; the right panel's
-        table title is level with the header row (name, price; the button line
-        until 2026-12-02, user direction), the investor table
-        starts level with the chart's top edge, Trend Score sits under the
+        table title sits just above its table (TITLE_TABLE_GAP; level with the
+        header row from 2026-12-02 until 2026-12-12, docs/ui.md 8.147), the
+        investor table starts level with the chart's top edge, Trend Score sits under the
         table; the investor groups share one column width; no Close button."""
         rows = [{"Date": f"2025-04-{i:02d}", "Close": 59000, "Foreigner": 1234567 * (i % 3 - 1),
                  "Institution": -500 * i, "Retail": -3 * i} for i in range(1, 11)]
@@ -367,8 +367,8 @@ class TestStockChart(unittest.TestCase):
             def mid(w):
                 return gy(w, w.height() // 2)
 
-            self.assertLessEqual(abs(mid(d._right_title) - mid(d._name_lbl)), 1, width)
-            self.assertLess(gy(d._right_title), gy(d._ma_btn))
+            from ui.dialogs.stock_ma_side import TITLE_TABLE_GAP
+            self.assertEqual(gy(d._right_table) - gy(d._right_title, d._right_title.height()), TITLE_TABLE_GAP, width)
             self.assertLessEqual(abs(gy(d._right_table) - gy(d._canvas)), 1, width)
             self.assertGreater(gy(d.strategy_section), gy(d._right_table))
             # one line: the as-of date sits level with the period combo
@@ -459,6 +459,28 @@ class TestInvestorTableFitsItsNumbers(unittest.TestCase):
         # (Column widths themselves can exceed this before the dialog is
         # shown: the last section stretches into the widget's default size.)
         self.assertGreaterEqual(table.minimumWidth(), sum(needed))
+
+
+class TestWtiTitleOnTable(unittest.TestCase):
+    """docs/ui.md 8.147: WTI's futures title sits just above its table (a small gap), whose top stays on the chart's."""
+
+    def test_title_right_above_table(self):
+        rows = [{"Contract": f"WTI {m}", "Symbol": f"CL{m}", "Close": 70.0 + m} for m in range(1, 9)]
+        d = StockMaDialog("CL=F", "WTI", "Index", _df(), investor_data=rows)
+        d.showNormal()
+        d.resize(1400, 800)
+        d.show()
+        QApplication.processEvents()
+        side = d._side
+        side.align(d._align_buttons() if hasattr(d, "_align_buttons") else [d._chg_lbl], d._canvas)
+        QApplication.processEvents()
+        self.assertTrue(side.title_on_table)
+        title_bottom = side.title.mapTo(side.widget, QPoint(0, side.title.height())).y()
+        table_top = side.table.mapTo(side.widget, QPoint(0, 0)).y()
+        from ui.dialogs.stock_ma_side import TITLE_TABLE_GAP
+        self.assertEqual(table_top - title_bottom, TITLE_TABLE_GAP)     # close, not touching
+        self.assertLessEqual(abs(side.table.mapToGlobal(QPoint(0, 0)).y() - d._canvas.mapToGlobal(QPoint(0, 0)).y()), 1)
+        d.close()
 
 
 class TestSimpleAndEmptyCharts(unittest.TestCase):
