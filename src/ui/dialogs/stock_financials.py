@@ -678,7 +678,11 @@ class StockFinancialsTab(QWidget):
             self._table.clearSelection()
             self._canvas.draw_idle()
             return
-        r, div = self._marker_rows[idx], self._marker_div
+        r = self._marker_rows[idx]
+        # Each period in its own unit, as in the table (code review 2026-12-12
+        # P2: a period in another currency was divided by the newest one's unit).
+        div, unit_ko, unit_en = fm.unit_of(r["currency"])
+        base_currency = self._marker_rows[-1]["currency"] or "KRW"
         self._marker_band.set_x(idx - 0.45)
         self._marker_band.set_visible(True)
         if self._marker_dot is not None:
@@ -687,6 +691,8 @@ class StockFinancialsTab(QWidget):
                 self._marker_dot.set_data([idx], [r["op_margin"] * 100])
             self._marker_dot.set_visible(on_line)
         lines = [self._period_label(r) + ("†" if r.get("derived") else "")]
+        if (r["currency"] or "KRW") != base_currency:
+            lines.append(tr(f"단위 {unit_ko}", f"Unit {unit_en}"))
         lines.append(tr("매출 ", "Revenue ") + self._amt(r["revenue"], div) + f"  YoY {_pct(r['revenue_yoy'], 0)}")
         lines.append(tr("영업이익 ", "Op. income ") + self._amt(r["op_income"], div)
                      + f"  YoY {_pct(r['op_yoy'], 0)}")

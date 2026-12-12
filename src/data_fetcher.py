@@ -75,7 +75,6 @@ from data.market import (
     fetch_market_data,
     fetch_single_stock,
     get_index_close_for_date,
-    fetch_all_indices_mas,
     fetch_stock_ma_multi,
     fetch_major_indices_as_stocks,
     refresh_close_only_rows,

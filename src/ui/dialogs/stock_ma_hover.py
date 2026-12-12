@@ -22,7 +22,7 @@ from matplotlib.colors import to_rgb
 
 from i18n import tr
 from ui.dialogs.stock_ma_consts import _BUY_COLOR, _BUY_STAR_PT, _SERIES, _TICK_PT
-from ui.dialogs.stock_ma_helpers import _compact
+from ui.dialogs.stock_ma_helpers import _compact, volume_up
 from ui.colors import PROFIT, LOSS
 from ui.theme import ACCENT, TEXT, SURFACE, INK_ON_LIGHT
 
@@ -99,8 +99,7 @@ class _HoverMixin:
         if ax_vol is not None and ax_vol.get_visible() and vol is not None:
             v = float(vol[idx])
             if np.isfinite(v):
-                opens = self._col("Open")
-                up = opens is None or self._col("Close")[idx] >= opens[idx]
+                up = bool(volume_up(self._col("Close"), self._col("Open"))[idx])
                 out.append(("Vol", ax_vol, v, PROFIT if up else LOSS))
         return out
 
