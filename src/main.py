@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QLabel, QTabWidget,
     QCheckBox, QMessageBox,
 )
-from PyQt6.QtCore import Qt, QTimer, QTranslator, QLibraryInfo
+from PyQt6.QtCore import Qt, QDeadlineTimer, QTimer, QTranslator, QLibraryInfo
 from PyQt6.QtGui import QFont, QShortcut, QKeySequence
 
 # The UI language must be set before any ui module is imported: module-level
@@ -552,11 +552,19 @@ class MainWindow(QMainWindow):
         could leave a half-written backup, and killing one that holds the GIL
         or a lock can hang the process. The backup gets a long wait; a fetch
         still running after its wait ends with the process (main's os._exit
-        right after the event loop returns)."""
-        for t in self.request_stop_background_work():
+        right after the event loop returns).
+
+        Every worker is asked first and they stop side by side, so each wait
+        runs to a deadline counted from the request (one QDeadlineTimer per
+        budget): shutdown takes the longest budget at most, not the sum of
+        one budget per thread (code review 2026-12-12 P2, user decision)."""
+        threads = self.request_stop_background_work()
+        backup_deadline = QDeadlineTimer(self._BACKUP_STOP_WAIT_MS)
+        thread_deadline = QDeadlineTimer(self._THREAD_STOP_WAIT_MS)
+        for t in threads:
             try:
                 is_backup = t is self._auto_backup_thread
-                if not t.wait(self._BACKUP_STOP_WAIT_MS if is_backup else self._THREAD_STOP_WAIT_MS):
+                if not t.wait(backup_deadline if is_backup else thread_deadline):
                     logger.warning("Background thread %s still running at shutdown", type(t).__name__)
             except Exception:  # boundary: shutdown must go on whatever one thread does
                 logger.warning("Failed to cleanly stop background thread", exc_info=True)
