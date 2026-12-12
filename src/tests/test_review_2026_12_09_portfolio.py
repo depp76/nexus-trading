@@ -187,12 +187,19 @@ class TestStaleCashProposals(TempDBMixin, unittest.TestCase):
         self.assertEqual(tab._cash_pending, [])
 
     def test_the_same_check_row_saved_twice_is_one_row(self):
+        # Spec changed by user decision 2026-12-12 ("KIS 입금은 모두 처리"): a
+        # row saved without reconciliation keeps its key and is added once; a
+        # row a check on the current ledger still proposes (checked=True) is
+        # money the ledger does not explain yet and gets the next key.
         tab = self._tab()
         row = {"date": "2026-12-09", "kind": "cma_interest", "amount": 7_000, "source": "kis_check"}
         self.assertEqual(tab._save_cash_rows([row]), 1)
         self.assertEqual(tab._save_cash_rows([dict(row)]), 0)
         self.assertEqual(len(trade_db.load_cash_flows()), 1)
         self.assertEqual(trade_db.load_cash_flows()[0]["ext_key"], kis_check_key(row))
+        self.assertEqual(tab._save_cash_rows([dict(row)], checked=True), 1)
+        self.assertEqual([f["ext_key"] for f in trade_db.load_cash_flows()],
+                         [kis_check_key(row), kis_check_key(row) + ":2"])
 
     def test_still_proposed_matches_one_for_one(self):
         rows = [{"date": "a", "kind": "deposit", "amount": 5}, {"date": "a", "kind": "deposit", "amount": 5}]

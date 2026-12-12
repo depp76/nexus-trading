@@ -6,7 +6,9 @@
 - a KR code without a market is looked up by the code, not by a part of its name;
 - one "held on a day" rule (portfolio.cash_flow_calc.lot_held_qty);
 - a KIS import keeps a lot's settled factor of 1 in trade_splits;
-- Total Asset's result is built in AssetTrendThread, not on the UI thread.
+- Total Asset's result is built in AssetTrendThread, not on the UI thread;
+- a second KIS deposit of the same amount on the same day is its own ledger
+  row (user decision 2026-12-12, "KIS 입금은 모두 처리").
 """
 import datetime as dt
 import inspect
@@ -223,6 +225,47 @@ class TestAssetResultBuiltInTheThread(unittest.TestCase):
             tab._show_inputs(inputs, "")
         build.assert_called_once_with(inputs, dt.date.today().isoformat())
         self.assertEqual(show.call_args.args[0], {"fresh": 1})
+
+
+class TestSecondSameDeposit(TempDBMixin, unittest.TestCase):
+    """The KIS check's ledger key (kind, day, amount, name) dropped a second
+    deposit of the same amount on the same day without a word."""
+
+    def test_kis_check_keys_number_the_repeats(self):
+        from portfolio.cash_flow_calc import kis_check_key, kis_check_keys
+        row = {"date": "2026-12-12", "kind": "deposit", "amount": 5_000_000.0}
+        base = kis_check_key(row)
+        self.assertEqual(kis_check_keys([row], set()), [base])
+        self.assertEqual(kis_check_keys([row, dict(row)], {base}), [base + ":2", base + ":3"])
+        self.assertEqual(kis_check_keys([row], {base, base + ":2"}), [base + ":3"])
+
+    def _check(self, tab, deposit):
+        from PyQt6.QtWidgets import QDialog
+        result = {"deposit": deposit, "cma": 0.0, "cma_error": "", "rights": [], "schedule": {},
+                  "dividend_error": ""}
+        with patch("ui.dialogs.cash_check.CashCheckDialog.exec", return_value=QDialog.DialogCode.Accepted):
+            tab._on_cash_checked(result, "")
+
+    def _deposits(self):
+        return [(f["amount"], f["ext_key"]) for f in trade_db.load_cash_flows() if f["kind"] == "deposit"]
+
+    def test_a_second_same_deposit_is_recorded_and_a_rerun_adds_nothing(self):
+        from portfolio.cash_flow_calc import kis_check_key
+        from ui.assets_tab import TradingRecordTab
+        trade_db.add_cash_flows([{"date": "2026-11-01", "kind": "deposit", "amount": 1_000_000.0}])
+        tab = TradingRecordTab()
+        self._check(tab, 6_000_000.0)                  # 5,000,000 came in
+        self._check(tab, 6_000_000.0)                  # the same check again: nothing new
+        self.assertEqual(len(self._deposits()), 2)
+        [(amount, key)] = [d for d in self._deposits() if d[1]]
+        base = kis_check_key({"date": dt.date.today().isoformat(), "kind": "deposit", "amount": amount})
+        self.assertEqual((amount, key), (5_000_000.0, base))
+        self._check(tab, 11_000_000.0)                 # another 5,000,000 the same day
+        self._check(tab, 11_000_000.0)
+        self.assertEqual(sorted(k for _a, k in self._deposits() if k), [base, base + ":2"])
+        # The ledger now explains the KIS balance: deposits sum to it.
+        self.assertEqual(sum(a for a, _k in self._deposits()), 11_000_000.0)
+        self.assertEqual(tab._cash_pending, [])
 
 
 if __name__ == "__main__":
