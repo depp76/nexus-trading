@@ -32,12 +32,17 @@ _USD_KRW_RETRY_AFTER = timedelta(seconds=60)
 # daily-bar rule of _hist_df_is_stale (one refetch after the day's close) would serve the
 # first fetch of the day until the evening.
 _USD_KRW_RATE_TTL = timedelta(minutes=10)
+# A refresh with a series cached asks only for the bars from this many days before its
+# last one, not the whole history from 1980 (code review 2026-12-12 P2); the overlap
+# replaces the cached last bars, which may have been read before they were final.
+_USD_KRW_OVERLAP_DAYS = 7
 
 
-def _fetch_usd_krw_history() -> pd.DataFrame:
-    """Daily USD/KRW OHLC + Adj Close indexed by date, shaped like fdr's frame."""
+def _fetch_usd_krw_history(start: datetime | None = None) -> pd.DataFrame:
+    """Daily USD/KRW OHLC + Adj Close indexed by date, shaped like fdr's frame;
+    from `start` (default _USD_KRW_START, the whole history)."""
     params = {
-        "period1": int(time.mktime(_USD_KRW_START.timetuple())),
+        "period1": int(time.mktime((start or _USD_KRW_START).timetuple())),
         "period2": int(time.mktime(datetime.today().timetuple())),
         "interval": "1d",
         "includeAdjustedClose": "true",
@@ -80,7 +85,7 @@ def get_usd_krw_rate():
         fallback = usd_cache["rate"] if usd_cache["rate"] is not None else _USD_KRW_FALLBACK
         rate = None
         try:
-            df = _to_polars(_fetch_usd_krw_history())
+            df = _fetch_usd_krw_series(usd_cache.get("df"))
             close_s = df.get_column("Close").drop_nulls() if not df.is_empty() else None
             if close_s is not None and len(close_s) > 0:
                 usd_cache["df"] = df
@@ -102,6 +107,21 @@ def get_usd_krw_rate():
             usd_cache["failed_at"] = datetime.now()
         usd_cache["rate"] = rate
         return rate
+
+
+def _fetch_usd_krw_series(cached) -> pl.DataFrame:
+    """The daily series after a refresh: the whole history without a cached
+    series, else the cached rows before the newly fetched window plus that
+    window (the last _USD_KRW_OVERLAP_DAYS before the cached last bar onward)."""
+    if cached is None or cached.is_empty() or "Date" not in cached.columns:
+        return _to_polars(_fetch_usd_krw_history())
+    last = cached.get_column("Date").max()
+    since = datetime.combine(last - timedelta(days=_USD_KRW_OVERLAP_DAYS), datetime.min.time())
+    recent = _to_polars(_fetch_usd_krw_history(since))
+    if recent.is_empty() or "Date" not in recent.columns:
+        return recent
+    first = recent.get_column("Date").min()
+    return pl.concat([cached.filter(pl.col("Date") < first), recent], how="diagonal_relaxed")
 
 
 def _usd_krw_refetch_due(usd_cache: dict) -> bool:

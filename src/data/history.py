@@ -13,6 +13,7 @@ to the old yfinance/FDR path. KR indices fall back to Yahoo's ^KS11 / ^KQ11."""
 import contextlib
 import contextvars
 import logging
+import time
 from datetime import datetime
 import pandas as pd
 import polars as pl
@@ -25,6 +26,7 @@ from data.cache import (
     _hist_df_is_stale,
     _record_hist_cache_lookup,
     is_kr_code,
+    kr_index_name,
     yahoo_symbol,
     yf_bulk_get,
 )
@@ -40,6 +42,13 @@ logger = logging.getLogger(__name__)
 _HIST_KEY_LOCKS = KeyedLocks()
 
 _KIS_FALLBACK = contextvars.ContextVar("kis_history_fallback", default=False)
+
+# Negative cache: _HIST_CACHE key -> (time.monotonic(), kis_fallback) of a fetch that came
+# back empty. Such a key is not asked again for _EMPTY_RETRY_SEC -- a delisted or unknown
+# ticker was fetched on every 60-second refresh (code review 2026-12-12 P2). An entry made
+# outside kis_history_fallback() does not hold back a call inside it, which also asks KIS.
+_EMPTY_AT: dict = {}
+_EMPTY_RETRY_SEC = 600.0
 
 
 @contextlib.contextmanager
@@ -83,6 +92,16 @@ def _cached_entry(cache_key):
     return cached, not _hist_df_is_stale(cached, fetched_at)
 
 
+def has_fresh_history(ticker: str, start: str) -> bool:
+    """True when get_historical_data(ticker, start) would be served from the
+    cache without a request. The US bulk download skips such symbols (code
+    review 2026-12-12 P2: it downloaded every chunk on each refresh)."""
+    with _dc._HIST_CACHE_LOCK:
+        cached = _dc._HIST_CACHE.get((ticker, start))
+        fetched_at = _dc._HIST_CACHE_FETCHED_AT.get((ticker, start))
+    return cached is not None and not _hist_df_is_stale(cached, fetched_at)
+
+
 def get_historical_data(ticker: str, start: str) -> pl.DataFrame:
     """Historical data with a smart cache that skips empty DataFrames.
 
@@ -123,12 +142,17 @@ def _cached_fetch(cache_key, fetch) -> pl.DataFrame:
         if fresh:
             _record_hist_cache_lookup(hit=True)
             return cached
+        fallback = _KIS_FALLBACK.get()
+        if _recently_empty(cache_key, fallback):
+            return cached if cached is not None else pl.DataFrame()
 
         _record_hist_cache_lookup(hit=False)
 
         df = fetch()
         if df.is_empty():
+            _EMPTY_AT[cache_key] = (time.monotonic(), fallback)
             return cached if cached is not None else df
+        _EMPTY_AT.pop(cache_key, None)
         max_size = _dc._HIST_CACHE_MAX
         with _dc._HIST_CACHE_LOCK:
             if cache_key not in _dc._HIST_CACHE and len(_dc._HIST_CACHE) >= max_size:
@@ -143,16 +167,23 @@ def _cached_fetch(cache_key, fetch) -> pl.DataFrame:
         return df
 
 
+def _recently_empty(cache_key, fallback: bool) -> bool:
+    """True when `cache_key`'s last fetch came back empty within _EMPTY_RETRY_SEC and
+    was made with at least the sources this call would ask (see _EMPTY_AT)."""
+    entry = _EMPTY_AT.get(cache_key)
+    if entry is None:
+        return False
+    at, had_fallback = entry
+    return time.monotonic() - at < _EMPTY_RETRY_SEC and (had_fallback or not fallback)
+
+
 def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
     """Actual fetch — called only on cache miss."""
     try:
         # Fast path for Korean indices via Naver (includes intraday live data)
-        if ticker in ("^KS11", "KS11", "KOSPI"):
-            df = _fast_kr_history("KOSPI", start)
-            if not df.is_empty():
-                return df
-        elif ticker in ("^KQ11", "KQ11", "KOSDAQ"):
-            df = _fast_kr_history("KOSDAQ", start)
+        index = kr_index_name(ticker)
+        if index:
+            df = _fast_kr_history(index, start)
             if not df.is_empty():
                 return df
 

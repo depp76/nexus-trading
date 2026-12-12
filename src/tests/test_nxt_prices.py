@@ -6,7 +6,17 @@ import unittest
 from unittest import mock
 
 from data.collectors import naver
-from data.collectors.naver import _naver_quote_price, fetch_naver_realtime_prices
+
+
+def _quote_price(item, nxt):
+    """The display price of one polling item (naver._naver_quote's price), None when unreadable."""
+    quote = naver._naver_quote(item, nxt)
+    return None if quote is None else quote.price
+
+
+def _realtime_prices(codes, nxt=False):
+    """{code: price} of naver.fetch_naver_realtime_quotes."""
+    return {code: q.price for code, q in naver.fetch_naver_realtime_quotes(codes, nxt=nxt).items()}
 
 
 def _item(code="005930", close="186,900", session="AFTER_MARKET", over="187,000"):
@@ -19,29 +29,29 @@ def _item(code="005930", close="186,900", session="AFTER_MARKET", over="187,000"
 
 class TestNaverQuotePrice(unittest.TestCase):
     def test_krx_price_without_nxt(self):
-        self.assertEqual(_naver_quote_price(_item(), nxt=False), 186900.0)
+        self.assertEqual(_quote_price(_item(), nxt=False), 186900.0)
 
     def test_nxt_price_in_after_and_pre_market(self):
-        self.assertEqual(_naver_quote_price(_item(), nxt=True), 187000.0)
-        self.assertEqual(_naver_quote_price(_item(session="PRE_MARKET", over="188,500"), nxt=True), 188500.0)
+        self.assertEqual(_quote_price(_item(), nxt=True), 187000.0)
+        self.assertEqual(_quote_price(_item(session="PRE_MARKET", over="188,500"), nxt=True), 188500.0)
 
     def test_krx_price_in_the_regular_session(self):
-        self.assertEqual(_naver_quote_price(_item(session="REGULAR_MARKET"), nxt=True), 186900.0)
+        self.assertEqual(_quote_price(_item(session="REGULAR_MARKET"), nxt=True), 186900.0)
 
     def test_stock_not_traded_on_nxt_keeps_the_krx_price(self):
-        self.assertEqual(_naver_quote_price(_item(code="092070", close="10,380", session=None), nxt=True), 10380.0)
-        self.assertEqual(_naver_quote_price(_item(over=""), nxt=True), 186900.0)        # no NXT trade yet
+        self.assertEqual(_quote_price(_item(code="092070", close="10,380", session=None), nxt=True), 10380.0)
+        self.assertEqual(_quote_price(_item(over=""), nxt=True), 186900.0)        # no NXT trade yet
 
     def test_unreadable_price_is_skipped(self):
-        self.assertIsNone(_naver_quote_price(_item(close="-", session=None), nxt=True))
+        self.assertIsNone(_quote_price(_item(close="-", session=None), nxt=True))
 
 
-class TestFetchNaverRealtimePrices(unittest.TestCase):
+class TestFetchNaverRealtimeQuotePrices(unittest.TestCase):
     def _fetch(self, nxt):
         reply = mock.Mock(status_code=200)
         reply.json.return_value = {"datas": [_item(), _item(code="092070", close="10,380", session=None)]}
         with mock.patch.object(naver._NAVER_SESSION, "get", return_value=reply):
-            return fetch_naver_realtime_prices(["005930", "092070"], nxt=nxt)
+            return _realtime_prices(["005930", "092070"], nxt=nxt)
 
     def test_default_is_krx(self):
         self.assertEqual(self._fetch(False), {"005930": 186900.0, "092070": 10380.0})

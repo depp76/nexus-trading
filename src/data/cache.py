@@ -186,6 +186,18 @@ _FDR_ONLY_TICKERS = frozenset({
     "KS11", "KQ11",                          # Korean indices without caret
 })
 
+# KOSPI / KOSDAQ by every ticker spelling the app uses for them (code review
+# 2026-12-12 P2: the mapping was written out in six places).
+KR_INDEX_ALIASES = {"KOSPI": ("KOSPI", "^KS11", "KS11"), "KOSDAQ": ("KOSDAQ", "^KQ11", "KQ11")}
+_KR_INDEX_BY_ALIAS = {alias: name for name, aliases in KR_INDEX_ALIASES.items() for alias in aliases}
+
+
+def kr_index_name(ticker) -> str | None:
+    """"KOSPI" / "KOSDAQ" for any spelling in KR_INDEX_ALIASES (case and
+    surrounding spaces ignored), None for anything else."""
+    return _KR_INDEX_BY_ALIAS.get(str(ticker or "").strip().upper())
+
+
 # Module-level USD/KRW rate cache (data/fx.py). "failed_at" stamps the last failed
 # fetch so a fallback rate served without a series is retried (review_agy.md C1).
 _USD_KRW_CACHE: dict = {"rate": None, "df": None, "fetched_at": None, "failed_at": None}

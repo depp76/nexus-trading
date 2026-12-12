@@ -6,6 +6,7 @@ import datetime as _dt
 from unittest.mock import patch
 
 import data_fetcher
+from data.cache import safe_float
 
 
 class TestUsdKrwCache(unittest.TestCase):
@@ -40,22 +41,22 @@ class TestUsdKrwCache(unittest.TestCase):
 class TestSafeFloat(unittest.TestCase):
 
     def test_valid_number(self):
-        self.assertAlmostEqual(data_fetcher.safe_float("1234.5"), 1234.5)
+        self.assertAlmostEqual(safe_float("1234.5"), 1234.5)
 
     def test_none_returns_default(self):
-        self.assertAlmostEqual(data_fetcher.safe_float(None), 0.0)
+        self.assertAlmostEqual(safe_float(None), 0.0)
 
     def test_empty_string_returns_default(self):
-        self.assertAlmostEqual(data_fetcher.safe_float(""), 0.0)
+        self.assertAlmostEqual(safe_float(""), 0.0)
 
     def test_custom_default(self):
-        self.assertAlmostEqual(data_fetcher.safe_float(None, default=-1.0), -1.0)
+        self.assertAlmostEqual(safe_float(None, default=-1.0), -1.0)
 
     def test_already_float(self):
-        self.assertAlmostEqual(data_fetcher.safe_float(3.14), 3.14)
+        self.assertAlmostEqual(safe_float(3.14), 3.14)
 
     def test_non_numeric_string_returns_default(self):
-        self.assertAlmostEqual(data_fetcher.safe_float("abc"), 0.0)
+        self.assertAlmostEqual(safe_float("abc"), 0.0)
 
 
 class TestValidateDateStr(unittest.TestCase):
