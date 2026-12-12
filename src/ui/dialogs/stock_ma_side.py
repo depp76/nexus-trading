@@ -43,6 +43,11 @@ class _EqualColumns(QObject):
                 t.setColumnWidth(c, w)
 
 
+# Space between a title that sits on its table and the table's header row
+# (docs/ui.md 8.147, user direction "too close" 2026-12-12).
+TITLE_TABLE_GAP = 8
+
+
 def _section_label(text: str) -> QLabel:
     lbl = QLabel(text)
     lbl.setFont(create_font(FONT_BODY, QFont.Weight.Bold))
@@ -185,6 +190,7 @@ class StockMaSidePanel:
         self.title = None       # first line of the panel, level with the dialog's anchor row
         self.table = None       # starts level with the chart's top edge
         self.gap = None         # spacer between the two, sized by align()
+        self.title_on_table = False   # a table's title sits just above it, the spacer above the title (8.147)
         self.widget, self.layout = self._build(investor_data or [])
 
     def _build(self, inv: list):
@@ -211,10 +217,16 @@ class StockMaSidePanel:
                                            f"Investor Net Buying (Last {len(inv)} Days)"))
             self.table = _build_investor_table(inv)
         if self.table is not None:
-            v.addWidget(self.title)
             self.gap = QWidget()
             self.gap.setFixedHeight(0)
+            # A table's title (futures curve, investor flows) sits just above its
+            # table, whose top stays on the chart's; the spacer goes above the
+            # title (user direction 2026-12-12, docs/ui.md 8.147 -- the title was
+            # level with the header row from 2026-12-02, apart from its table).
+            self.title_on_table = True
             v.addWidget(self.gap)
+            v.addWidget(self.title)
+            v.addSpacing(TITLE_TABLE_GAP)
             v.addWidget(self.table)
 
         if has_section(self._market):
@@ -252,7 +264,8 @@ class StockMaSidePanel:
             title_h = max(btn.sizeHint().height(), btn.minimumHeight())
         else:
             title_h = title.sizeHint().height() if title is not None else 0
-        top = max(0, first_line_mid - title_h // 2)
+        # A title on its table needs no top margin: the spacer above it puts the table's top on the chart's.
+        top = 0 if self.title_on_table else max(0, first_line_mid - title_h // 2)
         old = v.contentsMargins()
         if old.top() != top:
             v.setContentsMargins(0, top, 0, 0)
