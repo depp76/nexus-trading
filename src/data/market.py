@@ -690,7 +690,14 @@ def _load_ohlcv_window(ticker: str, start: str, end: str = None) -> pl.DataFrame
 
     symbol = yahoo_symbol(ticker)     # FDR asks Yahoo, which spells BRK.B as BRK-B (docs/ui.md 8.135)
     df_pd = fdr.DataReader(symbol, start, end) if end else fdr.DataReader(symbol, start)
-    return _to_polars(df_pd)
+    df = _to_polars(df_pd)
+    # Yahoo lists a round-the-clock instrument's Sundays and the US holidays
+    # (DX-Y.NYB: ~52 a year) as rows with no price. They are no sessions: kept,
+    # they broke the chart's close line every week and left the strict SMA
+    # columns empty throughout (add_chart_mas never skips a missing close).
+    if "Close" in df.columns:
+        df = df.filter(pl.col("Close").is_not_null() & pl.col("Close").is_not_nan())
+    return df
 
 
 # Valid sessions loaded ahead of the first shown day so a 200-day average
