@@ -582,7 +582,14 @@ class StockFinancialsTab(QWidget):
         if other:
             self._chart_title.setText(tr("차트: 통화가 다른 기간 제외", "Chart: other-currency periods left out"))
         for x, r in zip(xs, rows):
-            if r["revenue"] is None or r in other:
+            if r in other:
+                continue
+            if r["revenue"] is None:
+                if self._mode == "q" and r.get("annual_restated"):
+                    # No Q4 revenue: the annual report restated the year (docs/ui.md 8.145).
+                    ax.annotate(tr("연간 재작성", "Annual restated"), xy=(x, 0.02),
+                                xycoords=("data", "axes fraction"), ha="center", va="bottom", rotation=90,
+                                fontsize=FONT_CAPTION, color=TEXT_MUTED)
                 continue
             loss = (r["op_income"] or 0) < 0
             # A computed quarter looks like a reported one unless its figures are doubtful
@@ -687,7 +694,7 @@ class StockFinancialsTab(QWidget):
             lines.append(tr("영업이익률 ", "Op. margin ") + f"{r['op_margin'] * 100:.1f}%")
         issue = fm.derived_issue(r) if self._mode == "q" else None
         if issue:
-            lines.append(tr("빗금: ", "Hatched: ") + issue)
+            lines.append((tr("빗금: ", "Hatched: ") if r["revenue"] is not None else tr("빈칸: ", "Empty: ")) + issue)
         box = self._marker_box
         box.set_text("\n".join(lines))
         box.xy = (idx, 1)
@@ -774,6 +781,8 @@ class StockFinancialsTab(QWidget):
         parts = [unit_note] if unit_note else []
         if r.get("basis_changed"):
             parts.append(tr("기준 변경", "basis changed"))
+        if r.get("annual_restated"):
+            parts.append(tr("연간 재작성", "annual restated"))
         turn = r.get("turn")
         color = None
         if turn in fm.TURN_LABELS:

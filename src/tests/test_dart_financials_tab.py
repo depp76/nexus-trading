@@ -715,6 +715,60 @@ class TestDerivedQuarterChart(unittest.TestCase):
         self.assertEqual(self._hatches(t)[-1], "////")
 
 
+class TestAnnualRestated(unittest.TestCase):
+    """docs/ui.md 8.145 (user direction 2026-12-12): a Q4 whose revenue cannot
+    be computed because the annual total is below the Q3 cumulative (stored
+    empty since 8.144) is marked "연간 재작성" in the chart, the hover box and
+    the notes row."""
+
+    @staticmethod
+    def _rev(fq, value_q, value_ytd, derived=0, fs_div="CFS"):
+        return {"fiscal_year": 2024, "fiscal_q": fq, "metric": "revenue", "fs_div": fs_div, "currency": "KRW",
+                "value_q": value_q, "value_ytd": value_ytd, "derived": derived, "rcept_no": f"r{fq}",
+                "rcept_dt": "2025-03-10", "period_end": f"2024-{fq * 3:02d}-30", "yoy": None, "qoq": None,
+                "turn": None}
+
+    def _q4(self, q4_value, annual, q3_ytd=300.0, q3_fs="CFS"):
+        rows = [self._rev(3, 100.0, q3_ytd, fs_div=q3_fs), self._rev(4, q4_value, annual, derived=1)]
+        return fm.quarter_rows({"rows": rows})[-1]
+
+    def test_flag(self):
+        self.assertTrue(self._q4(None, 200.0)["annual_restated"])       # stored empty (8.144)
+        self.assertTrue(self._q4(-100.0, 200.0)["annual_restated"])     # a file not yet migrated
+        self.assertFalse(self._q4(100.0, 400.0)["annual_restated"])     # annual above the Q3 cumulative
+        self.assertFalse(self._q4(None, 200.0, q3_ytd=None)["annual_restated"])    # Q3 unknown
+        self.assertFalse(self._q4(None, 200.0, q3_fs="OFS")["annual_restated"])    # another basis
+        q3 = fm.quarter_rows({"rows": [self._rev(3, 100.0, 300.0)]})[-1]
+        self.assertFalse(q3["annual_restated"])
+
+    def test_issue_and_note(self):
+        from ui.dialogs.stock_financials import StockFinancialsTab
+        r = self._q4(None, 200.0)
+        self.assertIn("연간 재작성", fm.derived_issue(r))
+        self.assertIn("연간 재작성", StockFinancialsTab._note(r)[0])
+        self.assertNotIn("연간 재작성", StockFinancialsTab._note(self._q4(100.0, 400.0))[0])
+
+    setUp = TestTab.setUp
+    _tab = TestTab._tab
+
+    def test_the_empty_bar_is_labelled(self):
+        t = self._tab()
+        rows = [dict(r) for r in t._marker_rows]
+        idx = next(i for i, r in enumerate(rows) if (r["fiscal_year"], r["fiscal_q"]) == (2024, 4))
+        rows[idx].update(revenue=None, op_margin=None, annual_restated=True)
+        t._draw_results_chart(rows)
+        labels = [a for a in t._results_ax.texts if a.get_text() == "연간 재작성"]
+        self.assertEqual(len(labels), 1)
+        self.assertEqual(labels[0].xy[0], idx)
+        self.assertEqual(len(t._results_ax.patches), len(rows) - 1)     # no bar for it
+
+        class _Ev:
+            def __init__(self, ax, x):
+                self.inaxes, self.xdata = ax, x
+        t._on_chart_motion(_Ev(t._marker_ax, idx + 0.1))
+        self.assertIn("빈칸: 연간 재작성", t._marker_box.get_text())
+
+
 class TestReviewAgy2Model(unittest.TestCase):
     """review_agy 2 (2026-11-27): periods join only on the same breakdown axis,
     a period of unsettled basis derives nothing, and the CAGR ends at the
