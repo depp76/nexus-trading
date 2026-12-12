@@ -46,6 +46,17 @@ class TestClassShares(unittest.TestCase):
             market._load_ohlcv_window(ticker, "2026-12-01")
             self.assertEqual(self._asked(), ticker)
 
+    def test_chart_window_drops_rows_without_a_close(self):
+        """Yahoo's empty Sunday / holiday rows (DX-Y.NYB) are no sessions: kept,
+        they broke the close line weekly and nulled every strict SMA."""
+        nan = float("nan")
+        self.fdr.DataReader.return_value = pd.DataFrame(
+            {"Open": [99.0, nan, 99.5, None], "High": [99.0, nan, 99.5, None], "Low": [99.0, nan, 99.5, None],
+             "Close": [99.1, nan, 99.6, None], "Volume": [0, nan, 0, None]},
+            index=pd.DatetimeIndex(["2026-12-04", "2026-12-06", "2026-12-07", "2026-12-08"], name="Date"))
+        df = market._load_ohlcv_window("DX-Y.NYB", "2026-12-01")
+        self.assertEqual([str(d) for d in df.get_column("Date")], ["2026-12-04", "2026-12-07"])
+
 
 if __name__ == "__main__":
     unittest.main()
