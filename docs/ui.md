@@ -2134,7 +2134,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **판정**(`financials.unit_suspect`): 보고서(접수번호) 하나의 보고된 금액 중 가장 큰 값이 같은 회사의 다른 보고서들의 가장 큰 값의 중앙값보다
   1만 배(`UNIT_SUSPECT_RATIO`) 넘게 크거나, 원화 1경(`KRW_CEILING`; 저장된 최대값은 삼성전자 2026년 1~3분기 매출 500조)을 넘으면 단위 오류로 본다. 계산된 값(차감 · 누적 · 정정 3분기 4분기)은 비교에서 뺀다.
   오류는 10^6배라 실제 급증(바이오 기술료 등, 1,000배 안팎)과 겹치지 않는다.
-- **처리**: 그 보고서의 `fin_std` 행을 저장하지 않고 `fin_issue`에 `unit_suspect`(사유)를 남긴다. `fin_raw`(원 응답)는 남긴다. 그 기간은 앞 접수본이 있으면 그것,
+- **처리**: 그 보고서의 `fin_std` 행을 저장하지 않고 `fin_issue`에 `unit_suspect`(사유)를 남긴다. 원 응답은 `cache/dart/` 응답 캐시에 남는다(`fin_raw` 표는 스키마 22에서 삭제, 8.146). 그 기간은 앞 접수본이 있으면 그것,
   없으면 빈칸으로 보이고, 그 값에 기대 계산되던 분기(반기 · 3분기 3개월값, 4분기)도 다시 계산돼 비거나 바뀐다. `--issues`에 목록이 나온다.
 - 스키마 18: 저장된 행에서 같은 판정으로 6건을 지운다(소노스퀘어 2024 3분기, HL D&I 2021 반기, 소프트센 2022 사업보고서, 3S 2023 3분기, 다원넥스뷰 2024 반기,
   하나34호스팩 2025 1분기, 회사 중앙값의 48만~200만 배). 실제 DB 읽기 전용 점검에서 이 6건 외에 걸리는 보고서는 없었다(오탐 0).
@@ -2705,7 +2705,7 @@ gemini.md 14건 중 실제로 일어나는 6건과 검토 중 찾은 1건(클래
 
 code review/codex.md · gemini.md(2026-12-10) 가운데 재현된 것만 고쳤다.
 
-- **국내 목록의 일부 페이지 실패**: 페이지마다 세 번까지 요청하고, 그래도 못 읽은 페이지가 있으면 `IncompleteListing`으로 그 시장을 실패 처리한다(8.8: 이전 행 유지, 10분 뒤 재시도). 그전에는 100종목이 실패 표시 없이 사라졌다. FDR 목록으로 넘기지 않는 이유는 ETF가 없기 때문이다(네이버 KOSPI 상위 500개 중 약 170개). 모든 페이지가 실패하면 전처럼 FDR을 쓴다. 두 페이지에 걸친 종목은 한 번만 넣는다.
+- **국내 목록의 일부 페이지 실패**: 페이지마다 세 번까지 요청하고, 그래도 못 읽은 페이지가 있으면 `IncompleteListing`으로 그 시장을 실패 처리한다(8.8: 이전 행 유지, 10분 뒤 재시도). 그전에는 100종목이 실패 표시 없이 사라졌다. FDR 목록으로 넘기지 않는 이유는 ETF가 없기 때문이다(네이버 KOSPI 상위 500개 중 약 170개). 모든 페이지가 실패해도 2026-12-12부터는 같은 실패 처리다(8.146; 전에는 FDR을 썼다). 두 페이지에 걸친 종목은 한 번만 넣는다.
 - **쓸 수 없는 실시간 가격**: 네이버 · Yahoo 시세에서 숫자가 아니거나 유한한 양수가 아닌 값은 그 종목만 뺀다(행은 이전 가격 유지). 선물 · 환율은 음수를 허용한다(WTI 2020-04-20). 네이버 지수 값이 잘못되면 KIS로 넘어간다. 행에 쓰기 직전에도 확인한다(`_usable_price`): 미국 행에 0이 한 번 들어가면 원화 환산 비율을 잃었다.
 - **지수 하나만 실패**: 그 행만 이전 값을 유지한다(`_with_previous_indices`). 실패로 표시하거나 전체 갱신을 다시 하지는 않는다 -- KRX 키가 없으면 VKOSPI가 늘 없기 때문이다.
 - **미국 종목 추가**: 일봉을 `get_historical_data`(yfinance → yahooquery → FDR)로 받고, 일봉이 없어도 Yahoo 현재가가 있으면 추가한다(기간 등락률은 빈칸).
@@ -2945,33 +2945,29 @@ TWR의 0원 처리는 같은 날 사용자 결정으로). 고친 것은 모두
   - 혼합 BM에 TR이 아닌 ETF(229200 등)가 있으면 "PRICE ONLY"로 표기하고 경고한다.
   - 세율표 밖 연도가 평가 구간에 있으면 경고한다.
   - 기준선 `dev_2021_2024_nex23`의 수치와 경고는 그대로다.
-- **보류** (사용자 결정 대기):
-  - 데이터:
-    - Naver 일봉 차단기
-    - Naver 상장목록이 통째로 실패할 때 FDR로 대신할지
-    - `fdr.DataReader` 타임아웃
-    - 테스트만 쓰는 공개 함수 3개(`get_usd_krw_rate_for_date`, `get_index_close_for_date`, `get_growth`)와 `fetch_index_mas` / `fetch_all_indices_mas`
-  - DART:
-    - 수집 전에 정정된 분기의 as-of 공백(실 DB 4,425기간, 8.2%)
-    - `fin_raw`(638만 행, dart.db의 대부분)를 유지할지
-    - CLI `--daily`를 저녁 run으로 칠지
-  - 포트폴리오:
-    - 같은 날 같은 금액의 두 번째 KIS 입금
-    - 종료 대기를 공유 deadline으로 바꿀지
-  - UI:
-    - 크로스헤어 blitting
-    - 지수 행 숨김 기능
-    - 자정 뒤 종료일 값 이동
-    - 이미 열린 MA 차트를 앞으로 가져오기
-    - 입출금 미래 날짜 허용 여부
-  - 전략:
-    - 장중 실시간 신호의 잠정 처리
-    - 여러 시장 실행의 가격 기준
-    - E5에 Strategy 탭 실행 포함
-    - `run.py --tickers-from`의 시장
-- **사용자 dart.db**: 다음 시작 때 스키마 19 → 21. 20은 음수 Q4 매출 재계산(8.144), 21은 인덱스 생성이다.
+- **사용자 결정으로 이어서 고친 것** (같은 날):
+  - 데이터: Naver 일봉 피드 차단기(`naver.FeedBreaker`: 연속 3번 실패하면 10분간 요청 없이 빈 결과, WARNING 한 줄씩; KIS · Yahoo 지수 대체 경로는 그대로).
+    Naver 상장목록이 통째로 실패해도 FDR로 바꾸지 않고 `IncompleteListing`(이전 행 유지, 재시도). FDR 호출 5곳은 `cache.fdr_call`로 30초 뒤 포기(`FdrTimeout`).
+    `market.fetch_index_mas` / `fetch_all_indices_mas` 삭제(테스트만 쓰던 나머지 3개는 유지).
+  - DART: **수집 전에 정정된 분기를 원본 문서로 채운다**(`sync.fill_originals`, auto · backfill의 마지막 단계). 각 기간의 첫 접수본 document.xml을
+    `documents.fetch_document_income`으로 읽어 원본 접수번호 · 접수일로 저장 — as-of 조회가 원본일부터 원본 값을, 정정일부터 정정 값을 준다(look-ahead 없음).
+    못 읽으면 `fin_issue` `original_unreadable`로 남기고 다시 묻지 않는다. 사용자 DB 기준 대상 5,036건(1,948개사), 문서 호출 약 5천 번 · 1.5~2시간 —
+    앱을 켜 둔 하룻밤이면 끝난다(일일 한도 19,000 안).
+  - DART: **`fin_raw` 삭제**(스키마 22): 더 쓰지 않고 마이그레이션 끝에 `DROP TABLE`. 통화 조회는 `financials.receipt_currency`(옛 파일의 마이그레이션 중에만
+    `fin_raw`, 그 밖에는 `fin_std`). 마이그레이션 뒤 빈 공간이 256MB 이상이면 `ensure_schema`가 한 번 VACUUM한다. 수동은 `tools/dart_sync.py --vacuum`.
+  - 포트폴리오: 같은 날 같은 금액의 두 번째 KIS 입금도 별도 행으로 기록(`cash_flow_calc.kis_check_keys`: 대조를 통과한 줄에만 `:2`, `:3` 순번 키;
+    같은 대조를 다시 돌리면 제안이 없어 중복되지 않음).
+  - 종료: 모든 스레드가 중지 요청 직후 만든 마감 시각을 함께 쓴다(백업 30초, 그 밖 2초; `QDeadlineTimer`). 멈춘 스레드 수만큼 2초씩 늘던 것.
+  - MA 차트: 같은 종목 · 시장 · 변화 모드의 차트가 열려 있으면 새 창 대신 그 창을 앞으로(최소화면 복원) — 상태 줄 "이평 차트가 이미 열려 있습니다".
+- **그대로 두기로 한 것**(사용자 결정): CLI `--daily`는 저녁 run이 아님, 크로스헤어 blitting 안 함, 지수 행 숨김 기능 없음, 자정 뒤 종료일 값은 그대로,
+  입출금 미래 날짜는 거부.
+- **보류**(나중에 결정): 전략 4건 — 장중 실시간 신호의 잠정 처리, 여러 시장 실행의 가격 기준, E5에 Strategy 탭 실행 포함, `run.py --tickers-from`의 시장.
+- **사용자 dart.db**: 다음 시작 때 DART 스레드가 스키마 19 → 22를 한 트랜잭션으로 올린다(20 음수 Q4 매출 재계산(8.144), 21 인덱스, 22 `fin_raw`
+  6,387,882행 삭제). 이어서 자동 VACUUM — 사본에서 2.4초, 1,168MB → 95MB. 그다음 auto run부터 원본 문서 채우기. 자동 VACUUM이 실패했다는
+  경고가 `app.log`에 있을 때만 앱을 닫고 `tools/dart_sync.py --vacuum`.
 - 테스트:
   - 영역별 새 파일: `test_review_2026_12_12_p2_{data,dart,portfolio,ui_tabs,dialogs}.py`, `strategy/trend_following/test_review_2026_12_12_p2.py`
-  - 기대값을 바꾼 기존 테스트: `test_assets_trend_calc`(export_state 키), `test_strategy_tab`(리포트의 홀드아웃 문구가 영어)
+  - 기대값을 바꾼 기존 테스트(동작 변경): `test_assets_trend_calc`(export_state 키), `test_strategy_tab`(리포트의 홀드아웃 문구가 영어),
+    `test_review_2026_12_09_portfolio`(두 번째 입금), `test_review_2026_11_20_ui`(공유 마감 시각), `test_universe_feed_guards`(목록 전체 실패), `test_dart`(fin_raw 없음)
   - 시그니처나 patch 대상만 맞춘 기존 테스트: `test_review_codex_2026_11_18`, `test_universe_tab`, `test_markets`, `test_review_fixes`, `test_review_2026_12_02`, `test_chart_ma_warmup`, `test_nxt_prices`, `test_review_2026_12_07_codex`, `test_universe_feed_guards`, `test_assets_calc`, `conftest`
   - 삭제한 테스트: 지운 `IndexMaDialog` / `index_regimes`를 검사하던 것

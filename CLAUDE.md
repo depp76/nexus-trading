@@ -224,8 +224,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `_HIST_CACHE_STATS` and the per-key `_HIST_CACHE_FETCHED_AT` stamps that
   `_hist_df_is_stale(df, fetched_at)` checks against `_HIST_CACHE_STALE_TTL` (30 min) so a
   frame without today's bar is not re-fetched on every weekday lookup, `_YF_BULK_CACHE`,
-  `start_date()`, `is_kr_code()`, `is_us_market()`, `safe_float`, and `load_json_cache` / `save_json_cache`, the one reader and writer of every JSON file cache -- a new one uses them, 2026-12-03) ->
-  `frames.py` (`_to_polars`) -> `collectors/naver.py`, `kis.py`, `krx.py` -> `flows.py`
+  `start_date()`, `is_kr_code()`, `is_us_market()`, `safe_float`, `kr_index_name()` (the one KOSPI/KOSDAQ alias map), `fdr_call` (every
+  FinanceDataReader call, given up after `FDR_TIMEOUT_S`), and `load_json_cache` / `save_json_cache`, the one reader and writer of every JSON file cache -- a new one uses them, 2026-12-03) ->
+  `frames.py` (`_to_polars`) -> `collectors/naver.py` (its daily-bar feed behind a `FeedBreaker` since 2026-12-12), `kis.py`, `krx.py` -> `flows.py`
   (`get_investor_flows`: per-stock daily foreigner/institution/retail net shares from the
   Naver frgn page, cached per ticker under `cache/investor_flows/`), `rates.py`
   (`get_cd91_series`: ECOS with `ECOS_API_KEY`, else `cd91.csv`, else empty), `krx_calendar.py`
@@ -258,8 +259,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   back-off, <= 5 calls/s, raw replies cached under `cache/dart/`), `corp.py`, `filings.py` (list.json ->
   `filing`, fiscal year/quarter from the report name by the fiscal year it falls in -- `FiscalCalendar`, a changed fiscal
   month keeps each report in its own year, `fiscal_period` places such a company's quarters; companies with annual
-  reports more than once a year (REITs) are `company.unsupported` and not collected, docs/ui.md 8.90 --, corrections linked), `financials.py` (fin_raw ->
-  fin_std: CFS before OFS, IS before CIS, Q4 = annual - Q3 cumulative; financial-sector filers get no
+  reports more than once a year (REITs) are `company.unsupported` and not collected, docs/ui.md 8.90 --, corrections linked), `financials.py` (API replies ->
+  fin_std (the raw-reply table `fin_raw` was dropped in schema 22 on 2026-12-12, docs/ui.md 8.146; replies stay in `cache/dart/`): CFS before OFS, IS before CIS, Q4 = annual - Q3 cumulative; financial-sector filers get no
   revenue, by user decision), `documents.py` (the income statement read from a report's document.xml for
   periods the API answers 013 -- financial filers before 2023 H2), `store.py` (schema incl. `fin_issue`,
   views `v_fin_latest`/`v_fin_growth` with the calendar quarter, `SCHEMA_VERSION`, state helpers; imports no
@@ -273,8 +274,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   the package had one import cycle; `tests/test_review_2026_12_04_gemini.py` checks there is none), `query.py` (`get_financials(code,
   as_of=)`: only filings received by then -- the one read entry point for screens and strategies; also
   the growth table and issue reports), `lock.py` (`cache/dart/sync.lock`), `sync.py` (`run_sync(mode,
-  trigger, ...)`: the only collection logic, no Qt; records `sync_run`). `tools/dart_sync.py`
-  (`--init/--daily/--backfill [--tickers]/--auto/--segments`, read-only `--show CODE`/`--issues`/
+  trigger, ...)`: the only collection logic, no Qt; records `sync_run`; `last_run` is the evening auto run's only; auto and backfill end with
+  `fill_originals`, the first receipt's document for quarters corrected before they were collected, docs/ui.md 8.146; `vacuum()`). `tools/dart_sync.py`
+  (`--init/--daily/--backfill [--tickers]/--auto/--segments/--vacuum`, read-only `--show CODE`/`--issues`/
   `--segment-report`) only calls `run_sync` or `query`; `tools/dart_verify.py` checks the collected
   dart.db against the 2025 verification figures (read-only; was a skip-if-no-key test until 2026-12-01). `segments/` (a package since 2026-11-30, imported as `data.dart.segments`: `base` name patterns, `candidates` `Candidate` and the check, `xbrl`, `tables` the note tables, `business` the business section, `tags`, `slices`, `fetch`, `storage`, `decide` (which reading is stored at the segment and the product level -- pure, called by `sync`), and `versions` -- the parser / slice versions, read as `segments.versions.NAME`; stage 4: revenue by business
   segment from the XBRL package, else the business section's segment table, else the report's segment
