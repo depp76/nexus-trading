@@ -164,7 +164,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   from `#muted`/`#faint`; never a hardcoded hex for something `theme.py` has a rule for; the
   `QCalendarWidget` rules have no current caller and are kept for the next `QDateEdit`),
   `dialogs/` (one module per
-  dialog group: `index_ma`, `stock_ma`, `trade_edit`, `trade_history`,
+  dialog group: `stock_ma`, `trade_edit`, `trade_history`,
   `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger` (the Total Assets chart window `assets_chart` was removed on 2026-12-06: its chart is the Dashboard's `AssetChart`, docs/ui.md 8.88); import from `ui.dialogs`;
   `StockMaDialog` is split into mixins over shared dialog state since 2026-11-15: `stock_ma_plot`
   (panels, slots, margins, end labels, toggles), `stock_ma_hover` (crosshair/hover), `stock_ma_view`
@@ -201,10 +201,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `IndexMembersThread` (a switched-off market's members for the index PER / PBR, docs/ui.md 8.131), `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
   `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and
-  the held stocks' dividend schedule, docs/ui.md 8.42, 8.43), `AssetTrendThread` (Total Assets' ledger, trades and daily closes), `StockMaThread`, `IndexMaThread`, `SingleStockFetchThread`,
+  the held stocks' dividend schedule, docs/ui.md 8.42, 8.43), `AssetTrendThread` (Total Assets' ledger, trades and daily closes), `StockMaThread`, `SingleStockFetchThread`,
   `TickerValidateThread`, `KisAccountThread` (Trading History's KIS 조회: deposit, holdings, executed orders),
   `GeminiStockReportThread`, `AutoBackupThread`; since 2026-12-03 (code review gemini.md #1) by screen:
-  `chart_threads.py` (the MA chart threads and their regime/overlay helpers), `universe_threads.py` (Universe),
+  `chart_threads.py` (the MA chart threads and their overlay helpers; the index-window regime helpers went with `IndexMaDialog` on 2026-12-12, docs/ui.md 8.146), `universe_threads.py` (Universe),
   `account_threads.py` (Trading History and Total Assets; the pure position price / P/L parts in `position_calc.py`)
   and `fetch_threads.py` (the start-up backup and the Gemini report); `strategy_threads.py` holds
   `TrendFollowingResearchThread`, which loads the dataset and runs the research matrix, and
@@ -307,7 +307,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so UI and thread code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (55 as of 2026-12-10; trimmed from 79 on
+  lists only the names callers outside `data/` use (52 as of 2026-12-12; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
@@ -402,8 +402,8 @@ not fixtures. Trading History principal/deposit/withdrawal live in `QSettings`
   and message-box texts (docs/ui.md 8.11). Kept English: the five top-level tab names,
   message-box titles (they are the tab names, 8.5), metric abbreviations (CAGR, MDD, Sharpe,
   tPER, MA20 Div, RSI ...), the narrow numeric column headers, IDs (A0-C3, BM1-BM4) and
-  market names. The MA chart dialogs (`StockMaDialog` incl. its Trend Score section,
-  `IndexMaDialog`) followed on 2026-11-15, and on the same day table/group headers, KPI strip labels,
+  market names. The MA chart dialog (`StockMaDialog` incl. its Trend Score section; `IndexMaDialog` until
+  its removal on 2026-12-12) followed on 2026-11-15, and on the same day table/group headers, KPI strip labels,
   status/footer/progress messages (worker threads and the strategy package's progress lines
   included), empty-table hints and chart labels. Still English by design: the research
   warnings/markdown reports and CSV/Excel export headers. Qt's own dialogs get Korean from the bundled `qtbase_ko`

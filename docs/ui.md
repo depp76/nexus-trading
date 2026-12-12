@@ -1066,7 +1066,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
   채널은 그 봉부터 옅은 표식 + 마우스 값 "· 잠정(장중)". 국면은 그 봉이 점검일일 때(그날 판단이 장중 값) 그 칸을 더 옅게.
   `weekly_check_days` 확인 결과: 점검 요일이 월요일(기본)이면 미완성 주의 첫 거래일이 그대로 진짜 점검일이라 잠정이 아니다.
   점검 요일이 그 주에 아직 오지 않았는데 마지막 거래일이 대신 점검일로 뽑힌 경우만 그 날부터 잠정으로 표시한다(그 주 월요일 등은 지난주 점검으로 확정).
-- **참고**: `IndexMaDialog`를 여는 코드는 현재 앱에 없다(`IndexMaThread`도 호출처 없음, 2026-11-18 확인). 창·스레드는 이 절대로 갖춰 두었다.
+- **참고**: `IndexMaDialog` · `IndexMaThread`는 호출처가 없어 2026-12-12에 삭제했다(8.146; 이 절은 기록으로 남김). 2026-11-18 확인 당시에도 여는 코드가 없었다.
 
 ### 8.25 MA50 → MA60 전체 전환 (2026-11-18)
 
@@ -2152,7 +2152,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 - **반영하지 않는 곳**: Total Asset의 오늘 평가(`_overlay_live`)와 그 결과를 받는 대시보드, 일봉 · 지표 · 차트 · 백테스트(KRX 일봉). 장 마감 후에는
   History 평가 손익과 Total Asset · 대시보드 숫자가 NXT와 KRX 가격 차이만큼 다를 수 있다.
 - **규칙**: KRX 정규장에는 KRX 가격. 그 밖에는 NXT 가격, NXT에서 거래하지 않는 종목은 KRX 가격.
-  - 네이버(`fetch_naver_realtime_prices(nxt=True)`): `overMarketPriceInfo.tradingSessionType`이 `PRE_MARKET` · `AFTER_MARKET`이고 `overPrice`가 있으면
+  - 네이버(`fetch_naver_realtime_quotes(nxt=True)`의 `price`): `overMarketPriceInfo.tradingSessionType`이 `PRE_MARKET` · `AFTER_MARKET`이고 `overPrice`가 있으면
     그 값. NXT 미거래 종목은 `overMarketPriceInfo`가 없다.
   - KIS(`fetch_kis_realtime_prices(nxt=True)`, History의 실시간 스레드): KRX 정규장 밖에서는 웹소켓 없이 현재가 조회를 `"NX"`로 묻고,
     0(NXT 미거래)이면 `"J"`. 정규장에는 전과 같다. 통합 시세(`"UN"` · `H0UNCNT0`)는 KRX 시간외 단일가와 NXT 중 최근 체결이라 네이버 NXT 가격과
@@ -2164,7 +2164,7 @@ Phase 0~6 계획표는 `docs/history/ui_archive_2026-09_10.md`(삭제됨, `git s
 **Codex 리뷰 반영(2026-12-07, `code review/codex.md` P1 6건 모두 유효 · 수정, `test_review_2026_12_07_codex.py` 23개)**
 
 - **표시 가격을 따르는 값 / KRX 가격을 쓰는 값**(P1 5 · 6). 네이버 응답 하나에 KRX 가격(`closePrice`)과 NXT 가격이 함께 있어
-  `fetch_naver_realtime_quotes`가 둘을 같이 돌려준다(`NaverQuote(price, krx_price, traded_on)`; `fetch_naver_realtime_prices`는 그 `price`만).
+  `fetch_naver_realtime_quotes`가 둘을 같이 돌려준다(`NaverQuote(price, krx_price, traded_on)`; 그 `price`만 돌려주던 `fetch_naver_realtime_prices`는 2026-12-12 삭제, 8.146).
   - 표시 가격(NXT 세션에는 NXT 가격)을 따르는 값 = "화면에 보이는 가격과 그 가격의 움직임": 현재가, 기간 등락률(1일~), 52주 고가 · 저가 대비,
     tPER · fPER · tPBR · fPBR(가격 ÷ EPS · BPS), Trading History의 평가액 · 손익.
   - KRX 가격을 쓰는 값 = "KRX 일봉에서 나오는 지표와 KRX 시가총액에 맞춘 값": MA20 · MA60 이격도(분자 = KRX 현재가, 분모 = KRX 일봉 평균),
@@ -2895,3 +2895,83 @@ TWR의 0원 처리는 같은 날 사용자 결정으로). 고친 것은 모두
   - 마우스 상자: "빈칸: 연간 재작성: 연간 매출 < 3분기 누적이라 4분기 매출을 계산할 수 없음"(`derived_issue`; 매출이 있는 행은 종전대로 "빗금: ").
   - 표: 비고 줄에 "연간 재작성". 매출 칸은 종전대로 "—".
 - 테스트: `test_dart_financials_tab.py` `TestAnnualRestated`(판정 5경우 · 이슈와 비고 · 차트 글씨와 마우스 상자).
+
+### 8.146 전체 코드 리뷰(Fable 5.2) P2 (2026-12-12, 사용자 지시)
+
+리뷰 파일 `reviews/review_fable_2026-12-12.md`(git 밖)의 P2를 영역 6개로 나눠 고쳤다. 동작이나 연구 결과가 바뀌는 항목은 고치지 않고 아래 "보류"에 남겼다.
+
+- **데이터** (`src/data/`):
+  - 빈 일봉 결과는 10분간 다시 묻지 않는다(`history._cached_fetch`; `kis_history_fallback()` 안의 호출은 막지 않음).
+  - Naver 시세의 일부 청크가 실패하면 그 코드만 KIS로 보충한다(`naver.fetch_naver_realtime_quotes(failed=)`, `quotes._kis_rest`).
+  - 수급의 "마지막 예상 세션"이 KRX 달력을 본다(`flows._last_expected_session`). 거래정지 종목은 1시간 동안 다시 받지 않는다.
+  - Yahoo bulk prefetch는 캐시가 신선한 심볼을 뺀다. 환율 시계열은 마지막 봉 7일 전부터만 받아 합친다(`fx._fetch_usd_krw_series`).
+  - KR3Y는 오래된 시계열을 30분에 한 번만 다시 받는다.
+  - 지수 별칭은 `cache.KR_INDEX_ALIASES` / `kr_index_name()` 한 곳에서 쓴다.
+  - 죽은 코드를 지웠다: `naver.fetch_quarterly_financials`와 헬퍼, `_naver_quote_price`, `fetch_naver_realtime_prices`.
+  - `data_fetcher`에서 바깥 호출자 없는 이름 4개를 뺐다: `safe_float`, `is_krx_session_open`, `get_usd_krw_rate_for_date`, `get_index_close_for_date`.
+- **DART**:
+  - 포기한 `awaiting_correction`(365일 경과)을 미수집으로 세지 않는다.
+  - 단축 회계연도의 XBRL 세그먼트가 그 해 길이(6/9/3개월)로 맞는다(`Candidate.year_months`).
+  - `last_run`은 이제 auto run이면서 종목 지정이 없는 run에만 쓴다. 수동 · CLI run이 저녁 수집을 밀지 않는다. 헤더의 "DART HH:MM"은 마지막 auto run 시각이다.
+  - `fin_std(rcept_no)` 인덱스를 추가했다(스키마 21, 데이터는 그대로).
+- **포트폴리오 · 스레드 · DB**:
+  - Gemini 리포트 실패를 리포트 본문으로 보여 주지 않고 "생성 실패"로 알린다. 타임아웃은 60초다.
+  - MA 차트의 동일가중 지수와 종목명 확인이 `data/`를 거친다: `market.attach_equal_weight`, `yahoo_company_name`. 둘 다 `data_fetcher`에 추가했다.
+  - 시장이 빈 KR 종목은 이름 부분 일치가 아니라 코드로 찾는다(`position_calc.match_code`).
+  - "그날 보유" 규칙 3곳을 `cash_flow_calc.lot_held_qty` 하나로 합쳤다. 분할 전 수량으로 사고 분할 후 수량으로 판 lot이 다른 lot을 깎지 않는다.
+  - KIS 가져오기가 factor 1로 확정된 `trade_splits`를 지우지 않는다.
+  - `assets_calc.build()`는 `AssetTrendThread`에서 계산한다. 자정을 넘긴 결과만 탭이 다시 계산한다.
+- **UI 탭**:
+  - 받기에 실패했거나 언어 전환으로 끊긴 켠 시장을 60초 틱이 다시 받는다(실패 뒤 10분 간격).
+  - 지수 행 우클릭 메뉴에서 "유니버스에서 제거"를 없앴다. 예전에 지운 지수 행은 다음 전체 갱신 때 돌아온다.
+  - `apply_col_filters`의 복구 처리를 `finally`로 옮겼다.
+  - 언어 전환 때 넘기는 상태를 늘렸다: Universe 정렬, Total Asset 서브탭과 정렬, 시작 KIS 조회 재시도.
+  - Strategy 종료일 상한이 자정 뒤에도 오늘이다.
+  - 저장 리포트의 홀드아웃 머리줄은 영어다. 비교표의 벤치마크 설명은 UI 언어를 따른다. 진행 줄 폭은 UI 언어 문구 길이에 맞춘다.
+  - "종목 거래 이력"을 티커로 묶는다.
+  - 불러오는 중인 같은 종목의 MA 차트 요청은 무시한다.
+- **UI 대화상자**:
+  - 전략 매매 내역의 행 → 거래 조회를 인덱스로 바꿨다(2,000건 `set_trades` 2.68 s → 0.14 s, 필터 0.92 s → 0.00 s).
+  - 장부 여러 줄 삭제는 한 트랜잭션이다(`trade_db.delete_cash_flows`).
+  - 입출금 수정 창은 소수 금액을 반올림하지 않는다. 지수 표기 금액은 거부하고, 미래 날짜는 저장할 수 없다.
+  - MA 차트 "기준" 날짜는 종가가 있는 마지막 봉이다. 거래량 막대는 시가가 없으면 전일 종가와 비교한다(`stock_ma_helpers.volume_up`).
+  - 실적 호버는 기간마다 그 통화의 단위로 나눈다.
+  - 호출처 없는 `IndexMaDialog` · `IndexMaThread` · `index_regimes` · `fetch_all_indices_mas`(facade)와 `mplcursors` 의존성을 지웠다.
+  - 장부 제목을 "Total Asset"으로 바꿨다. `StockMaDialog`는 생성자에서 창을 띄우지 않는다.
+- **전략** (spec 9-36):
+  - `SignalPicksThread.finished`가 변형과 세대를 돌려준다.
+  - `tickers=`에 KOSPI 외 `markets`를 함께 주면 거부한다.
+  - `dataset`은 공개 함수 `listing.get_kr_listing_ranked`를 쓴다.
+  - 혼합 BM에 TR이 아닌 ETF(229200 등)가 있으면 "PRICE ONLY"로 표기하고 경고한다.
+  - 세율표 밖 연도가 평가 구간에 있으면 경고한다.
+  - 기준선 `dev_2021_2024_nex23`의 수치와 경고는 그대로다.
+- **보류** (사용자 결정 대기):
+  - 데이터:
+    - Naver 일봉 차단기
+    - Naver 상장목록이 통째로 실패할 때 FDR로 대신할지
+    - `fdr.DataReader` 타임아웃
+    - 테스트만 쓰는 공개 함수 3개(`get_usd_krw_rate_for_date`, `get_index_close_for_date`, `get_growth`)와 `fetch_index_mas` / `fetch_all_indices_mas`
+  - DART:
+    - 수집 전에 정정된 분기의 as-of 공백(실 DB 4,425기간, 8.2%)
+    - `fin_raw`(638만 행, dart.db의 대부분)를 유지할지
+    - CLI `--daily`를 저녁 run으로 칠지
+  - 포트폴리오:
+    - 같은 날 같은 금액의 두 번째 KIS 입금
+    - 종료 대기를 공유 deadline으로 바꿀지
+  - UI:
+    - 크로스헤어 blitting
+    - 지수 행 숨김 기능
+    - 자정 뒤 종료일 값 이동
+    - 이미 열린 MA 차트를 앞으로 가져오기
+    - 입출금 미래 날짜 허용 여부
+  - 전략:
+    - 장중 실시간 신호의 잠정 처리
+    - 여러 시장 실행의 가격 기준
+    - E5에 Strategy 탭 실행 포함
+    - `run.py --tickers-from`의 시장
+- **사용자 dart.db**: 다음 시작 때 스키마 19 → 21. 20은 음수 Q4 매출 재계산(8.144), 21은 인덱스 생성이다.
+- 테스트:
+  - 영역별 새 파일: `test_review_2026_12_12_p2_{data,dart,portfolio,ui_tabs,dialogs}.py`, `strategy/trend_following/test_review_2026_12_12_p2.py`
+  - 기대값을 바꾼 기존 테스트: `test_assets_trend_calc`(export_state 키), `test_strategy_tab`(리포트의 홀드아웃 문구가 영어)
+  - 시그니처나 patch 대상만 맞춘 기존 테스트: `test_review_codex_2026_11_18`, `test_universe_tab`, `test_markets`, `test_review_fixes`, `test_review_2026_12_02`, `test_chart_ma_warmup`, `test_nxt_prices`, `test_review_2026_12_07_codex`, `test_universe_feed_guards`, `test_assets_calc`, `conftest`
+  - 삭제한 테스트: 지운 `IndexMaDialog` / `index_regimes`를 검사하던 것
