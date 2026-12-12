@@ -9,7 +9,7 @@ drives a left-drag pan started by _ViewMixin._on_press.
 Dialog state it uses
 --------------------
 reads   _x, _dates, _buys, _buy_bars, _buy_stars, _lines, _panel_axes, _crosshairs, _fig, _canvas,
-        _fmt_str, _pan_start; _col() (dialog), _visible_panels /
+        _fmt_str, _pan_start; _col() / _volume_up() (dialog), _visible_panels /
         _place_end_labels / _fit_margins (_PlotMixin), _chart_axes /
         _set_xlim (_ViewMixin)
 writes  _cursor_idx, _hover, _date_badges
@@ -22,7 +22,7 @@ from matplotlib.colors import to_rgb
 
 from i18n import tr
 from ui.dialogs.stock_ma_consts import _BUY_COLOR, _BUY_STAR_PT, _SERIES, _TICK_PT
-from ui.dialogs.stock_ma_helpers import _compact, volume_up
+from ui.dialogs.stock_ma_helpers import _compact
 from ui.colors import PROFIT, LOSS
 from ui.theme import ACCENT, TEXT, SURFACE, INK_ON_LIGHT
 
@@ -99,7 +99,8 @@ class _HoverMixin:
         if ax_vol is not None and ax_vol.get_visible() and vol is not None:
             v = float(vol[idx])
             if np.isfinite(v):
-                up = bool(volume_up(self._col("Close"), self._col("Open"))[idx])
+                # The panel's own per-bar rule, computed once per chart (codex review 2026-12-12 P1).
+                up = bool(self._volume_up()[idx])
                 out.append(("Vol", ax_vol, v, PROFIT if up else LOSS))
         return out
 

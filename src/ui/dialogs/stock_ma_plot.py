@@ -10,10 +10,11 @@ Dialog state it uses
 --------------------
 reads   _buys, _df, _is_simple_chart, _fmt_str, _unit_suffix, _fig, _canvas,
         _series_buttons, _panel_buttons, _cursor_idx, _x_lo, _x_hi;
-        _col() / _sync_ma_button() (dialog), _autofit_y / _install_pan_zoom / _apply_period
+        _col() / _volume_up() / _sync_ma_button() (dialog), _autofit_y / _install_pan_zoom / _apply_period
         (_ViewMixin), _install_crosshair / _update_hover (_HoverMixin)
 writes  _x, _dates, _panel_axes, _panel_on, _series_on, _lines,
-        _end_labels, _crosshairs, _div_bands, _margins, _buy_stars, _buy_bars
+        _end_labels, _crosshairs, _div_bands, _margins, _buy_stars, _buy_bars,
+        _applied_scale and the label-measurement caches (_y_labels_px, _end_label_px)
 
 Moved out of ui/dialogs/stock_ma.py (2026-11-15); method names unchanged.
 """
@@ -30,10 +31,13 @@ from ui.dialogs.stock_ma_consts import (
     _SLOT_RATIOS, _TICK_PT, _INDEX_COLOR, _BUY_COLOR, _BUY_STAR_PT,
 )
 from ui.dialogs.stock_ma_axis import install_month_axis
-from ui.dialogs.stock_ma_helpers import _make_bars, _compact, volume_up
+from ui.dialogs.stock_ma_helpers import _make_bars, _compact
 from ui.colors import PROFIT, LOSS, MA_RAMP, MA_DIV_LONG_COLOR, MA_DIV_NEUTRAL_PCT
 from ui.theme import ACCENT, TEXT, TEXT_MUTED, TEXT_FAINT, LINE, INK_ON_LIGHT
 
+# Entries kept by the label-measurement caches before they start over (a long
+# pan meets many Y ranges; each entry is a few numbers).
+_MEASURE_CACHE_MAX = 2048
 
 
 class _PlotMixin:
@@ -106,6 +110,7 @@ class _PlotMixin:
         ax = self._panel_axes["price"]
         x = self._x
         self._price_raw = {}
+        self._applied_scale = {}    # key -> (line, multiplier its Y was last set with)
 
         def add(key, arr, **style):
             self._price_raw[key] = np.asarray(arr, dtype=float)
@@ -193,7 +198,7 @@ class _PlotMixin:
         """Up/down volume bars in PROFIT/LOSS (issue #1)."""
         ax = self._panel_axes["vol"]
         df = self._df
-        mask = pl.Series(volume_up(self._col("Close"), self._col("Open")))
+        mask = pl.Series(self._volume_up())
         up, down = df.filter(mask), df.filter(~mask)
         width = 0.62
         for part, color, alpha in ((up, PROFIT, 0.55), (down, LOSS, 0.5)):
@@ -264,6 +269,10 @@ class _PlotMixin:
         i0 = first_bar(has_close)
         if i0 is None or not close[i0]:
             return
+        # A line already drawn at this multiplier keeps its Y: on a pan frame
+        # only the index's rebase moves, and set_ydata makes matplotlib
+        # recache the line's path (performance review 2026-12-12 P0).
+        applied = self._applied_scale
         self._rebase = {}
         for key, raw in self._price_raw.items():
             if key in ("EW", "IDX"):
@@ -274,7 +283,10 @@ class _PlotMixin:
             else:
                 scale = 1.0
             self._rebase[key] = float(scale)
-            self._lines[key].set_ydata(raw * scale)
+            line = self._lines[key]
+            if applied.get(key, (None, None)) != (line, float(scale)):
+                line.set_ydata(raw * scale)
+                applied[key] = (line, float(scale))
 
     def _price_value_text(self, key: str, y: float, compact: bool) -> str:
         """A price-panel value as shown in end labels and hover badges: the
@@ -348,14 +360,32 @@ class _PlotMixin:
         self._apply_layout()
         return True
 
-    @staticmethod
-    def _left_px(renderer, axes) -> float:
+    def _left_px(self, renderer, axes) -> float:
         out = 0.0
         for ax in axes:
-            bb = ax.yaxis.get_tightbbox(renderer)
-            if bb is not None:
-                out = max(out, ax.bbox.x0 - bb.x0)
+            w = self._y_labels_px(renderer, ax)
+            if w is not None:
+                out = max(out, w)
         return out
+
+    def _y_labels_px(self, renderer, ax):
+        """How far `ax`'s Y tick labels and axis label reach left of the axes
+        (None when the axis has no extent). Measuring lays out every tick
+        label, which made it most of a pan frame (performance review
+        2026-12-12 P0); what it measures follows from the Y range, the axes
+        box (its height sets the tick count) and the dpi -- the formatters
+        and fonts are fixed per dialog -- so it is kept per that key. The
+        whole box is in the key, not only its height: the difference is
+        taken in pixels from its left edge, and at another edge it differs
+        in the last bits."""
+        cache = self.__dict__.setdefault("_y_labels_px_cache", {})
+        key = (ax, ax.get_ylim(), tuple(ax.bbox.bounds), self._fig.dpi)
+        if key not in cache:
+            if len(cache) >= _MEASURE_CACHE_MAX:
+                cache.clear()
+            bb = ax.yaxis.get_tightbbox(renderer)
+            cache[key] = None if bb is None else ax.bbox.x0 - bb.x0
+        return cache[key]
 
     def _left_px_full_range(self, renderer) -> float:
         """Y-label width of every panel (shown or not) with its Y range set
@@ -383,30 +413,50 @@ class _PlotMixin:
         return [(k, self._lines[k]) for k in _PRICE_SERIES if k in self._lines]
 
     def _right_px_current(self, renderer) -> float:
-        price = self._panel_axes["price"]
         out = float(_MIN_RIGHT_PX)
         for ann in self._end_labels.values():
-            out = max(out, ann.get_window_extent(renderer).x1 - price.bbox.x1)
+            out = max(out, self._end_label_px(renderer, ann.get_text(), ann))
         return out
 
     def _right_px_widest(self, renderer) -> float:
         """The widest end label any price series can get: each series' label
-        at its largest value, measured as a throwaway annotation."""
-        price = self._panel_axes["price"]
+        at its largest value."""
         out = float(_MIN_RIGHT_PX)
-        x_right = price.get_xlim()[1]
         for key, line in self._price_lines():
             ys = np.asarray(line.get_ydata(), dtype=float)
             ys = ys[np.isfinite(ys)]
             if not len(ys):
                 continue
             text = self._end_label_style(key, float(np.max(np.abs(ys))))[0]
-            ann = price.annotate(text, xy=(x_right, 0), xycoords=("data", "axes fraction"), xytext=(5, 0),
-                                 textcoords="offset points", fontsize=_TICK_PT, ha="left", va="center",
-                                 annotation_clip=False, bbox=dict(boxstyle="round,pad=0.25", edgecolor="none"))
-            out = max(out, ann.get_window_extent(renderer).x1 - price.bbox.x1)
-            ann.remove()
+            out = max(out, self._end_label_px(renderer, text))
         return out
+
+    def _end_label_px(self, renderer, text: str, label=None) -> float:
+        """How far an end label reading `text` reaches right of the price
+        panel: `label` itself when given (an end label placed at the panel's
+        right edge), else a throwaway annotation there. The font, the 5 pt
+        offset and the left alignment are fixed and the height does not
+        move it sideways, so each text is measured once per dpi and panel
+        edge (performance review 2026-12-12: every pan frame measured each
+        label again). The edge is in the key because the difference is taken
+        in pixels from it: the same text at another edge differs in the last
+        bits."""
+        cache = self.__dict__.setdefault("_end_label_px_cache", {})
+        price = self._panel_axes["price"]
+        key = (text, self._fig.dpi, price.bbox.x1)
+        if key not in cache:
+            if len(cache) >= _MEASURE_CACHE_MAX:
+                cache.clear()
+            ann = label
+            if ann is None:
+                ann = price.annotate(text, xy=(price.get_xlim()[1], 0), xycoords=("data", "axes fraction"),
+                                     xytext=(5, 0), textcoords="offset points", fontsize=_TICK_PT, ha="left",
+                                     va="center", annotation_clip=False,
+                                     bbox=dict(boxstyle="round,pad=0.25", edgecolor="none"))
+            cache[key] = ann.get_window_extent(renderer).x1 - price.bbox.x1
+            if label is None:
+                ann.remove()
+        return cache[key]
 
     def _set_panel(self, key: str, on: bool) -> None:
         self._panel_on[key] = bool(on)

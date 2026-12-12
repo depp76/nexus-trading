@@ -10,7 +10,7 @@ Dialog state it uses
 --------------------
 reads   _x, _dates, _buy_stars, _panel_axes, _period_combo, _canvas; _col() (dialog),
         _price_series_visible / _place_end_labels / _fit_margins (_PlotMixin)
-writes  _x_lo, _x_hi, scrollbar, _pan_start
+writes  _x_lo, _x_hi, scrollbar, _pan_start, _gap_cache
 
 Moved out of ui/dialogs/stock_ma.py (2026-11-15); method names unchanged.
 """
@@ -55,14 +55,26 @@ class _ViewMixin:
         Without a floor ~42 wheel steps from 1Y left no bar in view and ~120
         made every matplotlib draw fail."""
         full = self._x_hi - self._x_lo
+        gap = self._median_bar_gap()
+        return full if gap is None else min(full, gap * _MIN_VIEW_BARS)
+
+    def _median_bar_gap(self):
+        """The median positive spacing of _x (None with fewer than two bars
+        or no positive gap), worked out once per _x array: every pan,
+        wheel and scrollbar frame asks for it (performance review
+        2026-12-12 P0)."""
+        cached = getattr(self, "_gap_cache", None)
+        if cached is not None and cached[0] is self._x:
+            return cached[1]
         x = np.asarray(self._x, dtype=float)
-        if len(x) < 2:
-            return full
-        gaps = np.diff(x)
-        gaps = gaps[np.isfinite(gaps) & (gaps > 0)]
-        if not len(gaps):
-            return full
-        return min(full, float(np.median(gaps)) * _MIN_VIEW_BARS)
+        gap = None
+        if len(x) >= 2:
+            gaps = np.diff(x)
+            gaps = gaps[np.isfinite(gaps) & (gaps > 0)]
+            if len(gaps):
+                gap = float(np.median(gaps))
+        self._gap_cache = (self._x, gap)
+        return gap
 
     def _clamp_xlim(self, new_xmin: float, new_xmax: float) -> tuple:
         w = new_xmax - new_xmin
