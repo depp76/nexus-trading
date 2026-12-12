@@ -138,7 +138,7 @@ def _build_futures_table(rows: list) -> QTableWidget:
     try:
         table.setRowCount(len(rows))
         for i, row in enumerate(rows):
-            table.setItem(i, 0, _cell(row['Contract']))
+            table.setItem(i, 0, _cell(f"WTI {row['Contract']}"))   # "WTI 2027-01" (docs/ui.md 8.151)
             table.setItem(i, 1, _cell(row['Symbol']))
             table.setItem(i, 2, _cell(f"${row.get('Close', 0):,.2f}", right))
     finally:
@@ -210,7 +210,7 @@ class StockMaSidePanel:
 
         is_wti_futures = bool(inv) and self._ticker == "CL=F" and 'Contract' in inv[0]
         if is_wti_futures:
-            self.title = _section_label(tr("선물 가격 (최근 8개월)", "Futures Price (Last 8 Months)"))
+            self.title = _section_label(tr("선물 가격 (향후 8개 계약월)", "Futures Price (Next 8 Contract Months)"))
             self.table = _build_futures_table(inv)
         elif inv:
             self.title = _section_label(tr(f"투자자별 순매수 (최근 {len(inv)}일)",
