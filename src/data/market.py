@@ -18,6 +18,7 @@ from data.cache import (
     pbr_fields,
     refresh_row_per,
     is_kr_code,
+    kr_index_name,
     yahoo_symbol,
 )
 from data.frames import _to_polars
@@ -700,10 +701,9 @@ _PANDAS_SERIES_LOADERS = {
 
 def _naver_code_for(ticker: str):
     """Naver siseJson symbol for a ticker, or None if Naver is not its source."""
-    if ticker in ("^KS11", "KS11", "KOSPI"):
-        return "KOSPI"
-    if ticker in ("^KQ11", "KQ11", "KOSDAQ"):
-        return "KOSDAQ"
+    index = kr_index_name(ticker)
+    if index:
+        return index
     if is_kr_code(ticker):
         return ticker
     return None

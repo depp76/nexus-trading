@@ -12,13 +12,15 @@ Also ``fetch_investor_trend``, the MA chart's 60 days (docs/ui.md 8.103):
 Naver first, KIS's inquire-investor when Naver gives nothing.
 
 Sits at the collectors' level (imports only ``data.collectors.naver`` /
-``data.collectors.kis`` and ``paths``); ``data.market`` must not be imported here.
+``data.collectors.kis``, ``data.krx_calendar`` and ``paths``); ``data.market``
+must not be imported here.
 """
 from __future__ import annotations
 
 import logging
 import os
 import threading
+import time
 from datetime import date, datetime, timedelta
 
 import polars as pl
@@ -26,7 +28,8 @@ import polars as pl
 from paths import FLOWS_CACHE_DIR
 from data.collectors import kis
 from data.collectors.naver import _fetch_index_investor_trend, _fetch_investor_trend_naver, fetch_investor_trend_paged
-from data.cache import load_json_cache, save_json_cache
+from data.cache import kr_index_name, load_json_cache, save_json_cache
+from data.krx_calendar import get_krx_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -85,13 +88,39 @@ def _business_days_between(a: date, b: date) -> int:
     return days
 
 
+# today -> (last expected session, read from the KRX calendar, time.monotonic()).
+# A day worked out by the weekday rule because the calendar had no answer is
+# asked of the calendar again after _SESSION_RETRY_SEC.
+_SESSION_MEMO: dict = {}
+_SESSION_RETRY_SEC = 600.0
+_SESSION_LOOKBACK_DAYS = 20       # longer than any KRX holiday run (Chuseok + a weekend)
+# ticker -> (last expected session, time.monotonic()) of a fetch that answered
+# but had no row for that session (a halted stock): not asked again for that
+# session within _RECENT_RECHECK_SEC.
+_RECENT_CHECKED: dict = {}
+_RECENT_RECHECK_SEC = 3600.0
+
+
 def _last_expected_session(today: date) -> date:
-    """Latest date a completed row can exist for: yesterday on weekdays, the
-    previous Friday over the weekend (today's row is only final after the close)."""
-    d = today - timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= timedelta(days=1)
-    return d
+    """Latest date a completed row can exist for (today's row is only final
+    after the close): the last KRX session before `today` (data.krx_calendar,
+    code review 2026-12-12 P2 -- a holiday was taken for a missing row and
+    every call fetched again), else the last weekday before it."""
+    memo = _SESSION_MEMO.get(today)
+    if memo is not None and (memo[1] or time.monotonic() - memo[2] < _SESSION_RETRY_SEC):
+        return memo[0]
+    day, known = today - timedelta(days=1), False
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    try:
+        sessions = get_krx_sessions(today - timedelta(days=_SESSION_LOOKBACK_DAYS), today - timedelta(days=1))
+    except kis.KIS_ERRORS as e:          # RuntimeError (no answer) included
+        logger.debug("KRX calendar unavailable for the flows' last session, weekday rule: %s", e)
+    else:
+        if sessions:
+            day, known = sessions[-1], True
+    _SESSION_MEMO[today] = (day, known, time.monotonic())
+    return day
 
 
 def _normalise_rows(raw_rows: list) -> dict[str, dict]:
@@ -145,6 +174,10 @@ def get_investor_flows(ticker: str, start: str, today: date | None = None) -> pl
 
     need_history = covers_from is None or covers_from > start_d
     need_recent = newest is None or newest < last_needed
+    checked = _RECENT_CHECKED.get(ticker)
+    if (need_recent and not need_history and checked is not None and checked[0] == last_needed
+            and time.monotonic() - checked[1] < _RECENT_RECHECK_SEC):
+        need_recent = False
     if need_history or need_recent:
         if need_history or newest is None:
             days = _business_days_between(start_d, today) + 10
@@ -162,6 +195,8 @@ def get_investor_flows(ticker: str, start: str, today: date | None = None) -> pl
         # fable 2026-12-08 data 3). The next fetch overlaps the newest rows, so
         # one cached before this rule is replaced then.
         new_rows = {k: r for k, r in _normalise_rows(fetched).items() if k <= last_needed.isoformat()}
+        if fetched and last_needed.isoformat() not in new_rows:
+            _RECENT_CHECKED[ticker] = (last_needed, time.monotonic())
         if new_rows and not complete and newest is not None and min(new_rows) > newest.isoformat():
             # A walk cut short by a failed page that does not reach back to the cached
             # rows would leave a gap behind the new newest row, which later calls would
@@ -192,10 +227,6 @@ def _merged_covers_from(disk_covers_from, disk_newest, start_d: date) -> str:
     return start_d.isoformat()
 
 
-_INDEX_TICKERS = {"KS11": "KOSPI", "KOSPI": "KOSPI", "^KS11": "KOSPI",
-                  "KQ11": "KOSDAQ", "KOSDAQ": "KOSDAQ", "^KQ11": "KOSDAQ"}
-
-
 def fetch_investor_trend(ticker, days: int = 60) -> list:
     """Daily net purchases (shares) per investor group, newest first, up to
     `days` rows, for the MA chart (docs/ui.md 8.103): Naver's trend API first
@@ -207,8 +238,9 @@ def fetch_investor_trend(ticker, days: int = 60) -> list:
         ticker = f"{ticker:06d}"
     elif isinstance(ticker, str) and ticker.isdigit():
         ticker = ticker.zfill(6)
-    if ticker in _INDEX_TICKERS:
-        return _fetch_index_investor_trend(_INDEX_TICKERS[ticker], days)
+    index = kr_index_name(ticker)
+    if index:
+        return _fetch_index_investor_trend(index, days)
     rows = _fetch_investor_trend_naver(ticker, days)
     if rows:
         return rows

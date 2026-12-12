@@ -9,7 +9,7 @@ import requests
 
 from data import krx_calendar, market
 from data.collectors import kis, naver
-from data.collectors.naver import NaverQuote, _naver_quote, _naver_quote_price, fetch_naver_realtime_quotes
+from data.collectors.naver import NaverQuote, _naver_quote, fetch_naver_realtime_quotes
 from data.indicators import _current_session_index, fetch_historical_changes
 
 
@@ -49,12 +49,12 @@ class TestFinding1UnusableNxtPrice(unittest.TestCase):
     def test_unusable_nxt_values_fall_back_to_the_same_replys_krx_price(self):
         for over in ("-", "0", "NaN", "-1", "", None, "inf"):
             with self.subTest(over=over):
-                self.assertEqual(_naver_quote_price(_item(over=over), nxt=True), 186900.0)
+                self.assertEqual(_naver_quote(_item(over=over), nxt=True).price, 186900.0)
 
     def test_batch_keeps_the_stock(self):
         reply = _naver_reply(_item(over="-"), _item(code="000660", close="500,000", over="0"))
         with mock.patch.object(naver._NAVER_SESSION, "get", return_value=reply):
-            self.assertEqual(naver.fetch_naver_realtime_prices(["005930", "000660"], nxt=True),
+            self.assertEqual({c: q.price for c, q in fetch_naver_realtime_quotes(["005930", "000660"], nxt=True).items()},
                              {"005930": 186900.0, "000660": 500000.0})
 
     def test_quote_carries_both_prices_and_the_trade_day(self):

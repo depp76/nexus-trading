@@ -81,7 +81,7 @@ class TestLivePrices(unittest.TestCase):
         items = [{"itemCode": f"B{i}", "closePrice": v} for i, v in enumerate(self.BAD)]
         items += [{"itemCode": "NONE"}, {"itemCode": "005930", "closePrice": "70,000"}]
         with patch.object(naver._NAVER_SESSION, "get", return_value=_reply({"datas": items})):
-            self.assertEqual(naver.fetch_naver_realtime_prices(["005930"]), {"005930": 70000.0})
+            self.assertEqual({c: q.price for c, q in naver.fetch_naver_realtime_quotes(["005930"]).items()}, {"005930": 70000.0})
 
     def test_nxt_price_stands_without_the_krx_one(self):
         quote = naver._naver_quote({"closePrice": "0", "overMarketPriceInfo": {

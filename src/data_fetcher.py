@@ -16,7 +16,6 @@ from data.cache import (
     start_date,
     is_kr_code,
     is_us_market,
-    safe_float,
     refresh_row_cap,
     refresh_row_per,
     _USD_KRW_CACHE,       # tests reset the FX session cache through the facade
@@ -41,7 +40,6 @@ from data.collectors.yahoo import (
 )
 
 from data.dividend_schedule import get_dividend_schedule, get_dividend_schedule_since
-from data.krx_calendar import is_krx_session_open
 from data.collectors.kis import (
     fetch_account_balance,
     fetch_cma_balance,
@@ -62,7 +60,6 @@ from data.fx import (
     get_usd_krw_base_history,
     get_usd_krw_history,
     get_usd_krw_rate,
-    get_usd_krw_rate_for_date,
 )
 
 # DART financial statements for the MA chart's 재무 tab (read-only, dart.db).
@@ -75,7 +72,6 @@ from data.market import (
     fetch_index_members,
     fetch_market_data,
     fetch_single_stock,
-    get_index_close_for_date,
     fetch_stock_ma_multi,
     fetch_major_indices_as_stocks,
     refresh_close_only_rows,
