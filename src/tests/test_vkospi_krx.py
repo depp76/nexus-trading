@@ -25,6 +25,15 @@ def _bdays(start: date, end: date) -> list[str]:
     return [d.strftime("%Y%m%d") for d in pd.bdate_range(start, end)]
 
 
+def _no_kis(case: unittest.TestCase) -> None:
+    """KRX alone: no KIS fill of the history nor live figure (8.141, tested in
+    test_vkospi_kis.py)."""
+    for target, name, value in ((krx, "_fill_from_kis", False), (market, "_vkospi_live", None)):
+        p = patch.object(target, name, return_value=value)
+        p.start()
+        case.addCleanup(p.stop)
+
+
 class TestEndpoint(unittest.TestCase):
 
     def test_asks_the_open_api_service_not_the_portal_page(self):
@@ -48,6 +57,34 @@ class TestEndpoint(unittest.TestCase):
                 patch.object(krx._KRX_SESSION, "get", return_value=reply):
             self.assertIsNone(krx.fetch_krx_derivative_index_day("20261209"))
 
+    def _error(self, status: int, body: dict | None):
+        reply = MagicMock(status_code=status, text="raw body")
+        if body is None:
+            reply.json.side_effect = ValueError("not json")
+        else:
+            reply.json.return_value = body
+        with patch.object(krx, "_get_krx_auth_key", return_value="KEY"), \
+                patch.object(krx._KRX_SESSION, "get", return_value=reply), \
+                self.assertRaises(krx.KrxApiError) as ctx:
+            krx.fetch_krx_derivative_index_day("20261211")
+        return str(ctx.exception)
+
+    def test_a_missing_path_is_not_reported_as_an_approval_problem(self):
+        """codex.md P1: the 404 of 2026-12-12 named the path, not the key."""
+        msg = self._error(404, {"respMsg": "[svc/apis/idx/drvprod_dd_trd] API referenced by the path does not exist.",
+                                "respCode": "404"})
+        self.assertIn("HTTP 404", msg)
+        self.assertIn("API referenced by the path does not exist.", msg)
+        self.assertNotIn("..", msg)
+        self.assertNotIn("approval", msg)
+        self.assertNotIn("approval", self._error(500, None))          # a server error, a non-JSON body
+        self.assertIn("raw body", self._error(500, None))
+
+    def test_an_unauthorized_key_gets_the_approval_hint(self):
+        msg = self._error(401, {"respMsg": "Unauthorized API Call", "respCode": "401"})
+        self.assertIn("HTTP 401 (respCode 401): Unauthorized API Call.", msg)
+        self.assertIn("approval", msg)
+
 
 class TestHistoryCatchUp(unittest.TestCase):
     """An old cache and the newest sessions' replies (codex.md P1's test)."""
@@ -55,6 +92,7 @@ class TestHistoryCatchUp(unittest.TestCase):
     def setUp(self):
         self._fail_ts = krx._VKOSPI_LAST_FAIL_TS["ts"]
         krx._VKOSPI_LAST_FAIL_TS["ts"] = 0.0
+        _no_kis(self)
         self.today = datetime.now().date()
         self.start = self.today - timedelta(days=60)
         days = _bdays(self.start, self.today)
@@ -133,6 +171,7 @@ class TestRefusedBatch(unittest.TestCase):
         self._fail_ts = krx._VKOSPI_LAST_FAIL_TS["ts"]
         krx._VKOSPI_LAST_FAIL_TS["ts"] = 0.0
         self.addCleanup(krx._VKOSPI_LAST_FAIL_TS.__setitem__, "ts", self._fail_ts)
+        _no_kis(self)
         self._key = dict(krx._KRX_KEY_CACHE)
         krx._KRX_KEY_CACHE.clear()
         self.addCleanup(krx._KRX_KEY_CACHE.update, self._key)
@@ -174,6 +213,9 @@ class TestTickPicksUpTheNewSession(unittest.TestCase):
 
     ROW = {"ticker": "VKOSPI", "is_index": True, "price": 50.80, "usd_price": 50.80,
            "changes": {"1d": 2.09}, "change_mode": "abs", "as_of": "2026-12-07"}
+
+    def setUp(self):
+        _no_kis(self)
 
     @staticmethod
     def _pdf(days, closes):

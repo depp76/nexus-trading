@@ -2749,3 +2749,22 @@ code review/codex.md · gemini.md(2026-12-10) 가운데 재현된 것만 고쳤�
 - **폭**: 한국 줄이 11칸이 되지만 1.75배 배율 화면의 사용 가능 폭(1,646px) 안이다(최소 약 1,620px, 실제 글꼴로 확인 -- 테스트 환경은 글꼴이 달라 재지 못한다). 수급 칸의 안 쓰는 보조 글자 자리와 오른쪽 여백을 없애 칸 너비를 줄였고, 두 값 모두 다섯 자리(`-00,000 · -00,000`)까지 들어간다.
 - **영어 화면**: 수급 칸 제목의 `KRW 100M`을 툴팁에만 둔다(제목이 칸 너비를 정해 화면이 넘쳤다).
 - 코드: `ui/dashboard_tab.py` `_MARKET_ROWS`(`None`은 빈칸, `KpiStrip.add_blank`). 테스트: `test_dashboard.py`(다섯 쌍의 열, 다섯 자리 두 값).
+
+### 8.141 VKOSPI를 KIS로도 (2026-12-12, 사용자 지시)
+
+- **배경**: KRX 파생상품지수 서비스(8.122)는 한 거래일을 다음 영업일 아침에 공개해 Dashboard VKOSPI 칸이 늘 전 거래일 종가였고,
+  12-10 응답 시간 초과 · 12-12 일시적 404(`API referenced by the path does not exist`, 다음 호출에서 200)처럼 실패하면 그 날짜가 비었다.
+- **KIS**: 업종 마스터(`idxcode.mst`)의 VKOSPI 코드 `0503`(시장 구분 `U`). 현재 지수 `inquire-index-price`(FHPUP02100000)와
+  일봉 `inquire-daily-indexchartprice`(FHKUP03500100, 한 번에 최근 50거래일)가 모두 답하고, 2025-09 ~ 2026-12 313거래일의 종가가 KRX 캐시와 모두 같다
+  (12-11 시 · 고 · 저 · 종 47.94 / 50.85 / 47.58 / 49.54도 일치). Naver · Yahoo에는 VKOSPI가 없다.
+- **일봉** (`krx._fill_from_kis`, `kis.fetch_kis_index_daily`): KRX를 먼저 묻고, 오늘 이전인데 KRX 행이 없는 날(공개 전, 실패 · 거절, KRX 키 없음)을 KIS 일봉으로
+  채운다. KRX 필드 이름으로 저장하고 `_src: "kis"` 표시. 최근 7일의 KIS 행은 다음 확인 때 KRX에 다시 묻고 KRX 행이 오면 바꾸며, KRX가 아직 빈 응답이면 KIS 행을 둔다.
+  KIS 답의 범위 안인데 막대가 없는 7일 넘은 날은 휴장일(`None`). 오늘 막대는 움직이는 중이라 넣지 않는다. KIS 실패는 경고 한 줄, 30분 쿨다운.
+- **현재값** (`market._vkospi_live`): KRX 거래일 09:00 KST부터 KIS 현재 지수를 VKOSPI 행의 값으로 쓰고(15:30 뒤는 그날 종가), 1거래일 변화는 마지막 종가 대비
+  (`quote_date` = 오늘). 그 전 · 휴장일 · KIS 실패면 지금처럼 마지막 종가와 그 날짜. `data.quotes`의 Naver → KIS 지수 체인은 거치지 않는다 — Naver에 VKOSPI가
+  없어 매번 Naver 실패로 세어 헤더의 예비 출처 표시가 켜진다. 60초 틱(`refresh_close_only_rows`)이 값이 바뀔 때마다 행을 옮긴다.
+- **표시**: 행 · 카드에 `live`(`_LW_FIELDS`, `index_rows`). 장중 값이면 캡션에 날짜를 붙이지 않고(다른 지수처럼), 지난 종가면 `VKOSPI · 12/11`과 툴팁
+  "2026-12-11 종가"(KRX · KIS 어느 쪽이든이라 "KRX, 다음 영업일 아침 공개"는 뺐다).
+- **KRX 오류 문구** (code review/codex.md P1): 정상 응답이 아니면 늘 붙이던 "승인 상태 확인" 안내를 401 · 403에만 붙이고, HTTP 상태와 KRX `respCode` · 메시지를
+  나눠 적는다(`KRX Open API HTTP 404 (respCode 404): ...`). 승인되지 않은 API는 401 `Unauthorized API Call`로 답한다.
+- 테스트: `test_vkospi_kis.py`(쪽 나눔, 채우기 · 교체 · 휴장일 · 쿨다운, 장중 값 · 시각 규칙, 카드), `test_vkospi_krx.py`(오류 문구; 기존 KRX 테스트는 KIS를 끈다).

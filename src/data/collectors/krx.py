@@ -44,6 +44,10 @@ _VKOSPI_LAST_FAIL_TS: dict = {"ts": 0.0}
 # this recent may be "not yet", so it is not cached as a holiday and is asked again; an
 # older empty reply is a closed day and is cached as None.
 _VKOSPI_RECENT_DAYS = 7
+# A cached day KIS filled in (docs/ui.md 8.141): KRX's own row replaces it when KRX
+# answers that date; a KRX reply without the row leaves it.
+_KIS_SOURCE = "kis"
+_VKOSPI_KIS_FAIL_TS: dict = {"ts": 0.0}
 
 
 class KrxApiError(ValueError):
@@ -82,15 +86,18 @@ def fetch_krx_derivative_index_day(bas_dd: str, index_name: str = VKOSPI_INDEX_N
         try:
             err = res.json()
             msg = err.get("respMsg", res.text)
-            code = err.get("respCode", res.status_code)
+            code = err.get("respCode", "-")
         except (ValueError, AttributeError):
             # AttributeError: an error body that decodes to a non-dict.
             logger.debug("Failed to parse KRX API error response as JSON, using raw text", exc_info=True)
-            msg, code = res.text, res.status_code
-        raise KrxApiError(
-            f"KRX Open API Error (Code: {code}): {msg}. "
-            f"Please check the API approval status for 'Derivative Index Market Price Info' on the openapi.krx.co.kr my page."
-        )
+            msg, code = res.text, "-"
+        # Only 401/403 mean the key (an unapproved API answers 401 "Unauthorized API
+        # Call"); a 404 "API referenced by the path does not exist" (one came on
+        # 2026-12-12 and was gone at the next call) or a 5xx is the service itself, and
+        # the approval hint sent the reader the wrong way (code review/codex.md P1).
+        hint = (" Check the API approval status for 'Derivative Index Market Price Info' "
+                "on the openapi.krx.co.kr my page." if res.status_code in (401, 403) else "")
+        raise KrxApiError(f"KRX Open API HTTP {res.status_code} (respCode {code}): {str(msg).rstrip('.')}.{hint}")
     for item in res.json().get("OutBlock_1", []) or []:
         if item.get("IDX_NM") == index_name:
             return item
@@ -106,6 +113,48 @@ def _save_vkospi_cache(cache: dict):
 
 
 _SKIPPED = object()     # a date fetch_vkospi_history did not ask (the batch was refused)
+
+
+def _from_kis(item) -> bool:
+    return isinstance(item, dict) and item.get("_src") == _KIS_SOURCE
+
+
+def _fill_from_kis(cache: dict, bas_dds: list, recent_bd: str, now_ts: float) -> bool:
+    """Fill the days before today that KRX left without a row -- not published
+    yet (KRX publishes a session the next morning), a failed or refused call,
+    no KRX key -- from KIS's VKOSPI daily bars (docs/ui.md 8.141), in KRX's
+    field names and marked _src="kis". Today is never filled: its bar is still
+    moving (the live figure is data.market's). A day KIS's answer covers
+    without a bar is a closed day once it is older than recent_bd. A failed
+    KIS call is retried after _VKOSPI_FAIL_COOLDOWN_SEC. True when the cache
+    changed."""
+    today_bd = datetime.now().strftime("%Y%m%d")
+    gaps = [bd for bd in bas_dds if bd < today_bd and (bd not in cache or (cache[bd] is None and bd >= recent_bd))]
+    if not gaps or now_ts - _VKOSPI_KIS_FAIL_TS["ts"] < _VKOSPI_FAIL_COOLDOWN_SEC:
+        return False
+    from data.collectors import kis      # lazy: kis is a sibling collector, only this path needs it
+    try:
+        bars = kis.fetch_kis_index_daily("VKOSPI", gaps[0], gaps[-1])
+    except kis.KIS_ERRORS as e:
+        logger.warning("KIS VKOSPI fill skipped (%d days): %s", len(gaps), kis.kis_error_text(e))
+        _VKOSPI_KIS_FAIL_TS["ts"] = now_ts
+        return False
+    _VKOSPI_KIS_FAIL_TS["ts"] = 0.0
+    oldest = min(bars, default=None)
+    changed = False
+    for bd in gaps:
+        bar = bars.get(bd)
+        if bar is not None:
+            o, h, lo, c = bar
+            cache[bd] = {"BAS_DD": bd, "IDX_NM": VKOSPI_INDEX_NAME, "OPNPRC_IDX": o, "HGPRC_IDX": h,
+                         "LWPRC_IDX": lo, "CLSPRC_IDX": c, "_src": _KIS_SOURCE}
+            changed = True
+        elif oldest is not None and oldest <= bd < recent_bd:
+            cache[bd] = None
+            changed = True
+    if changed:
+        logger.info("VKOSPI: %d of %d days without a KRX row filled from KIS", len(bars), len(gaps))
+    return changed
 
 
 def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, request_delay: float = 0.3) -> pl.DataFrame:
@@ -138,8 +187,10 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
         cache = _load_vkospi_cache()
         recent_bd = (datetime.now() - timedelta(days=_VKOSPI_RECENT_DAYS)).strftime("%Y%m%d")
         # A recent date cached as None (before 2026-12-09 any empty reply but today's was)
-        # is asked again: it may have been asked before KRX published it.
-        missing = [bd for bd in bas_dds if bd not in cache or (cache[bd] is None and bd >= recent_bd)]
+        # is asked again: it may have been asked before KRX published it; so is a recent
+        # day KIS filled in, for KRX's own row.
+        missing = [bd for bd in bas_dds if bd not in cache
+                   or ((cache[bd] is None or _from_kis(cache[bd])) and bd >= recent_bd)]
 
         now_ts = time.time()
         if missing and (now_ts - _VKOSPI_LAST_FAIL_TS["ts"]) < _VKOSPI_FAIL_COOLDOWN_SEC:
@@ -178,11 +229,16 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
                     any_success = True
                     if item:
                         cache[bd] = item
+                    elif _from_kis(cache.get(bd)):
+                        pass                    # KRX has not published it yet: KIS's bar stands
                     elif bd < recent_bd:
                         cache[bd] = None
                     else:
                         cache.pop(bd, None)     # not published yet, or a holiday: asked again
             _VKOSPI_LAST_FAIL_TS["ts"] = 0.0 if any_success else now_ts
+            _save_vkospi_cache(cache)
+
+        if _fill_from_kis(cache, bas_dds, recent_bd, now_ts):
             _save_vkospi_cache(cache)
 
     rows = []

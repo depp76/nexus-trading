@@ -55,6 +55,8 @@ from data.collectors.yahoo import (
 )
 from data.quotes import get_kr_index_prices, get_kr_quotes
 from data.market_pulse import attach_market_pulse
+from data.collectors.kis import KIS_ERRORS, _KST, fetch_kis_index_prices, kis_error_text
+from data.krx_calendar import is_krx_open_day
 from data.collectors.krx import (
     _get_vkospi_pdf,
     _get_jp10y_df,
@@ -101,8 +103,28 @@ _INDEX_DISPLAY_NAMES = {
     "WTI":       "WTI Crude Oil",
     "VKOSPI":    "VKOSPI",
 }
-# Index rows whose figure is a past session's close, not a live quote (docs/ui.md 8.122).
+# Index rows whose history is a past session's close, not a live quote (docs/ui.md 8.122);
+# since 8.141 VKOSPI's figure is KIS's live one while the KRX session of the day runs.
 _CLOSE_ONLY_INDICES = frozenset({"VKOSPI"})
+_KRX_OPEN = datetime.strptime("09:00", "%H:%M").time()
+
+
+def _vkospi_live(now: datetime | None = None) -> float | None:
+    """KIS's VKOSPI now (index code 0503, docs/ui.md 8.141) once today's KRX
+    session has begun -- a trading day from 09:00 KST; after 15:30 it is the
+    day's close. None before that (KIS would answer the last session's close,
+    which the history already holds), on a closed day, or when KIS fails. Asked
+    of KIS directly: Naver has no VKOSPI, so data.quotes' Naver -> KIS chain
+    would count every ask as a Naver failure."""
+    now = now or datetime.now(_KST)
+    if now.weekday() >= 5 or now.time() < _KRX_OPEN or is_krx_open_day(now.date()) is False:
+        return None
+    try:
+        level = fetch_kis_index_prices(("VKOSPI",)).get("VKOSPI")
+    except KIS_ERRORS as e:
+        logger.info("VKOSPI live quote unavailable (KIS): %s", kis_error_text(e))
+        return None
+    return level if level and level > 0 else None
 _INDEX_ORDER = {
     "S&P500": 0, "S&P500 Equal Weight": 0.5, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
     "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5, "Dollar Index": 5.6,
@@ -848,6 +870,13 @@ def fetch_indice_as_stock(label_ticker):
             except (TypeError, ValueError):
                 logger.debug("Realtime index quote for %s failed; keeping last close", label, exc_info=True)
 
+        # VKOSPI: KIS's figure of the session under way, measured against the last close (8.141).
+        live_day = None
+        if label == "VKOSPI":
+            live = _vkospi_live()
+            if live is not None:
+                current_price, live_day = live, datetime.now(_KST).date()
+
         if is_bond:
             chg_mode = 'bp'
         elif label in ('VIX', 'WTI', 'VKOSPI', 'USD/KRW'):     # USD/KRW: won, as quoted in Korea
@@ -855,13 +884,17 @@ def fetch_indice_as_stock(label_ticker):
         else:
             chg_mode = 'pct'
 
-        changes = fetch_historical_changes(fdr_ticker, current_price, df, mode=chg_mode)
+        changes = fetch_historical_changes(fdr_ticker, current_price, df, mode=chg_mode, quote_date=live_day)
         name = _INDEX_DISPLAY_NAMES.get(label, label)
         order = _INDEX_ORDER.get(name, 99)
         # A close-only series (VKOSPI: KRX publishes a session the next morning) says
         # which session its figure is, for the Dashboard card (docs/ui.md 8.122).
+        # A live figure (VKOSPI from KIS, 8.141) is today's: "live" tells the card not to
+        # read it as a published close.
         as_of = None
-        if label in _CLOSE_ONLY_INDICES:
+        if live_day is not None:
+            as_of = live_day.isoformat()
+        elif label in _CLOSE_ONLY_INDICES:
             last = df.filter(pl.col("Close").is_not_null()).get_column("Date")
             as_of = str(last[-1])[:10] if len(last) else None
 
@@ -879,6 +912,7 @@ def fetch_indice_as_stock(label_ticker):
             "change_mode": chg_mode,
             "index_order": order,
             "as_of": as_of,
+            "live": live_day is not None,
         }
     except Exception:
         # boundary: one index must not drop the others; contract is None on any failure.
@@ -888,10 +922,11 @@ def fetch_indice_as_stock(label_ticker):
 
 def refresh_close_only_rows(rows: list) -> bool:
     """Bring the close-only index rows (VKOSPI) of a Universe row list up to
-    their newest published session, in place: the 60 s tick calls it, since
-    KRX publishes a session the next morning -- after the day's first full
-    refresh -- and the series is asked again at most once per
-    _HIST_CACHE_STALE_TTL (krx._get_vkospi_pdf). True when a row moved."""
+    date, in place: the 60 s tick calls it, since KRX publishes a session the
+    next morning -- after the day's first full refresh -- and the series is
+    asked again at most once per _HIST_CACHE_STALE_TTL (krx._get_vkospi_pdf);
+    while the session runs the row follows KIS's live figure (8.141). True
+    when a row moved."""
     moved = False
     for label in _CLOSE_ONLY_INDICES:
         ticker = INDEX_TICKERS[label][0]
@@ -899,8 +934,9 @@ def refresh_close_only_rows(rows: list) -> bool:
         if row is None:
             continue
         new = fetch_indice_as_stock((label, INDEX_TICKERS[label]))
-        if new and new.get("as_of") and new["as_of"] != row.get("as_of"):
-            for key in ("price", "usd_price", "changes", "as_of"):
+        if new and new.get("as_of") and (new["as_of"] != row.get("as_of") or new["price"] != row.get("price")
+                                         or bool(new.get("live")) != bool(row.get("live"))):
+            for key in ("price", "usd_price", "changes", "as_of", "live"):
                 row[key] = new[key]
             moved = True
     return moved

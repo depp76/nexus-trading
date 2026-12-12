@@ -359,8 +359,8 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             day = as_of_label(card)
             caption = self._labels[key] + (f" · {day}" if day else "")
             strip.captions[key].setText(caption.upper())
-            close_tip = tr(f"{card['as_of']} 종가 (KRX, 다음 영업일 아침 공개)",
-                           f"{card['as_of']} close (KRX, published the next business morning)") if day else ""
+            # A past close comes from KRX (published the next morning) or, until then, KIS (8.141).
+            close_tip = tr(f"{card['as_of']} 종가", f"{card['as_of']} close") if day else ""
             strip.cells[key][0].setToolTip(close_tip)
             sub.setToolTip("\n".join(t for t in (change_tip, close_tip) if t))
         self._render_pulse(rows)
