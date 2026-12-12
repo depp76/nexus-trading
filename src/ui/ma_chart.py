@@ -32,18 +32,56 @@ class StockMaLauncherMixin:
         self._open_dialogs = []
         self.__dict__.get("_ma_loading", set()).clear()
 
+    @staticmethod
+    def _chart_key(ticker: str, market: str, change_mode: str) -> tuple:
+        """What makes two MA charts the same chart: the stock, the market it
+        is charted in and the change mode (a dialog is built for those three
+        and never changes them)."""
+        return str(ticker or "").strip().upper(), market or "", change_mode or "pct"
+
+    def _live_charts(self) -> list:
+        """The chart dialogs still open; closed ones (WA_DeleteOnClose) are
+        forgotten here."""
+        alive = []
+        for d in getattr(self, "_open_dialogs", []):
+            try:
+                if d.isVisible():
+                    alive.append(d)
+            except RuntimeError:
+                continue  # the C++ side is gone (WA_DeleteOnClose); drop the wrapper
+        self._open_dialogs = alive
+        return alive
+
+    def _raise_open_chart(self, key: tuple) -> bool:
+        """Bring the open chart for `key` to the front (restored if
+        minimized); False when there is none (user decision 2026-12-12: the
+        same chart requested again is not opened a second time)."""
+        dlg = next((d for d in self._live_charts() if getattr(d, "_chart_key", None) == key), None)
+        if dlg is None:
+            return False
+        if dlg.isMinimized():
+            dlg.showNormal()
+        dlg.raise_()
+        dlg.activateWindow()
+        return True
+
     def _show_stock_ma(self, ticker: str, name: str, market: str, change_mode: str = "pct"):
         if not ticker:
+            return
+        key = self._chart_key(ticker, market, change_mode)
+        if self._raise_open_chart(key):
+            self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트가 이미 열려 있습니다.",
+                                        f"The MA chart for {name} ({ticker}) is already open."))
             return
         # A second request for a chart still loading (a double-click repeated,
         # a Dashboard card clicked again) opened the same chart twice (code
         # review 2026-12-12 P2): it waits for the first instead.
         loading = self.__dict__.setdefault("_ma_loading", set())
-        if ticker in loading:
+        if key in loading:
             self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트를 이미 불러오는 중입니다...",
                                         f"Already loading the MA chart for {name} ({ticker})..."))
             return
-        loading.add(ticker)
+        loading.add(key)
         self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트를 불러오는 중...",
                                     f"Loading the MA chart for {name} ({ticker})..."))
         # The thread echoes market/change_mode back in its finished signal,
@@ -57,7 +95,8 @@ class StockMaLauncherMixin:
 
     def _on_stock_ma_loaded(self, ticker, name, df, error, investor_data, market, change_mode, overlays=None,
                             buys=None):
-        self.__dict__.get("_ma_loading", set()).discard(ticker)
+        key = self._chart_key(ticker, market, change_mode)
+        self.__dict__.get("_ma_loading", set()).discard(key)
         if df is None:
             # No frame means nothing to draw, whether or not the thread gave a
             # reason (an empty error used to open an empty dialog).
@@ -69,17 +108,12 @@ class StockMaLauncherMixin:
             return
         self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트를 불러왔습니다.",
                                     f"MA chart loaded for {name} ({ticker})."))
+        if self._raise_open_chart(key):
+            return          # opened meanwhile by another path: no second window
         ctx_fn = getattr(self, "_signal_context", None)
         dlg = StockMaDialog(ticker, name, market, df, investor_data=investor_data, parent=None, change_mode=change_mode,
                             signal_ctx=ctx_fn() if ctx_fn is not None else None, overlays=overlays, buys=buys)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        alive = []
-        for d in getattr(self, "_open_dialogs", []):
-            try:
-                if d.isVisible():
-                    alive.append(d)
-            except RuntimeError:
-                continue  # the C++ side is gone (WA_DeleteOnClose); drop the wrapper
-        alive.append(dlg)
-        self._open_dialogs = alive
+        dlg._chart_key = key
+        self._open_dialogs = self._live_charts() + [dlg]
         dlg.show()
