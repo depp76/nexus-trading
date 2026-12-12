@@ -56,15 +56,21 @@ class TestListingPages(unittest.TestCase):
             self.assertEqual((len(rows), rows[-1]["Code"]), (200, "000200"))
 
     def test_a_page_that_stays_failed_fails_the_market_without_fdr(self):
-        with patch.object(market, "_fetch_kr_listing_fdr_fallback") as fdr_listing:
+        with patch.object(listing, "_fetch_kr_listing_fdr_fallback") as fdr_listing:
             with self.assertRaises(naver.IncompleteListing):
                 self._fetch(200, bad={2: [503] * 9}, call=market._kr_listing)
             self.assertEqual(self._fetch(200, bad={2: [503] * 9}, call=market.fetch_kr_market_data), [])
             fdr_listing.assert_not_called()
 
-    def test_no_page_at_all_goes_to_fdr(self):
-        with patch.object(market, "_fetch_kr_listing_fdr_fallback", return_value=["fdr"]):
-            self.assertEqual(self._fetch(200, bad={1: [503] * 9, 2: [503] * 9}, call=market._kr_listing), ["fdr"])
+    def test_no_page_at_all_fails_the_market_without_fdr(self):
+        # Until code review 2026-12-12 P2 a listing with no page read went to FDR's
+        # (no ETFs) without a word; now it fails like a partial one (user decision).
+        with patch.object(listing, "_fetch_kr_listing_fdr_fallback") as fdr_listing:
+            with self.assertRaises(naver.IncompleteListing):
+                self._fetch(200, bad={1: [503] * 9, 2: [503] * 9}, call=market._kr_listing)
+            self.assertEqual(self._fetch(200, bad={1: [503] * 9, 2: [503] * 9},
+                                         call=market.fetch_kr_market_data), [])
+            fdr_listing.assert_not_called()
 
     def test_a_short_market_is_complete(self):
         self.assertEqual(len(self._fetch(500, total=150)), 150)

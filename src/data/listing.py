@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 import logging
 import pandas as pd
 import requests
-from data.cache import fdr   # lazy: imported on first use (data.cache.LazyModule)
+from data.cache import fdr, fdr_call   # fdr: imported on first use (data.cache.LazyModule)
 
 from data.cache import PAYLOAD_ERRORS, KeyedLocks, load_json_cache, safe_float, save_json_cache
 from data.collectors.naver import _fetch_kr_listing_naver
@@ -120,7 +120,7 @@ def get_stock_listing(market: str) -> pd.DataFrame:
     KRX URL, whose 301 to https turns the POST into a GET that returns HTML, so
     it always fails with JSONDecodeError (FDR 0.9.202)."""
     try:
-        return fdr.StockListing(market)
+        return fdr_call(fdr.StockListing, market)
     except Exception as e:
         # kept broad: FinanceDataReader raises arbitrary third-party exception types.
         fallback = _earlier_krx_listing(market)
