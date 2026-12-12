@@ -3031,11 +3031,17 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
     - `v_fin_growth` 재작성, 세그먼트 대기열 scandir, MA 차트 리사이즈 캐시 완화(1e-14px 차이)
     - 전략 점검 한 종목 경로
   - 백테스트 다중 프로세스: 데이터가 커지면 다시 측정한다.
-  - 결정 대기:
-    - Naver PER · EPS 배치의 캐시(하루 또는 짧은 TTL; 전체 새로고침마다 약 1,200건)
-    - 차트 OHLCV를 `_HIST_CACHE`로 통일(당일 봉 고정, US 원천 변경)
+  - 그 뒤 결정(추천대로): Naver PER · EPS 배치는 30분 캐시(8.149). 차트 OHLCV의 `_HIST_CACHE` 통일은 하지 않는다(당일 봉이 첫 조회 값에 고정되고 US 원천이 FDR에서 yfinance로 바뀐다).
   - 하지 않은 것(이득에 비해 위험):
     - Yahoo · KIS 동시 요청 늘리기
     - `fx` · `listing`의 `requests.get` 세션화
     - DART 호출당 커밋 병합(실패 호출의 기록이 롤백으로 사라짐)
+
+### 8.149 Naver PER · EPS 응답 30분 캐시 (2026-12-12, 사용자 결정 "추천대로")
+
+- `fetch_naver_per_batch`는 종목별 integration 응답(tPER · fPER · EPS · 추정 EPS · BPS)을 30분 동안 다시 묻지 않는다(`naver._PER_CACHE`, `_PER_CACHE_TTL`). 전체 새로고침마다 나가던 약 1,200건이 30분 안의 다음 새로고침에서는 0건이 된다.
+- 화면의 PER은 지금 가격 ÷ EPS로 계산한다(`market._kr_per_fields`, `cache.refresh_row_per`). 그래서 늦어질 수 있는 것은 EPS · BPS뿐이고, 공시 직후에도 최대 30분이다. Naver 자체 PER은 EPS가 없는 종목에서만 쓰며, 이때도 최대 30분 전 값이다.
+- 응답을 받은 것(200, 해석 성공)만 남긴다. 실패한 요청은 남기지 않아 다음 새로고침이 다시 묻는다. 돌려주는 dict는 사본이다.
+- 하루 캐시는 택하지 않았다. 실적 발표 당일 장중에 trailing EPS가 바뀌는 것을 그날 안에 반영하려는 것이다. `_HIST_CACHE_STALE_TTL`과 같은 30분이다.
+- 테스트: `test_per_cache_2026_12_12.py`. conftest가 테스트마다 캐시를 비운다.
 
