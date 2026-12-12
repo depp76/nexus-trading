@@ -48,7 +48,7 @@ from ui.common import (
     fix_toolbar_widths, register_toolbar_labels, retire_thread,
 )
 from ui.colors import PROFIT, LOSS
-from portfolio.history_calc import compute_pl_fields, build_monthly_rows, summarize_positions
+from portfolio.history_calc import compute_pl_fields, build_monthly_rows, opportunity_pct, summarize_positions
 from ui.history_table import fill_table_rows, SectionTable, SECTIONS, COLUMNS
 from ui.delegates import TradeStateDelegate
 
@@ -172,6 +172,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # reloads so a reload does not show recorded shares until prices return.
         self._kis_splits: dict = {}
         self._price_splits: dict = {}
+        # orig_key -> a closed lot's split factor on its sell day (the price
+        # test's, docs/ui.md 8.143), kept across reloads like _price_splits.
+        self._sell_splits: dict = {}
         self._deposit_thread = None
         self._kis_dialog = None          # the last KIS 조회 preview (tests drive it)
         self._kis_preview_open = False   # a manual preview is waiting: the auto sync stays out
@@ -529,9 +532,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             rec.update(quotes.get(rec.get("orig_key"), {}))
             if rec.get("sell_date") or rec.get("sell_price"):
                 sell_price = rec.get("sell_price", 0.0)
+                if rec.get("orig_key") in self._sell_splits:
+                    rec["sell_split"] = self._sell_splits[rec["orig_key"]]
                 if _is_quote(rec.get("curr_price", 0.0)) and sell_price > 0:
                     # Opportunity cost after selling, as _on_prices_ready sets it.
-                    rec["curr_pl_pct"] = (rec["curr_price"] - sell_price) / sell_price * 100
+                    rec["curr_pl_pct"] = opportunity_pct(rec["curr_price"], sell_price, rec.get("sell_split", 1.0))
                 self._closed_data.append(rec)
             else:
                 self._open_data.append(rec)
@@ -680,7 +685,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                         # Update curr_pl_pct for historical closed items (opportunity cost %)
                         sell_price = r.get("sell_price", 0.0)
                         if sell_price > 0:
-                            r["curr_pl_pct"] = (new_price - sell_price) / sell_price * 100
+                            r["curr_pl_pct"] = opportunity_pct(new_price, sell_price, r.get("sell_split", 1.0))
                         updated = True
                         
         if updated:
@@ -702,6 +707,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         buy_amts   = []
         is_open    = []
         skip_fetch = []
+        buy_dates, split_check = [], []
         
         for r in self._closed_data:
             days_since = 0
@@ -720,12 +726,15 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             
             skip_fetch.append(days_since > 30)
             
-            buy_prices.append(0)
+            # The sale is tested against its day's close for a split since
+            # (8.143): the thread's "fill price" and day are the sale's here.
+            buy_prices.append(r.get("sell_price", 0.0))
+            buy_dates.append(r.get("sell_date", ""))
+            split_check.append(bool(r.get("sell_date")) and r.get("sell_price", 0.0) > 0)
             qtys.append(0)
             buy_amts.append(0)
             is_open.append(False)
             
-        buy_dates, split_check = [""] * len(names), [False] * len(names)
         for r in self._open_data:
             names.append(r["company"])
             tickers.append(r.get("ticker", ""))
@@ -786,6 +795,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 rec["market"] = res.get("market")
             if res.get("name"):
                 rec["company"] = res.get("name")
+            if is_closed and "split" in res:
+                self._sell_splits[rec.get("orig_key")] = rec["sell_split"] = res["split"]
             if not is_closed and "split" in res and rec.get("orig_key") not in self._kis_splits:
                 self._price_splits[rec.get("orig_key")] = res["split"]
                 if res["split"] != rec.get("split", 1.0):
@@ -796,12 +807,14 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             # instead of dropping the lot back to cost (review 2026-11-23 #2).
             if curr_price > 0:
                 rec["curr_price"] = curr_price
-            if is_closed and curr_price > 0:
+            if is_closed and _is_quote(rec.get("curr_price", 0.0)):
                 # col 17 "Position P/L(%)" = change of the current price vs the
-                # sell price (opportunity cost after selling)
+                # sell price in today's shares (opportunity cost after selling);
+                # from the price the record holds, so a split factor that came
+                # without a quote this time still corrects it.
                 sell_price = rec.get("sell_price", 0.0)
                 if sell_price > 0:
-                    rec["curr_pl_pct"] = (curr_price - sell_price) / sell_price * 100
+                    rec["curr_pl_pct"] = opportunity_pct(rec["curr_price"], sell_price, rec.get("sell_split", 1.0))
             for key in ("wk1", "wk2", "mth1"):
                 if res.get(key, 0.0) != 0.0:
                     rec[key] = res[key]
@@ -1179,7 +1192,10 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         set_kpi("pos_pl", f"{pos_pl:+,.0f}", color(pos_pl),
                 tooltip=tr(f"평가액 − 매입 원가 {cost:,.0f}", f"Valuation − cost {cost:,.0f}"))
         rate = agg["pos_pl_pct"]
-        set_kpi("pos_pl_pct", f"{rate:+.1f}%" if cost > 0 else "-", color(pos_pl) if cost > 0 else None,
+        # 8.73: colored by the rate as shown (to 0.1%), not by the amount -- a
+        # few won on a large cost read "+0.0%" in the profit color.
+        rate_color = (PROFIT if rate > 0 else LOSS) if round(rate, 1) else None
+        set_kpi("pos_pl_pct", f"{rate:+.1f}%" if cost > 0 else "-", rate_color if cost > 0 else None,
                 tooltip=tr(f"주식 손익 ÷ 매입 원가 {cost:,.0f}", f"Stock P/L ÷ cost {cost:,.0f}"))
 
     def _stock_history_rows(self, company: str, is_open: bool):

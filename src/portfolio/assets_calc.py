@@ -48,6 +48,7 @@ from __future__ import annotations
 import bisect
 import calendar
 import datetime as _dt
+import math
 
 from data_fetcher import is_us_market
 from i18n import tr
@@ -61,7 +62,9 @@ class Series:
     """A date-sorted price series with "the last value on or before d"."""
 
     def __init__(self, points: dict[str, float]):
-        self.dates = sorted(d for d, v in points.items() if v == v and v > 0)   # drop NaN / 0
+        # NaN, infinity and 0 are dropped: one infinite close made the day's
+        # securities, and every TWR / MWR after it, infinite or NaN (code review 2026-12-12).
+        self.dates = sorted(d for d, v in points.items() if math.isfinite(v) and v > 0)
         self._values = [points[d] for d in self.dates]
 
     def at(self, date: str) -> float | None:
@@ -280,7 +283,9 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
     """One dict per day: cash, stocks, cma, securities, principal, withdrawal,
     cma_principal (money moved into the CMA - out of it), stock_cost (what the
     lots held that day cost, fees included), total, flow (external, that day), stale (lots valued at their buy price),
-    accrued (the deposit interest in `cash` not paid yet).
+    accrued (the deposit interest in `cash` that has built up so far, paid or
+    not -- what the snapshots compare without), accruing (the part of it not
+    paid yet: money the account does not hold, which `chain_twr` leaves out).
     Deposit interest is in `cash` as it builds up over its period
     (accrual_periods, docs/ui.md 8.61), not on the day it was paid."""
     replay_rows, _ = replay(flows)
@@ -324,6 +329,7 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             stocks += qty * close
             stock_cost += _cost(t, qty)
         day_accrued = accrued(periods, day)
+        day_paid = sum(amount for _after, until, amount in periods if day >= until)
         day_cash = cash + day_accrued
         securities = day_cash + stocks + cma
         rate = fx.at(day) if fx else None
@@ -337,7 +343,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
         out.append({"date": day, "cash": day_cash, "stocks": stocks, "cma": cma, "securities": securities,
                     "principal": principal, "withdrawal": withdrawal, "total": securities + withdrawal,
                     "flow": flow, "stale": stale, "fx": rate, "principal_usd": principal_usd,
-                    "cma_principal": cma_principal, "stock_cost": stock_cost, "accrued": day_accrued})
+                    "cma_principal": cma_principal, "stock_cost": stock_cost, "accrued": day_accrued,
+                    "accruing": day_accrued - day_paid})
     return out
 
 
@@ -364,22 +371,35 @@ def chain_twr(daily: list[dict]) -> list[dict]:
     The first day is chained the same way from S = 0, so the first deposit's
     own day counts. A day whose base (S_{d-1} + F, or S_{d-1}), the accruing
     deposit interest left out, is not above _TWR_MIN_BASE adds nothing.
-    In USD the flow is taken at the day's own rate, as `principal_usd` does."""
+    In USD the flow is taken at the day's own rate, as `principal_usd` does.
+
+    The interest left out is the part not paid yet (`accruing`; a row without
+    it is taken by its `accrued`): interest already paid is money in the
+    account, and with every payment ever made taken off the base, an account
+    drawn down to less than that sum stopped chaining for good. A day that
+    ends at or below zero (S_d - F <= 0: a buy entered before its deposit and
+    a fall, a sale entered without its amount) adds nothing either -- a growth
+    of zero or less never turns positive again, whatever the later days do,
+    and securities that hold cash and a CMA do not lose everything in a day:
+    such a day is a gap in the records (code review 2026-12-12, second round;
+    user decision the same day: zero is skipped as well, so the cumulative
+    growth is always above 0)."""
     growth = growth_usd = 1.0
-    prev_s = prev_accrued = 0.0
+    prev_s = prev_accruing = 0.0
     prev_fx = None
     for row in daily:
         s, flow, rate = row["securities"], row["flow"], row.get("fx")
         inflow = flow if flow > 0 else 0.0
-        if prev_s - prev_accrued + inflow > _TWR_MIN_BASE:
-            growth *= (s - (flow - inflow)) / (prev_s + inflow)
+        end = s - (flow - inflow)
+        if prev_s - prev_accruing + inflow > _TWR_MIN_BASE and end > 0:
+            growth *= end / (prev_s + inflow)
             # The day before in USD; nothing was held then -> no rate needed.
             prev_usd = prev_s / prev_fx if prev_fx else (0.0 if not prev_s else None)
             if rate and prev_usd is not None and prev_usd + inflow / rate > 0:
-                growth_usd *= ((s - (flow - inflow)) / rate) / (prev_usd + inflow / rate)
+                growth_usd *= (end / rate) / (prev_usd + inflow / rate)
         row["twr"] = growth - 1.0
         row["twr_usd"] = growth_usd - 1.0
-        prev_s, prev_accrued, prev_fx = s, row.get("accrued", 0.0), rate
+        prev_s, prev_accruing, prev_fx = s, row.get("accruing", row.get("accrued", 0.0)), rate
     return daily
 
 
@@ -388,7 +408,9 @@ def chain_twr(daily: list[dict]) -> list[dict]:
 # the growth over the whole span (so a span of a few days is no harder than a
 # year), scanned on a log grid and bisected only when the NPV changes sign
 # exactly once there: a ledger whose flows allow two rates shows none rather
-# than whichever one a solver lands on.
+# than whichever one a solver lands on. Two rates inside one grid step leave
+# no sign change between its ends; `_hidden_roots` finds them at the NPV's
+# turning point (code review 2026-12-12, second round).
 _MWR_GRID = [0.01 * (10_000 ** (i / 800)) for i in range(801)]     # span growth 0.01 .. 100
 
 
@@ -396,28 +418,73 @@ def _npv(growth: float, flows: list[tuple[float, float]]) -> float:
     return sum(v / growth ** t for t, v in flows)
 
 
+def _hidden_roots(flows: list[tuple[float, float]], values: list[float]) -> int:
+    """How many roots of the NPV sit in grid steps whose two ends have the
+    same sign: the NPV turns inside the step and crosses zero twice (once
+    when it only touches it). Looked for only where |NPV| stops falling on
+    the grid, and settled on the slope's own sign change in that step."""
+    slope = [(t, -t * v) for t, v in flows if t]        # the sign of d NPV / d growth
+    found = 0
+    for i in range(len(values) - 1):
+        a, b = values[i], values[i + 1]
+        if a * b <= 0:
+            continue
+        if (i > 0 and abs(values[i - 1]) < abs(a)) or (i + 2 < len(values) and abs(values[i + 2]) < abs(b)):
+            continue
+        lo, hi = _MWR_GRID[i], _MWR_GRID[i + 1]
+        s_lo = _npv(lo, slope)
+        if s_lo * _npv(hi, slope) >= 0:
+            continue
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            s_mid = _npv(mid, slope)
+            if s_lo * s_mid <= 0:
+                hi = mid
+            else:
+                lo, s_lo = mid, s_mid
+        turn = _npv((lo + hi) / 2, flows)
+        if turn * a <= 0:
+            found += 2 if turn else 1
+    return found
+
+
 def xirr(cash_flows: list[tuple[str, float]]) -> tuple[float | None, int]:
     """(G, days): the growth G over the `days` from the first to the last
-    date that discounts `cash_flows` ((date, amount), the investor's view:
+    date with money that discounts `cash_flows` ((date, amount), the investor's view:
     money put in negative, money out and the end value positive) to zero,
     each amount at G ** (its day / days). The annual rate is
     G ** (365 / days) - 1, the period return G - 1. Same-day amounts are
-    netted. G is None when there is no such growth in 0.01 .. 100 or more
-    than one."""
+    netted, and a day whose net amount is 0 is no date of the span: an empty
+    account at the start (last year's close of an account refilled in March)
+    or at the end (everything withdrawn months ago) stretched the span, and
+    with it G, over days no money was in (code review 2026-12-12, second
+    round; the annual rate was the same either way). G is None when there is
+    no such growth in 0.01 .. 100 (both ends included) or more than one."""
     by_day: dict[str, float] = {}
     for day, amount in cash_flows:
         by_day[day] = by_day.get(day, 0.0) + amount
-    if len(by_day) < 2 or not all(v == v and abs(v) != float("inf") for v in by_day.values()):
+    if not all(math.isfinite(v) for v in by_day.values()):
+        return None, 0
+    by_day = {day: v for day, v in by_day.items() if v}
+    if len(by_day) < 2:
         return None, 0
     first, last = _dt.date.fromisoformat(min(by_day)), _dt.date.fromisoformat(max(by_day))
     span = (last - first).days
-    flows = [((_dt.date.fromisoformat(d) - first).days / span, v) for d, v in sorted(by_day.items()) if v]
+    flows = [((_dt.date.fromisoformat(d) - first).days / span, v) for d, v in sorted(by_day.items())]
     if not any(v < 0 for _, v in flows) or not any(v > 0 for _, v in flows):
         return None, span
     values = [_npv(g, flows) for g in _MWR_GRID]
-    brackets = [i for i in range(len(values) - 1) if values[i] == 0 or values[i] * values[i + 1] < 0]
-    if len(brackets) != 1:
+    exact = [i for i, v in enumerate(values) if v == 0]                 # a root on a grid point, the last one too
+    brackets = [i for i in range(len(values) - 1) if values[i] * values[i + 1] < 0]
+    roots = len(exact) + len(brackets)
+    # One change of sign along the dates allows one rate at most (Descartes'
+    # rule holds for real exponents); only other ledgers can hide a pair.
+    if roots <= 1 and sum(a * b < 0 for (_, a), (_, b) in zip(flows, flows[1:])) > 1:
+        roots += _hidden_roots(flows, values)
+    if roots != 1:
         return None, span
+    if exact:
+        return _MWR_GRID[exact[0]], span
     lo, hi = _MWR_GRID[brackets[0]], _MWR_GRID[brackets[0] + 1]
     f_lo = _npv(lo, flows)
     for _ in range(100):
@@ -515,10 +582,14 @@ def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
         key = week_of(row["date"])
         weeks[key] = row
         flows[key] = flows.get(key, 0.0) + row["flow"]
-    first = daily[0]
+    # KOSPI's base is the first day with money, as in `summary`, and its USD
+    # base uses the rate of the row the close came from (code review
+    # 2026-12-12, second round: the first week's close over the first day's rate).
+    first = next((r for r in daily if r["securities"] > 0), daily[0])
     k0 = kospi.at(first["date"]) if kospi else None
     if not k0 and kospi:
-        k0 = kospi.at(next(iter(weeks.values()))["date"])
+        first = weeks[week_of(first["date"])]
+        k0 = kospi.at(first["date"])
     k0_usd = k0 / first["fx"] if k0 and first.get("fx") else None
     out = []
     prev = None
@@ -547,7 +618,8 @@ def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
             row["week_pl"] = row["cum_pl"] - prev["cum_pl"]
             row["week_pl_usd"] = (row["cum_pl_usd"] - prev["cum_pl_usd"]
                                   if row["cum_pl_usd"] is not None and prev["cum_pl_usd"] is not None else None)
-            # A cumulative growth of 0 (everything lost) has no weekly rate after it.
+            # A cumulative growth of 0 has no weekly rate after it (chain_twr
+            # gives none since 2026-12-12; rows from elsewhere may).
             row["week_twr"] = (1 + row["twr"]) / (1 + prev["twr"]) - 1.0 if 1 + prev["twr"] else None
             row["week_twr_usd"] = ((1 + row["twr_usd"]) / (1 + prev["twr_usd"]) - 1.0
                                    if 1 + prev["twr_usd"] else None)
@@ -571,7 +643,10 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
     first_money = next((r for r in daily if r["securities"] > 0), daily[0])
     start_year = [r for r in daily if r["date"] < f"{year}-01-01"]
     base = start_year[-1] if start_year else first_money
-    g_last, g_base = 1 + last["twr"], 1 + base["twr"]
+    # A history that began this year has no close before it: this year's TWR
+    # is the whole of it. The first day's own return is in its `twr` since
+    # 2026-12-12, so dividing by it left that day out (code review, second round).
+    g_last, g_base = 1 + last["twr"], (1 + base["twr"] if start_year else 1.0)
     days = (_dt.date.fromisoformat(last["date"]) - _dt.date.fromisoformat(first_money["date"])).days
 
     def kospi_change(a, b, usd=False):
@@ -585,7 +660,7 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
         # annual_rate: a short span with a large growth (x8 in a day) overflows
         # the power and would take the whole result down (code review/codex.md P0).
         return annual_rate(g, days) if g > 0 else None
-    u_last, u_base = 1 + last["twr_usd"], 1 + base["twr_usd"]
+    u_last, u_base = 1 + last["twr_usd"], (1 + base["twr_usd"] if start_year else 1.0)
     rate = last.get("fx")
     cma_interest = last.get("cma", 0.0) - last.get("cma_principal", 0.0)
     g_all, days_all = mwr(daily)
@@ -940,10 +1015,15 @@ def unrealized_at(trades: list[dict], prices: dict, fx: Series, us_tickers: set[
 
 
 def _realized(t: dict, today: str) -> float:
-    """The lot's realized P/L; 0 for a lot not sold by `today`."""
+    """The lot's realized P/L; 0 for a lot not sold by `today`. The shares
+    sold carry the lot's cost at most: a sale after a split is in the new
+    shares, and where no price series puts the lot in them (`split_adjusted`)
+    50 sold of 10 bought took five times the buy amount off, while the cash
+    and `_held_qty` kept the lot as sold out (code review 2026-12-12, second round)."""
     if not t.get("sell_date") or t["sell_date"] > today:
         return 0.0
-    return float(t.get("sell_amount") or 0.0) - _cost(t, float(t.get("sell_qty") or 0.0))
+    sold = min(float(t.get("sell_qty") or 0.0), float(t.get("qty") or 0.0))
+    return float(t.get("sell_amount") or 0.0) - _cost(t, sold)
 
 
 def pl_breakdown(flows: list[dict], trades: list[dict], prices: dict, fx: Series, us_tickers: set[str],
