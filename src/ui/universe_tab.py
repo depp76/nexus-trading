@@ -1074,9 +1074,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._set_signal_running(True)
         self.status_text_changed.emit(tr(f"{vid} 전략 신호 계산 중 ({len(items)}종목)...",
                                          f"Computing {vid} signals ({len(items)} names)..."))
-        thread = self._track_thread(SignalPicksThread(items, vid, n_top=self.SIGNAL_TOP_N),
+        thread = self._track_thread(SignalPicksThread(items, vid, n_top=self.SIGNAL_TOP_N,
+                                                      generation=self._signal_cache.generation),  # `items`' rows
                                     "_signal_thread")
-        thread.cache_generation = self._signal_cache.generation    # the rows `items` came from
         thread.progress.connect(self._on_signals_progress)
         thread.finished.connect(self._on_signals_finished)
         thread.start()
@@ -1084,15 +1084,15 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     def _on_signals_progress(self, text: str):
         self.status_text_changed.emit(tr(f"전략 신호: {text}", f"Signals: {text}"))
 
-    def _on_signals_finished(self, picks, error: str, generation: int | None = None):
+    def _on_signals_finished(self, picks, error: str, variant_id: str = "", generation: int | None = None):
         """`picks`: universe_signals.SignalPicks (None on failure). A run whose
         rows were replaced by a refresh since it started is dropped
-        (SignalCache.generation; review_codex.md 2026-11-18 #3)."""
+        (SignalCache.generation; review_codex.md 2026-11-18 #3). `variant_id` and
+        `generation` are SignalPicksThread's echo (spec 9-36); a direct call with a
+        cached run passes neither."""
         if getattr(self, "_signal_thread", None) is not None and stale_sender(self, "_signal_thread"):
             return      # a run replaced by a newer one (review_agy H6); a refresh is the generation check's
         self._set_signal_running(False)
-        if generation is None:
-            generation = getattr(self.sender(), "cache_generation", None)
         if picks is not None and not self._signal_cache.is_current(generation):
             self._update_signal_button()
             self._sync_signal_radios(None)

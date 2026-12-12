@@ -16,7 +16,7 @@ from strategy.trend_following.runner import run_backtest
 from strategy.trend_following.benchmarks import run_benchmarks
 from strategy.trend_following.config import (
     SPEC_VERSION, COST_MULTIPLIERS, PERIODS, RESEARCH_VARIANTS, VARIANTS, StrategyParams, get_variant,
-    normalize_markets,
+    normalize_markets, US_MARKETS,
 )
 from strategy.trend_following.costs import CostModel
 from strategy.trend_following.dataset import ResearchCancelled, check_dev_window
@@ -130,7 +130,12 @@ def run_research(ds, req: ResearchRequest, progress=None, should_stop=None, feat
     _say(progress, tr("신호 계산 중...", "Computing signals..."))
     feats = features if features is not None else compute_features(ds, p)
 
-    if not ds.info.get("bm_is_total_return", True):
+    price_only = [str(t) for t in ds.info.get("bm_price_only") or []]
+    if ds.bm is not None and price_only:
+        # Multi-market mix (9-36): name the ETFs that are price-only (KODEX 코스닥150, or KODEX 200 as fallback).
+        warnings.append(f"BM1/BM3 mix holds price-only ETF series ({', '.join(price_only)}): those parts "
+                        "understate total return by their dividend yield (6-3 forbids price indices).")
+    elif not ds.info.get("bm_is_total_return", True):
         warnings.append("BM1/BM3 use a price-only ETF series (KODEX 200TR unavailable): benchmarks understate "
                         "total return by the dividend yield (6-3 forbids price indices).")
     bm_missing = ds.info.get("bm_missing") or []
@@ -145,6 +150,13 @@ def run_research(ds, req: ResearchRequest, progress=None, should_stop=None, feat
         warnings.append("Dividends (9-31): the strategy rows and BM2 hold price-only stock series and receive no "
                         "cash dividends, while BM1/BM3 (KODEX 200TR) are total return -- a conservative bias "
                         "against the strategy of about dividend yield x average exposure.")
+    if req.run_backtests and any(ds.stocks.market_of(tk) not in US_MARKETS for tk in ds.stocks.tickers):
+        outside = req.cost_model.years_outside_tax_table(d.year for d in ds.dates[ds.start_idx:])
+        if outside:
+            # 9-36: such a year borrows the nearest row's transaction-tax rate; the true rate may differ.
+            warnings.append(f"Transaction tax (4-1, 9-36): the tax table has no row for "
+                            f"{', '.join(str(y) for y in outside)}; those fills use the nearest year's rate "
+                            f"({min(req.cost_model.tax_table)}-{max(req.cost_model.tax_table)} are tabled).")
     if not feats.has_flows:
         warnings.append("Investor-flow data not loaded: A3/A4/A5 (F, FX) and the flow groups of the event study "
                         "were skipped.")
