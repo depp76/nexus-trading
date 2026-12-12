@@ -30,10 +30,20 @@ class StockMaLauncherMixin:
             except RuntimeError:
                 continue  # already deleted (WA_DeleteOnClose)
         self._open_dialogs = []
+        self.__dict__.get("_ma_loading", set()).clear()
 
     def _show_stock_ma(self, ticker: str, name: str, market: str, change_mode: str = "pct"):
         if not ticker:
             return
+        # A second request for a chart still loading (a double-click repeated,
+        # a Dashboard card clicked again) opened the same chart twice (code
+        # review 2026-12-12 P2): it waits for the first instead.
+        loading = self.__dict__.setdefault("_ma_loading", set())
+        if ticker in loading:
+            self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트를 이미 불러오는 중입니다...",
+                                        f"Already loading the MA chart for {name} ({ticker})..."))
+            return
+        loading.add(ticker)
         self._on_stock_ma_status(tr(f"{name} ({ticker}) 이평 차트를 불러오는 중...",
                                     f"Loading the MA chart for {name} ({ticker})..."))
         # The thread echoes market/change_mode back in its finished signal,
@@ -47,6 +57,7 @@ class StockMaLauncherMixin:
 
     def _on_stock_ma_loaded(self, ticker, name, df, error, investor_data, market, change_mode, overlays=None,
                             buys=None):
+        self.__dict__.get("_ma_loading", set()).discard(ticker)
         if df is None:
             # No frame means nothing to draw, whether or not the thread gave a
             # reason (an empty error used to open an empty dialog).

@@ -590,8 +590,12 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual([b.text() for b in tab.findChildren(QPushButton) if not b.isHidden()],
                          ["구성 통화(KRW)", "입출금 장부"])
         self.assertTrue(tab._resnap_btn.isHidden())
+        from PyQt6.QtCore import Qt
+        # The sub-tab and the sorts are carried too since code review 2026-12-12 P2.
         self.assertEqual(tab.export_state(), {"currency": "KRW", "cash_pending": [], "cash_summary": "",
-                                              "loaded": False})
+                                              "loaded": False, "sub_tab": 0,
+                                              "weekly_sort": (col["date"], Qt.SortOrder.DescendingOrder.value),
+                                              "stock_sort": (5, Qt.SortOrder.DescendingOrder.value)})
 
     def test_missing_tickers_are_reported_in_the_status_bar(self):
         from ui.assets_tab import TradingRecordTab
