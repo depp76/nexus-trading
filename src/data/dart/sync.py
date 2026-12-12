@@ -204,6 +204,12 @@ class _Cancelled(Exception):
     pass
 
 
+# What a per-period step never takes for "this one period could not be read":
+# the stops of the whole run (daily limit / budget, cancel, a lost lock) and a
+# database error, which the next period would hit too. run_sync handles them.
+_RUN_STOPS = (DartBudgetExceeded, DartCancelled, _Cancelled, LockLost, sqlite3.Error)
+
+
 def _is_cancelled(cancel) -> bool:
     if cancel is None:
         return False
@@ -284,6 +290,12 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
                     status = "partial"
                     error = (f"request failures: {job.periods_failed} financial period(s), "
                              f"{job.segments_failed} segment period(s); left pending")
+                    if job.periods_unreadable or job.segments_unreadable:
+                        # Not requests: periods whose reply or document broke a
+                        # reader. They are marked, not left pending (code review
+                        # 2026-12-12 A).
+                        error += (f" -- of these, read errors: {job.periods_unreadable} financial, "
+                                  f"{job.segments_unreadable} segment (marked 'error', see the log)")
                 calls = getattr(client, "calls", 0)
                 pending = job.pending_count()
                 set_state(conn, "last_run", kst_now().isoformat(timespec="seconds"))
@@ -338,6 +350,10 @@ class _Job:
         self._still_pending: set = set()  # receipts asked in this run that stayed pending (not picked again)
         self.segments_done = 0
         self.segments_failed = 0
+        # Of the failed ones, the periods a reader raised on (counted in
+        # periods_failed / segments_failed too): marked 'error', not left pending.
+        self.periods_unreadable = 0
+        self.segments_unreadable = 0
         self.unknown_tickers: list[str] = []
         self.account_map = fin.load_account_map()
         self._order: list[str] | None = None      # backfill order, built once per run
@@ -491,9 +507,12 @@ class _Job:
                "FROM filing f JOIN company c ON c.corp_code = f.corp_code "
                "LEFT JOIN fin_fetch x ON x.rcept_no = f.rcept_no "
                "WHERE (x.rcept_no IS NULL OR (x.status = 'awaiting_correction' "
-               "AND COALESCE(x.retry_after, '') <= ? AND f.rcept_dt >= ?)) AND f.bsns_year >= ? "
+               "AND COALESCE(x.retry_after, '') <= ? AND f.rcept_dt >= ?) "
+               # A period a reader raised on (_mark_unreadable_period) is asked
+               # again from its retry day, like a correction awaiting its numbers.
+               "OR (x.status = 'error' AND COALESCE(x.retry_after, '') <= ?)) AND f.bsns_year >= ? "
                "AND c.unsupported IS NULL")     # REIT-like fiscal cycles are not collected (8.90)
-        args: list = [self.today.isoformat(), give_up, self.first_year]
+        args: list = [self.today.isoformat(), give_up, self.today.isoformat(), self.first_year]
         if since:
             sql += " AND f.rcept_dt >= ?"
             args.append(since)
@@ -523,7 +542,8 @@ class _Job:
         One period failing (a network error after the retries, a broken reply)
         is logged and left pending for the next run; the run stops only on a
         fatal status (key / service problems) or MAX_CONSECUTIVE_ERRORS failures
-        in a row (review_agy H3)."""
+        in a row (review_agy H3). A period a reader raised on is marked 'error'
+        and passed over until its retry day (_financial_step)."""
         groups = self._pending_groups(since)
         if not groups:
             return                      # nothing to order: no Universe / market-cap lookup (review_agy M1)
@@ -551,7 +571,14 @@ class _Job:
     def _financial_step(self, key, members, errors) -> None:
         """One period's financials. A failing request is logged and left pending
         for the next run; the run stops only on a fatal status or
-        MAX_CONSECUTIVE_ERRORS failures in a row (review_agy H3)."""
+        MAX_CONSECUTIVE_ERRORS failures in a row (review_agy H3).
+
+        Anything else a period raises (a reply or a document of a shape a
+        reader does not expect) concerns that period only: it is logged with
+        its traceback, counted as failed and marked 'error' in fin_fetch with a
+        retry day. Left pending it came first again in every later run -- the
+        order is fixed -- and no period after it was ever collected (code
+        review 2026-12-12 A)."""
         self._check()
         corp, fy, reprt = key
         try:
@@ -566,6 +593,17 @@ class _Job:
             if errors["fin"] >= MAX_CONSECUTIVE_ERRORS:
                 raise
             return
+        except _RUN_STOPS:
+            raise
+        except Exception as e:
+            # boundary: one period's reader failing must not end the run for the periods after it.
+            self.conn.rollback()
+            logger.exception("DART %s %s %s could not be read (marked 'error')", members[0]["stock_code"], fy, reprt)
+            self.periods_failed += 1
+            self.periods_unreadable += 1
+            self._mark_unreadable_period(members, e)
+            self.conn.commit()
+            return
         errors["fin"] = 0
         self.conn.commit()
         # Only a period whose pending receipts got their numbers is progress; one
@@ -577,8 +615,26 @@ class _Job:
         else:
             self.periods_waiting += 1
 
+    def _mark_unreadable_period(self, members, error) -> None:
+        """fin_fetch 'error' for the pending receipts of a period a reader
+        raised on, asked again from CORRECTION_RETRY_DAYS on (the retry state
+        of a correction awaiting its numbers; _pending_sql). A receipt already
+        awaiting its correction keeps that state and only gets the later day."""
+        now = now_iso()
+        retry = (self.today + _dt.timedelta(days=CORRECTION_RETRY_DAYS)).isoformat()
+        for m in members:
+            if m.get("fetch_status") == "awaiting_correction":
+                self.conn.execute("UPDATE fin_fetch SET retry_after = ? WHERE rcept_no = ?", (retry, m["rcept_no"]))
+            else:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO fin_fetch(rcept_no, status, src_rcept_no, fs_div, fetched_at, retry_after) "
+                    "VALUES (?, 'error', NULL, NULL, ?, ?)", (m["rcept_no"], now, retry))
+
     def _segment_step(self, p, errors) -> None:
-        """One period's segments; failures handled like a financial period's."""
+        """One period's segments; failures handled like a financial period's.
+        A period a reader raised on is recorded in seg_fetch with the reader
+        version, so it is passed over until that version changes
+        (_mark_unreadable_segments; code review 2026-12-12 A)."""
         self._check()
         try:
             if self._segment_period(p):
@@ -594,8 +650,33 @@ class _Job:
             if errors["seg"] >= MAX_CONSECUTIVE_ERRORS:
                 raise
             return
+        except _RUN_STOPS:
+            raise
+        except Exception as e:
+            # boundary: one period's reader failing must not end the run for the periods after it.
+            self.conn.rollback()
+            logger.exception("DART segments %s %s %s could not be read (marked for this reader version)",
+                             p["stock_code"], p["bsns_year"], p["reprt_code"])
+            self.segments_failed += 1
+            self.segments_unreadable += 1
+            self._mark_unreadable_segments(p["rcept_no"], e)
+            self.conn.commit()
+            return
         errors["seg"] = 0
         self.conn.commit()
+
+    def _mark_unreadable_segments(self, rcept, error) -> None:
+        """seg_fetch for a period whose reading raised: status 'error' at the
+        current reader version. A period read before (by an older version)
+        keeps its status and its stored rows -- they are still what is shown --
+        and only moves to the current version with the failure in its detail.
+        Either way _segment_pending passes it over until the version changes."""
+        what = f"read error ({seg.versions.read_version()}): {type(error).__name__}: {error}"[:500]
+        if self.conn.execute("SELECT 1 FROM seg_fetch WHERE rcept_no = ?", (rcept,)).fetchone():
+            self.conn.execute("UPDATE seg_fetch SET version = ?, detail = ? WHERE rcept_no = ?",
+                              (seg.versions.read_version(), what, rcept))
+        else:
+            seg.record_fetch(self.conn, rcept, "error", None, what)
 
     def backfill_by_stock(self) -> None:
         """The auto backfill (user direction 2026-11-26): stock by stock in the
@@ -806,10 +887,12 @@ class _Job:
         # periods were, by a schema migration, so a fix never reached a period
         # stored "ok" (code review fable 2026-12-09 #5). "na" (no revenue to
         # check against) has nothing to read again.
+        # A period whose reading raised ("error") is read again by any other
+        # version, with or without a slice: it may have failed before one was saved.
         current = seg.versions.read_version()
         cache = self._cache_dir()
         done = {r[0] for r in self.conn.execute("SELECT rcept_no, status, version FROM seg_fetch")
-                if r[2] == current or r[1] == "na" or not seg.has_slice(cache, r[0])}
+                if r[2] == current or r[1] == "na" or (r[1] != "error" and not seg.has_slice(cache, r[0]))}
         q_of = fil.Q_BY_REPRT
         out = [{k: p["pick"][k] for k in ("corp_code", "bsns_year", "reprt_code", "rcept_no", "pos", "stock_code")}
                for p in periods.values()

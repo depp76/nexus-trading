@@ -21,9 +21,13 @@ instead of being typed in:
 
 **TWR** is measured on the securities, not on the total: the withdrawn money
 earns nothing in the total and would drag the rate down more every year.
-Days are chained with the day's external flow (deposit - withdrawal) taken
-at the close: r = (S_d - F_d) / S_{d-1} - 1. CMA moves and income are
-inside the securities and never a flow.
+Days are chained with the day's net external flow F_d (deposit - withdrawal)
+(`chain_twr`): money coming in works from the start of its day,
+r = S_d / (S_{d-1} + F_d) - 1, money going out leaves at the close,
+r = (S_d - F_d) / S_{d-1} - 1. (Until 2026-12-12 every flow was taken at the
+close, so a deposit invested the same day had its day's P/L divided by the
+balance before it, and the first deposit's day was left out.) CMA moves and
+income are inside the securities and never a flow.
 
 **In USD** (user direction 2026-12-02): every amount divided by that day's
 USD/KRW -- the day's 매매기준율 (AssetTrendThread), which also turns US closes
@@ -337,33 +341,49 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
     return out
 
 
-# A day is chained only when the day before held more than this, leaving out
-# the deposit interest still accruing: an emptied account holds nothing but
-# that accrual, and day over day it grew by whole multiples (deposit
-# 1,000,000, everything withdrawn, 900 of interest paid two months later
-# showed a TWR of +207%; code review 2026-12-09).
+# A day is chained only when the money it started with -- the day before's
+# securities, plus the day's net deposit -- is more than this, leaving out the
+# deposit interest still accruing: an emptied account holds nothing but that
+# accrual, and day over day it grew by whole multiples (deposit 1,000,000,
+# everything withdrawn, 900 of interest paid two months later showed a TWR
+# of +207%; code review 2026-12-09).
 _TWR_MIN_BASE = 1.0
 
 
 def chain_twr(daily: list[dict]) -> list[dict]:
     """Add `twr` (cumulative growth - 1 since the first day with money) and
     `twr_usd` (the same on USD values; a day without a rate carries the
-    growth over) to each day. A day after one whose securities, the accruing
-    deposit interest left out, were not above _TWR_MIN_BASE adds nothing."""
+    growth over) to each day.
+
+    The day's net external flow F decides where it sits (code review
+    2026-12-12): a net deposit is there from the start of the day,
+    r = S_d / (S_{d-1} + F) - 1 -- it is usually invested the same day, and
+    taken at the close its day's P/L was divided by the balance before it
+    (5,000 held, 100,000,000 deposited and bought, +1% at the close: +20,000%);
+    a net withdrawal leaves at the close, r = (S_d - F) / S_{d-1} - 1 (F < 0).
+    The first day is chained the same way from S = 0, so the first deposit's
+    own day counts. A day whose base (S_{d-1} + F, or S_{d-1}), the accruing
+    deposit interest left out, is not above _TWR_MIN_BASE adds nothing.
+    In USD the flow is taken at the day's own rate, as `principal_usd` does."""
     growth = growth_usd = 1.0
-    prev = None
+    prev_s = prev_accrued = 0.0
+    prev_fx = None
     for row in daily:
-        if prev is not None and prev["securities"] - prev.get("accrued", 0.0) > _TWR_MIN_BASE:
-            growth *= (row["securities"] - row["flow"]) / prev["securities"]
-            if row.get("fx") and prev.get("fx"):
-                growth_usd *= ((row["securities"] - row["flow"]) / row["fx"]) / (prev["securities"] / prev["fx"])
+        s, flow, rate = row["securities"], row["flow"], row.get("fx")
+        inflow = flow if flow > 0 else 0.0
+        if prev_s - prev_accrued + inflow > _TWR_MIN_BASE:
+            growth *= (s - (flow - inflow)) / (prev_s + inflow)
+            # The day before in USD; nothing was held then -> no rate needed.
+            prev_usd = prev_s / prev_fx if prev_fx else (0.0 if not prev_s else None)
+            if rate and prev_usd is not None and prev_usd + inflow / rate > 0:
+                growth_usd *= ((s - (flow - inflow)) / rate) / (prev_usd + inflow / rate)
         row["twr"] = growth - 1.0
         row["twr_usd"] = growth_usd - 1.0
-        prev = row
+        prev_s, prev_accrued, prev_fx = s, row.get("accrued", 0.0), rate
     return daily
 
 
-# MWR (docs/mwr.md, docs/ui.md 8.62): the XIRR of the investor's cash flows on
+# MWR (docs/ui.md 8.62; the deleted note: git show a76134d^:docs/mwr.md): the XIRR of the investor's cash flows on
 # the securities (stock account + CMA, the same scope as the TWR). Solved for
 # the growth over the whole span (so a span of a few days is no harder than a
 # year), scanned on a log grid and bisected only when the NPV changes sign
@@ -606,10 +626,21 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
 
 
 # What a closed week's snapshot keeps (docs/ui.md 8.59): the weekly row's
-# figures, compared on "total" and "principal" (to the won) and on the date (a
-# snapshot taken before 8.85 may carry a weekend date the week no longer ends on).
-SNAPSHOT_KEYS = ("total", "principal", "withdrawal", "securities", "stocks", "cash", "cma", "cum_pl", "twr")
-_SNAPSHOT_COMPARED = ("total", "principal")
+# figures, compared on the total without its accrued deposit interest and on
+# "principal" (to the won), and on the date (a snapshot taken before 8.85 may
+# carry a weekend date the week no longer ends on).
+#
+# "accrued" (code review 2026-12-12) is the deposit interest in the row's
+# cash and total (`accrued`, 8.61). Recording a payment spreads it back over
+# the days since the payment before it, so every closed week in between rose
+# by its share and all of them showed as differing (14 closed weeks and one
+# payment of 30,000: 14 differences). The comparison is on total - accrued,
+# each side with its own accrued, so a change of the accrual alone is none.
+# A snapshot saved before the column existed has accrued None: it is compared
+# on the whole total as before -- nothing starts differing at the upgrade --
+# and takes the row's accrued the first time the two agree (`snapshot_accrued`).
+SNAPSHOT_KEYS = ("total", "principal", "withdrawal", "securities", "stocks", "cash", "cma", "cum_pl", "twr",
+                 "accrued")
 
 
 def week_key(date: str) -> str:
@@ -637,13 +668,57 @@ LAG_GRACE_DAYS = 7
 
 def snapshot_of(row: dict) -> dict:
     """The snapshot of a weekly row: its week, date and SNAPSHOT_KEYS."""
-    return {"week": week_key(row["date"]), "date": row["date"], **{k: float(row[k]) for k in SNAPSHOT_KEYS}}
+    return {"week": week_key(row["date"]), "date": row["date"],
+            **{k: float(row.get(k, 0.0) if k == "accrued" else row[k]) for k in SNAPSHOT_KEYS}}
 
 
 def snapshot_differs(saved: dict, row: dict) -> bool:
+    """True when the closed week's row no longer is what its snapshot kept:
+    another date, another principal, or another total once the accrued
+    deposit interest is taken out of both (see SNAPSHOT_KEYS). A snapshot
+    without an accrued figure (saved before 2026-12-12) is compared on the
+    total itself."""
     if saved.get("date") and saved["date"] != row["date"]:
         return True
-    return any(round(float(saved[k])) != round(float(row[k])) for k in _SNAPSHOT_COMPARED)
+    if round(float(saved["principal"])) != round(float(row["principal"])):
+        return True
+    if saved.get("accrued") is None:
+        return round(float(saved["total"])) != round(float(row["total"]))
+    base = float(saved["total"]) - float(saved["accrued"])
+    return abs(base - (float(row["total"]) - float(row.get("accrued", 0.0)))) >= 0.5
+
+
+def calendar_gaps(weekly: list[dict], kospi: Series, kr_sessions: list[str]) -> dict[str, bool]:
+    """week key -> True for every weekly row whose week the trading calendar
+    does not vouch for (code review 2026-12-12). The valuation days are
+    KOSPI's dates; when that series comes back empty or short the days left
+    are the ledger's and the trades' own, a week "ends" on its last trade and
+    was frozen at that day's value. A week is vouched for when
+
+    * KOSPI has a session in it and the row is not earlier than the week's
+      last KRX session -- KOSPI's dates and `kr_sessions`, the dates of the KR
+      price series, which show a KOSPI series that stopped mid-week; or
+    * KOSPI has none in it but has sessions both before and after it (a week
+      of holidays) and no KR series has one either.
+    No network: only the series already read."""
+    def last_by_week(dates):
+        out = {}
+        for d in dates:                       # sorted: the last one of each week stays
+            out[week_of(d)] = d
+        return out
+    kospi_last = last_by_week(kospi.dates)
+    kr_last = last_by_week(sorted(set(kospi.dates).union(kr_sessions)))
+    gaps = {}
+    for row in weekly:
+        key = week_of(row["date"])
+        if key in kospi_last:
+            ok = row["date"] >= kr_last[key]
+        else:
+            monday = _dt.date.fromisocalendar(*key, 1).isoformat()
+            friday = _dt.date.fromisocalendar(*key, 5).isoformat()
+            ok = bool(kospi) and kospi.dates[0] < monday and kospi.dates[-1] > friday and key not in kr_last
+        gaps[week_key(row["date"])] = not ok
+    return gaps
 
 
 def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
@@ -656,11 +731,14 @@ def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
     day, so a bad day is not frozen, nor within LAG_GRACE_DAYS of the close
     while a lot's series stopped before its market's last session
     (`lagging`, 8.99); `diffs` maps the week of every closed
-    row whose total or principal now differs from its snapshot to that
-    snapshot. The open week is never in either."""
+    row whose total or principal now differs from its snapshot
+    (`snapshot_differs`) to that snapshot. The open week is never in either,
+    nor is a row marked `calendar_gap` (`calendar_gaps`: the trading calendar
+    is missing there, so the row is not the week's close -- it is neither
+    frozen nor held against a snapshot taken from a full calendar)."""
     new, diffs = [], {}
     for row in weekly:
-        if not week_closed(row["date"], today):
+        if not week_closed(row["date"], today) or row.get("calendar_gap"):
             continue
         key = week_key(row["date"])
         snap = saved.get(key)
@@ -673,6 +751,22 @@ def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
         elif snapshot_differs(snap, row):
             diffs[key] = snap
     return new, diffs
+
+
+def snapshot_accrued(weekly: list[dict], saved: dict[str, dict], today: str) -> dict[str, float]:
+    """week -> the row's accrued deposit interest, for the closed weeks whose
+    snapshot has none yet (saved before 2026-12-12) and agrees with the row:
+    the totals are the same to the won, so the interest in them is too. A
+    snapshot that differs keeps None until 마감 갱신 saves the row."""
+    out = {}
+    for row in weekly:
+        if not week_closed(row["date"], today) or row.get("calendar_gap"):
+            continue
+        key = week_key(row["date"])
+        snap = saved.get(key)
+        if snap is not None and snap.get("accrued") is None and not snapshot_differs(snap, row):
+            out[key] = float(row.get("accrued", 0.0))
+    return out
 
 
 # The weekly table starts here even though the ledger begins later (user
@@ -756,9 +850,12 @@ def build(inputs: dict, today: str) -> dict:
     """Everything the tab shows, from AssetTrendThread's result (its
     "splits": orig_key -> KIS-settled buy factor, docs/ui.md 8.58; "snapshots":
     week -> its saved snapshot, 8.59): {"daily", "weekly", "snapshot_new",
-    "snapshot_diffs" (reconcile_snapshots), "summary", "missing", "fx_source"} (missing = the tickers
+    "snapshot_diffs" (reconcile_snapshots), "snapshot_accrued" (snapshot_accrued), "summary", "missing",
+    "fx_source", "kospi_missing", "calendar_gaps"} (missing = the tickers
     held on the last day and valued at their buy price there, `fallback_tickers`; fx_source = where
-    USD/KRW came from, passed through)."""
+    USD/KRW came from, passed through; kospi_missing = the thread's flag or an empty KOSPI series: no
+    trading calendar, so no week is frozen or compared; calendar_gaps = the closed weeks left out for
+    that or for a calendar that does not reach them, `calendar_gaps`)."""
     flows, trades = inputs.get("flows", []), inputs.get("trades", [])
     prices = {t: Series(p) for t, p in inputs.get("prices", {}).items()}
     kospi, fx = Series(inputs.get("kospi", {})), Series(inputs.get("fx", {}))
@@ -772,13 +869,20 @@ def build(inputs: dict, today: str) -> dict:
     daily = chain_twr(daily_values(flows, trades, prices, fx, days, us))
     weekly = weekly_rows(daily, kospi)
     us_sessions = Series({d: 1.0 for t in us if t in prices for d in prices[t].dates})
+    kospi_missing = bool(inputs.get("kospi_missing")) or not kospi
+    gaps = calendar_gaps(weekly, kospi, sorted({d for t, p in prices.items() if t not in us for d in p.dates}))
     for row in weekly:
         row["lagging"] = lagging_tickers(trades, prices, us, kospi, us_sessions, row["date"])
-    snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, inputs.get("snapshots") or {}, today,
-                                                       inputs.get("fx_source", "base"))
+        row["calendar_gap"] = kospi_missing or gaps[week_key(row["date"])]
+    saved = inputs.get("snapshots") or {}
+    snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, saved, today, inputs.get("fx_source", "base"))
     lead = lead_weeks(weekly, kospi, fx)
     return {"daily": daily, "weekly": weekly, "lead_weeks": lead, "table": table_rows(lead, weekly, kospi),
             "snapshot_new": snapshot_new, "snapshot_diffs": snapshot_diffs,
+            "snapshot_accrued": snapshot_accrued(weekly, saved, today),
+            "kospi_missing": kospi_missing and bool(daily),
+            "calendar_gaps": [week_key(w["date"]) for w in weekly
+                              if w["calendar_gap"] and week_closed(w["date"], today)],
             "snapshots": dict(inputs.get("snapshots") or {}), "today": today,
             "summary": summary(daily, kospi, today[:4]),
             "breakdown": pl_breakdown(flows, trades, prices, fx, us, today),

@@ -1108,7 +1108,7 @@ class TestBreakdownTablesLayout(unittest.TestCase):
 
 
 class TestMwr(unittest.TestCase):
-    """The money-weighted return (docs/mwr.md, docs/ui.md 8.62) on the
+    """The money-weighted return (docs/ui.md 8.62) on the
     document's check cases."""
 
     def _annual(self, cf):

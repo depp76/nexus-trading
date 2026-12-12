@@ -19,6 +19,7 @@ from ui.common import (
     make_button,
     button_row,
     _fmt_num_edit,
+    _fmt_num_value,
     _validate_date_str,
     _normalize_date_str,
     _validate_positive_number,
@@ -34,7 +35,8 @@ _TITLE = "Trading History"
 _DIALOG_MIN_W = 400
 
 # Field-validator tooltips (red border + this text on bad input).
-_MSG_DATE = tr("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD)", "Invalid date format (YYYY-MM-DD)")
+_MSG_DATE = tr("날짜 형식이 올바르지 않거나 미래 날짜입니다 (YYYY-MM-DD, 오늘까지)",
+               "Invalid date format or a future date (YYYY-MM-DD, today at the latest)")
 _MSG_POSITIVE = tr("0보다 큰 숫자를 입력하세요", "Enter a number greater than 0")
 _MSG_SELL_REQUIRED = tr("매도를 기록하려면 0보다 큰 숫자가 필요합니다", "A number greater than 0 is required to record a sell")
 _MSG_SELL_DATE_REQUIRED = tr("매도 값을 입력하면 매도일(YYYY-MM-DD)이 필요합니다",
@@ -48,6 +50,14 @@ def _validate_optional_amount(text: str) -> bool:
     if not text.replace(",", "").strip():
         return True
     return _validate_positive_number(text)
+
+
+def _validate_trade_date(text: str) -> bool:
+    """A trade's date: YYYY-MM-DD and not after today (a typo such as
+    2099-01-01 used to be saved, and a saved trade cannot be changed)."""
+    if not _validate_date_str(text):
+        return False
+    return datetime.strptime(text.strip(), "%Y-%m-%d").date() <= datetime.now().date()
 
 
 def _to_float(text: str) -> float:
@@ -75,7 +85,7 @@ def _install_buy_validators(dialog: QDialog, date_edit: QLineEdit, price_edit: Q
     input (roadmap 2-5). Stores the validators on the dialog as ``_val_date``,
     ``_val_price``, ``_val_qty`` and ``_val_amount``, and runs them once so
     pre-filled bad data is flagged on open."""
-    dialog._val_date = _mk_field_validator(date_edit, _validate_date_str, _MSG_DATE)
+    dialog._val_date = _mk_field_validator(date_edit, _validate_trade_date, _MSG_DATE)
     dialog._val_price = _mk_field_validator(price_edit, _validate_positive_number, _MSG_POSITIVE)
     dialog._val_qty = _mk_field_validator(qty_edit, _validate_positive_number, _MSG_POSITIVE)
     dialog._val_amount = _mk_field_validator(amount_edit, _validate_optional_amount, _MSG_AMOUNT)
@@ -136,8 +146,10 @@ class TradeEntryDialog(QDialog):
         # ---1,000-separator auto-format ---
         self.buy_price_edit.textEdited.connect(
             lambda t: _fmt_num_edit(self.buy_price_edit, t, decimal=True))
+        # decimal=True: a whole-number format turned a typed "1.5" into "15"
+        # (US fractional shares; code review 2026-12-12).
         self.qty_edit.textEdited.connect(
-            lambda t: _fmt_num_edit(self.qty_edit, t))
+            lambda t: _fmt_num_edit(self.qty_edit, t, decimal=True))
         self.buy_amount_edit.textEdited.connect(
             lambda t: _fmt_num_edit(self.buy_amount_edit, t, decimal=True))
 
@@ -217,6 +229,9 @@ class TradeEntryDialog(QDialog):
             )
             return
 
+        if not self._confirm_save(pending, company):
+            return          # back to the form, inputs as they were
+
         self.result_data = {
             **pending,
             "company": company,
@@ -226,6 +241,18 @@ class TradeEntryDialog(QDialog):
             "sell_amount": 0.0,
         }
         self.accept()
+
+    def _confirm_save(self, pending: dict, company: str) -> bool:
+        """The last look before the save: a saved trade can be neither edited
+        nor deleted (docs/ui.md 8.54), so the record is shown on one line."""
+        name = f"{company} ({pending['ticker']})" if company else pending["ticker"]
+        qty, price, amount = (_fmt_num_value(pending[k]) for k in ("qty", "buy_price", "buy_amount"))
+        answer = QMessageBox.question(self, _TITLE, tr(
+            f"{name} · 수량 {qty} · 단가 {price} · 금액 {amount}\n\n"
+            f"매수일 {pending['buy_date']}. 저장한 거래는 수정하거나 삭제할 수 없습니다. 저장할까요?",
+            f"{name} · qty {qty} · price {price} · amount {amount}\n\n"
+            f"Bought {pending['buy_date']}. A saved trade cannot be edited or deleted. Save it?"))
+        return answer == QMessageBox.StandardButton.Yes
 
     def _validating(self) -> bool:
         return self._pending is not None or (

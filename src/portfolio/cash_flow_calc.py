@@ -421,18 +421,45 @@ def kis_check_key(row: dict) -> str:
     return f"kis_check:{row['date']}:{row['kind']}:{round(float(row['amount']))}:{row.get('name') or ''}"
 
 
+PROPOSED_KEY = "proposed"
+
+
+def _ident(row: dict) -> tuple:
+    return row["kind"], round(float(row["amount"])), row.get("name") or ""
+
+
+def proposal_ident(row: dict) -> tuple:
+    """(kind, amount, name) of the proposal a row came from: its own, or what
+    `edited_proposal` kept when the user changed one of the three."""
+    kept = row.get(PROPOSED_KEY)
+    return tuple(kept) if kept else _ident(row)
+
+
+def edited_proposal(row: dict, values: dict) -> dict:
+    """`row` with the user's `values` over it. When the kind, the amount or
+    the name changed, the row keeps what the check proposed under
+    PROPOSED_KEY, so `still_proposed` goes on recognising it (code review
+    2026-12-12: an edited row matched no fresh proposal and was dropped as
+    "already in the ledger"); edited back, the key goes."""
+    origin = proposal_ident(row)
+    out = {k: v for k, v in dict(row, **values).items() if k != PROPOSED_KEY}
+    if _ident(out) != origin:
+        out[PROPOSED_KEY] = origin
+    return out
+
+
 def still_proposed(rows: list[dict], fresh: list[dict]) -> list[dict]:
     """The rows of an earlier check that a check on today's ledger still
     proposes (`fresh`, check_proposals' rows): matched one for one by kind,
-    amount and name -- not by day, since a gap is dated the day it was found.
+    amount and name -- not by day, since a gap is dated the day it was found --
+    of the proposal as it was offered (`proposal_ident`), so a row the user
+    edited is still matched and returned with its edited values.
     A row the ledger now explains (recorded meanwhile, by hand or by another
     check) is dropped (code review 2026-12-09)."""
-    def ident(r):
-        return r["kind"], round(float(r["amount"])), r.get("name") or ""
-    pool = [ident(p) for p in fresh]
+    pool = [_ident(p) for p in fresh]
     out = []
     for r in rows:
-        k = ident(r)
+        k = proposal_ident(r)
         if k in pool:
             pool.remove(k)
             out.append(r)

@@ -284,15 +284,29 @@ def entry_regime(f, t: int, n: int) -> np.ndarray:
 
 def rank_desc_score(*columns: np.ndarray) -> np.ndarray:
     """2-4 ranking score: sum of ascending ranks (1 = lowest) of each column,
-    so the best candidate has the highest score. NaN ranks lowest."""
+    so the best candidate has the highest score.
+
+    Missing values (spec 9-32): a column with no finite value adds nothing, so
+    without investor flows the score is the relative-strength rank alone. In a
+    column that has finite values the k non-finite entries share the lowest
+    rank, the average (k + 1) / 2 of the places 1..k, whatever their position;
+    the finite entries take k+1..n. Ties among finite values keep the stable
+    ordinal ranks (the earlier position ranks lower): that rule is unchanged
+    and still a pending user decision (9-31)."""
     if not columns:
         return np.zeros(0)
     n = len(columns[0])
     score = np.zeros(n, dtype=float)
     for col in columns:
-        v = np.where(np.isfinite(col), col, -np.inf)
+        finite = np.isfinite(col)
+        k = n - int(finite.sum())
+        if k == n:
+            continue
+        v = np.where(finite, col, -np.inf)
         order = np.argsort(v, kind="stable")
         ranks = np.empty(n, dtype=float)
         ranks[order] = np.arange(1, n + 1, dtype=float)
+        if k:
+            ranks[~finite] = (k + 1) / 2.0
         score += ranks
     return score

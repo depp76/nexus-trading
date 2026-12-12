@@ -187,7 +187,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   portfolio maths shared by `ui/` and `threads/`, so a worker never imports `ui/`. `split_calc.py` (stock splits
   between the read-only trade records and the split-adjusted prices, shared by Trading History and Total Assets;
   the KIS balance settles a factor into `trade_splits`, else the fill price over that day's close; docs/ui.md 8.57,
-  8.58), `assets_calc.py` (Total Asset's maths: daily values, the KRW/USD TWR, the MWR (XIRR, docs/mwr.md), weekly
+  8.58), `assets_calc.py` (Total Asset's maths: daily values, the KRW/USD TWR (a net deposit counts from the day's start, a net withdrawal at its close, docs/ui.md 8.142), the MWR (XIRR; the note docs/mwr.md was deleted on 2026-12-08, `git show a76134d^:docs/mwr.md`), weekly
   rows, summary, P/L breakdown, the closed-week snapshots' rules; docs/ui.md 8.40, 8.41, 8.44, 8.59, 8.62),
   `cash_flow_calc.py` (the `cash_flows` ledger's re-deposit rule, the KIS check's gaps, dividend estimates and
   `split_auto`; docs/ui.md 8.39, 8.42, 8.43), `history_calc.py` (Trading History's P/L: `compute_pl_fields`,
@@ -310,7 +310,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   importing `data.*` directly.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
   Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
-  since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59) and
+  since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59; its `accrued` column (8.142) keeps the deposit interest accrued in the total, so a later interest payment is no difference) and
   `trade_splits` (a lot's split factor as the KIS balance settled it, docs/ui.md 8.58;
   `apply_kis_import()` drops it when it rewrites that lot in current shares), since 2026-11-18, `kis_imports` (KIS orders already imported by Trading History's KIS 조회 —
   `apply_kis_import()` saves trades and these marks in one transaction; `portfolio/kis_sync.py` plans the import),

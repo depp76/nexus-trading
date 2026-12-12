@@ -2768,3 +2768,41 @@ code review/codex.md · gemini.md(2026-12-10) 가운데 재현된 것만 고쳤�
 - **KRX 오류 문구** (code review/codex.md P1): 정상 응답이 아니면 늘 붙이던 "승인 상태 확인" 안내를 401 · 403에만 붙이고, HTTP 상태와 KRX `respCode` · 메시지를
   나눠 적는다(`KRX Open API HTTP 404 (respCode 404): ...`). 승인되지 않은 API는 401 `Unauthorized API Call`로 답한다.
 - 테스트: `test_vkospi_kis.py`(쪽 나눔, 채우기 · 교체 · 휴장일 · 쿨다운, 장중 값 · 시각 규칙, 카드), `test_vkospi_krx.py`(오류 문구; 기존 KRX 테스트는 KIS를 끈다).
+
+### 8.142 전체 코드 리뷰(Fable 5.2) 1차 수정 (2026-12-12, 사용자 지시)
+
+리뷰 정리: `reviews/review_fable_2026-12-12.md`(git 밖). P1 13건 중 아래 9건을 고쳤다. 남은 P1(52주 고 · 저의 장중 봉, 당일 봉 확정과 TTL 순서,
+DART 마이그레이션의 잠금 · 트랜잭션, 음수 Q4 매출)과 P2는 리뷰 파일에 있다.
+
+- **Total Asset TWR** (`assets_calc.chain_twr`, 8.40 · 8.44의 식을 바꿈): 순입금(F > 0)은 그날 시작에 들어온 돈으로 `r = S_d / (S_{d-1} + F) - 1`,
+  순출금은 종전대로 종가에 `r = (S_d - F) / S_{d-1} - 1`. 첫 입금일도 이 식으로 잇고, `_TWR_MIN_BASE` 가드는 실제 분모(전날 - 발생 이자 + 순입금)에 건다.
+  USD도 같고 입금은 그날 환율. 전에는 잔고가 작은 날 큰 입금 후 당일 매수하면 그날 손익이 작은 전날 잔고의 수익률이 됐다
+  (5,000원 + 1억 입금 · 매수, +1% → +20,000%). 실제 장부(12-12): 누적 TWR +167.42% → **+160.45%**, 연환산 +72.86% → +70.34%,
+  올해 +64.65% → +64.47%, USD 누적 +188.22% → +181.55%. 달라진 날 12일(2025-11-03 4천만 입금 +5.39% → +3.40% 등). 총자산 · 손익 · MWR은 그대로.
+  8.40 · 8.44 · 8.61 · 8.62의 TWR 수치는 옛 식 기준이다. 같은 날 입금과 출금이 있으면 순액의 부호로 정한다.
+- **달력 없는 주의 마감** (8.59 보완): `AssetTrendThread`가 KOSPI 일봉이 비면 `kospi_missing`을 넣고, `assets_calc.calendar_gaps`가 주마다
+  `calendar_gap`을 붙인다(KOSPI 없음, 그 주에 닿는 거래일 없음, 행 날짜가 그 주 마지막 거래일보다 이름 — 거래일은 KOSPI와 국내 종목 시세 날짜의 합).
+  그런 주는 새로 저장하지도, 저장된 주와 비교하지도 않는다. 상태 줄 "KOSPI 일봉을 읽지 못함: … 마감 저장 · 비교를 건너뜀", 날짜 칸 경고색과 툴팁.
+  전에는 빈 KOSPI로 틀린 날짜 · 금액의 마감이 60초 틱에서 자동 저장됐다.
+- **이자 발생분과 마감 비교** (8.59 · 8.61): `weekly_snapshots.accrued`(NULL 허용, `trade_db._add_column`) 추가, 비교는 `총자산 - 발생 이자`(0.5원).
+  예탁금 이자를 적으면 발생분이 과거 날짜로 소급돼 직전 지급 이후 마감 주가 모두 "다름"이 되던 것을 없앴다. 열이 없는 옛 행은 종전처럼 총자산으로
+  비교하고, 지금 계산과 같으면 `accrued`를 조용히 채운다(실제 장부 93주 모두 채워짐). CMA 이자는 발생 처리 대상이 아니라 종전대로 차이로 뜬다.
+- **Trading History 재로드** (`history_tab.load_from_db`): 재로드 전 `orig_key`별 현재가 · `wk1` · `wk2` · `mth1`을 새 레코드로 넘긴다(`_QUOTE_FIELDS`).
+  전에는 일자 변경 · 전체 갱신 재시도 · KIS 반영 뒤 시세가 올 때까지(실패하면 계속) 평가액 · 손익이 원가 기준이었다.
+- **입출금 확인 창의 고친 줄** (8.43): 종류 · 금액 · 종목을 고친 줄은 원래 제안의 `(kind, amount, name)`을 줄 안 `PROPOSED_KEY`에 두고
+  `cash_flow_calc.still_proposed`가 그것으로 대조한다(`edited_proposal`). 전에는 고친 줄이 대조에 걸리지 않아 기록되지 않고 "이미 반영" 안내가 떴다.
+  "나중에"로 남긴 고친 줄도 다음 창에 고친 값으로 온다. 저장 직전 키를 빼므로 `ext_key`는 고친 값이다.
+- **거래 추가 창** (`dialogs/trade_edit.py`, 8.54): 수량이 소수를 받는다(`1.5`가 `15`가 되던 것), 오늘 이후의 매수일은 거부, 종목 확인 뒤
+  "종목(코드) · 수량 · 단가 · 금액"과 매수일을 보여 주는 저장 확인(제목 Trading History) — 저장 뒤엔 고칠 수 없다.
+- **일봉 캐시 한도** (`data.cache._HIST_CACHE_MAX`): 1000 → 3000. 기본 Universe 1,200종목 + 지수 · 보유 종목이 넘쳐 적중률 20~25%로
+  60초 틱마다 Naver를 다시 불렀다. Universe 프레임은 약 16 KB라 3000개 약 50 MB. 테스트가 `UNIVERSE_MARKET_SIZES` 합 + 500 이상을 지킨다.
+- **DART 수집의 항목별 경계** (`data/dart/sync.py` `_financial_step` · `_segment_step`): 파서 예외는 `# boundary:`로 잡아 traceback을 남기고
+  `periods_failed` / `segments_failed`에 더한 뒤 다음 항목으로 간다(`sync_run.error`에 "read errors: N financial, M segment"). 재무는 그 기간의
+  `fin_fetch.status='error'`, 7일 뒤 재시도. 세그먼트는 `seg_fetch.status='error'`를 지금 읽기 버전으로 적어 버전이 바뀌어야 다시 읽는다.
+  일일 한도 · 취소 · 잠금 · `sqlite3.Error`는 종전대로 run을 멈춘다. 기업 정보 탭의 상태 이름에 `error` = "읽기 실패". 전에는 원문 하나가 run을 실패시키고,
+  순서가 같아 그 뒤 종목은 영영 수집되지 않았다.
+- **전략 L4 순위** (spec 9-32): `rank_desc_score`가 유한한 값이 없는 열을 빼고(수급이 없으면 상대강도만), 부분 결측은 위치와 무관한 공동 최하위.
+  전에는 전부 결측인 수급 열이 시총 순 열 위치로 1..n을 더해 소형주 쪽으로 기울었다. 10-14 기준선(수급 스냅샷)은 바뀌지 않음을 확인(A0~A5 거래 · NAV 동일).
+  수급 없이 낸 A0~A2 결과와 Universe "전략 신호" A0~A2 순서가 바뀐다.
+- 테스트: `test_review_2026_12_12_assets.py`(21), `test_review_2026_12_12_inputs.py`(20), `test_review_2026_12_12_data.py`(10), `test_hist_cache_size.py`,
+  `strategy/trend_following/test_rank_missing_2026_12_12.py`(14).

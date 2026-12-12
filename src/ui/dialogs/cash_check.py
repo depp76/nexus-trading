@@ -12,7 +12,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout
 
 from i18n import tr
-from portfolio.cash_flow_calc import INCOME_KINDS
+from portfolio.cash_flow_calc import INCOME_KINDS, edited_proposal
 from ui.common import button_row, fit_to_screen, install_table_keys, make_button, setup_table
 from ui.dialogs.cash_flow import KIND_LABELS, CashFlowDialog
 from ui.table_items import NumericItem
@@ -77,11 +77,12 @@ class CashCheckDialog(QDialog):
             return
         dlg = CashFlowDialog(self._rows[r], title=tr("입출금 확인: 수정", "Confirm: edit"), parent=self)
         if dlg.exec():
-            self._rows[r] = dict(self._rows[r], **dlg.values())
+            self._rows[r] = edited_proposal(self._rows[r], dlg.values())
             self._fill()
 
     def chosen(self) -> list[dict]:
-        """The ticked rows, as edited."""
+        """The ticked rows, as edited (an edited row names the proposal it
+        was under portfolio.cash_flow_calc.PROPOSED_KEY)."""
         return [row for r, row in enumerate(self._rows)
                 if self.table.item(r, 0).checkState() == Qt.CheckState.Checked]
 
