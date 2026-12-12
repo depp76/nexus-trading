@@ -82,5 +82,23 @@ class TestMarketLeg(unittest.TestCase):
             self.assertAlmostEqual(rising[f"mean_{h}"] - rising[f"excess_{h}"], 1.001 ** h - 1.0, places=9)
 
 
+class TestHaltedSessions(unittest.TestCase):
+    """Spec 9-35: a breakout on a volume-0 session is no event, as in the engine (2-0)."""
+
+    def test_a_halted_breakout_is_not_counted(self):
+        ds = synthetic_dataset()
+        p = StrategyParams()
+        feats = compute_features(ds, p)
+        j = ds.stocks.col("UP")
+        others = [k for k in range(ds.stocks.close.shape[1]) if k != j]
+        feats.breakout[:, others] = False
+        before = {r["group"]: r for r in run_event_study(ds, feats, p)}["all breakouts"]["n"]
+        t = ds.start_idx + 50
+        self.assertTrue(feats.breakout[t, j] and feats.liquid[t, j])
+        feats.traded[t, j] = False
+        after = {r["group"]: r for r in run_event_study(ds, feats, p)}["all breakouts"]["n"]
+        self.assertEqual(after, before - 1)
+
+
 if __name__ == "__main__":
     unittest.main()
