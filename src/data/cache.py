@@ -245,7 +245,20 @@ def yf_bulk_release(held: set) -> None:
 # Capped at _HIST_CACHE_MAX entries; least-recently-used entries are evicted first.
 _HIST_CACHE: OrderedDict = OrderedDict()  # (ticker, start) -> polars DataFrame; (ticker, start, "valuation") for get_valuation_history
 _HIST_CACHE_LOCK = threading.Lock()
-_HIST_CACHE_MAX = 1000  # Maximum number of tickers cached in memory
+# Sized for the largest Trading Universe -- every market of
+# threads.universe_threads.UNIVERSE_MARKET_SIZES switched on, 1,820 names -- plus
+# the index rows, the held stocks' valuation keys and the MA chart's longer
+# frames, with room to spare. At 1000 the default Universe alone (KOSPI 500 +
+# KOSDAQ 700) kept the cache full: app.log showed size=1000/1000 at a 20-25 %
+# hit rate, and every evicted frame was fetched from Naver again inside the
+# 60-second tick (code review 2026-12-12 A). data/ does not import threads/, so
+# the number is written here and tests/test_hist_cache_size.py holds the two
+# together.
+# Memory (polars estimated_size of a Date + OHLCV + Change frame): a Universe
+# frame is start_date()'s 410 days, about 285 bars and 16 KB, so a full Universe
+# is ~30 MB and 3000 such frames ~50 MB; a 10-year frame (2,480 bars, the MA
+# chart and Total Asset) is ~136 KB, and those are tens of keys, not thousands.
+_HIST_CACHE_MAX = 3000  # Maximum number of (ticker, start) frames cached in memory
 # Wall-clock time of the last successful network fetch per _HIST_CACHE key (same
 # key, same lock; data.history keeps the two dicts in step). Lets _hist_df_is_stale()
 # stop re-fetching a frame that merely has no bar for today yet (review_agy.md 2.1).

@@ -184,18 +184,20 @@ CREATE TABLE IF NOT EXISTS sync_run (
 
 CREATE TABLE IF NOT EXISTS fin_fetch (
   rcept_no TEXT PRIMARY KEY,
-  status TEXT NOT NULL,              -- ok / unmapped / document / no_data / awaiting_correction
+  status TEXT NOT NULL,              -- ok / unmapped / document / no_data / awaiting_correction /
+                                     -- error (a reader raised on the period; asked again from retry_after)
   src_rcept_no TEXT,                 -- the filing the API's numbers came from
   fs_div TEXT,
   fetched_at TEXT,
-  retry_after TEXT                   -- awaiting_correction: asked again from this day (schema 8)
+  retry_after TEXT                   -- awaiting_correction / error: asked again from this day (schema 8)
 );
 
 -- Segment revenue requests (stage 4): one row per filing (the newest receipt
 -- of a period) whose segments were read, so a run resumes with the rest.
 CREATE TABLE IF NOT EXISTS seg_fetch (
   rcept_no TEXT PRIMARY KEY,
-  status TEXT NOT NULL,              -- ok / sum_mismatch / review / na (no revenue to check against)
+  status TEXT NOT NULL,              -- ok / sum_mismatch / review / na (no revenue to check against) /
+                                     -- error (a reader raised; read again by another reader version)
   source TEXT,                       -- xbrl / tag_segment / tag_region / biz_segment / html_segment / html_product / single (product level: biz_product / tag_product / html_product)
   detail TEXT,
   fetched_at TEXT,

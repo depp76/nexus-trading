@@ -27,6 +27,8 @@ TURN_LABELS = {"turn_profit": ("흑자전환", "Turned profitable"), "turn_loss"
                "loss_continued": ("적자지속", "Loss continued")}
 CHECK_LABELS = {"ok": ("ok", "ok"), "sum_mismatch": ("합계 불일치", "Sum mismatch"),
                 "review": ("확인 필요", "Review"), "na": ("해당 없음", "N/A"),
+                # The reading itself raised (seg_fetch 'error'); read again by the next reader version.
+                "error": ("읽기 실패", "Read failed"),
                 # The amounts add up to the revenue, but the table does not say whether
                 # they are the quarter's or the cumulative ones (segment_rev.basis NULL).
                 "basis_unknown": ("기간 미확정", "Period unknown")}
