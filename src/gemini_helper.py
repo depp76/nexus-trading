@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 _genai_client = None   # google.genai.Client instance (shared singleton)
 # Two report threads can ask for the client at once; one builds it (review_agy L1).
 _client_lock = threading.Lock()
+_TIMEOUT_MS = 60_000   # one Gemini request at most (HttpOptions.timeout is in milliseconds)
 
 
 def _get_client():
@@ -43,7 +44,11 @@ def _get_client_locked():
 
     try:
         from google import genai  # type: ignore
-        _genai_client = genai.Client(api_key=api_key)
+        from google.genai import types as genai_types  # type: ignore
+        # Bounded (milliseconds): a request that hangs would keep the report
+        # thread, and the "generating" status, alive for good (review 2026-12-12 P2).
+        _genai_client = genai.Client(api_key=api_key,
+                                     http_options=genai_types.HttpOptions(timeout=_TIMEOUT_MS))
     except ImportError as e:
         raise RuntimeError(
             f"google-genai package not found (pip install google-genai): {e}"
@@ -84,6 +89,11 @@ def _generate(prompt: str, *, json_mode: bool = False, model: str = None) -> str
 def stock_report_summary(item: dict) -> str:
     """3-line AI briefing for one Trading Universe row.
 
+    Raises on failure (no stock data, no key, the API call failed or timed
+    out): the caller (GeminiStockReportThread) reports it as an error. It
+    used to return the error text as if it were the report body (code review
+    2026-12-12 P2).
+
     Built from the metrics StockTable already has in memory (price, PER,
     MA20/50 divergence, 52-week high/low position, 3D~120D returns) rather
     than fetching a fresh OHLCV history -- the divergence/52-week fields
@@ -95,7 +105,7 @@ def stock_report_summary(item: dict) -> str:
     ticker = item.get("ticker", "")
     market = item.get("market", "")
     if not name and not ticker:
-        return "No stock data available."
+        raise ValueError("No stock data available.")
 
     price = item.get("usd_price") if item.get("currency") == "$" and "usd_price" in item else item.get("price", 0)
     changes = item.get("changes", {}) or {}
@@ -146,8 +156,7 @@ Write a short briefing based on this stock's current metrics.
 - Briefly note at the end of the last line that this is reference-only analysis, not investment advice
 """
 
-    try:
-        return _generate(prompt)
-    except Exception as e:  # kept broad: the Gemini SDK raises its own and transport error types
-        logger.warning("stock_report_summary API call failed for ticker=%s: %s", ticker, e, exc_info=True)
-        return f"⚠️ An error occurred while generating the AI report:\n{e}"
+    text = _generate(prompt)
+    if not text.strip():
+        raise RuntimeError("Gemini returned an empty report.")
+    return text

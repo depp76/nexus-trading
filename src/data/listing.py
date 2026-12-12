@@ -9,9 +9,10 @@ from datetime import date, datetime, timedelta
 import logging
 import pandas as pd
 import requests
-from data.cache import fdr   # lazy: imported on first use (data.cache.LazyModule)
+from data.cache import fdr, fdr_call   # fdr: imported on first use (data.cache.LazyModule)
 
 from data.cache import PAYLOAD_ERRORS, KeyedLocks, load_json_cache, safe_float, save_json_cache
+from data.collectors.naver import _fetch_kr_listing_naver
 import paths
 
 logger = logging.getLogger(__name__)
@@ -119,7 +120,7 @@ def get_stock_listing(market: str) -> pd.DataFrame:
     KRX URL, whose 301 to https turns the POST into a GET that returns HTML, so
     it always fails with JSONDecodeError (FDR 0.9.202)."""
     try:
-        return fdr.StockListing(market)
+        return fdr_call(fdr.StockListing, market)
     except Exception as e:
         # kept broad: FinanceDataReader raises arbitrary third-party exception types.
         fallback = _earlier_krx_listing(market)
@@ -297,6 +298,22 @@ def _fetch_recent_marcaps(today=None) -> tuple:
         if not df.empty:
             return day, {str(c).zfill(6): safe_float(m) for c, m in zip(df['Code'], df['Marcap'])}
     return None, {}
+
+
+def get_kr_listing_ranked(market: str, top_n: int) -> list[dict]:
+    """The top-`top_n` rows (Code, Name, Marcap, ...) of a KR market by market cap for the
+    research loaders: the Naver listing, else -- on any failure or an empty reply -- the FDR
+    fallback; [] when both fail. Public so strategy code does not import the two private
+    readers (trend_following.md 9-36). Unlike market._kr_listing (the Universe screen) a
+    partly-read Naver listing is not re-raised: the research loader takes the FDR one."""
+    try:
+        rows = _fetch_kr_listing_naver(market, top_n)
+    except Exception:  # kept broad: any listing failure falls back to FDR (the loader's rule since 9-25)
+        logger.warning("Naver %s listing failed, trying FDR fallback", market, exc_info=True)
+        rows = []
+    if not rows:
+        rows = _fetch_kr_listing_fdr_fallback(market, top_n)
+    return rows or []
 
 
 def _fetch_kr_listing_fdr_fallback(market, top_n):

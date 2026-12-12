@@ -63,7 +63,13 @@ import sqlite3
 #   (annual total < Q3 cumulative) is stored empty with a q4_negative_revenue issue; the
 #   years that have such a row are derived again. Since 20 a migration is one transaction
 #   and a file of a newer version is never touched (review fable #11).
-SCHEMA_VERSION = 20
+# 21 (2026-12-12, review fable P2): index ix_fin_std_rcept on fin_std(rcept_no) -- a receipt's rows
+#   were found by a scan of the whole table (filings._forget_receipt). No data changes.
+# 22 (2026-12-12, user decision on review fable P2): fin_raw is dropped (6.4M rows, most of the
+#   file; only migrations read it) and no longer written. The space comes back after the
+#   migration commits: sync.ensure_schema compacts a file that is mostly free pages
+#   (sync.vacuum), and `tools/dart_sync.py --vacuum` does it on request.
+SCHEMA_VERSION = 22
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -100,17 +106,6 @@ CREATE TABLE IF NOT EXISTS filing (
 );
 CREATE INDEX IF NOT EXISTS ix_filing_period ON filing(corp_code, bsns_year, reprt_code);
 
-CREATE TABLE IF NOT EXISTS fin_raw (
-  rcept_no TEXT NOT NULL REFERENCES filing,
-  fs_div TEXT NOT NULL,
-  sj_div TEXT NOT NULL,
-  account_id TEXT, account_nm TEXT, ord INTEGER,
-  thstrm_amount REAL, thstrm_add_amount REAL,
-  frmtrm_amount REAL, frmtrm_add_amount REAL,
-  currency TEXT,
-  PRIMARY KEY (rcept_no, fs_div, sj_div, ord)
-);
-
 CREATE TABLE IF NOT EXISTS fin_std (
   corp_code TEXT NOT NULL,
   fiscal_year INTEGER NOT NULL,
@@ -131,6 +126,7 @@ CREATE TABLE IF NOT EXISTS fin_std (
                                      -- the only rows a re-stored earlier quarter computes again
   PRIMARY KEY (corp_code, fiscal_year, fiscal_q, metric, rcept_no)
 );
+CREATE INDEX IF NOT EXISTS ix_fin_std_rcept ON fin_std(rcept_no);
 
 CREATE TABLE IF NOT EXISTS segment_rev (
   corp_code TEXT NOT NULL,
@@ -222,7 +218,8 @@ CREATE TABLE IF NOT EXISTS fin_issue (
   fiscal_year INTEGER, fiscal_q INTEGER,
   kind TEXT NOT NULL,                -- revenue_na / owners_from_net_income / fs_div_change / from_document /
                                      -- no_data / q4_uses_later_q3 / unit_suspect /
-                                     -- q4_negative_revenue
+                                     -- q4_negative_revenue / original_unreadable (fill_originals: the first
+                                     -- receipt's document has no readable income statement)
   detail TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (rcept_no, kind, detail)
 );

@@ -1126,6 +1126,36 @@ BM2·BM4와 개발 2구간(2021-22 / 2023-24)별 표, BM1 대비 알파·베타�
 - 이로써 10-16 H13의 세 항목(9-33, 9-34, 9-35)이 모두 반영됐다.
 - 테스트: `tests/strategy/trend_following/test_event_study_2026_12_12.py` `TestHaltedSessions`(거래량 0인 돌파 세션은 이벤트에서 빠짐).
 
+### 9-36. 신호 스레드 회신·고정 목록의 시장·목록 함수·BM 총수익 표시·세율표 경고 (코드 점검 2026-12-12, P2)
+
+전략 규칙·파라미터·스펙 버전(v07)·H 기준·백테스트 매트릭스의 수치는 그대로다. 리포트에서 바뀌는 것은 아래 두 경고/표시 문구뿐이고,
+기준선 `dev_2021_2024_nex23`(KOSPI 단독, 2021-01-04~2024-12-30)에서는 둘 다 나타나지 않는다(2026-12-12 확인: `bm_is_total_return` True,
+세율표 밖 연도 없음; 진단 실행, 리포트 파일 없음, E5에 넣지 않음, 홀드아웃 미사용).
+
+- **`SignalPicksThread` 회신 (CLAUDE.md 스레드 규칙)**: `finished(SignalPicks | None, error, variant_id, generation)`로 변형과 시작 시점의
+  `SignalCache` 세대를 함께 보낸다(이전: `finished(picks, error)`, 슬롯이 `sender()`의 속성을 읽었다). 세대는 생성자 `generation=`으로 받고
+  `cache_generation` 속성으로도 둔다. 슬롯 `UniverseTab._on_signals_finished`·`StrategyCheckSection._on_universe_done`은 회신 값을 쓴다.
+  화면 동작은 같다.
+- **`load_dataset(tickers=…)`와 `markets`**: 고정 목록 경로는 KOSPI 데이터셋(KOSPI 달력·지수·BM·시장 표기)만 만든다. 이전에는 KOSPI 외
+  시장을 함께 주면 조용히 무시하고 원장에 그 시장들을 적었다. 이제 첫 조회·원장 기록 전에 `ValueError`를 낸다. `run.py --tickers-from`은
+  `markets`를 넘기지 않으므로 영향이 없다.
+- **목록 조회 함수**: `dataset.py`가 데이터 계층의 비공개 함수(`collectors.naver._fetch_kr_listing_naver`,
+  `listing._fetch_kr_listing_fdr_fallback`)를 직접 부르던 것을 공개 함수 `data.listing.get_kr_listing_ranked(market, top_n)`(Naver, 실패·빈
+  응답이면 FDR, 둘 다 없으면 `[]`)로 바꿨다. 동작은 이전 `_load_listing`/`_ranked_listing`과 같다.
+- **BM 혼합의 총수익 표시 (9-25)**: `config.BM_TOTAL_RETURN_ETFS = {278530, QQQ, SPY}`(KODEX 200TR은 분배금 재투자형, QQQ·SPY는 Yahoo
+  `auto_adjust=True` 배당 수정 종가). 여러 시장 실행의 BM1/BM3 혼합은 모든 ETF가 이 집합일 때만 `bm_is_total_return`이고, 아니면 가격형
+  ETF를 `info["bm_price_only"]`에 적고 리포트 경고가 그 종목을 이름으로 든다. 이전에는 KOSDAQ의 KODEX 코스닥150(229200, 가격형)이 섞여도
+  "total return"으로 표시됐다. BM 수익률 계산은 그대로다(가격형 ETF를 TR로 바꾸는 것은 아래 미결 사항). 이 변경 전에 저장한 KOSDAQ 포함
+  스냅샷은 manifest의 값(True)을 그대로 읽는다.
+- **거래세율표 밖 연도 경고 (4-1)**: `DEFAULT_TAX_TABLE`은 2021~2026년 행만 있고, 표 밖 연도는 가장 가까운 행의 세율을 쓴다(그대로).
+  이제 평가 구간(`ds.dates[start_idx:]`)에 표 밖 연도가 있고 한국 종목이 있으면 리포트 경고 "Transaction tax (4-1, 9-36)"가 그 연도를 적는다
+  (`CostModel.years_outside_tax_table`). 2021년 이전 실제 세율 행을 추가하는 것은 NTS/KRX 고시 재확인 뒤에 한다(4-1).
+- **미결 (사용자 결정 대기, 2026-12-12)**: (1) Universe "전략 신호"·MA 차트 "전략 점검"은 장중이면 확정되지 않은 오늘 봉으로 판정하고, 오늘
+  수급은 아직 발표 전이라 A3~A5의 진입이 0이 된다 — 오늘 봉을 빼고 전일 종가 기준으로 볼지, '잠정'으로 표시할지. (2) 여러 시장 실행에서 미국
+  종목만 배당 수정 가격(Yahoo `auto_adjust=True`)이고 한국 종목·KODEX 코스닥150은 가격형 — 가격 기준을 맞출지(미국을 비수정으로, 또는 KOSDAQ BM을
+  TR ETF로). 결과가 바뀐다. (3) E5 시도 횟수에 Strategy 탭 실행이 들어가지 않는다 — 탭 실행도 셀지(원장 기록 방식 포함).
+- 테스트: `tests/strategy/trend_following/test_review_2026_12_12_p2.py`.
+
 ## 10. v07 연구 계획 — C 계열 추세선 60일 통일 (등록, 미시행, 2026-11-18)
 
 > **기록 (2026-11-18 갱신)**: 이 장은 v07 연구의 등록(10-1~10-9)·구현(10-10)·결과(10-11)·성과 판정(10-12)·기본값 전환(10-13)의 기록이다.

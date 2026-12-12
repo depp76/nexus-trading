@@ -29,8 +29,7 @@ import pandas as pd
 import polars as pl
 
 from data.history import get_historical_data
-from data.collectors.naver import _fetch_kr_listing_naver
-from data.listing import _fetch_kr_listing_fdr_fallback
+from data.listing import get_kr_listing_ranked
 from data.flows import get_investor_flows, FLOW_FETCH_CONCURRENCY
 from data.rates import get_cd91_series
 from data.fx import get_usd_krw_history
@@ -38,7 +37,8 @@ from data.collectors.yahoo import get_us_listing_ranked
 import paths
 from strategy.trend_following.config import (
     StrategyParams, BM_TR_TICKER, BM_PRICE_FALLBACK_TICKER, DEV_END, SPEC_VERSION,
-    MARKET_INDEX, MARKET_BM_ETF, BM_ETF_COST_MARKET, BM_ETF_NAMES, US_MARKETS, normalize_markets,
+    MARKET_INDEX, MARKET_BM_ETF, BM_ETF_COST_MARKET, BM_ETF_NAMES, BM_TOTAL_RETURN_ETFS, US_MARKETS,
+    normalize_markets,
 )
 
 from strategy.common.prices import (  # noqa: F401 -- moved to strategy.common (2026-11-16); re-exported
@@ -433,14 +433,7 @@ def _cut_frame(df: pl.DataFrame | None, end: date) -> pl.DataFrame | None:
 
 
 def _load_listing(universe_size: int) -> list[dict]:
-    try:
-        rows = _fetch_kr_listing_naver("KOSPI", universe_size)
-    except Exception:  # kept broad: any listing failure falls back to FDR
-        logger.warning("Naver KOSPI listing failed, trying FDR fallback", exc_info=True)
-        rows = []
-    if not rows:
-        rows = _fetch_kr_listing_fdr_fallback("KOSPI", universe_size)
-    return rows or []
+    return get_kr_listing_ranked("KOSPI", universe_size)
 
 
 def load_dataset(start, end=None, universe_size: int = 200, include_flows: bool = False,
@@ -474,6 +467,11 @@ def load_dataset(start, end=None, universe_size: int = 200, include_flows: bool 
     warm_start = start - timedelta(days=WARMUP_CALENDAR_DAYS)
     ws = warm_start.isoformat()
     markets = normalize_markets(markets)
+    if tickers and markets != ("KOSPI",):
+        # The pinned path loads a KOSPI dataset (KOSPI calendar, index, BM, market labels); the
+        # markets were ignored silently before 9-36, so a multi-market list would come out as KOSPI.
+        raise ValueError(f"tickers= pins a KOSPI list; markets={'+'.join(markets)} is not supported with it "
+                         "(trend_following.md 9-36)")
     extra = dict(holdout_record or {})
     record_holdout_open(start, end, str(extra.pop("source", "load_dataset")),
                         {"markets": list(markets), **extra})
@@ -634,13 +632,7 @@ def _ranked_listing(market: str, pool: int, usd_krw: float) -> tuple[list[dict],
         rows = get_us_listing_ranked(market, pool)
         kept = [dict(r, Market=market, MarcapKRW=float(r["Marcap"]) * usd_krw) for r in rows]
         return kept, []
-    try:
-        rows = _fetch_kr_listing_naver(market, pool)
-    except Exception:  # kept broad: any listing failure falls back to FDR
-        logger.warning("Naver %s listing failed, trying FDR fallback", market, exc_info=True)
-        rows = []
-    if not rows:
-        rows = _fetch_kr_listing_fdr_fallback(market, pool) or []
+    rows = get_kr_listing_ranked(market, pool)
     kept, excluded = select_stock_universe(rows, pool)
     out = [dict(r, Code=str(r["Code"]).zfill(6), Market=market, MarcapKRW=float(r.get("Marcap") or 0)) for r in kept]
     return out, [{"Code": str(r["Code"]).zfill(6), "Name": str(r.get("Name", ""))} for r in excluded]
@@ -671,6 +663,7 @@ def _load_multi_market(start, end, warm_start, markets, universe_size, include_f
               "excluded_etf": excluded, "universe_fixed_from": "",
               "universe_built_on": date.today().isoformat(), "markets": list(markets),
               "bm_requested": [MARKET_BM_ETF[m] for m in markets], "bm_missing": bm_missing,
+              "bm_price_only": [tk for tk in bm_frames if tk not in BM_TOTAL_RETURN_ETFS],
               "names_by_market": {m: sum(1 for c in frames if market_of[c] == m) for m in markets}},
         cutoff=end,
     )
@@ -739,12 +732,11 @@ def _load_market_benchmarks(markets, ws: str, end: date, progress, should_stop
     _say(progress, tr("벤치마크 ETF 불러오는 중...", "Loading benchmark ETFs..."))
     bm_frames: dict[str, pl.DataFrame] = {}
     bm_missing: list[str] = []
-    bm_tr = True
     for m in markets:
         tk = MARKET_BM_ETF[m]
         f = _cut_frame(get_historical_data(tk, ws), end)
         if (f is None or f.is_empty()) and tk == BM_TR_TICKER:
-            tk, bm_tr = BM_PRICE_FALLBACK_TICKER, False
+            tk = BM_PRICE_FALLBACK_TICKER
             f = _cut_frame(get_historical_data(tk, ws), end)
         if f is not None and not f.is_empty():
             bm_frames[tk] = f
@@ -757,4 +749,7 @@ def _load_market_benchmarks(markets, ws: str, end: date, progress, should_stop
         # BM-relative metrics come out N/A and the report names what was missing.
         logger.warning("benchmark ETF history missing for %s; BM1/BM3 are skipped", ", ".join(bm_missing))
         bm_frames = {}
+    # Total return only when every ETF of the mix is (9-36: KODEX 코스닥150 is a price ETF and
+    # made a KOSDAQ mix "total return" before).
+    bm_tr = all(tk in BM_TOTAL_RETURN_ETFS for tk in bm_frames)
     return bm_frames, bm_tr, bm_missing

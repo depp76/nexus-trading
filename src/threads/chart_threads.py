@@ -1,6 +1,7 @@
-"""threads/chart_threads.py — the MA chart windows' threads: IndexMaThread
-(the index MA dialog) and StockMaThread (a stock's MA chart), with the regime
-shading / strategy overlays they attach (index_regimes, stock_chart_overlays).
+"""threads/chart_threads.py — the MA chart window's thread: StockMaThread (a
+stock's MA chart), with the strategy overlays it attaches (stock_chart_overlays).
+The index MA dialog's IndexMaThread / index_regimes were removed on 2026-12-12
+(code review P2: no caller).
 
 Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
 """
@@ -10,9 +11,7 @@ import logging
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from data_fetcher import (
-    fetch_all_indices_mas,
     fetch_stock_ma_multi,
-    get_historical_data,
     MARKET_INDEX_MARKETS,
     attach_market_index,
 )
@@ -24,12 +23,6 @@ logger = logging.getLogger(__name__)
 # after NXT's after-market close (20:00) (code review/gemini.md 2026-12-08 P1).
 _KR_INDEX_CLOSE_FINAL = _dt.time(15, 40)
 _KR_STOCK_CLOSE_FINAL = _dt.time(20, 10)
-# Index tickers whose panels get the regime shading (each its own market's
-# index, docs/ma60_unification_2026-11-18.md 1.2-4), and how far back their
-# history is read: MA60 + its 5-session slope + the previous weekly check
-# before the first shown day, with room to spare.
-_REGIME_INDEX = {"KOSPI": "KS11", "KOSDAQ": "KQ11"}
-_REGIME_LOOKBACK_DAYS = 200
 
 
 def kr_bar_is_provisional(last_date, now=None, index: bool = False) -> bool:
@@ -41,67 +34,6 @@ def kr_bar_is_provisional(last_date, now=None, index: bool = False) -> bool:
         last_date = last_date.date()
     final = _KR_INDEX_CLOSE_FINAL if index else _KR_STOCK_CLOSE_FINAL
     return last_date == now.date() and now.weekday() < 5 and now.time() < final
-
-
-def index_regimes(results: dict, variant: str | None = None, now=None) -> dict | None:
-    """The KOSPI / KOSDAQ panels' regime shading under `variant` (default:
-    the screens' default variant): {"variant", "uses", "legend": (label,
-    tooltip), "spans": {panel label: [RegimeSpan]}}. Each index is judged on
-    its own history, read from before the first shown day so the state on
-    that day is the one the strategy would have. None when the strategy layer
-    cannot be loaded."""
-    from strategy import signal_api
-    try:
-        vid = variant or signal_api.default_variant()
-        out = {"variant": vid, "uses": signal_api.uses_regime(vid),
-               "legend": signal_api.regime_legend(vid), "spans": {}}
-    except Exception:
-        # boundary: the strategy registry imports every provider module.
-        logger.warning("regime shading unavailable", exc_info=True)
-        return None
-    if not out["uses"]:
-        return out
-    for label, ticker in _REGIME_INDEX.items():
-        df = (results.get(label) or (None, None))[0]
-        if df is None or df.is_empty():
-            continue
-        try:
-            first = df.get_column("Date")[0]
-            first = first.date() if isinstance(first, _dt.datetime) else first
-            start = (first - _dt.timedelta(days=_REGIME_LOOKBACK_DAYS)).strftime("%Y-%m-%d")
-            hist = get_historical_data(ticker, start)
-            if hist is None or hist.is_empty():
-                continue
-            dates = list(hist.get_column("Date"))
-            closes = hist.get_column("Close").to_numpy()
-            out["spans"][label] = signal_api.regime_spans(
-                vid, label, dates, closes, provisional_last=kr_bar_is_provisional(dates[-1], now, index=True))
-        except Exception:
-            # kept broad: one panel's history (third-party sources) must not drop the others.
-            logger.warning("regime spans failed for %s", label, exc_info=True)
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Index MA fetch thread
-# ---------------------------------------------------------------------------
-class IndexMaThread(QThread):
-    # {label: (df|None, err)}, index_regimes() result (or None)
-    finished = pyqtSignal(object, object)
-
-    def __init__(self, variant: str | None = None):
-        super().__init__()
-        self.variant = variant
-
-    def run(self):
-        try:
-            results = fetch_all_indices_mas()
-            regimes = index_regimes(results, self.variant)
-        except Exception:
-            # boundary: QThread.run; always emit so the dialog leaves its loading state (review_agy H7).
-            logger.error("IndexMaThread failed", exc_info=True)
-            results, regimes = {}, None
-        self.finished.emit(results, regimes)
 
 
 def stock_chart_overlays(ticker: str, market: str, df, variant: str | None = None, now=None) -> list:
@@ -190,23 +122,10 @@ class StockMaThread(QThread):
         # MA20 feeds the MA20 divergence ratio; the chart's lines are the SMA columns.
         df, err = fetch_stock_ma_multi(self.ticker, self.market, windows=(20,))
 
-        # --- Add Equal Weight Index for KOSPI ---
-        if self.ticker in ("KS11", "^KS11") and df is not None and not df.is_empty():
-            try:
-                import FinanceDataReader as fdr
-                import polars as pl
-                from data_fetcher import _to_polars
-                first_date_str = df.get_column("Date")[0].strftime("%Y-%m-%d")
-                ew_pd = fdr.DataReader("252650", first_date_str)
-                if not ew_pd.empty:
-                    ew_df = _to_polars(ew_pd)
-                    if not ew_df.is_empty() and "Close" in ew_df.columns:
-                        ew_df = ew_df.select([pl.col("Date"), pl.col("Close").alias("EqualWeight")])
-                        df = df.join(ew_df, on="Date", how="left")
-            except Exception as e:
-                # kept broad: FinanceDataReader raises arbitrary third-party exception types.
-                logger.warning("Error fetching KODEX 200 EW: %s", e, exc_info=True)
-        # ----------------------------------------
+        # The KODEX 200 equal-weight line on the KOSPI chart (data.market).
+        if self.ticker in ("KS11", "^KS11"):
+            from data_fetcher import attach_equal_weight
+            df = attach_equal_weight(df)
 
         # The index of the stock's market, for the chart's "시장지수" toggle.
         if self.market in MARKET_INDEX_MARKETS and df is not None:

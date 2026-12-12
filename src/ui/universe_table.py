@@ -538,8 +538,12 @@ class StockTable(QTableWidget):
         toggle_action = menu.addAction(toggle_label)
         ma_action = menu.addAction(tr("이평 차트 보기", "View MA Chart"))
         report_action = menu.addAction(tr("AI 종목 리포트", "AI Stock Report"))
-        menu.addSeparator()
-        delete_action = menu.addAction(tr("유니버스에서 제거...", "Remove from Universe..."))
+        # An index row is no universe member (the Dashboard reads it) and could
+        # not be added back once removed: no remove action (code review 2026-12-12 P2).
+        delete_action = None
+        if data.get("market") != "Index":
+            menu.addSeparator()
+            delete_action = menu.addAction(tr("유니버스에서 제거...", "Remove from Universe..."))
 
         chosen = menu.exec(event.globalPos())
         if chosen is toggle_action:
@@ -548,7 +552,7 @@ class StockTable(QTableWidget):
             self.ma_chart_requested.emit(ticker)
         elif chosen is report_action:
             self.ai_report_requested.emit(ticker)
-        elif chosen is delete_action:
+        elif delete_action is not None and chosen is delete_action:
             self.delete_requested.emit(ticker)
 
     def _on_row_activated(self, index):
@@ -686,6 +690,16 @@ class StockTable(QTableWidget):
         # next event-loop tick sidesteps that entirely: by then every slot
         # for this emission, in whatever order, has finished.
         QTimer.singleShot(0, self._sync_frozen_column)
+
+    def sort_state(self) -> tuple[int, int]:
+        """The user's column sort as plain values (column, Qt.SortOrder value;
+        -1 = the data order), carried over a language switch."""
+        return self._sort_col, self._sort_order.value
+
+    def set_sort_state(self, col: int, order: int) -> None:
+        """Restore a sort_state(); the next load_data() applies it."""
+        self._sort_col = col
+        self._sort_order = Qt.SortOrder(order)
 
     def reset_sort(self):
         """Forget the user's column sort so the next load_data() shows the
@@ -1069,13 +1083,13 @@ class StockTable(QTableWidget):
         sort_order = hdr.sortIndicatorOrder()
         self.setUpdatesEnabled(False)  # suppress repaints while toggling row visibility
         self.setSortingEnabled(False)
-
-        for row in range(self.rowCount()):
-            self.setRowHidden(row, not view_matches(self.row_values(row), state))
-
-        # Re-enable sorting and restore the exact same sort indicator so Qt
-        # does not apply a different sort order.
-        self.setSortingEnabled(True)
-        hdr.setSortIndicator(sort_col, sort_order)
-        self._sync_frozen_column()
-        self.setUpdatesEnabled(True)
+        try:
+            for row in range(self.rowCount()):
+                self.setRowHidden(row, not view_matches(self.row_values(row), state))
+        finally:
+            # Re-enable sorting and restore the exact same sort indicator so Qt
+            # does not apply a different sort order -- also when a row's test raised.
+            self.setSortingEnabled(True)
+            hdr.setSortIndicator(sort_col, sort_order)
+            self._sync_frozen_column()
+            self.setUpdatesEnabled(True)

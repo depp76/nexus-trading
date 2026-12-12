@@ -379,6 +379,18 @@ def delete_cash_flow(row_id: int) -> bool:
             return conn.execute("DELETE FROM cash_flows WHERE id = ?", (row_id,)).rowcount > 0
 
 
+def delete_cash_flows(row_ids) -> int:
+    """Delete ledger rows `row_ids` in one transaction (all or none); returns
+    how many were deleted (code review 2026-12-12 P2: one transaction per row
+    left part of a selection deleted after a failure)."""
+    ids = [(int(i),) for i in row_ids]
+    with _open() as conn:
+        with conn:
+            before = conn.total_changes
+            conn.executemany("DELETE FROM cash_flows WHERE id = ?", ids)
+            return conn.total_changes - before
+
+
 # ── CRUD helpers ───────────────────────────────────────────────────────────────
 
 def _row_to_dict(row: sqlite3.Row) -> dict:
@@ -592,8 +604,12 @@ def apply_kis_import(records: list[dict], kis_imports: list, skipped: list | Non
     """Save an import plan (portfolio/kis_sync.py): the trades, the imported-order
     marks and the skipped sells (ImportPlan.skipped) together, so a failure
     leaves none of them. The plan works in current shares (docs/ui.md 8.58):
-    a lot that carried a split factor is written in them, so its factor goes."""
-    done = [r["orig_key"] for r in records if r.get("orig_key") and "split" in r]
+    a lot that carried a split factor is written in them, so its factor goes.
+    A factor of 1 stays: the lot's shares are the recorded ones either way,
+    and the row is the KIS balance's word that there was no split, which
+    keeps the price test from guessing one later (code review 2026-12-12 P2)."""
+    done = [r["orig_key"] for r in records
+            if r.get("orig_key") and "split" in r and float(r["split"] or 1.0) != 1.0]
     return upsert_trades(records, kis_imports, skipped, done)
 
 

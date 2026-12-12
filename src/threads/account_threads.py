@@ -20,8 +20,8 @@ from data_fetcher import (
     start_date,
 )
 
-from portfolio.assets_calc import KOSPI_FETCH_START
-from threads.position_calc import empty_row, match_listing, position_row, us_quote_targets
+from portfolio.assets_calc import KOSPI_FETCH_START, build
+from threads.position_calc import empty_row, match_code, match_listing, position_row, us_quote_targets
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ class PositionPriceFetchThread(QThread):
 
     def _resolve_kr_codes(self) -> dict:
         """Step 1: name -> {"code", "market"[, "name"]} for the KR positions (given ticker or listing match)."""
-        from data_fetcher import _get_listing_with_norm, is_us_market
+        from data_fetcher import _get_listing_with_norm, is_kr_code, is_us_market
 
         # ---Build name - KRX code mapping ---
         name_to_info: dict = {}
@@ -116,6 +116,11 @@ class PositionPriceFetchThread(QThread):
                     continue
 
                 if is_us_market(market):
+                    continue
+
+                if ticker and is_kr_code(ticker):
+                    # A KR code without a market: found by the code, never by a part of the name.
+                    name_to_info[name] = dict(match_code(ticker, df_krx, df_etf), name=name)
                     continue
 
                 info = match_listing(name, df_krx, df_etf)
@@ -456,7 +461,9 @@ class AssetTrendThread(QThread):
     "snapshots" (week -> the closed week's saved snapshot, 8.59),
     "kospi_missing" (KOSPI's daily history came back empty: it is the trading
     calendar, so assets_calc.build freezes and compares no week without it;
-    code review 2026-12-12)}, error "" on success."""
+    code review 2026-12-12), "built" (assets_calc.build of the rest for
+    `today`: done here, not on the UI thread at every 60-second tick; code
+    review 2026-12-12 P2)}, error "" on success."""
     progress = pyqtSignal(str)
     finished = pyqtSignal(object, str)
 
@@ -489,11 +496,13 @@ class AssetTrendThread(QThread):
             kospi_missing = not kospi           # before the live point below: that one day is no calendar
             if kospi_missing:
                 logger.warning("KOSPI daily history is empty: Total Assets has no trading calendar")
-            self._overlay_live(trades, prices, kospi, _dt.date.today().isoformat())
+            today = _dt.date.today().isoformat()
+            self._overlay_live(trades, prices, kospi, today)
             result = {"flows": flows, "trades": trades, "prices": prices,
                       "kospi": kospi, "fx": fx, "fx_source": fx_source, "kospi_missing": kospi_missing,
                       "splits": trade_db.load_split_factors(),
                       "snapshots": trade_db.load_weekly_snapshots()}
+            result["built"] = build(result, today), today
         except Exception as e:
             # boundary: the thread must always emit finished; the error text is shown to the user.
             logger.warning("Asset trend inputs failed", exc_info=True)
@@ -503,16 +512,9 @@ class AssetTrendThread(QThread):
 
     @staticmethod
     def held_tickers(trades: list[dict], today: str) -> set[str]:
-        """Tickers with shares left at `today`."""
-        held = {}
-        for t in trades:
-            if not t.get("ticker") or (t.get("buy_date") or "9999") > today:
-                continue
-            qty = float(t.get("qty") or 0.0)
-            if t.get("sell_date") and t["sell_date"] <= today:
-                qty -= float(t.get("sell_qty") or 0.0)
-            held[t["ticker"]] = held.get(t["ticker"], 0.0) + qty
-        return {k for k, q in held.items() if q > 0}
+        """Tickers with shares left at `today` (portfolio.cash_flow_calc.lot_held_qty)."""
+        from portfolio.cash_flow_calc import lot_held_qty
+        return {t["ticker"] for t in trades if t.get("ticker") and lot_held_qty(t, today) > 0}
 
     def _overlay_live(self, trades: list[dict], prices: dict, kospi: dict, today: str) -> None:
         """Write today's live price over today's close (in place); a quote

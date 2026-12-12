@@ -14,13 +14,23 @@ Modes (plan 11-3 order inside ``auto``):
 - ``daily``: company list when older than 7 days; the report list from
   ``daily_until - 3 days`` to today; financials of the new receipts only.
 - ``backfill``: financials of every filing not fetched yet (``fin_fetch``),
-  Universe stocks first, then the rest by market cap.
+  Universe stocks first, then the rest by market cap; then the originals
+  (below).
 - ``auto``: company list (if stale) -> list backfill (if unfinished) -> daily
   -> the backfill stock by stock in the Trading Universe's order (its KOSPI
   rows, then its KOSDAQ rows, as the table lists them): each stock's pending
   financials, then its pending segment periods; then the financials of the
   stocks outside the Universe by market cap (user direction 2026-11-26; until
-  then auto read the segments of the daily window only, plan 11-3-4).
+  then auto read the segments of the daily window only, plan 11-3-4); then
+  the originals.
+- originals (the last step of ``auto`` and ``backfill``, user decision
+  2026-12-12): a period first collected after it was corrected has only the
+  correction's numbers -- the API serves the newest version -- so as-of
+  queries had nothing for it until the correction's date. The first receipt's
+  own document is read (``documents.fetch_document_income``, one call each)
+  and its income statement stored under that receipt and its date. A document
+  without a readable statement gets an ``original_unreadable`` issue and is
+  not asked again; a failed request is asked again next run.
 - ``segments``: revenue by business segment of the target companies, all
   pending periods (stage 4, plan 5; the initial load is this explicit run --
   most periods need the report document, a few MB each): the Universe's KOSPI/KOSDAQ stocks and ``segment_targets.json``;
@@ -84,6 +94,8 @@ CORRECTION_RETRY_DAYS = 7
 CORRECTION_GIVE_UP_DAYS = 365
 ATTACHMENT_ONLY_TAGS = fil.ATTACHMENT_ONLY_TAGS
 FETCH_LOG_KEEP_DAYS = 90
+# Free pages worth compacting at start (ensure_schema): what dropping fin_raw left.
+COMPACT_FREE_BYTES = 256 * 1024 * 1024
 # Bumped when store_filings keeps more than before: the market-wide list is then
 # walked again (past windows come from the cache). 2: one fiscal year before
 # the window is kept for non-December filers (review_agy H4).
@@ -138,6 +150,7 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
     Read-only (no write lock; review_agy H1); without a dart.db, the empty state."""
     today = today or kst_now().date()
     empty = {"last_run": None, "last_status": None, "last_calls": None, "last_added": None, "last_error": None,
+             "last_auto_error": None,
              "last_trigger": None, "last_run_status": None, "list_done": False, "periods_total": 0,
              "periods_pending": 0, "calls_today": 0, "calls_left": DAILY_LIMIT}
     conn = open_readonly(db_path or paths.DART_DB_FILE)
@@ -145,15 +158,20 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
         return empty
     try:
         first = first_fiscal_year(today, years)
+        # A correction awaiting its numbers counts as missing only while it is
+        # still asked for (_pending_sql); one past CORRECTION_GIVE_UP_DAYS is
+        # never asked again and stayed "still to fetch" for good (review fable
+        # 2026-12-12 P2).
+        give_up = (today - _dt.timedelta(days=CORRECTION_GIVE_UP_DAYS)).isoformat()
         run = conn.execute("SELECT status, calls, filings_added, error, finished_at, trigger FROM sync_run "
                            "WHERE status NOT IN ('running', 'skipped') ORDER BY started_at DESC LIMIT 1").fetchone()
         total, pending = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(p.missing > 0), 0) FROM ("
             " SELECT f.corp_code, f.bsns_year, f.reprt_code,"
-            " SUM(x.rcept_no IS NULL OR x.status = 'awaiting_correction') AS missing"
+            " SUM(x.rcept_no IS NULL OR (x.status = 'awaiting_correction' AND f.rcept_dt >= ?)) AS missing"
             " FROM filing f LEFT JOIN company c ON c.corp_code = f.corp_code"
             " LEFT JOIN fin_fetch x ON x.rcept_no = f.rcept_no WHERE f.bsns_year >= ? AND c.unsupported IS NULL"
-            " GROUP BY f.corp_code, f.bsns_year, f.reprt_code) p", (first,)).fetchone()
+            " GROUP BY f.corp_code, f.bsns_year, f.reprt_code) p", (give_up, first)).fetchone()
         used = calls_today(conn, today.isoformat())
         return {
             "last_run": get_state(conn, "last_run"),
@@ -163,6 +181,9 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
             "last_error": run["error"] if run else None,
             "last_trigger": run["trigger"] if run else None,
             "last_run_status": run["status"] if run else None,
+            # The error of the run last_run / last_status describe (None in a
+            # file written before it was kept: last_error stands in).
+            "last_auto_error": get_state(conn, "last_run_error"),
             "list_done": get_state(conn, "list_backfill_done") == "1",
             "periods_total": int(total or 0),
             "periods_pending": int(pending or 0),
@@ -186,10 +207,25 @@ def ensure_schema(db_path: str | None = None) -> bool:
     if not os.path.exists(path):
         return False
     try:
-        connect(path).close()
+        conn = connect(path)
     except SchemaTooNew as e:
         logger.warning("DART schema left as it is: %s", e)
         return False
+    try:
+        free = conn.execute("PRAGMA freelist_count").fetchone()[0] * conn.execute("PRAGMA page_size").fetchone()[0]
+    finally:
+        conn.close()
+    if free >= COMPACT_FREE_BYTES:
+        # Schema 22 dropped fin_raw, most of the file: compacted once here, in
+        # the DART thread before its run (about 2 s for the 1.2 GB file on a
+        # copy). A failure (a reader holding the file past the busy timeout)
+        # only leaves the free pages for later writes or `--vacuum`.
+        try:
+            got = vacuum(path)
+            if got:
+                logger.info("DART dart.db compacted: %.0f MB -> %.0f MB", got[0] / 1e6, got[1] / 1e6)
+        except sqlite3.Error:
+            logger.warning("DART dart.db compaction failed; run tools/dart_sync.py --vacuum", exc_info=True)
     return True
 
 
@@ -215,6 +251,7 @@ class SyncResult:
     # Why a partial run stopped: daily_limit (our api_usage count), server_limit
     # (DART's 020), budget (this run's), cancelled; None otherwise (review_codex 4 P2).
     stop_reason: str | None = None
+    originals_filled: int = 0         # original receipts read from their documents (fill_originals)
 
 
 class _Cancelled(Exception):
@@ -320,13 +357,22 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
                                   f"{job.segments_unreadable} segment (marked 'error', see the log)")
                 calls = getattr(client, "calls", 0)
                 pending = job.pending_count()
-                set_state(conn, "last_run", kst_now().isoformat(timespec="seconds"))
-                set_state(conn, "last_run_status", status)
+                if mode == "auto" and not tickers:
+                    # Only the full collection is the evening run is_due looks
+                    # for: a manual --backfill / --segments / --tickers run after
+                    # 19:00 kept the app from catching the day's filings until the
+                    # next evening (review fable 2026-12-12 P2). Its error goes
+                    # with it, so is_due never pairs this run's status with
+                    # another run's error.
+                    set_state(conn, "last_run", kst_now().isoformat(timespec="seconds"))
+                    set_state(conn, "last_run_status", status)
+                    set_state(conn, "last_run_error", error or "")
                 _prune_fetch_log(conn)
                 _record_run(conn, run_id, trigger, mode, status, calls, job.filings_added, error, finished=True)
                 return SyncResult(status, run_id, calls, job.filings_added, job.periods_fetched, pending, error,
                                   job.segments_done, job.periods_failed, job.segments_failed,
-                                  tuple(job.unknown_tickers), job.periods_waiting, stop_reason)
+                                  tuple(job.unknown_tickers), job.periods_waiting, stop_reason,
+                                  job.originals_filled)
             finally:
                 close = getattr(client, "close", None)
                 if callable(close):
@@ -335,6 +381,37 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
             lock.release()
     finally:
         conn.close()
+
+
+def vacuum(db_path: str | None = None, lock_path: str | None = None) -> tuple[int, int] | None:
+    """Give the free pages of dart.db back to the disk (schema 22 dropped
+    fin_raw, most of the file). Brings the file to the current schema first,
+    holds the collector's lock so no run writes meanwhile, and checkpoints the
+    WAL. Returns (bytes before, bytes after); None when there is no file, the
+    file is newer than this code or another collector holds the lock. Run it
+    with the app closed: VACUUM rewrites the whole file and keeps readers out
+    while it does (it needs about the file's size again in free disk)."""
+    path = db_path or paths.DART_DB_FILE
+    if not os.path.exists(path):
+        return None
+    lock = SyncLock(lock_path or os.path.join(paths.DART_CACHE_DIR, "sync.lock"))
+    if not lock.acquire():
+        return None
+    try:
+        try:
+            conn = connect(path)
+        except SchemaTooNew as e:
+            logger.warning("DART vacuum skipped: %s", e)
+            return None
+        try:
+            before = os.path.getsize(path)
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+        return before, os.path.getsize(path)
+    finally:
+        lock.release()
 
 
 def _prune_fetch_log(conn) -> None:
@@ -376,6 +453,7 @@ class _Job:
         # periods_failed / segments_failed too): marked 'error', not left pending.
         self.periods_unreadable = 0
         self.segments_unreadable = 0
+        self.originals_filled = 0         # original receipts read from their documents (fill_originals)
         self.unknown_tickers: list[str] = []
         self.account_map = fin.load_account_map()
         self._order: list[str] | None = None      # backfill order, built once per run
@@ -413,6 +491,8 @@ class _Job:
                 self.fetch_financials()
             if mode in ("segments", "auto"):
                 self.fetch_segments()
+            if mode in ("backfill", "auto"):
+                self.fill_originals()
             return
         if mode == "segments":
             self.fetch_segments()
@@ -437,6 +517,9 @@ class _Job:
             self.fetch_financials()
         if mode == "auto":
             self.backfill_by_stock()
+        if mode in ("backfill", "auto"):
+            # Last: the lowest priority, on what is left of the day's calls.
+            self.fill_originals()
 
     # ---- company list ------------------------------------------------------------
 
@@ -826,7 +909,7 @@ class _Job:
             got = docs.fetch_document_income(self.client, m["rcept_no"], reprt, self._cache_dir())
             if got:
                 fs_div, rows, financial, nci = got
-                return fs_div, rows, "document", {"raw": False, "financial": financial, "nci": nci,
+                return fs_div, rows, "document", {"financial": financial, "nci": nci,
                                                   "doc_rcept": m["rcept_no"]}
         return None, [], "api", {}
 
@@ -859,6 +942,87 @@ class _Job:
                 source, f"no statements from the API or its document; {src}'s numbers kept")
             fin.record_issue(self.conn, r, corp, fy, q, "correction_not_served", f"{served}; asked again from {retry}")
         return done & {m["rcept_no"] for m in members}
+
+    # ---- originals of periods corrected before they were collected ----------------
+
+    def _originals_sql(self):
+        """The first receipt of each period whose numbers came from a later
+        receipt (fin_fetch.src_rcept_no) and that has no statement rows of its
+        own, unless its document was already found unreadable."""
+        sql = ("SELECT f.rcept_no, f.corp_code, f.reprt_code, f.bsns_year, c.stock_code "
+               "FROM filing f JOIN company c ON c.corp_code = f.corp_code "
+               "JOIN fin_fetch x ON x.rcept_no = f.rcept_no "
+               "WHERE x.status IN ('ok', 'unmapped', 'document') AND x.src_rcept_no > f.rcept_no "
+               "AND f.report_nm IS NOT NULL AND f.bsns_year >= ? AND c.unsupported IS NULL "
+               "AND f.rcept_no = (SELECT MIN(g.rcept_no) FROM filing g WHERE g.corp_code = f.corp_code "
+               "AND g.bsns_year = f.bsns_year AND g.reprt_code = f.reprt_code AND g.report_nm IS NOT NULL) "
+               "AND NOT EXISTS (SELECT 1 FROM fin_std t WHERE t.rcept_no = f.rcept_no) "
+               "AND NOT EXISTS (SELECT 1 FROM fin_issue i WHERE i.rcept_no = f.rcept_no "
+               "AND i.kind = 'original_unreadable')")
+        args: list = [self.first_year]
+        if self.tickers:
+            sql += f" AND c.stock_code IN ({','.join('?' * len(self.tickers))})"
+            args.extend(self.tickers)
+        return sql + " ORDER BY f.rcept_no DESC", args      # the newest first: the gaps users meet first
+
+    def originals_pending(self) -> int:
+        sql, args = self._originals_sql()
+        return self.conn.execute(f"SELECT COUNT(*) FROM ({sql})", args).fetchone()[0]
+
+    def fill_originals(self) -> None:
+        """Read the original receipts' documents (module docstring, originals)."""
+        sql, args = self._originals_sql()
+        pending = [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+        errors = {"fin": 0, "seg": 0}
+        for i, r in enumerate(pending):
+            self._progress(i, len(pending), f"originals {r['stock_code']} {r['bsns_year']} {r['reprt_code']}")
+            self._original_step(r, errors)
+        if pending:
+            self._progress(len(pending), len(pending), "originals done")
+
+    def _original_step(self, r, errors) -> None:
+        """One original receipt; failures handled like a financial period's
+        (_financial_step), a reader raising records original_unreadable."""
+        self._check()
+        rcept, corp, fy, reprt = r["rcept_no"], r["corp_code"], r["bsns_year"], r["reprt_code"]
+        q = fil.Q_BY_REPRT[reprt]
+        try:
+            got = docs.fetch_document_income(self.client, rcept, reprt, self._cache_dir())
+            if not got:
+                fin.record_issue(self.conn, rcept, corp, fy, q, "original_unreadable",
+                                 "no income statement in the report's document")
+            else:
+                fs_div, rows, financial, nci = got
+                src, missing = fin.store_period(self.conn, corp, fy, reprt, fs_div, rows, self.account_map,
+                                                financial=financial, nci=nci, fallback_rcept=rcept)
+                fin.record_issue(self.conn, src, corp, fy, q, "from_document",
+                                 "original of a report corrected before it was collected; read from its document")
+                self.conn.execute("UPDATE fin_fetch SET status = ?, src_rcept_no = ?, fs_div = ? WHERE rcept_no = ?",
+                                  ("unmapped" if missing else "document", src, fs_div, rcept))
+                self.originals_filled += 1
+        except DartApiError as e:
+            self.conn.rollback()
+            if is_fatal(e):
+                raise
+            errors["fin"] += 1
+            self.periods_failed += 1
+            logger.warning("DART original %s (%s %s %s) skipped (asked again next run): %s",
+                           rcept, r["stock_code"], fy, reprt, e)
+            if errors["fin"] >= MAX_CONSECUTIVE_ERRORS:
+                raise
+            return
+        except _RUN_STOPS:
+            raise
+        except Exception as e:
+            # boundary: one document's reader failing must not end the run for the receipts after it.
+            self.conn.rollback()
+            logger.exception("DART original %s could not be read (original_unreadable)", rcept)
+            self.periods_failed += 1
+            self.periods_unreadable += 1
+            fin.record_issue(self.conn, rcept, corp, fy, q, "original_unreadable",
+                             f"read error: {type(e).__name__}: {e}"[:500])
+        errors["fin"] = 0
+        self.conn.commit()
 
     # ---- segments (stage 4) -------------------------------------------------------
 
@@ -953,10 +1117,19 @@ class _Job:
         period_end = f"{parsed[1]:04d}-{parsed[2]:02d}" if parsed else None
         rq, ry, fs_div = rev["value_q"], rev["value_ytd"], rev["fs_div"]
         cache = self._cache_dir()
+        year_months = self._year_months(corp, fy) if q == 4 else 12
+
+        def in_year(cands):
+            # A short fiscal year's annual XBRL context covers that year's
+            # months, not 12: checked as the cumulative (review fable 2026-12-12 P2).
+            for c in cands:
+                c.year_months = year_months
+            return cands
+
         # A result of the parser version before is kept when it has no segments
         # or they reconcile; only a package that did not add up is asked for again.
-        xc = seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache, period_end=period_end,
-                            accept=lambda old: not old or seg.choose(old, rq, ry, q)[3] == "ok")
+        xc = in_year(seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache, period_end=period_end,
+                                    accept=lambda old: not old or seg.choose(in_year(old), rq, ry, q)[3] == "ok"))
         self._check()
         dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache,
                                                 first_year=self._first_year(parsed, corp, fy, q))
@@ -983,12 +1156,15 @@ class _Job:
         length for its annual report), for the business section's columns."""
         if not parsed:
             return None
-        months = 3 * q
-        if q == 4:
-            row = self.conn.execute("SELECT months FROM fiscal_period WHERE corp_code = ? AND fiscal_year = ?",
-                                    (corp, fy)).fetchone()
-            months = row[0] if row and row[0] else 12
+        months = self._year_months(corp, fy) if q == 4 else 3 * q
         return (parsed[1] * 12 + parsed[2] - months) // 12
+
+    def _year_months(self, corp, fy) -> int:
+        """The length of a fiscal year in months: a short year's own
+        (fiscal_period), else 12."""
+        row = self.conn.execute("SELECT months FROM fiscal_period WHERE corp_code = ? AND fiscal_year = ?",
+                                (corp, fy)).fetchone()
+        return row[0] if row and row[0] else 12
 
     def _segment_revenue(self, corp, fy, q, rcept) -> tuple:
         """("ok", the revenue row the receipt's segments are checked against),

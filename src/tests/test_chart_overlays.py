@@ -17,14 +17,11 @@ app = QApplication.instance() or QApplication([])
 
 import i18n  # noqa: E402
 from strategy import signal_api  # noqa: E402
-from strategy.signal_api import RegimeSpan  # noqa: E402
 from strategy.trend_following.config import StrategyParams  # noqa: E402
 from strategy.trend_following.signal_provider import breakout_channel, regime_spans_of  # noqa: E402
 from strategy.trend_following.signals import compute_features, regime_state, rolling, shift  # noqa: E402
 from tests.strategy.trend_following.helpers import business_days, synthetic_dataset  # noqa: E402
-from threads import chart_threads  # noqa: E402
-from threads.chart_threads import index_regimes, kr_bar_is_provisional, stock_chart_overlays  # noqa: E402
-from ui.dialogs.index_ma import IndexMaDialog  # noqa: E402
+from threads.chart_threads import kr_bar_is_provisional, stock_chart_overlays  # noqa: E402
 from ui.dialogs.stock_ma import StockMaDialog  # noqa: E402
 
 P = StrategyParams()
@@ -229,28 +226,6 @@ class TestThreads(unittest.TestCase):
         self.assertEqual([o.provisional_from for o in ov], [None, None])
         self.assertEqual(stock_chart_overlays("X", "KOSPI", None), [])
 
-    def test_index_regimes_judge_each_market_on_its_own_index(self):
-        days = business_days(date(2025, 1, 2), 420)
-        up = 2000 * np.cumprod(np.full(len(days), 1.001))
-        down = 900 * np.cumprod(np.full(len(days), 0.999))
-        hist = {"KS11": up, "KQ11": down}
-
-        def fake_hist(ticker, start):
-            s = date.fromisoformat(start)
-            keep = [i for i, d in enumerate(days) if d >= s]
-            return pl.DataFrame({"Date": [days[i] for i in keep], "Close": hist[ticker][keep]})
-        shown = pl.DataFrame({"Date": days[-250:], "Close": up[-250:]})
-        results = {"KOSPI": (shown, None), "KOSDAQ": (shown, None), "S&P500": (shown, None)}
-        with patch.object(chart_threads, "get_historical_data", side_effect=fake_hist):
-            r = index_regimes(results, "C1", now=datetime(2030, 1, 1))
-        self.assertEqual(set(r["spans"]), {"KOSPI", "KOSDAQ"})
-        self.assertTrue(r["spans"]["KOSPI"][-1].on)
-        self.assertFalse(any(sp.on for sp in r["spans"]["KOSDAQ"]))
-        with patch.object(chart_threads, "get_historical_data", side_effect=fake_hist):
-            a0 = index_regimes(results, "A0")
-        self.assertFalse(a0["uses"])
-        self.assertEqual(a0["spans"], {})
-
 
 class TestStockChartChannel(unittest.TestCase):
 
@@ -307,48 +282,6 @@ class TestStockChartChannel(unittest.TestCase):
             d.close()
         finally:
             i18n.set_language("ko")
-
-
-class TestIndexWindowShading(unittest.TestCase):
-
-    def _frame(self, days):
-        n = len(days)
-        close = np.linspace(2000, 2600, n)
-        return pl.DataFrame({"Date": days, "Close": close, "SMA60": close, "SMA200": close})
-
-    def test_kospi_kosdaq_shaded_from_their_spans_overseas_not(self):
-        days = business_days(date(2025, 11, 3), 250)
-        df = self._frame(days)
-        spans = {"KOSPI": [RegimeSpan(days[0], days[99], True), RegimeSpan(days[100], days[-1], False)],
-                 "KOSDAQ": [RegimeSpan(days[0], days[9], False), RegimeSpan(days[10], days[49], True),
-                            RegimeSpan(days[50], days[-2], False), RegimeSpan(days[-1], days[-1], True, True)]}
-        regimes = {"variant": "C1", "uses": True, "legend": signal_api.regime_legend("C1"), "spans": spans}
-        dlg = IndexMaDialog({"KOSPI": (df, None), "KOSDAQ": (df, None), "S&P500": (df, None)}, regimes)
-        fig = dlg.findChild(type(dlg.layout().itemAt(0).widget())).figure
-        by_title = {ax.get_title(): ax for ax in fig.axes}
-        self.assertEqual(len(by_title["KOSPI"].patches), 1)
-        self.assertEqual(len(by_title["KOSDAQ"].patches), 2)
-        self.assertEqual(len(by_title["S&P500"].patches), 0)
-        alphas = sorted(p.get_alpha() for p in by_title["KOSDAQ"].patches)
-        self.assertLess(alphas[0], alphas[1])                             # the provisional span is paler
-        legend = [t.get_text() for t in by_title["KOSPI"].get_legend().get_texts()]
-        self.assertEqual(legend[-1], "L1 Risk-on(종가 판단)")
-        self.assertEqual([t.get_text() for t in by_title["S&P500"].get_legend().get_texts()],
-                         ["종가", "60일 이평", "200일 이평"])
-        self.assertIn("C1", dlg.regime_note.text())
-        self.assertIn("다음 거래일", dlg.regime_note.toolTip())
-        dlg.close()
-
-    def test_variant_without_regime_says_so(self):
-        days = business_days(date(2025, 11, 3), 250)
-        df = self._frame(days)
-        regimes = {"variant": "A0", "uses": False, "legend": signal_api.regime_legend("A0"), "spans": {}}
-        dlg = IndexMaDialog({"KOSPI": (df, None)}, regimes)
-        ax = dlg.findChild(type(dlg.layout().itemAt(0).widget())).figure.axes[0]
-        self.assertEqual(len(ax.patches), 0)
-        self.assertEqual(ax.get_legend().get_texts()[-1].get_text(), "A0: 시장 조건 없음")
-        self.assertIn("A0", dlg.regime_note.text())
-        dlg.close()
 
 
 if __name__ == "__main__":

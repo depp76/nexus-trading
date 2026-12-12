@@ -25,6 +25,21 @@ def _make_bars(x, y_bottom, y_top, w):
     return polys
 
 
+def volume_up(close, open_=None) -> np.ndarray:
+    """Per bar, True when its volume bar is an up (PROFIT) one: the close at
+    or above the open; where the open is missing (no Open column, or a null
+    open) the previous close stands in, and a bar with nothing to compare is
+    up. One rule for the volume panel and its hover badge (code review
+    2026-12-12 P2: the panel required an Open column and dropped bars with a
+    null open)."""
+    close = np.asarray(close, dtype=float).ravel()
+    ref = np.full(close.shape, np.nan) if open_ is None else np.asarray(open_, dtype=float).ravel()
+    prev = np.concatenate(([np.nan], close[:-1])) if len(close) else close
+    ref = np.where(np.isfinite(ref), ref, prev)
+    comparable = np.isfinite(close) & np.isfinite(ref)
+    return ~comparable | (close >= ref)
+
+
 def _compact(v: float) -> str:
     """1,849,000 -> '1.85M', 71,200 -> '71.2k' -- for the narrow end labels."""
     a = abs(v)

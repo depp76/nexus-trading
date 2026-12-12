@@ -6,13 +6,14 @@ withheld)."""
 from __future__ import annotations
 
 import math
+import re
 
 from PyQt6.QtCore import QDate, Qt
 from PyQt6.QtWidgets import QComboBox, QDateEdit, QDialog, QFormLayout, QLabel, QLineEdit, QVBoxLayout
 
 import trade_db
 from i18n import tr
-from ui.common import button_row, make_button
+from ui.common import _fmt_num_value, button_row, make_button
 
 # The ledger kinds' labels: tr() constants, so they live with the screens the
 # language switch rebuilds, not in portfolio.cash_flow_calc (2026-12-04).
@@ -29,13 +30,19 @@ KIND_LABELS = {
 
 
 
+# A typed amount: digits with an optional sign and decimal part. float() alone
+# also takes "1e9", "inf" and "nan" (review_codex.md #6; code review
+# 2026-12-12 P2: exponent notation turned a typo into a huge amount).
+_AMOUNT_RE = re.compile(r"-?\d+(\.\d+)?")
+
+
 def parse_amount(text: str) -> float | None:
-    """The typed total ("1,234,567") as a finite float, else None."""
-    try:
-        value = float(text.replace(",", "").strip())
-    except ValueError:
+    """The typed total ("1,234,567", "-12.5") as a finite float, else None."""
+    raw = text.replace(",", "").strip()
+    if not _AMOUNT_RE.fullmatch(raw):
         return None
-    return value if math.isfinite(value) else None   # float() takes "nan"/"inf" (review_codex.md #6)
+    value = float(raw)
+    return value if math.isfinite(value) else None
 
 
 class CashFlowDialog(QDialog):
@@ -69,8 +76,9 @@ class CashFlowDialog(QDialog):
         self.amount_edit = QLineEdit()
         self.amount_edit.setPlaceholderText(tr("금액 (원)", "Amount (KRW)"))
         self.amount_edit.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if row.get("amount"):
-            self.amount_edit.setText(f"{float(row['amount']):,.0f}")
+        # Every stored decimal kept, so an unchanged edit saves the same amount
+        # (code review 2026-12-12 P2: ",.0f" rounded it to a whole number).
+        self.amount_edit.setText(_fmt_num_value(row.get("amount")))
         self.amount_edit.textEdited.connect(self._on_typed)
         form.addRow(tr("금액", "Amount"), self.amount_edit)
 
@@ -92,6 +100,7 @@ class CashFlowDialog(QDialog):
 
         self.amount_edit.textChanged.connect(self._sync)
         self.kind_combo.currentIndexChanged.connect(self._sync)
+        self.date_edit.dateChanged.connect(self._sync)
         self._sync()
         self.amount_edit.setFocus()
 
@@ -107,6 +116,10 @@ class CashFlowDialog(QDialog):
                 self.amount_edit.setCursorPosition(max(0, pos + len(formatted) - len(text)))
 
     def _error(self) -> str:
+        # A ledger row records money that moved: never after today, as in the
+        # trade entry dialog (code review 2026-12-12 P2: any future date was saved).
+        if self.date_edit.date() > QDate.currentDate():
+            return tr("날짜는 오늘까지만 입력할 수 있습니다.", "The date cannot be after today.")
         amount = parse_amount(self.amount_edit.text())
         if amount is None or amount == 0:
             return tr("금액을 입력하세요.", "Enter an amount.")

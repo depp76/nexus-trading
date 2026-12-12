@@ -6,7 +6,7 @@ import threading
 from datetime import date, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import polars as pl
-from data.cache import fdr   # lazy: imported on first use (data.cache.LazyModule)
+from data.cache import fdr, fdr_call   # fdr: imported on first use (data.cache.LazyModule)
 import logging
 
 from data.cache import (
@@ -18,6 +18,7 @@ from data.cache import (
     pbr_fields,
     refresh_row_per,
     is_kr_code,
+    kr_index_name,
     yahoo_symbol,
 )
 from data.frames import _to_polars
@@ -31,7 +32,6 @@ from data.indicators import (
 from data.listing import (
     get_stock_listing,
     _get_listing_with_norm,
-    _fetch_kr_listing_fdr_fallback,
 )
 from data.history import get_historical_data, kr_daily_history
 from data.fx import get_usd_krw_rate
@@ -165,21 +165,20 @@ def _build_kr_stock_res(code, name, market, marcap):
 
 
 def _kr_listing(market, top_n):
-    """Top-`top_n` listing rows for `market`: the Naver scrape, else the FDR fallback ([] if both fail).
-    A listing read in part raises IncompleteListing: the market counts as failed, so the
-    screen keeps its previous rows and retries. FDR's listing is no stand-in then -- it has
-    no ETFs, a third of Naver's KOSPI top 500 (docs/ui.md 8.136)."""
+    """Top-`top_n` listing rows for `market` from the Naver scrape. A listing not read
+    in full -- some pages (docs/ui.md 8.136) or none at all -- raises IncompleteListing:
+    the market counts as failed, so the screen keeps its previous rows and retries.
+    FDR's listing is no stand-in: it has no ETFs, a third of Naver's KOSPI top 500, and
+    the switch to it went unnoticed (code review 2026-12-12 P2, user decision). The
+    research loaders keep their own Naver -> FDR rule (data.listing.get_kr_listing_ranked)."""
     try:
         results_list = _fetch_kr_listing_naver(market, top_n)
     except IncompleteListing:
         raise
-    except PAYLOAD_ERRORS:
-        logger.warning("Naver market-listing scrape failed for market=%s", market, exc_info=True)
-        results_list = []
-
+    except PAYLOAD_ERRORS as e:
+        raise IncompleteListing(f"{market} listing: Naver failed: {e}") from e
     if not results_list:
-        logger.info("fetch_kr_market_data: Naver listing empty for market=%s, trying FDR fallback", market)
-        results_list = _fetch_kr_listing_fdr_fallback(market, top_n)
+        raise IncompleteListing(f"{market} listing: no page of Naver's listing was read")
     return results_list
 
 
@@ -497,6 +496,30 @@ def _yq_name_and_marcap(ticker, yf_symbol, name, usd_marcap):
     return name, usd_marcap
 
 
+def yahoo_company_name(market: str, ticker: str) -> str | None:
+    """The long (else short) name Yahoo's quoteType gives `ticker`, asked by
+    its Yahoo symbol (KOSPI .KS, KOSDAQ .KQ, BRK.B as BRK-B); None when
+    Yahoo has none or the call fails. TickerValidateThread's second source;
+    it called yahooquery itself until the code review of 2026-12-12 (P2)."""
+    if market == "KOSPI":
+        symbol = f"{ticker}.KS"
+    elif market == "KOSDAQ":
+        symbol = f"{ticker}.KQ"
+    else:
+        symbol = ticker.replace(".", "-")
+    try:
+        from yahooquery import Ticker as YQTicker
+        qt = YQTicker(symbol).quote_type
+    except Exception:
+        # kept broad: yahooquery raises arbitrary third-party exception types.
+        logger.debug("yahooquery company-name lookup failed for ticker=%s", ticker, exc_info=True)
+        return None
+    row = qt.get(symbol) if isinstance(qt, dict) else None
+    if not isinstance(row, dict):
+        return None
+    return row.get('longName') or row.get('shortName') or None
+
+
 def _info_price(inf):
     return (inf.get('currentPrice') or inf.get('regularMarketPrice')) if isinstance(inf, dict) else None
 
@@ -621,52 +644,6 @@ def get_index_close_for_date(ticker: str, date_str: str) -> float:
     return 0.0
 
 
-# Index MA window lines (docs/ma60_unification_2026-11-18.md 1.2-4): the
-# strategy's 60-day line and the long 200-day reference.
-INDEX_MA_WINDOWS = (60, 200)
-
-
-def fetch_index_mas(fdr_ticker, days=365):
-    """Close + strict SMA60 / SMA200 (min_samples=window) of an index for the
-    last `days` calendar days. The averages are computed over a longer frame
-    (_load_with_warmup: 199 valid sessions before the first shown day) and the
-    result is cut to the shown range afterwards, so the first shown day has a
-    200-day value whenever the history exists; where it does not, it stays
-    null (the dialog says "데이터 부족")."""
-    try:
-        display_start = (datetime.now() - timedelta(days=days)).date()
-        full = _load_with_warmup(fdr_ticker, display_start)
-        if full.is_empty() or "Close" not in full.columns:
-            return None, f"No data for ticker '{fdr_ticker}'."
-        df = add_chart_mas(full.select([pl.col("Date"), pl.col("Close").cast(pl.Float64)]), INDEX_MA_WINDOWS)
-        df = df.filter(pl.col("Date") >= _date_lit(df, display_start))
-        if df.is_empty():
-            return None, f"No data for ticker '{fdr_ticker}'."
-        return df, None
-    except Exception as e:
-        # boundary: contract is (None, message) on any failure; FinanceDataReader raises arbitrary types.
-        logger.warning("fetch_index_mas failed for ticker=%s", fdr_ticker, exc_info=True)
-        return None, str(e)
-
-
-def fetch_all_indices_mas(days=365):
-    """fetch_index_mas for the major indices, concurrently."""
-    def _fetch(label_ticker):
-        label, (fdr_ticker, _color) = label_ticker
-        df, err = fetch_index_mas(fdr_ticker, days)
-        return label, df, err
-
-    results = {}
-    items = [item for item in INDEX_TICKERS.items()
-             if item[0] not in ("Dow Jones", "US10YT", "JP10YT", "KR3YT", "VIX", "WTI", "VKOSPI", "DXY", "S&P500 EW")]
-    with ThreadPoolExecutor(max_workers=len(items)) as executor:
-        futures = {executor.submit(_fetch, item): item for item in items}
-        for future in as_completed(futures):
-            label, df, err = future.result()
-            results[label] = (df, err)
-    return results
-
-
 _PANDAS_SERIES_LOADERS = {
     "JP10YT": _get_jp10y_df,
     "KR3YT": _get_kr3y_df,
@@ -676,10 +653,9 @@ _PANDAS_SERIES_LOADERS = {
 
 def _naver_code_for(ticker: str):
     """Naver siseJson symbol for a ticker, or None if Naver is not its source."""
-    if ticker in ("^KS11", "KS11", "KOSPI"):
-        return "KOSPI"
-    if ticker in ("^KQ11", "KQ11", "KOSDAQ"):
-        return "KOSDAQ"
+    index = kr_index_name(ticker)
+    if index:
+        return index
     if is_kr_code(ticker):
         return ticker
     return None
@@ -711,7 +687,7 @@ def _load_ohlcv_window(ticker: str, start: str, end: str = None) -> pl.DataFrame
             return df_kr
 
     symbol = yahoo_symbol(ticker)     # FDR asks Yahoo, which spells BRK.B as BRK-B (docs/ui.md 8.135)
-    df_pd = fdr.DataReader(symbol, start, end) if end else fdr.DataReader(symbol, start)
+    df_pd = fdr_call(fdr.DataReader, symbol, start, end) if end else fdr_call(fdr.DataReader, symbol, start)
     df = _to_polars(df_pd)
     # Yahoo lists a round-the-clock instrument's Sundays and the US holidays
     # (DX-Y.NYB: ~52 a year) as rows with no price. They are no sessions: kept,
@@ -832,6 +808,28 @@ def attach_market_index(df: pl.DataFrame, market: str) -> pl.DataFrame:
     except Exception:
         # kept broad: FinanceDataReader raises arbitrary third-party exception types.
         logger.warning("attach_market_index failed for market=%s", market, exc_info=True)
+        return df
+
+
+KOSPI_EQUAL_WEIGHT_CODE = "252650"   # KODEX 200 equal-weight ETF: the KOSPI chart's EqualWeight line
+
+
+def attach_equal_weight(df: pl.DataFrame) -> pl.DataFrame:
+    """`df` (KOSPI's daily frame) with an "EqualWeight" column: the close of
+    the KODEX 200 equal-weight ETF on each of its dates (FinanceDataReader).
+    Returned unchanged when the series cannot be loaded. StockMaThread called
+    FinanceDataReader itself until the code review of 2026-12-12 (P2)."""
+    if df is None or df.is_empty() or "Date" not in df.columns:
+        return df
+    try:
+        first = df.get_column("Date")[0].strftime("%Y-%m-%d")
+        ew_df = _to_polars(fdr_call(fdr.DataReader, KOSPI_EQUAL_WEIGHT_CODE, first))
+        if ew_df.is_empty() or "Close" not in ew_df.columns:
+            return df
+        return df.join(ew_df.select([pl.col("Date"), pl.col("Close").alias("EqualWeight")]), on="Date", how="left")
+    except Exception:
+        # kept broad: FinanceDataReader raises arbitrary third-party exception types.
+        logger.warning("Error fetching KODEX 200 EW", exc_info=True)
         return df
 
 

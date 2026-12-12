@@ -11,6 +11,7 @@ Only parses arguments and calls ``data.dart.sync.run_sync`` (collection) or
     python tools/dart_sync.py --issues               # unmapped accounts, fs_div changes, ...
     python tools/dart_sync.py --segments [--tickers 005930 ...]   # revenue by segment (stage 4)
     python tools/dart_sync.py --segment-report [--tickers ...]    # check results, passed-then-failed, names to map
+    python tools/dart_sync.py --vacuum               # give free pages back to the disk (app closed)
 """
 import argparse
 import logging
@@ -21,7 +22,7 @@ import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from data.dart.sync import run_sync  # noqa: E402
+from data.dart.sync import run_sync, vacuum  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -35,6 +36,8 @@ def main(argv=None) -> int:
     g.add_argument("--segment-report", action="store_true", help="print the segment check per stock")
     g.add_argument("--show", metavar="CODE", help="print the quarterly growth table of a stock")
     g.add_argument("--issues", action="store_true", help="print what collection could not do cleanly")
+    g.add_argument("--vacuum", action="store_true",
+                   help="rewrite dart.db without its free pages (after schema 22 dropped fin_raw); close the app first")
     ap.add_argument("--as-of", help="with --show: only filings received by this date (YYYY-MM-DD)")
     ap.add_argument("--quarters", type=int, default=12, help="with --show: quarters to print")
     ap.add_argument("--limit", type=int, default=50, help="with --issues: rows per list")
@@ -45,6 +48,13 @@ def main(argv=None) -> int:
 
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.vacuum:
+        got = vacuum()
+        if got is None:
+            print("not done: no dart.db, a newer schema, or another collector holds the lock")
+            return 1
+        print(f"dart.db {got[0] / 1e6:,.0f} MB -> {got[1] / 1e6:,.0f} MB")
+        return 0
     if args.show or args.issues or args.segment_report:
         from data.dart import query
         if args.show:
@@ -82,6 +92,7 @@ def main(argv=None) -> int:
         signal.signal(signal.SIGINT, previous)
     print(f"status={res.status} run={res.run_id} calls={res.calls} new_filings={res.filings_added} "
           f"periods={res.periods_fetched} segments={res.segments_done} pending={res.pending_left}"
+          + (f" originals={res.originals_filled}" if res.originals_filled else "")
           + (f" failed={res.periods_failed}+{res.segments_failed}" if res.periods_failed or res.segments_failed else "")
           + (f" error={res.error}" if res.error else ""))
     if res.unknown_tickers:

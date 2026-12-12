@@ -29,7 +29,7 @@ import time
 from datetime import date, datetime
 from typing import NamedTuple
 
-from data.cache import PAYLOAD_ERRORS
+from data.cache import KR_INDEX_ALIASES, PAYLOAD_ERRORS, kr_index_name
 from data.collectors import kis, naver
 
 logger = logging.getLogger(__name__)
@@ -157,9 +157,9 @@ def _call_provider(feed: str, i: int, name: str, calls: dict, wanted: int):
     return None
 
 
-def _naver_stock(codes: list, nxt: bool) -> dict:
+def _naver_stock(codes: list, nxt: bool, failed: list | None = None) -> dict:
     return {code: Quote(q.price, q.krx_price, q.traded_on, "naver")
-            for code, q in naver.fetch_naver_realtime_quotes(codes, nxt=nxt).items()}
+            for code, q in naver.fetch_naver_realtime_quotes(codes, nxt=nxt, failed=failed).items()}
 
 
 def _kis_stock(codes: list, nxt: bool) -> dict:
@@ -176,9 +176,27 @@ def get_kr_quotes(codes: list, nxt: bool = False) -> dict:
     pre- / after-market. Codes without a quote are left out; {} when every
     provider failed."""
     codes = list(dict.fromkeys(c for c in codes or [] if c))
-    got, _ = _chain("stock", {"naver": lambda: _naver_stock(codes, nxt), "kis": lambda: _kis_stock(codes, nxt)},
-                    len(codes))
+    lost: list = []
+    got, source = _chain("stock", {"naver": lambda: _naver_stock(codes, nxt, lost),
+                                   "kis": lambda: _kis_stock(codes, nxt)}, len(codes))
+    if source == "naver" and lost:
+        got = {**got, **_kis_rest(lost, nxt)}
     return got
+
+
+def _kis_rest(codes: list, nxt: bool) -> dict:
+    """KIS quotes for the codes of the Naver chunks that failed while others
+    answered (code review 2026-12-12 P2: those stocks showed no price although
+    KIS was there). Naver still counts as serving the feed, so neither
+    provider's health changes; KIS is not asked while it is put aside."""
+    with _LOCK:
+        if not _health("stock", "kis").usable(time.monotonic()):
+            return {}
+    try:
+        return _kis_stock(codes, nxt)
+    except _PROVIDER_ERRORS as e:
+        logger.info("[quotes] KIS for %d codes Naver missed failed: %s", len(codes), kis.kis_error_text(e))
+        return {}
 
 
 def get_kr_prices(codes: list, nxt: bool = False) -> dict:
@@ -186,17 +204,8 @@ def get_kr_prices(codes: list, nxt: bool = False) -> dict:
     return {code: q.price for code, q in get_kr_quotes(codes, nxt=nxt).items()}
 
 
-_INDEX_ALIASES = {"KOSPI": ("KOSPI", "^KS11", "KS11"), "KOSDAQ": ("KOSDAQ", "^KQ11", "KQ11")}
-
-
 def _index_names(symbols) -> list:
-    out = []
-    for s in symbols or ():
-        s = str(s).strip().upper()
-        for name, aliases in _INDEX_ALIASES.items():
-            if s in aliases and name not in out:
-                out.append(name)
-    return out
+    return list(dict.fromkeys(name for name in map(kr_index_name, symbols or ()) if name))
 
 
 def get_kr_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
@@ -209,7 +218,7 @@ def get_kr_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
         got = naver.fetch_naver_realtime_index_prices(names)
         return {n: got[n] for n in names if n in got}
     got, _ = _chain("index", {"naver": naver_call, "kis": lambda: kis.fetch_kis_index_prices(names)}, len(names))
-    return {alias: level for name, level in got.items() for alias in _INDEX_ALIASES[name]}
+    return {alias: level for name, level in got.items() for alias in KR_INDEX_ALIASES[name]}
 
 
 def provider_status() -> list[tuple[str, str, str, datetime]]:

@@ -5,7 +5,6 @@ polars==1.44.2
 pyarrow==25.0.1
 numpy==2.4.6
 matplotlib==3.11.2
-mplcursors==0.7.1
 yfinance==1.7.0
 yahooquery==2.4.1
 finance-datareader==0.9.202

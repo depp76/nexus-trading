@@ -362,10 +362,11 @@ if __name__ == "__main__":
 class _FakeScoreThread:
     instances = []
 
-    def __init__(self, items, variant_id="C1", n_top=10):
+    def __init__(self, items, variant_id="C1", n_top=10, generation=None):
         self.items = list(items)
         self.n_top = n_top
         self.variant_id = variant_id
+        self.cache_generation = generation
         self.started = False
         self.progress = _FakeSignal()
         self.finished = _FakeSignal()

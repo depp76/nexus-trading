@@ -322,12 +322,13 @@ ISSUE_LABELS = {
     "unmapped": "계정 미매핑 (account_map.json으로 보완)",
     "fs_div_change": "연결/별도 구분 변경",
     "no_data": "데이터 없음 (API 013, 원문 표도 없음)",
-    "from_document": "원문 표에서 읽음 (API 013)",
+    "from_document": "원문 표에서 읽음 (API 013, 또는 수집 전에 정정된 보고서의 원본)",
     "revenue_na": "금융업: 매출 해당 없음",
     "owners_from_net_income": "비지배지분 없음: 지배주주순이익 = 순이익",
     "q4_uses_later_q3": "4분기 계산에 사업보고서 이후 정정된 3분기 사용",
     "unit_suspect": "금액 단위 오류 의심: 저장 안 함",
     "q4_negative_revenue": "4분기 계산 매출 음수 (연간 < 3분기 누적): 비움",
+    "original_unreadable": "수집 전에 정정된 보고서의 원본 원문에 손익계산서 없음: 원본 수치 없음",
 }
 
 

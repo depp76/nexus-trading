@@ -117,6 +117,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # once it is loaded; KOSPI + KOSDAQ by default, the US ones off.
         self._markets = set(DEFAULT_UNIVERSE_MARKETS)
         self._markets_pending = False     # a market was switched on while a fetch ran
+        # Markets a market-toggle fetch failed on, or that a language switch
+        # cut short: the 60 s tick fetches them again while they are on and
+        # have no rows, _FULL_RETRY_S after the last failure (None = at once).
+        self._market_retry = set()
+        self._market_fetch_failed_at = None
         self._full_running = False        # a full refresh (refresh_data) is running
         self._full_ok_day = None          # the day of the last full refresh that had no failure
         self._full_started_at = None      # when the last full refresh started (the retry spacing)
@@ -167,7 +172,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             # rows take the default order and a Top/Bottom tag a pinned run
             # left in the cache goes -- nothing is pinned at start; the sort
             # strips signal_tag / signal_tip (code review 2026-12-09).
-            deleted = set(self.custom_settings.get("deleted", []))
+            deleted = self._deleted_tickers()
             self.all_data = [x for x in cached if x.get("ticker", "") not in deleted]
             self._sort_all_data()
             self._reload_table()
@@ -372,14 +377,12 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if running is not None and running.isRunning():
             self._markets_pending = True
             return
-        # A user-added ticker alone does not make its market "loaded".
-        added = self._added_tickers()
-        present = {x.get("market") for x in self.all_data if x.get("ticker") not in added}
-        missing = [m for m in self.selected_markets() if m not in present and (only is None or m in only)]
+        missing = [m for m in self._missing_markets() if only is None or m in only]
         if not missing:
             return
         for m in missing:
             self.market_status[m] = tr("대기", "Waiting")
+        self._market_fetching = list(missing)
         thread = AllDataFetchThread(markets=missing, include_indices=False)
         self._track_thread(thread, "_market_fetch_thread")
         thread.market_progress.connect(self.on_market_progress)
@@ -387,13 +390,36 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         thread.finished_all.connect(self._on_markets_fetched)
         thread.start()
 
+    def _missing_markets(self) -> list:
+        """The switched-on markets with no rows of their own; a user-added
+        ticker alone does not make its market "loaded"."""
+        added = self._added_tickers()
+        present = {x.get("market") for x in self.all_data if x.get("ticker") not in added}
+        return [m for m in self.selected_markets() if m not in present]
+
+    def _running_market_fetch(self) -> list:
+        """The markets the market-toggle fetch now running is loading."""
+        running = getattr(self, "_market_fetch_thread", None)
+        return list(getattr(self, "_market_fetching", [])) if running is not None and running.isRunning() else []
+
     def _on_market_fetch_failed(self, reason: str, parts: list):
         if stale_sender(self, "_market_fetch_thread"):
             return
+        self._market_retry |= {p for p in parts if p in MARKETS}     # the tick retries them (auto_update_tick)
+        self._market_fetch_failed_at = datetime.now()
         shown = ", ".join(_part_label(p) for p in parts)
         self.status_text_changed.emit(tr(f"{shown}을(를) 불러오지 못했습니다 ({reason}).",
                                          f"Could not load {shown} ({reason})."))
         self.refresh_failed.emit(tr(f"시장 받기: {reason}", f"market fetch: {reason}"))
+
+    def _deleted_tickers(self) -> set:
+        """The tickers removed from the universe (custom_settings "deleted"),
+        less the index rows: those are no universe members -- the Dashboard's
+        market cards read them -- and the row menu no longer offers to remove
+        one, so an index removed before (the KOSPI card showed "-" with no
+        way back) comes back with the next refresh (code review 2026-12-12 P2)."""
+        index_tickers = {ticker for ticker, _color in INDEX_TICKERS.values()}
+        return set(self.custom_settings.get("deleted", [])) - index_tickers
 
     def _added_tickers(self) -> set:
         return {x.get("ticker") for x in self.custom_settings.get("added", [])}
@@ -430,7 +456,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # market switched on meanwhile is fetched below instead of waiting on
         # it forever. The object stays in _tracked_threads for shutdown.
         self._market_fetch_thread = None
-        deleted = set(self.custom_settings.get("deleted", []))
+        self._market_fetching = []
+        deleted = self._deleted_tickers()
         by_ticker = {x.get("ticker"): x for x in self.all_data}
         for x in data:
             old = by_ticker.get(x.get("ticker"))
@@ -448,6 +475,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             self.filter_table()
             self._save_universe_cache()
             self.update_total_status(prefix=tr(f"{len(new)}행을 불러왔습니다.", f"Loaded {len(new)} rows."))
+        self._market_retry &= set(self._missing_markets())     # loaded ones need no retry
         if self._markets_pending:
             self._markets_pending = False
             self._fetch_missing_markets()
@@ -848,11 +876,20 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 "index_members": (dict(self._index_members), dict(self._index_members_due)),
                 # The full refresh's day and retry spacing: without them the new
                 # window ran a full refresh on its first tick (code review 2026-12-09).
-                "full_ok_day": self._full_ok_day, "full_started_at": self._full_started_at}
+                "full_ok_day": self._full_ok_day, "full_started_at": self._full_started_at,
+                # The user's column sort (code review 2026-12-12 P2): the new
+                # table opened in the data order.
+                "sort": self.table.sort_state(),
+                # Markets still to fetch: a failed toggle fetch, or the one the
+                # switch stops now (code review 2026-12-12 P2).
+                "market_retry": sorted(self._market_retry | set(self._running_market_fetch()))}
 
     def import_state(self, state: dict) -> None:
         members, due = state.get("index_members") or ({}, {})
         self._index_members, self._index_members_due = dict(members), dict(due)
+        self._market_retry = set(state.get("market_retry") or ())
+        if state.get("sort"):
+            self.table.set_sort_state(*state["sort"])     # load_data re-applies it
         if state.get("all_data"):
             self.all_data = list(state["all_data"])
             self._sort_all_data()            # also drops the old Top/Bottom tags
@@ -1074,9 +1111,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._set_signal_running(True)
         self.status_text_changed.emit(tr(f"{vid} 전략 신호 계산 중 ({len(items)}종목)...",
                                          f"Computing {vid} signals ({len(items)} names)..."))
-        thread = self._track_thread(SignalPicksThread(items, vid, n_top=self.SIGNAL_TOP_N),
+        thread = self._track_thread(SignalPicksThread(items, vid, n_top=self.SIGNAL_TOP_N,
+                                                      generation=self._signal_cache.generation),  # `items`' rows
                                     "_signal_thread")
-        thread.cache_generation = self._signal_cache.generation    # the rows `items` came from
         thread.progress.connect(self._on_signals_progress)
         thread.finished.connect(self._on_signals_finished)
         thread.start()
@@ -1084,15 +1121,15 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     def _on_signals_progress(self, text: str):
         self.status_text_changed.emit(tr(f"전략 신호: {text}", f"Signals: {text}"))
 
-    def _on_signals_finished(self, picks, error: str, generation: int | None = None):
+    def _on_signals_finished(self, picks, error: str, variant_id: str = "", generation: int | None = None):
         """`picks`: universe_signals.SignalPicks (None on failure). A run whose
         rows were replaced by a refresh since it started is dropped
-        (SignalCache.generation; review_codex.md 2026-11-18 #3)."""
+        (SignalCache.generation; review_codex.md 2026-11-18 #3). `variant_id` and
+        `generation` are SignalPicksThread's echo (spec 9-36); a direct call with a
+        cached run passes neither."""
         if getattr(self, "_signal_thread", None) is not None and stale_sender(self, "_signal_thread"):
             return      # a run replaced by a newer one (review_agy H6); a refresh is the generation check's
         self._set_signal_running(False)
-        if generation is None:
-            generation = getattr(self.sender(), "cache_generation", None)
         if picks is not None and not self._signal_cache.is_current(generation):
             self._update_signal_button()
             self._sync_signal_radios(None)
@@ -1231,6 +1268,16 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if self.all_data and (self._full_ok_day == now.date() or not retry_due):
             # If all_data is already populated, do a lightweight in-place update for Universe
             if getattr(self, '_lw_fetch_thread', None) is not None and self._lw_fetch_thread.isRunning():
+                return
+            # A switched-on market whose own fetch failed or was cut short (a
+            # language switch) had no rows until the next day's full refresh
+            # (code review 2026-12-12 P2): fetch it again, _FULL_RETRY_S apart
+            # after a failure. The tick's price update waits for it, as above.
+            failed_at = self._market_fetch_failed_at
+            retry = [m for m in self._missing_markets() if m in self._market_retry]
+            if retry and (failed_at is None or (now - failed_at).total_seconds() >= self._FULL_RETRY_S):
+                self._market_fetch_failed_at = None
+                self._fetch_missing_markets(only=retry)
                 return
 
             self._lw_failure = ""
@@ -1418,7 +1465,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._added_refresh_failed = bool(failure)
         try:
             self.load_custom_settings()
-            deleted = set(self.custom_settings.get("deleted", []))
+            deleted = self._deleted_tickers()
             added = self.custom_settings.get("added", [])
 
             if failure:

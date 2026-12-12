@@ -1,4 +1,5 @@
-"""fnlttSinglAcntAll -> fin_raw -> fin_std (docs/dart_db_plan_2026-11-26.md 4).
+"""fnlttSinglAcntAll -> fin_std (docs/dart_db_plan_2026-11-26.md 4; the raw replies stay in the
+reply cache under cache/dart/, fin_raw was dropped at schema 22).
 
 One fetch per (company, fiscal year, report code):
 
@@ -21,9 +22,9 @@ One fetch per (company, fiscal year, report code):
   also covers the owners' profit read from the net income line; a half / Q3
   three-month value that is a subtraction carries ``q_derived = 1`` as well,
   and only those rows are computed again when an earlier quarter is stored.
-- 4-6 amounts are in the reported currency's unit; ``currency`` is kept in fin_raw.
+- 4-6 amounts are in the reported currency's unit; ``currency`` is kept in fin_std.
 - A reply whose amounts are a unit off (``unit_suspect``: 10^4 times the company's other
-  receipts, or above 1경) is kept in fin_raw only, with a ``unit_suspect`` issue (docs/ui.md 8.96).
+  receipts, or above 1경) is not stored, with a ``unit_suspect`` issue (docs/ui.md 8.96).
 """
 from __future__ import annotations
 
@@ -197,13 +198,13 @@ def fetch_period(client, corp_code: str, api_year: int, reprt_code: str, cache_t
 
 
 def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div: str,
-                 rows: list[dict], account_map: dict | None = None, *, raw: bool = True,
+                 rows: list[dict], account_map: dict | None = None, *,
                  financial: bool | None = None, nci: bool | None = None,
                  fallback_rcept: str | None = None) -> tuple[str, list[str]]:
-    """Store one fetched period (fin_raw + fin_std); returns (the receipt number
-    the numbers belong to, metrics not found). Not committed. `raw=False` for
-    rows read from a document (fin_raw keeps API replies only); `financial` /
-    `nci` override what is read from the rows.
+    """Store one fetched period in fin_std; returns (the receipt number the
+    numbers belong to, metrics not found). Not committed. `financial` / `nci`
+    override what is read from the rows (a document's reading).
+    The rows themselves are not kept (fin_raw was dropped at schema 22).
 
     - A financial-sector filer without a revenue line: no revenue row, a
       ``revenue_na`` issue instead of an unmapped one.
@@ -238,14 +239,6 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
     if scale and not suspect:
         # A receipt put aside next to this one at the same scale was a change of level: read again.
         release_level_suspects(conn, corp_code, near, scale)
-
-    conn.executemany(
-        "INSERT OR REPLACE INTO fin_raw(rcept_no, fs_div, sj_div, account_id, account_nm, ord, thstrm_amount, "
-        "thstrm_add_amount, frmtrm_amount, frmtrm_add_amount, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [(src, fs_div, r.get("sj_div") or "", r.get("account_id"), r.get("account_nm"), int(r.get("ord") or 0),
-          parse_amount(r.get("thstrm_amount")), parse_amount(r.get("thstrm_add_amount")),
-          parse_amount(r.get("frmtrm_amount")), parse_amount(r.get("frmtrm_add_amount")), r.get("currency"))
-         for r in rows if raw and r.get("sj_div") in ("IS", "CIS", "BS", "CF", "SCE")])
 
     missing = []
     if suspect:
@@ -717,6 +710,26 @@ def derive_short_years(conn) -> list[tuple]:
     return years
 
 
+def has_fin_raw(conn) -> bool:
+    """Whether the file still has fin_raw: an old one inside its migration,
+    before schema 22 drops the table."""
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fin_raw'").fetchone() is not None
+
+
+def receipt_currency(conn, rcept: str) -> str:
+    """A receipt's reporting currency: from fin_raw while an old file still has
+    it (the migrations before 22), else from the receipt's fin_std rows, else KRW
+    (a unit-suspect receipt stored nothing; its reply was in KRW but for a few
+    foreign filers)."""
+    if has_fin_raw(conn):
+        cur = conn.execute("SELECT currency FROM fin_raw WHERE rcept_no = ? AND currency IS NOT NULL "
+                           "AND currency <> '' LIMIT 1", (rcept,)).fetchone()
+    else:
+        cur = conn.execute("SELECT currency FROM fin_std WHERE rcept_no = ? AND currency IS NOT NULL "
+                           "AND currency <> '' LIMIT 1", (rcept,)).fetchone()
+    return (cur[0] if cur else "KRW").strip() or "KRW"
+
+
 def release_unit_suspects(conn) -> list[str]:
     """Schema 19 data fix (code review fable 2026-12-09 #8): receipts put aside
     by the median rule that pass it now -- compared within their currency, or
@@ -730,9 +743,7 @@ def release_unit_suspects(conn) -> list[str]:
         if not m:
             continue
         scale = float(m.group(1))
-        cur = conn.execute("SELECT currency FROM fin_raw WHERE rcept_no = ? AND currency IS NOT NULL "
-                           "AND currency <> '' LIMIT 1", (rcept,)).fetchone()
-        currency = (cur[0] if cur else "KRW").strip() or "KRW"
+        currency = receipt_currency(conn, rcept)
         near = [s for _r, s, _st in level_neighbours(conn, corp, rcept, fy, q)]
         if unit_suspect(scale, currency, receipt_scales(conn, corp, exclude=rcept, currency=currency), near) is None:
             conn.execute("DELETE FROM fin_issue WHERE rcept_no = ? AND kind = 'unit_suspect'", (rcept,))

@@ -82,16 +82,20 @@ class SignalPicksThread(QThread):
     its Top / Bottom lists over the Universe rows of the variant's markets.
     The Trading Universe "전략 신호" button and the MA chart's "계산" run it
     (named SignalPicksThread until 2026-11-16, when it ran only the 2-5 score).
-    ``finished(SignalPicks | None, error)``; ``progress(text)`` as above;
-    ``cancel()`` finishes with ``(None, CANCELLED_MESSAGE)``."""
+    ``finished(SignalPicks | None, error, variant_id, generation)`` -- the variant and the
+    ``SignalCache`` generation of the rows the run started from are echoed (CLAUDE.md: a
+    slot gets its per-request context from the signal, not from ``sender()``; spec 9-36);
+    ``progress(text)`` as above; ``cancel()`` finishes with ``(None, CANCELLED_MESSAGE, ...)``.
+    ``cache_generation`` may still be set after construction, before ``start()``."""
     progress = pyqtSignal(str)
-    finished = pyqtSignal(object, str)
+    finished = pyqtSignal(object, str, str, object)
 
-    def __init__(self, items: list, variant_id: str, n_top: int = 10):
+    def __init__(self, items: list, variant_id: str, n_top: int = 10, generation: int | None = None):
         super().__init__()
         self.items = list(items)
         self.variant_id = variant_id
         self.n_top = n_top
+        self.cache_generation = generation
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -104,14 +108,14 @@ class SignalPicksThread(QThread):
         try:
             rec = signal_api.run_picks(self.items, self.variant_id, n=self.n_top,
                                        progress=self.progress.emit, should_stop=self.is_cancelled)
-            self.finished.emit(rec, "")
+            self.finished.emit(rec, "", self.variant_id, self.cache_generation)
         except ResearchCancelled:
             logger.info("Signal run cancelled by the user")
-            self.finished.emit(None, CANCELLED_MESSAGE)
+            self.finished.emit(None, CANCELLED_MESSAGE, self.variant_id, self.cache_generation)
         except Exception as e:
             # boundary: the thread must always emit finished; the error text is shown in the status line.
             logger.warning("Signal run %s failed", self.variant_id, exc_info=True)
-            self.finished.emit(None, str(e))
+            self.finished.emit(None, str(e), self.variant_id, self.cache_generation)
 
 
 class StrategyCheckThread(QThread):

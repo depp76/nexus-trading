@@ -64,7 +64,7 @@ import trade_db
 from i18n import tr
 from threads.account_threads import AssetTrendThread, KisCashThread
 from portfolio.cash_flow_calc import (
-    KIS_START, PROPOSED_KEY, check_proposals, check_summary, kis_check_key, split_auto, still_proposed,
+    KIS_START, PROPOSED_KEY, check_proposals, check_summary, kis_check_key, kis_check_keys, split_auto, still_proposed,
 )
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
@@ -361,7 +361,12 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             if not self._auto:
                 self.status_message.emit(tr(f"총자산 계산 실패: {error}", f"Total assets failed: {error}"))
             return
-        self.show_result(build(inputs, _dt.date.today().isoformat()), auto=self._auto)
+        today = _dt.date.today().isoformat()
+        built, built_for = inputs.get("built") or (None, None)
+        # AssetTrendThread builds the result off the UI thread; a result for
+        # another day (a run across midnight) or inputs without one are built here.
+        self.show_result(built if built is not None and built_for == today else build(inputs, today),
+                         auto=self._auto)
 
     def show_result(self, result: dict, auto: bool = False):
         """Show a computed result. An auto update that changed nothing
@@ -740,13 +745,33 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         # The rows a cash check left for the user are plain dicts; without this
         # they would be gone until the next check.
         state = {"currency": self._currency, "cash_pending": [dict(r) for r in self._cash_pending],
-                 "cash_summary": self._cash_summary, "loaded": self._loaded_once}
+                 "cash_summary": self._cash_summary, "loaded": self._loaded_once,
+                 # The open sub-tab and the tables' sorts (code review 2026-12-12 P2):
+                 # the new window opened on 주간 with the default sorts.
+                 "sub_tab": self._tabs.currentIndex(),
+                 "weekly_sort": self._sort_of(self._table),
+                 "stock_sort": self._sort_of(self._stock_table) if self._stock_sorted else None}
         if self._cash_pending and self._cash_result is not None:
             state["cash_result"] = self._cash_result     # what the pending rows are re-checked with
         return state
 
+    @staticmethod
+    def _sort_of(table) -> tuple[int, int]:
+        hdr = table.horizontalHeader()
+        return hdr.sortIndicatorSection(), hdr.sortIndicatorOrder().value
+
     def import_state(self, state: dict) -> None:
         self._set_currency(state.get("currency", "KRW"))
+        if state.get("weekly_sort"):
+            col, order = state["weekly_sort"]
+            self._table.horizontalHeader().setSortIndicator(col, Qt.SortOrder(order))
+        if state.get("stock_sort"):
+            # Kept as the user left it: the first fill does not apply the default.
+            col, order = state["stock_sort"]
+            self._stock_table.horizontalHeader().setSortIndicator(col, Qt.SortOrder(order))
+            self._stock_sorted = True
+        if state.get("sub_tab") is not None:
+            self._tabs.setCurrentIndex(state["sub_tab"])
         if state.get("cash_pending"):
             self._cash_summary = state.get("cash_summary", "")
             self._cash_result = state.get("cash_result")
@@ -825,7 +850,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             logger.warning("Cash check: dividend lookup failed: %s", result["dividend_error"])
         if result.get("auto"):
             auto, rest = split_auto(proposals)
-            saved = self._save_cash_rows(auto)
+            saved = self._save_cash_rows(auto, checked=True)     # proposed by the ledger just read
             self._set_cash_pending(rest)
             if saved:
                 self.status_message.emit(tr(f"입출금: 이자 {saved}건 자동 기록", f"Cash: {saved} interest entr(y/ies) recorded"))
@@ -852,7 +877,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         keep = self._still_proposed(chosen)
         if keep is None:
             return
-        saved = self._save_cash_rows(keep)
+        saved = self._save_cash_rows(keep, checked=self._cash_result is not None)
         if saved is not None:
             # Rows the ledger explains by now are gone from the list too.
             left = self._still_proposed(dlg.left())
@@ -879,21 +904,31 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         _check, fresh = check_proposals(self._cash_result, flows, trades, _dt.date.today().isoformat())
         return still_proposed(rows, fresh)
 
-    def _save_cash_rows(self, rows: list[dict]) -> int | None:
-        """Add rows to the ledger and recompute; returns how many were added
-        (a KIS-check row already in the ledger is not added again), None when
-        the save failed."""
+    def _save_cash_rows(self, rows: list[dict], checked: bool = False) -> int | None:
+        """Add rows to the ledger and recompute; returns how many were added,
+        None when the save failed.
+
+        `checked`: a check on the current ledger still proposes every row (the
+        unattended rows, the confirm window's rows after `still_proposed`), so
+        each is money the ledger does not explain yet -- a KIS-check row whose
+        key is in the ledger already gets the next ":2", ":3" key and is added
+        (cash_flow_calc.kis_check_keys; user decision 2026-12-12). Unchecked,
+        a KIS-check row's key is what it is, and one already in the ledger is
+        not added again (trade_db.add_cash_flows skips a known key)."""
         if not rows:
             return 0
         try:
-            # A KIS-check row gets a key from what it is, so the same row saved
-            # twice is added once (trade_db.add_cash_flows skips a known key).
-            rows = [{k: v for k, v in r.items() if k != PROPOSED_KEY} for r in rows]
-            n = trade_db.add_cash_flows([
-                dict(r, source=r.get("source") or "kis_check",
-                     ext_key=r.get("ext_key") or (kis_check_key(r) if (r.get("source") or "kis_check") == "kis_check"
-                                                  else None))
-                for r in rows])
+            rows = [dict({k: v for k, v in r.items() if k != PROPOSED_KEY},
+                         source=r.get("source") or "kis_check") for r in rows]
+            kis = [r for r in rows if r["source"] == "kis_check" and not r.get("ext_key")]
+            if checked and kis:
+                taken = {f.get("ext_key") for f in trade_db.load_cash_flows() if f.get("ext_key")}
+                keys = kis_check_keys(kis, taken)
+            else:
+                keys = [kis_check_key(r) for r in kis]
+            for r, key in zip(kis, keys):
+                r["ext_key"] = key
+            n = trade_db.add_cash_flows([dict(r, ext_key=r.get("ext_key") or None) for r in rows])
         except (sqlite3.Error, ValueError) as e:
             logger.error("Cash flow save failed", exc_info=True)
             self.status_message.emit(tr(f"입출금 저장 실패: {e}", f"Cash flow save failed: {e}"))

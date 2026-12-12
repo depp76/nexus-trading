@@ -30,7 +30,7 @@ from ui.dialogs.stock_ma_consts import (
     _SLOT_RATIOS, _TICK_PT, _INDEX_COLOR, _BUY_COLOR, _BUY_STAR_PT,
 )
 from ui.dialogs.stock_ma_axis import install_month_axis
-from ui.dialogs.stock_ma_helpers import _make_bars, _compact
+from ui.dialogs.stock_ma_helpers import _make_bars, _compact, volume_up
 from ui.colors import PROFIT, LOSS, MA_RAMP, MA_DIV_LONG_COLOR, MA_DIV_NEUTRAL_PCT
 from ui.theme import ACCENT, TEXT, TEXT_MUTED, TEXT_FAINT, LINE, INK_ON_LIGHT
 
@@ -193,8 +193,8 @@ class _PlotMixin:
         """Up/down volume bars in PROFIT/LOSS (issue #1)."""
         ax = self._panel_axes["vol"]
         df = self._df
-        up = df.filter(pl.col("Close") >= pl.col("Open"))
-        down = df.filter(pl.col("Close") < pl.col("Open"))
+        mask = pl.Series(volume_up(self._col("Close"), self._col("Open")))
+        up, down = df.filter(mask), df.filter(~mask)
         width = 0.62
         for part, color, alpha in ((up, PROFIT, 0.55), (down, LOSS, 0.5)):
             if part.height:

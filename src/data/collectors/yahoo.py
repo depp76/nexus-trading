@@ -28,7 +28,7 @@ from data.cache import (
 )
 from data.frames import _to_polars
 from data.indicators import _round_clock, fetch_historical_changes
-from data.history import get_historical_data
+from data.history import get_historical_data, has_fresh_history
 from data.listing import get_nasdaq100, get_stock_listing
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import fetch_naver_us_bps_batch
@@ -282,7 +282,12 @@ def _store_bulk_history(orig_sym: str, single_df, run: _UsBulkRun) -> None:
 
 
 def _prefetch_chunk_history(yf_symbols: list, run: _UsBulkRun) -> None:
-    """Step 0: bulk pre-fetch one chunk's history via yfinance into the staging cache."""
+    """Step 0: bulk pre-fetch one chunk's history via yfinance into the staging cache.
+    Symbols whose history is already fresh in _HIST_CACHE are left out; nothing is
+    downloaded when all of them are."""
+    yf_symbols = [s for s in yf_symbols if not has_fresh_history(s.replace("-", "."), run.start)]
+    if not yf_symbols:
+        return
     try:
         import yfinance as yf
         with run.yf_semaphore:

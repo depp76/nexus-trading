@@ -119,6 +119,16 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # Every test starts with the quote providers in use (docs/ui.md 8.102).
     from data import quotes
     quotes.reset()
+    # Process-wide memos of the data layer start empty (code review 2026-12-12 P2):
+    # the history negative cache and the investor-flow session / recent-check memos.
+    import data.history as history
+    import data.flows as flows
+    monkeypatch.setattr(history, "_EMPTY_AT", {})
+    monkeypatch.setattr(flows, "_SESSION_MEMO", {})
+    monkeypatch.setattr(flows, "_RECENT_CHECKED", {})
+    # ... and the Naver daily-bar feed is in use.
+    from data.collectors import naver as naver_collector
+    naver_collector._DAILY_BREAKER.reset()
     monkeypatch.setitem(globals(), "_settings_ini", str(tmp_path / "qsettings.ini"))
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))

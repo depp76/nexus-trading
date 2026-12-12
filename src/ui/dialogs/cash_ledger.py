@@ -36,7 +36,9 @@ from ui.table_items import NumericItem
 
 logger = logging.getLogger(__name__)
 
-_TITLE = "Trading History"     # message boxes are titled with the tab name (docs/ui.md 8.5)
+# Message boxes are titled with the tab name (docs/ui.md 8.5): the ledger is
+# Total Asset's window since 2026-12-04 (docs/ui.md 8.66).
+_TITLE = "Total Asset"
 
 COLUMNS = [tr("날짜", "Date"), tr("종류", "Kind"), tr("금액", "Amount"), tr("원금", "Principal"),
            tr("출금 누계", "Withdrawn"), tr("CMA 투입금", "CMA In"), tr("메모", "Memo")]
@@ -287,11 +289,11 @@ class CashLedgerDialog(QDialog):
         if reply != QMessageBox.StandardButton.Yes:
             return
         try:
-            for row in targets:
-                trade_db.delete_cash_flow(row["id"])
+            trade_db.delete_cash_flows([row["id"] for row in targets])     # one transaction: all or none
         except sqlite3.Error as e:
             self._db_failed(tr("기록을 삭제하지 못했습니다", "Could not delete the entry"), e)
-        self._reload()       # the rows deleted before a failure are gone: show what is left
+            return
+        self._reload()
 
     def _on_context_menu(self, pos):
         r = self._table.rowAt(pos.y())

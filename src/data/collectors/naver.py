@@ -5,7 +5,7 @@ import re
 import time
 import ast
 import threading
-from datetime import datetime, date as _date
+from datetime import datetime, timedelta, date as _date
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import NamedTuple
 import pandas as pd
@@ -13,7 +13,9 @@ import polars as pl
 import requests
 import logging
 
-from data.cache import PAYLOAD_ERRORS, _KR3Y_CACHE, _KR3Y_LOCK, _NAVER_SESSION, _pdf_is_stale
+from data.cache import (
+    KR_INDEX_ALIASES, PAYLOAD_ERRORS, _KR3Y_CACHE, _KR3Y_LOCK, _NAVER_SESSION, _pdf_is_stale, kr_index_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +28,72 @@ _KR3Y_BASE = "https://m.stock.naver.com/front-api/marketIndex"
 _KR3Y_CODE = "KR3YT=RR"
 _KR3Y_PAGE = 60
 _KR3Y_PAGES = 7          # about 420 sessions: the change table's one year and its 52 weeks
+_KR3Y_REFETCH_TTL = timedelta(minutes=30)
+
+
+class FeedBreaker:
+    """Circuit breaker of one Naver feed, as data.quotes' ProviderHealth: after
+    `fails_to_skip` failed calls in a row the feed is put aside for
+    `retry_after` seconds -- calls are answered empty without a request -- and
+    then one call tries it again; a success brings it back. One WARNING line
+    when it is put aside (with the last error) and one when it is back (with the
+    calls skipped meanwhile); the single failures are DEBUG, so a Universe
+    refresh of hundreds of codes cannot flood the log (code review 2026-12-12 P2)."""
+
+    def __init__(self, name: str, fails_to_skip: int = 3, retry_after: float = 600.0):
+        self.name, self.fails_to_skip, self.retry_after = name, fails_to_skip, retry_after
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        self.fails, self.retry_at, self.skipped, self.trips = 0, 0.0, 0, 0
+
+    def usable(self) -> bool:
+        """True when a call may go out. Once the pause is over, the first caller
+        claims the retry (the next pause starts now), so only one call probes."""
+        with self._lock:
+            if self.fails < self.fails_to_skip:
+                return True
+            now = time.monotonic()
+            if now >= self.retry_at:
+                self.retry_at = now + self.retry_after
+                return True
+            self.skipped += 1
+            return False
+
+    def ok(self) -> None:
+        with self._lock:
+            if self.fails >= self.fails_to_skip:
+                logger.warning("Naver %s feed back; %d calls skipped while it was aside", self.name, self.skipped)
+            self.fails, self.skipped = 0, 0
+
+    def failed(self, error) -> None:
+        with self._lock:
+            self.fails += 1
+            if self.fails < self.fails_to_skip:
+                return
+            self.retry_at = time.monotonic() + self.retry_after
+            if self.fails == self.fails_to_skip:
+                self.trips += 1
+                logger.warning("Naver %s feed failed %d times in a row (last: %s); put aside for %.0f min",
+                               self.name, self.fails, error, self.retry_after / 60)
+            else:
+                logger.warning("Naver %s feed still failing (%s); aside for another %.0f min, %d calls skipped",
+                               self.name, error, self.retry_after / 60, self.skipped)
+
+
+# The siseJson daily bars (_fast_kr_history). While aside a KR code gets an empty
+# frame; data.history's own fallbacks (KIS inside kis_history_fallback(), Yahoo for
+# the KR indices) are what they were when Naver gives nothing.
+_DAILY_BREAKER = FeedBreaker("daily-bar")
 
 
 def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
+    """A KR code's or index's (KOSPI / KOSDAQ) daily bars from Naver's siseJson;
+    an empty frame when Naver has none, the request fails, or the feed is put
+    aside (_DAILY_BREAKER). An answer without bars (an unknown code) is no failure."""
+    if not _DAILY_BREAKER.usable():
+        return pl.DataFrame()
     try:
         start_str = start.replace("-", "")
         end_str = datetime.now().strftime("%Y%m%d")
@@ -72,10 +137,14 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
                     logger.debug("Skipping malformed Naver OHLCV row %r", row, exc_info=True)
             if rows:
                 df = pl.DataFrame(rows)
+                _DAILY_BREAKER.ok()
                 return df.unique(subset=["Date"], keep="last").sort("Date")
     except (*PAYLOAD_ERRORS, SyntaxError) as e:
         # PAYLOAD_ERRORS for the fetch/rows, SyntaxError from ast.literal_eval on a garbled body.
         logger.debug("_fast_kr_history failed for ticker=%s: %s", ticker, e)
+        _DAILY_BREAKER.failed(f"{ticker}: {e}")
+        return pl.DataFrame()
+    _DAILY_BREAKER.ok()
     return pl.DataFrame()
 
 
@@ -137,13 +206,7 @@ def _naver_quote(item: dict, nxt: bool) -> NaverQuote | None:
     return NaverQuote(krx, krx, _naver_traded_on(item))
 
 
-def _naver_quote_price(item: dict, nxt: bool) -> float | None:
-    """The display price of one polling item (see _naver_quote), None when unreadable."""
-    quote = _naver_quote(item, nxt)
-    return None if quote is None else quote.price
-
-
-def fetch_naver_realtime_quotes(tickers: list, nxt: bool = False) -> dict:
+def fetch_naver_realtime_quotes(tickers: list, nxt: bool = False, failed: list | None = None) -> dict:
     """Batch-fetch real-time quotes for Korean stocks using Naver mobile polling API:
     {code: NaverQuote}. `nxt=True` (the live displays of Trading Universe and
     Trading History, docs/ui.md 8.97) takes the NXT price in NXT's pre- /
@@ -154,7 +217,9 @@ def fetch_naver_realtime_quotes(tickers: list, nxt: bool = False) -> dict:
     delisted one): when no chunk answers, the first failure is raised (a
     PAYLOAD_ERRORS member), so data.quotes counts it against Naver; a chunk that
     answers with nothing returns {} (code review/gemini.md 2026-12-08 P1). An
-    item without its code is skipped."""
+    item without its code is skipped. `failed`, when given, receives the codes of
+    the chunks whose request failed while others answered, so data.quotes can
+    ask the next provider for them (code review 2026-12-12 P2)."""
     if not tickers:
         return {}
     chunk_size = 50
@@ -180,25 +245,22 @@ def fetch_naver_realtime_quotes(tickers: list, nxt: bool = False) -> dict:
             return chunk_result, e
         return chunk_result, None
 
-    results, errors, answered = {}, [], 0
+    results, errors, answered, lost = {}, [], 0, []
     with ThreadPoolExecutor(max_workers=min(len(chunks) or 1, 8)) as exe:
-        for chunk_result, error in exe.map(_fetch_chunk, chunks):
+        for chunk, (chunk_result, error) in zip(chunks, exe.map(_fetch_chunk, chunks)):
             results.update(chunk_result)
             if error is None:
                 answered += 1
             else:
                 errors.append(error)
+                lost.extend(c for c in chunk if c not in chunk_result)
     if errors and not answered and not results:
         raise errors[0]
     if errors:
         logger.info("Naver realtime prices: %d of %d chunks failed", len(errors), len(chunks))
+        if failed is not None:
+            failed.extend(lost)
     return results
-
-
-def fetch_naver_realtime_prices(tickers: list, nxt: bool = False) -> dict:
-    """{code: price} of fetch_naver_realtime_quotes: KRX prices; `nxt=True` (the
-    live displays, docs/ui.md 8.97) takes the NXT price in NXT's pre- / after-market."""
-    return {code: quote.price for code, quote in fetch_naver_realtime_quotes(tickers, nxt=nxt).items()}
 
 
 def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
@@ -211,13 +273,7 @@ def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
     """
     if not symbols:
         return {}
-    query_codes = set()
-    for s in symbols:
-        s_clean = str(s).strip().upper()
-        if s_clean in ("KOSPI", "^KS11", "KS11"):
-            query_codes.add("KOSPI")
-        elif s_clean in ("KOSDAQ", "^KQ11", "KQ11"):
-            query_codes.add("KOSDAQ")
+    query_codes = {name for name in map(kr_index_name, symbols) if name}
 
     results, errors = {}, []
     for code in query_codes:
@@ -234,12 +290,8 @@ def fetch_naver_realtime_index_prices(symbols=("KOSPI", "KOSDAQ")) -> dict:
                     if val is None:
                         raise ValueError(f"unusable {item_code} level {raw_val!r}")
                     results[item_code] = val
-                    if item_code == "KOSPI":
-                        results["^KS11"] = val
-                        results["KS11"] = val
-                    elif item_code == "KOSDAQ":
-                        results["^KQ11"] = val
-                        results["KQ11"] = val
+                    for alias in KR_INDEX_ALIASES.get(item_code, ()):
+                        results[alias] = val
         except PAYLOAD_ERRORS as e:
             logger.debug("Failed to fetch Naver realtime index price for %s", code, exc_info=True)
             errors.append(e)
@@ -621,11 +673,21 @@ def get_kr3y_quote() -> tuple[float, _date] | None:
 def _get_kr3y_df():
     """The KR 3-year treasury yield, daily (percent), as a pandas frame indexed
     by Date with a Close column; cached for the day (_pdf_is_stale), the last
-    good series kept when Naver fails."""
+    good series kept when Naver fails. A stale series is asked for again at most
+    every _KR3Y_REFETCH_TTL (code review 2026-12-12 P2: on a weekday without a
+    row -- a KRX holiday, before the first quote, Naver down -- every call read
+    all seven pages again), as _get_jp10y_df does."""
     with _KR3Y_LOCK:
         cached = _KR3Y_CACHE["df"]
         if cached is not None and not _pdf_is_stale(cached):
             return cached
+        # (frame, time) of the last try; it counts only for that same frame object.
+        tried = _KR3Y_CACHE.get("tried")
+        if (cached is not None and tried is not None and tried[0] is cached
+                and datetime.now() - tried[1] < _KR3Y_REFETCH_TTL):
+            return cached
+        if cached is not None:
+            _KR3Y_CACHE["tried"] = (cached, datetime.now())
         try:
             def fetch_page(page):
                 res = _NAVER_SESSION.get(f"{_KR3Y_BASE}/prices", timeout=5, params={
@@ -645,6 +707,7 @@ def _get_kr3y_df():
                 return cached
             hist = pd.DataFrame({"Close": rows}).rename_axis("Date").sort_index()
             _KR3Y_CACHE["df"] = hist
+            _KR3Y_CACHE["tried"] = (hist, datetime.now())
             return hist
         except PAYLOAD_ERRORS as e:
             logger.warning("KR3Y fetch failed, keeping cached series: %s", e)
@@ -783,144 +846,6 @@ def fetch_investor_trend_paged(ticker: str, days: int = 60) -> tuple:
             break
         bizdate = oldest
     return rows[:days], complete
-
-
-def _naver_quarter_periods(info: dict):
-    """(column keys, YYYY-MM-DD period labels) from Naver's trTitleList."""
-    keys = []
-    periods = []
-    for p in info.get('trTitleList', []):
-        keys.append(p['key'])
-        title = p.get('title', '').replace('.', '-')
-        if title.endswith('-'):
-            title = title[:-1]
-        if len(title) == 7:  # YYYY-MM
-            title += '-31'   # roughly end of month
-        periods.append(title)
-    return keys, periods
-
-
-def _naver_quarter_columns(info: dict):
-    """The revenue, operating income and net income column dicts from Naver's rowList."""
-    rev_dict, op_dict, net_dict = {}, {}, {}
-    for row in info.get('rowList', []):
-        if row.get('title') == '매출액':
-            rev_dict = row.get('columns', {})
-        elif row.get('title') == '영업이익':
-            op_dict = row.get('columns', {})
-        elif row.get('title') == '당기순이익':
-            net_dict = row.get('columns', {})
-    return rev_dict, op_dict, net_dict
-
-
-def _naver_quarter_value(d_col: dict, k) -> float:
-    """One Naver figure (100M KRW units) in KRW; 0.0 when missing or '-'."""
-    if k not in d_col:
-        return 0.0
-    v_str = d_col[k].get('value')
-    if not v_str or v_str.strip() == '-':
-        return 0.0
-    return float(v_str.replace(',', '')) * 100000000
-
-
-def _quarter_row(date_str, rev, op, net) -> dict:
-    """One fetch_quarterly_financials row, margins in % of revenue (0.0 without revenue)."""
-    op_margin = (op / rev * 100) if rev else 0.0
-    net_margin = (net / rev * 100) if rev else 0.0
-    return {
-        'Date': date_str,
-        'TotalRevenue': rev,
-        'OperatingIncome': op,
-        'NetIncome': net,
-        'OpMargin': op_margin,
-        'NetMargin': net_margin
-    }
-
-
-def _quarterly_financials_kr(ticker: str):
-    """fetch_quarterly_financials for a KR stock: Naver mobile finance/quarter API."""
-    t_str = ticker.zfill(6)
-    url = f'https://m.stock.naver.com/api/stock/{t_str}/finance/quarter'
-    r = _NAVER_SESSION.get(url, timeout=5)
-    if r.status_code != 200:
-        return []
-    data = r.json()
-    if 'financeInfo' not in data or not data['financeInfo']:
-        return []
-
-    info = data['financeInfo']
-    keys, periods = _naver_quarter_periods(info)
-    rev_dict, op_dict, net_dict = _naver_quarter_columns(info)
-
-    rows = []
-    for i, k in enumerate(keys):
-        rev = _naver_quarter_value(rev_dict, k)
-        op = _naver_quarter_value(op_dict, k)
-        net = _naver_quarter_value(net_dict, k)
-        rows.append(_quarter_row(periods[i], rev, op, net))
-
-    rows.sort(key=lambda x: x['Date'], reverse=True)
-    return rows[:12]
-
-
-def _yq_income_value(row, key) -> float:
-    """One yahooquery income-statement cell as float; 0.0 when missing or NaN."""
-    v = row.get(key, 0)
-    if pd.isna(v):
-        return 0.0
-    return float(v)
-
-
-def _quarterly_financials_us(ticker: str):
-    """fetch_quarterly_financials for a US stock: yahooquery quarterly income statement."""
-    from yahooquery import Ticker
-    t_str = ticker.replace(".", "-")
-    yq_ticker = Ticker(t_str)
-    df = yq_ticker.income_statement("q")
-
-    if isinstance(df, dict) or df is None or getattr(df, 'empty', True):
-        return []
-
-    if 'periodType' in df.columns:
-        df = df[df['periodType'] == '3M']
-
-    if 'asOfDate' in df.columns:
-        df = df.sort_values(by='asOfDate', ascending=False).head(12)
-
-    rows = []
-    for _idx, row in df.iterrows():
-        d_val = row.get('asOfDate', '')
-        if hasattr(d_val, 'strftime'):
-            d_val = d_val.strftime("%Y-%m-%d")
-        else:
-            d_val = str(d_val)[:10]
-
-        rev = _yq_income_value(row, 'TotalRevenue')
-        if rev == 0.0:
-            rev = _yq_income_value(row, 'OperatingRevenue')
-        op = _yq_income_value(row, 'OperatingIncome')
-        net = _yq_income_value(row, 'NetIncome')
-        if net == 0.0:
-            net = _yq_income_value(row, 'NetIncomeCommonStockholders')
-
-        rows.append(_quarter_row(str(d_val), rev, op, net))
-
-    return rows
-
-
-def fetch_quarterly_financials(ticker: str, market: str):
-    """Fetches the last 12 quarters (3 years) of income statement.
-    Korean stocks: Uses Naver Finance Mobile API.
-    US stocks: Uses YahooQuery.
-    """
-    try:
-        if market in ("KOSPI", "KOSDAQ"):
-            return _quarterly_financials_kr(ticker)
-        return _quarterly_financials_us(ticker)
-    except Exception:
-        # boundary: contract is [] on any failure, and the US branch goes through yahooquery, which raises arbitrary types.
-        logger.error("Quarterly financials fetch failed for ticker=%s", ticker, exc_info=True)
-        return []
 
 
 # Naver's daily USD/KRW quotes: the 매매기준율 (base rate) Hana Bank posts, the
