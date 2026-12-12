@@ -132,10 +132,12 @@ def _hex(x) -> str | None:
 
 def entry_label(run) -> str:
     """Short description of a run for the comparison table: the variant's
-    picker title, or the benchmark's own label."""
+    picker title, or the benchmark's label in the UI language (run.label,
+    research.BENCHMARK_LABELS, is the English report's; code review
+    2026-12-12 P2 -- the Korean table showed it in English)."""
     if run.kind == "strategy" and run.id in VARIANTS:
         return describe_variant(run.id).title
-    return run.label
+    return run_label(run)
 
 
 # Korean forms of research.BENCHMARK_LABELS (whose English stays the report's

@@ -34,7 +34,7 @@ from datetime import date, datetime
 
 from html import escape
 
-from PyQt6.QtCore import Qt, QDate, QSize
+from PyQt6.QtCore import Qt, QDate, QDateTime, QSize, QTime, QTimer
 from PyQt6.QtGui import QBrush, QColor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox, QComboBox, QPushButton,
@@ -82,10 +82,12 @@ _DEV_START = date(2021, 1, 1)      # the development window's default start (spe
 _GAP = 12               # between toolbar groups (strategy_run_settings_ui.md 1)
 _DATE_ERROR = tr("시작일이 종료일보다 앞이어야 합니다", "Start must be before End")
 _RULES_REQUIRED = tr("매매전략에서 규칙을 1개 이상 선택하세요", "Select at least one rule in Trading Strategy")
+# The saved markdown report stays English in either UI language (CLAUDE.md
+# conventions), so its header line takes the English form (code review 2026-12-12 P2).
+_HOLDOUT_NOTE_EN = (f"This result includes the hold-out (after {DEV_END:%Y-%m-%d}). Treat the spec 6-5 hold-out "
+                    "as opened by this run (trend_following.md 9-23).")
 _HOLDOUT_NOTE = tr(f"홀드아웃 구간({DEV_END:%Y-%m-%d} 이후)이 포함된 결과입니다. 스펙 6-5의 홀드아웃은 이 실행으로 열린 것으로 "
-                   "봐야 합니다 (trend_following.md 9-23).",
-                   f"This result includes the hold-out (after {DEV_END:%Y-%m-%d}). Treat the spec 6-5 hold-out "
-                   "as opened by this run (trend_following.md 9-23).")
+                   "봐야 합니다 (trend_following.md 9-23).", _HOLDOUT_NOTE_EN)
 _TRADES_EMPTY = tr("백테스트를 실행하면 선택한 규칙의 매매 내역이 나옵니다", "Run Backtest to list the selected rule's trades")
 _TRADES_EMPTY_BM = tr("벤치마크는 매매 내역이 없습니다. 전략 변형을 고르세요",
                       "Benchmarks have no trades; pick a strategy variant")
@@ -362,6 +364,13 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
             de.setCalendarPopup(True)
             de.setDisplayFormat("yyyy-MM-dd")
             de.setMaximumDate(today)
+        # The upper bound is today's date, not the day the tab was built: a
+        # window left open past midnight could not pick the new day (code
+        # review 2026-12-12 P2). Raised at midnight and whenever the tab shows.
+        self._midnight_timer = QTimer(self)
+        self._midnight_timer.setSingleShot(True)
+        self._midnight_timer.timeout.connect(self.refresh_date_bounds)
+        self._arm_midnight_timer()
         date_w = max(de.sizeHint().width() for de in (self.start_edit, self.end_edit))
         for de in (self.start_edit, self.end_edit):
             de.setFixedWidth(date_w)
@@ -481,6 +490,23 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
             self.market_buttons[market].setChecked(True)     # at least one market stays selected
             return
         self._on_form_changed()
+
+    def refresh_date_bounds(self) -> None:
+        """Move the period's upper bound to today (the dates keep their values)."""
+        today = QDate.currentDate()
+        for de in (self.start_edit, self.end_edit):
+            if de.maximumDate() != today:
+                de.setMaximumDate(today)
+        self._arm_midnight_timer()
+
+    def _arm_midnight_timer(self) -> None:
+        now = QDateTime.currentDateTime()
+        midnight = QDateTime(now.date().addDays(1), QTime(0, 0))
+        self._midnight_timer.start(max(1000, now.msecsTo(midnight) + 1000))
+
+    def showEvent(self, event):  # noqa: N802 -- Qt override
+        super().showEvent(event)
+        self.refresh_date_bounds()
 
     def includes_holdout(self) -> bool:
         return self.end_edit.date().toPyDate() > DEV_END
@@ -1416,7 +1442,7 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
             return
         try:
             with open(path, "w", encoding="utf-8") as f:
-                header = [f"- **{_HOLDOUT_NOTE}**"] if self._result.request.allow_holdout else None
+                header = [f"- **{_HOLDOUT_NOTE_EN}**"] if self._result.request.allow_holdout else None
                 f.write(self._result.to_markdown(header))
             self.status_lbl.setText(tr(f"리포트 저장됨: {path}", f"Report saved: {path}"))
         except Exception as e:  # boundary: UI action; any failure is shown in the status line

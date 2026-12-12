@@ -740,13 +740,33 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         # The rows a cash check left for the user are plain dicts; without this
         # they would be gone until the next check.
         state = {"currency": self._currency, "cash_pending": [dict(r) for r in self._cash_pending],
-                 "cash_summary": self._cash_summary, "loaded": self._loaded_once}
+                 "cash_summary": self._cash_summary, "loaded": self._loaded_once,
+                 # The open sub-tab and the tables' sorts (code review 2026-12-12 P2):
+                 # the new window opened on 주간 with the default sorts.
+                 "sub_tab": self._tabs.currentIndex(),
+                 "weekly_sort": self._sort_of(self._table),
+                 "stock_sort": self._sort_of(self._stock_table) if self._stock_sorted else None}
         if self._cash_pending and self._cash_result is not None:
             state["cash_result"] = self._cash_result     # what the pending rows are re-checked with
         return state
 
+    @staticmethod
+    def _sort_of(table) -> tuple[int, int]:
+        hdr = table.horizontalHeader()
+        return hdr.sortIndicatorSection(), hdr.sortIndicatorOrder().value
+
     def import_state(self, state: dict) -> None:
         self._set_currency(state.get("currency", "KRW"))
+        if state.get("weekly_sort"):
+            col, order = state["weekly_sort"]
+            self._table.horizontalHeader().setSortIndicator(col, Qt.SortOrder(order))
+        if state.get("stock_sort"):
+            # Kept as the user left it: the first fill does not apply the default.
+            col, order = state["stock_sort"]
+            self._stock_table.horizontalHeader().setSortIndicator(col, Qt.SortOrder(order))
+            self._stock_sorted = True
+        if state.get("sub_tab") is not None:
+            self._tabs.setCurrentIndex(state["sub_tab"])
         if state.get("cash_pending"):
             self._cash_summary = state.get("cash_summary", "")
             self._cash_result = state.get("cash_result")

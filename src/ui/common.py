@@ -413,13 +413,18 @@ class ProgressLabel(QLabel):
     line comes and goes -- in a hide-when-empty footer row (History, Total
     Assets) it made the table one row shorter for 5 s every minute."""
 
-    SAMPLE = "Yahoo Finance 응답 기다리는 중..."   # sets the width: the longest usual line
+    @staticmethod
+    def sample() -> str:
+        """The text that sets the width: the longest usual line, in the UI
+        language (the Korean one alone left the English line elided; code
+        review 2026-12-12 P2)."""
+        return tr("Yahoo Finance 응답 기다리는 중...", "Waiting for Yahoo Finance response...")
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("faint")
         self.setFont(create_font(FONT_BODY, style_name="Semilight"))
-        self.setFixedWidth(self.fontMetrics().horizontalAdvance(self.SAMPLE) + 8)
+        self.setFixedWidth(self.fontMetrics().horizontalAdvance(self.sample()) + 8)
         self._full = ""
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)

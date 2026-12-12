@@ -120,6 +120,13 @@ _STALE_STATES = ((True, tr("시세(30일)", "Prices (30d)")), (False, tr("시세
 _GROUP_GAP = 12      # between toolbar groups (docs/ui.md 8.17: 12~16px)
 
 
+def _stock_key(rec) -> tuple:
+    """Which stock a trade row is, for "종목 거래 이력": its ticker
+    (case-insensitive), or its company name when it has no ticker."""
+    ticker = str(rec.get("ticker") or "").strip().upper()
+    return ("ticker", ticker) if ticker else ("company", rec.get("company", ""))
+
+
 def _buy_order_key(row) -> tuple:
     """Sort key of a (kind, rec) table row: buy date, then the DB id (entry order)."""
     rec = row[1]
@@ -376,7 +383,13 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
                 "exact": self._stock_filter_exact,
                 # The unattended KIS sync's spacing: without it the new window
                 # queried KIS on its first tick (code review 2026-12-09).
-                "kis_auto_last": self._kis_auto_last}
+                "kis_auto_last": self._kis_auto_last,
+                # A failed start-up KIS 조회's retries (code review 2026-12-12 P2):
+                # a retry waiting on its timer, or the start-up query itself
+                # still running (the switch stops it), was dropped.
+                "kis_start_retries": self._kis_start_retries,
+                "kis_retry_pending": self._kis_retry_timer.isActive() or (
+                    self._kis_startup and self._deposit_thread is not None and self._deposit_thread.isRunning())}
 
     def show_stock_trades(self, ticker: str) -> None:
         """Total Asset's 종목별 row asked for its trades (docs/ui.md 8.52): every
@@ -405,6 +418,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._stock_filter_exact = state.get("exact", False)
         if state.get("kis_auto_last") is not None:
             self._kis_auto_last = state["kis_auto_last"]
+        self._kis_start_retries = state.get("kis_start_retries", self._kis_start_retries)
+        if state.get("kis_retry_pending"):
+            self._kis_retry_timer.start()
         self._filter_chip.setText(f"{self._stock_filter} ✕")
         self._filter_chip.setVisible(bool(self._stock_filter))
         self._hide_stale_closed = state["hide_stale"]
@@ -472,11 +488,12 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # The stock's trade history (2026-11-16): it used to open only from
         # the removed holdings combo (open rows) and Search button (closed rows).
         history_action = menu.addAction(tr("종목 거래 이력", "Stock Trade History"))
-        history_action.setEnabled(len({rec.get("company", "") for _, rec in targets}) == 1)
+        history_action.setEnabled(len({_stock_key(rec) for _, rec in targets}) == 1)
         chosen = menu.exec(self._table.viewport().mapToGlobal(pos))
         if chosen is history_action:
             kind, rec = targets[0]
-            self._show_stock_history(rec.get("company", ""), is_open=(kind == "open"))
+            self._show_stock_history(rec.get("company", ""), is_open=(kind == "open"),
+                                     ticker=str(rec.get("ticker") or ""))
 
     def _fit_columns(self):
         """Set column widths to fill the viewport without horizontal scrolling
@@ -1198,20 +1215,29 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         set_kpi("pos_pl_pct", f"{rate:+.1f}%" if cost > 0 else "-", rate_color if cost > 0 else None,
                 tooltip=tr(f"주식 손익 ÷ 매입 원가 {cost:,.0f}", f"Stock P/L ÷ cost {cost:,.0f}"))
 
-    def _stock_history_rows(self, company: str, is_open: bool):
+    def _stock_history_rows(self, company: str, is_open: bool, ticker: str = ""):
         """(matches, total P/L, total buy, total sell) of one company's closed
-        trades, or of its open lots valued at the current price."""
+        trades, or of its open lots valued at the current price. With a
+        `ticker` the trades are that code's, whatever name each was entered
+        under (code review 2026-12-12 P2: grouped by name, a renamed company's
+        older trades were left out and two codes of one name mixed)."""
+        key = _stock_key({"ticker": ticker, "company": company})
+
+        def same(item) -> bool:
+            return (_stock_key(item) == key if ticker.strip()
+                    else item.get("company", "") == company)
+
         matches, total_pl, total_buy, total_sell = [], 0.0, 0.0, 0.0
         if not is_open:
             for item in self._closed_data:
-                if item.get("company", "") == company:
+                if same(item):
                     matches.append(item)
                     total_pl += float(item.get("pl", 0.0))
                     total_buy += float(item.get("buy_amount", 0.0))
                     total_sell += float(item.get("sell_amount", 0.0))
             return matches, total_pl, total_buy, total_sell
         for item in self._open_data:
-            if item.get("company", "") != company:
+            if not same(item):
                 continue
             rec = item.copy()
             curr_price = float(rec.get("curr_price", 0.0))
@@ -1229,10 +1255,11 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             total_sell += eval_amt
         return matches, total_pl, total_buy, total_sell
 
-    def _show_stock_history(self, company: str, is_open: bool):
-        """The table's "종목 거래 이력": closed trades of a closed row's company,
-        open lots (at the current price) of an open row's company."""
-        matches, total_pl, total_buy, total_sell = self._stock_history_rows(company, is_open)
+    def _show_stock_history(self, company: str, is_open: bool, ticker: str = ""):
+        """The table's "종목 거래 이력": closed trades of a closed row's stock,
+        open lots (at the current price) of an open row's stock -- by ticker
+        when the row has one, else by company name."""
+        matches, total_pl, total_buy, total_sell = self._stock_history_rows(company, is_open, ticker)
         if not matches:
             self.status_message.emit(tr(f"'{company}'의 거래가 없습니다", f"No trades found for '{company}'"))
             return

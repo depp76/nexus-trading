@@ -594,7 +594,9 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
             with patch("ui.trend_following_tab.QFileDialog.getSaveFileName", return_value=(path, "")):
                 tab._on_save_clicked()
             with open(path, encoding="utf-8") as f:
-                self.assertIn("홀드아웃 구간", f.read())
+                # The saved report is English in either UI language (CLAUDE.md
+                # conventions; code review 2026-12-12 P2): the English note.
+                self.assertIn("This result includes the hold-out", f.read())
 
     def test_thread_passes_the_holdout_switch_to_the_loader(self):
         from threads.strategy_threads import TrendFollowingResearchThread
