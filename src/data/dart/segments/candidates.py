@@ -40,6 +40,10 @@ class Candidate:
         # residual (choose_biz): not a column whose period is unstated beside one
         # that names the current period (code review fable 2026-12-09 #3).
         self.residual_ok = True
+        # The length in months of the fiscal year the report closes: 12, or a
+        # short year's own length (fiscal_period), which its annual report's
+        # cumulative XBRL context covers (review fable 2026-12-12 P2).
+        self.year_months = 12
 
     def open_basis(self, fiscal_q: int | None = None) -> bool:
         """Whether nothing says if the amounts are the quarter's or the
@@ -79,9 +83,10 @@ class Candidate:
         if self.when == "prev":
             return ()
         if self.months is not None:
+            ytd_months = self.year_months if fiscal_q == 4 else 3 * (fiscal_q or 0)
             if self.months == 3:
-                return ("q", "ytd") if fiscal_q == 1 else ("q",)
-            return ("ytd",) if fiscal_q is None or self.months == 3 * fiscal_q else ()
+                return ("q", "ytd") if fiscal_q == 1 or ytd_months == 3 else ("q",)
+            return ("ytd",) if fiscal_q is None or self.months == ytd_months else ()
         if self.span == "q":
             return ("q", "ytd") if fiscal_q == 1 else ("q",)
         if self.span == "ytd":

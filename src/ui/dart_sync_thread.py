@@ -88,8 +88,11 @@ class DartSyncThread(QThread):
             if info.get("calls_left", 1) <= 0:
                 out["status"] = "limit"       # today's calls are spent: nothing can be fetched before midnight
                 return
+            due_error = info.get("last_auto_error")
+            if due_error is None:
+                due_error = info.get("last_error")
             if not self.force and not self._due(info.get("last_run"), info.get("last_status"), dart_sync.kst_now(),
-                                                self.at_start, info.get("last_error")):
+                                                self.at_start, due_error):
                 out["status"] = "not_due"
                 return
             self.started_info.emit(info)

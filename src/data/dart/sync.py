@@ -138,6 +138,7 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
     Read-only (no write lock; review_agy H1); without a dart.db, the empty state."""
     today = today or kst_now().date()
     empty = {"last_run": None, "last_status": None, "last_calls": None, "last_added": None, "last_error": None,
+             "last_auto_error": None,
              "last_trigger": None, "last_run_status": None, "list_done": False, "periods_total": 0,
              "periods_pending": 0, "calls_today": 0, "calls_left": DAILY_LIMIT}
     conn = open_readonly(db_path or paths.DART_DB_FILE)
@@ -145,15 +146,20 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
         return empty
     try:
         first = first_fiscal_year(today, years)
+        # A correction awaiting its numbers counts as missing only while it is
+        # still asked for (_pending_sql); one past CORRECTION_GIVE_UP_DAYS is
+        # never asked again and stayed "still to fetch" for good (review fable
+        # 2026-12-12 P2).
+        give_up = (today - _dt.timedelta(days=CORRECTION_GIVE_UP_DAYS)).isoformat()
         run = conn.execute("SELECT status, calls, filings_added, error, finished_at, trigger FROM sync_run "
                            "WHERE status NOT IN ('running', 'skipped') ORDER BY started_at DESC LIMIT 1").fetchone()
         total, pending = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(p.missing > 0), 0) FROM ("
             " SELECT f.corp_code, f.bsns_year, f.reprt_code,"
-            " SUM(x.rcept_no IS NULL OR x.status = 'awaiting_correction') AS missing"
+            " SUM(x.rcept_no IS NULL OR (x.status = 'awaiting_correction' AND f.rcept_dt >= ?)) AS missing"
             " FROM filing f LEFT JOIN company c ON c.corp_code = f.corp_code"
             " LEFT JOIN fin_fetch x ON x.rcept_no = f.rcept_no WHERE f.bsns_year >= ? AND c.unsupported IS NULL"
-            " GROUP BY f.corp_code, f.bsns_year, f.reprt_code) p", (first,)).fetchone()
+            " GROUP BY f.corp_code, f.bsns_year, f.reprt_code) p", (give_up, first)).fetchone()
         used = calls_today(conn, today.isoformat())
         return {
             "last_run": get_state(conn, "last_run"),
@@ -163,6 +169,9 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
             "last_error": run["error"] if run else None,
             "last_trigger": run["trigger"] if run else None,
             "last_run_status": run["status"] if run else None,
+            # The error of the run last_run / last_status describe (None in a
+            # file written before it was kept: last_error stands in).
+            "last_auto_error": get_state(conn, "last_run_error"),
             "list_done": get_state(conn, "list_backfill_done") == "1",
             "periods_total": int(total or 0),
             "periods_pending": int(pending or 0),
@@ -320,8 +329,16 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
                                   f"{job.segments_unreadable} segment (marked 'error', see the log)")
                 calls = getattr(client, "calls", 0)
                 pending = job.pending_count()
-                set_state(conn, "last_run", kst_now().isoformat(timespec="seconds"))
-                set_state(conn, "last_run_status", status)
+                if mode == "auto" and not tickers:
+                    # Only the full collection is the evening run is_due looks
+                    # for: a manual --backfill / --segments / --tickers run after
+                    # 19:00 kept the app from catching the day's filings until the
+                    # next evening (review fable 2026-12-12 P2). Its error goes
+                    # with it, so is_due never pairs this run's status with
+                    # another run's error.
+                    set_state(conn, "last_run", kst_now().isoformat(timespec="seconds"))
+                    set_state(conn, "last_run_status", status)
+                    set_state(conn, "last_run_error", error or "")
                 _prune_fetch_log(conn)
                 _record_run(conn, run_id, trigger, mode, status, calls, job.filings_added, error, finished=True)
                 return SyncResult(status, run_id, calls, job.filings_added, job.periods_fetched, pending, error,
@@ -953,10 +970,19 @@ class _Job:
         period_end = f"{parsed[1]:04d}-{parsed[2]:02d}" if parsed else None
         rq, ry, fs_div = rev["value_q"], rev["value_ytd"], rev["fs_div"]
         cache = self._cache_dir()
+        year_months = self._year_months(corp, fy) if q == 4 else 12
+
+        def in_year(cands):
+            # A short fiscal year's annual XBRL context covers that year's
+            # months, not 12: checked as the cumulative (review fable 2026-12-12 P2).
+            for c in cands:
+                c.year_months = year_months
+            return cands
+
         # A result of the parser version before is kept when it has no segments
         # or they reconcile; only a package that did not add up is asked for again.
-        xc = seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache, period_end=period_end,
-                            accept=lambda old: not old or seg.choose(old, rq, ry, q)[3] == "ok")
+        xc = in_year(seg.fetch_xbrl(self.client, rcept, reprt, fs_div, cache, period_end=period_end,
+                                    accept=lambda old: not old or seg.choose(in_year(old), rq, ry, q)[3] == "ok"))
         self._check()
         dc, single, bc, tc = seg.fetch_document(self.client, rcept, fs_div, cache,
                                                 first_year=self._first_year(parsed, corp, fy, q))
@@ -983,12 +1009,15 @@ class _Job:
         length for its annual report), for the business section's columns."""
         if not parsed:
             return None
-        months = 3 * q
-        if q == 4:
-            row = self.conn.execute("SELECT months FROM fiscal_period WHERE corp_code = ? AND fiscal_year = ?",
-                                    (corp, fy)).fetchone()
-            months = row[0] if row and row[0] else 12
+        months = self._year_months(corp, fy) if q == 4 else 3 * q
         return (parsed[1] * 12 + parsed[2] - months) // 12
+
+    def _year_months(self, corp, fy) -> int:
+        """The length of a fiscal year in months: a short year's own
+        (fiscal_period), else 12."""
+        row = self.conn.execute("SELECT months FROM fiscal_period WHERE corp_code = ? AND fiscal_year = ?",
+                                (corp, fy)).fetchone()
+        return row[0] if row and row[0] else 12
 
     def _segment_revenue(self, corp, fy, q, rcept) -> tuple:
         """("ok", the revenue row the receipt's segments are checked against),
