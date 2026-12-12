@@ -70,6 +70,7 @@ from data.dart.query import company_financials
 from data.market import (
     INDEX_TICKERS,
     MARKET_INDEX_MARKETS,
+    attach_equal_weight,
     attach_market_index,
     fetch_index_members,
     fetch_market_data,
@@ -79,4 +80,5 @@ from data.market import (
     fetch_stock_ma_multi,
     fetch_major_indices_as_stocks,
     refresh_close_only_rows,
+    yahoo_company_name,
 )

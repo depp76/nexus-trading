@@ -190,23 +190,10 @@ class StockMaThread(QThread):
         # MA20 feeds the MA20 divergence ratio; the chart's lines are the SMA columns.
         df, err = fetch_stock_ma_multi(self.ticker, self.market, windows=(20,))
 
-        # --- Add Equal Weight Index for KOSPI ---
-        if self.ticker in ("KS11", "^KS11") and df is not None and not df.is_empty():
-            try:
-                import FinanceDataReader as fdr
-                import polars as pl
-                from data_fetcher import _to_polars
-                first_date_str = df.get_column("Date")[0].strftime("%Y-%m-%d")
-                ew_pd = fdr.DataReader("252650", first_date_str)
-                if not ew_pd.empty:
-                    ew_df = _to_polars(ew_pd)
-                    if not ew_df.is_empty() and "Close" in ew_df.columns:
-                        ew_df = ew_df.select([pl.col("Date"), pl.col("Close").alias("EqualWeight")])
-                        df = df.join(ew_df, on="Date", how="left")
-            except Exception as e:
-                # kept broad: FinanceDataReader raises arbitrary third-party exception types.
-                logger.warning("Error fetching KODEX 200 EW: %s", e, exc_info=True)
-        # ----------------------------------------
+        # The KODEX 200 equal-weight line on the KOSPI chart (data.market).
+        if self.ticker in ("KS11", "^KS11"):
+            from data_fetcher import attach_equal_weight
+            df = attach_equal_weight(df)
 
         # The index of the stock's market, for the chart's "시장지수" toggle.
         if self.market in MARKET_INDEX_MARKETS and df is not None:

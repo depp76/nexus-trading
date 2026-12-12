@@ -18,6 +18,7 @@ from data_fetcher import (
     fetch_market_data,
     fetch_single_stock,
     _fetch_naver_info,
+    yahoo_company_name,
     INDEX_TICKERS,
 )
 
@@ -55,7 +56,7 @@ class SingleStockFetchThread(QThread):
 class TickerValidateThread(QThread):
     """Resolve a ticker's display name for TradeEntryDialog without blocking the UI.
 
-    Tries fetch_single_stock first, then falls back to yahooquery, then (for
+    Tries fetch_single_stock first, then falls back to Yahoo (data.market.yahoo_company_name), then (for
     KOSPI/KOSDAQ) Naver — the same three-source chain TradeEntryDialog.on_save()
     used to run synchronously on the UI thread.
     """
@@ -78,25 +79,10 @@ class TickerValidateThread(QThread):
                 company = res.get("name", ticker)
 
             if not is_valid or company == ticker or company.upper() == ticker.upper():
-                try:
-                    from yahooquery import Ticker as YQTicker
-                    yf_sym = ticker
-                    if market == "KOSPI":
-                        yf_sym = f"{ticker}.KS"
-                    elif market == "KOSDAQ":
-                        yf_sym = f"{ticker}.KQ"
-                    elif "." in ticker:
-                        yf_sym = ticker.replace(".", "-")
-
-                    qt = YQTicker(yf_sym).quote_type
-                    if qt and isinstance(qt, dict) and yf_sym in qt and isinstance(qt[yf_sym], dict):
-                        fetched = qt[yf_sym].get('longName') or qt[yf_sym].get('shortName')
-                        if fetched:
-                            company = fetched
-                            is_valid = True
-                except Exception:
-                    # kept broad: yahooquery raises arbitrary third-party exception types.
-                    logger.debug("yahooquery company-name lookup failed for ticker=%s", ticker, exc_info=True)
+                fetched = yahoo_company_name(market, ticker)
+                if fetched:
+                    company = fetched
+                    is_valid = True
 
             if (not is_valid or company == ticker or company.upper() == ticker.upper()) and market in ("KOSPI", "KOSDAQ"):
                 try:

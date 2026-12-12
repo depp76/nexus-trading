@@ -497,6 +497,30 @@ def _yq_name_and_marcap(ticker, yf_symbol, name, usd_marcap):
     return name, usd_marcap
 
 
+def yahoo_company_name(market: str, ticker: str) -> str | None:
+    """The long (else short) name Yahoo's quoteType gives `ticker`, asked by
+    its Yahoo symbol (KOSPI .KS, KOSDAQ .KQ, BRK.B as BRK-B); None when
+    Yahoo has none or the call fails. TickerValidateThread's second source;
+    it called yahooquery itself until the code review of 2026-12-12 (P2)."""
+    if market == "KOSPI":
+        symbol = f"{ticker}.KS"
+    elif market == "KOSDAQ":
+        symbol = f"{ticker}.KQ"
+    else:
+        symbol = ticker.replace(".", "-")
+    try:
+        from yahooquery import Ticker as YQTicker
+        qt = YQTicker(symbol).quote_type
+    except Exception:
+        # kept broad: yahooquery raises arbitrary third-party exception types.
+        logger.debug("yahooquery company-name lookup failed for ticker=%s", ticker, exc_info=True)
+        return None
+    row = qt.get(symbol) if isinstance(qt, dict) else None
+    if not isinstance(row, dict):
+        return None
+    return row.get('longName') or row.get('shortName') or None
+
+
 def _info_price(inf):
     return (inf.get('currentPrice') or inf.get('regularMarketPrice')) if isinstance(inf, dict) else None
 
@@ -832,6 +856,28 @@ def attach_market_index(df: pl.DataFrame, market: str) -> pl.DataFrame:
     except Exception:
         # kept broad: FinanceDataReader raises arbitrary third-party exception types.
         logger.warning("attach_market_index failed for market=%s", market, exc_info=True)
+        return df
+
+
+KOSPI_EQUAL_WEIGHT_CODE = "252650"   # KODEX 200 equal-weight ETF: the KOSPI chart's EqualWeight line
+
+
+def attach_equal_weight(df: pl.DataFrame) -> pl.DataFrame:
+    """`df` (KOSPI's daily frame) with an "EqualWeight" column: the close of
+    the KODEX 200 equal-weight ETF on each of its dates (FinanceDataReader).
+    Returned unchanged when the series cannot be loaded. StockMaThread called
+    FinanceDataReader itself until the code review of 2026-12-12 (P2)."""
+    if df is None or df.is_empty() or "Date" not in df.columns:
+        return df
+    try:
+        first = df.get_column("Date")[0].strftime("%Y-%m-%d")
+        ew_df = _to_polars(fdr.DataReader(KOSPI_EQUAL_WEIGHT_CODE, first))
+        if ew_df.is_empty() or "Close" not in ew_df.columns:
+            return df
+        return df.join(ew_df.select([pl.col("Date"), pl.col("Close").alias("EqualWeight")]), on="Date", how="left")
+    except Exception:
+        # kept broad: FinanceDataReader raises arbitrary third-party exception types.
+        logger.warning("Error fetching KODEX 200 EW", exc_info=True)
         return df
 
 

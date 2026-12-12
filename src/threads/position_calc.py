@@ -1,5 +1,5 @@
 """threads/position_calc.py — the pure parts of PositionPriceFetchThread (no Qt,
-no network): matching a position's name to a listing row, the Yahoo symbols
+no network): matching a position's code or name to a listing row, the Yahoo symbols
 of the names no listing matched, and one position's price / P/L row.
 
 Moved out of the thread class on 2026-12-03 (code review gemini.md #1) so they
@@ -34,6 +34,25 @@ def match_listing(name: str, df_krx, df_etf):
     market = row.iloc[0].get('Market', 'KRX') if 'Market' in row.columns else 'ETF'
     if "KOSDAQ GLOBAL" in market:
         market = "KOSDAQ"
+    return {"code": code, "market": market}
+
+
+def match_code(code: str, df_krx, df_etf) -> dict:
+    """{"code", "market"} for a KR `code` whose trade has no market: the
+    market of its KRX listing row ("ETF" for an ETF listing row, "" when
+    neither listing has it). Matched by the code only -- a name match
+    (match_listing) could pick another stock whose name contains this one's
+    and write its ticker into the trade (code review 2026-12-12 P2)."""
+    market = ""
+    if 'Code' in df_krx.columns:
+        row = df_krx[df_krx['Code'].astype(str) == code]
+        if not row.empty:
+            market = str(row.iloc[0].get('Market', '') or '') if 'Market' in row.columns else ''
+            if "KOSDAQ" in market.upper():
+                market = "KOSDAQ"
+            return {"code": code, "market": market}
+    if 'Symbol' in df_etf.columns and not df_etf[df_etf['Symbol'].astype(str) == code].empty:
+        market = "ETF"
     return {"code": code, "market": market}
 
 
