@@ -465,8 +465,10 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
     def export_state(self) -> dict:
         # The failures too (code review/gemini.md 2026-12-05 P1): a language
         # switch must not hide that the last update failed.
+        # The weekly MWR cache too: without it the new tab solved every week's
+        # XIRR again on the UI thread (~0.1 s for two years; perf review 2026-12-12).
         return {"rows": self._rows, "result": self._result, "market_error": self._market_error,
-                "asset_error": self._asset_error}
+                "asset_error": self._asset_error, "mwr_cache": self._mwr_cache}
 
     def import_state(self, state: dict) -> None:
         state = state or {}
@@ -477,6 +479,8 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             self._render_market()
         if state.get("result") is not None:
             self._result = state["result"]
+        if state.get("mwr_cache") is not None:
+            self._mwr_cache = state["mwr_cache"]      # _perf_series still checks it against the result
         self._asset_error = state.get("asset_error", "")
         if state.get("result") is not None or self._asset_error:
             self._render_assets()

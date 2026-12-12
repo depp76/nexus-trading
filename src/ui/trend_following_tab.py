@@ -247,6 +247,10 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
         self._sel_ids: list[str] = []
         self._sel_id: str | None = None
         self._syncing = False
+        # import_state() holds the chart redraws of populate / set_cost /
+        # set_selection / the show-all toggle and draws once at its end.
+        self._hold_redraw = False
+        self._redraw_pending = False
         # The Sharpe target the shown result is judged against, and the form's
         # value captured at Run for the result that run will bring.
         self.target_sharpe = DEFAULT_TARGET_SHARPE
@@ -843,20 +847,29 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
         if result is not None:
             # Redraw the last finished result in the new language, as a run's
             # finish does (_on_research_finished), then its view selection.
-            self._result = result
-            self.save_btn.setEnabled(True)
-            self.set_target_sharpe(state["target_sharpe"])
-            self.populate(result)
-            if state.get("mult") is not None:
-                self.set_cost(state["mult"])
-            if state.get("sel_ids"):
-                self.set_selection(state["sel_ids"], focus=state.get("sel_id"))
-            self._update_basis()
-            self._update_pending()
-            self._show_warnings(result)
-            self.show_all_cb.setChecked(bool(state.get("show_all", self.show_all_cb.isChecked())))
-            if state.get("result_tab") is not None:
-                self.result_tabs.setCurrentIndex(state["result_tab"])
+            # populate, set_cost, set_selection and the show-all toggle each
+            # redrew the chart; it is drawn once, from the final selection
+            # (perf review 2026-12-12).
+            self._hold_redraw, self._redraw_pending = True, False
+            try:
+                self._result = result
+                self.save_btn.setEnabled(True)
+                self.set_target_sharpe(state["target_sharpe"])
+                self.populate(result)
+                if state.get("mult") is not None:
+                    self.set_cost(state["mult"])
+                if state.get("sel_ids"):
+                    self.set_selection(state["sel_ids"], focus=state.get("sel_id"))
+                self._update_basis()
+                self._update_pending()
+                self._show_warnings(result)
+                self.show_all_cb.setChecked(bool(state.get("show_all", self.show_all_cb.isChecked())))
+                if state.get("result_tab") is not None:
+                    self.result_tabs.setCurrentIndex(state["result_tab"])
+            finally:
+                self._hold_redraw = False
+            if self._redraw_pending:
+                self._redraw_chart()
         self._update_run_state()
 
     def set_conditions(self, conditions: TrendConditions) -> None:
@@ -1301,6 +1314,10 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
         SERIES_PALETTE hue each in selection order; the focus is thickest, drawn
         last and filled in the drawdown panel. "전체 표시" adds the unselected
         runs as thin grey lines."""
+        if self._hold_redraw:
+            self._redraw_pending = True
+            return
+        self._redraw_pending = False
         run = self.selected_run()
         if run is None:
             return
