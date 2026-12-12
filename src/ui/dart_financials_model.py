@@ -96,8 +96,25 @@ def quarter_rows(data: dict) -> list[dict]:
             "fs_div": present[0]["fs_div"], "currency": present[0].get("currency") or "KRW",
             "ytd": {k: (x["value_ytd"] if x else None) for k, x in (("revenue", rev), ("op_income", op),
                                                                      ("net_income", ni))},
+            "annual_restated": _annual_restated(fq, rev, by.get((fy, 3), {}).get("revenue")),
         })
     return out
+
+
+def _annual_restated(fq: int, rev: dict | None, q3: dict | None) -> bool:
+    """Whether a computed Q4's revenue cannot be had because the annual total
+    is below the Q3 cumulative on the same basis: the annual report restated
+    the year (a business sold or split off and moved to discontinued
+    operations, a changed revenue definition). The data layer stores that Q4
+    revenue empty (data.dart.financials.derive_q4, docs/ui.md 8.144); a file
+    not yet migrated still has it negative. The tab marks the empty bar
+    "연간 재작성" (docs/ui.md 8.145)."""
+    if fq != 4 or not rev or not rev.get("derived") or not q3:
+        return False
+    annual, cum = rev.get("value_ytd"), q3.get("value_ytd")
+    if annual is None or cum is None or not same_basis(rev, q3):
+        return False
+    return cum > annual
 
 
 def same_basis(a: dict, b: dict) -> bool:
@@ -127,6 +144,9 @@ def derived_issue(r: dict) -> str | None:
         return None
     if r.get("lookahead"):
         return tr("사업보고서 이후 정정된 3분기로 계산", "computed from a Q3 corrected after the annual report")
+    if r.get("annual_restated"):
+        return tr("연간 재작성: 연간 매출 < 3분기 누적이라 4분기 매출을 계산할 수 없음",
+                  "annual restated: the annual revenue is below the Q3 cumulative, so there is no Q4 revenue")
     if r.get("revenue") is not None and r["revenue"] < 0:
         return tr("계산 매출이 음수 (연간 < 3분기 누적)", "computed revenue is negative (annual < Q3 cumulative)")
     return None
