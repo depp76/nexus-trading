@@ -383,7 +383,7 @@ def chain_twr(daily: list[dict]) -> list[dict]:
     return daily
 
 
-# MWR (docs/mwr.md, docs/ui.md 8.62): the XIRR of the investor's cash flows on
+# MWR (docs/ui.md 8.62; the deleted note: git show a76134d^:docs/mwr.md): the XIRR of the investor's cash flows on
 # the securities (stock account + CMA, the same scope as the TWR). Solved for
 # the growth over the whole span (so a span of a few days is no harder than a
 # year), scanned on a log grid and bisected only when the NPV changes sign
