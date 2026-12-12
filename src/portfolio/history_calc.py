@@ -126,6 +126,17 @@ def _stamp_curr_days(records: list, today) -> None:
                 r["curr_days"] = (today - buy_dt).days
 
 
+def opportunity_pct(curr_price: float, sell_price: float, sell_split: float = 1.0) -> float:
+    """A sold lot's "since the sale" %: the current price against the sell
+    price in today's shares, sell_price / `sell_split` (the lot's split
+    factor on its sell day, portfolio.split_calc.split_factor). The records
+    keep the price of their day while a quote is per current share, so a lot
+    sold at 320,000 before a 5-for-1 split read -80% at 64,000 (code review
+    2026-12-12, docs/ui.md 8.143). 0 without a sell price."""
+    base = sell_price / (sell_split or 1.0) if sell_price else 0.0
+    return (curr_price - base) / base * 100 if base > 0 else 0.0
+
+
 def _mark_open_positions(open_data: list) -> tuple[float, float, float, float]:
     """Set `curr_pl` / `curr_pl_pct` on every open record and return the
     (kr_cost, kr_eval, us_cost, us_eval) totals; a record without a quote is

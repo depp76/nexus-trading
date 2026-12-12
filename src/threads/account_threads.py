@@ -8,6 +8,7 @@ Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
 """
 import datetime as _dt
 import logging
+import math
 from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -44,11 +45,19 @@ class PositionPriceFetchThread(QThread):
                  request_id: int = 0, buy_dates: list | None = None, split_check: list | None = None):
         super().__init__()
         self.request_id = request_id
-        # split_check[i]: an open lot without a KIS-settled split factor; its
-        # result gets "split" from its recorded buy price (buy_prices[i]) and
-        # the close of buy_dates[i] (docs/ui.md 8.58).
+        # split_check[i]: a lot whose split factor the price test gives; its
+        # result gets "split" from the recorded fill price buy_prices[i] and
+        # the close of buy_dates[i] (docs/ui.md 8.58) -- the buy of an open lot
+        # without a KIS-settled factor, the sale of a closed one (8.143).
         self._buy_dates = buy_dates or [""] * len(names)
         self._split_check = split_check or [False] * len(names)
+        # One history per stock for all of its lots: every lot of a name asks
+        # from that name's earliest check day, so the calls share one
+        # _HIST_CACHE key (and its single-flight) instead of one fetch a lot.
+        self._check_from: dict = {}
+        for name, day, check in zip(names, self._buy_dates, self._split_check):
+            if check and day and day < self._check_from.get(name, "9999"):
+                self._check_from[name] = day
         self._names      = names
         self._tickers    = tickers
         self._markets    = markets
@@ -174,16 +183,18 @@ class PositionPriceFetchThread(QThread):
             i, name, name_to_info.get(name), price_map, us_price_map, us_price_map_usd,
             self._is_open[i], self._qtys[i], self._buy_amts[i])
         row["wk1"], row["wk2"], row["mth1"] = self._trend_changes(i, name, row["ticker"], curr_price_for_hist)
-        if self._split_check[i] and self._is_open[i]:
+        if self._split_check[i]:
             factor = self._split_of(i, row["ticker"] or self._tickers[i], row["market"] or self._markets[i])
             if factor is not None:
                 row["split"] = factor
         return row
 
     def _split_of(self, i: int, ticker: str, market: str) -> float | None:
-        """The lot's split factor from its recorded buy price and its buy day's
-        close (portfolio.split_calc.split_factor; a US close in won at that day's
+        """The lot's split factor from its recorded fill price and that day's
+        close -- the buy of an open lot, the sale of a closed one
+        (portfolio.split_calc.split_factor; a US close in won at that day's
         base rate, as the recorded price is); None when either is missing.
+        The close is the last one within the ten days up to the fill day.
         The close is the valuation series' (get_valuation_history: splits
         only), as in Total Assets -- years of dividends in an adjusted close
         would look like a split (docs/ui.md 8.60)."""
@@ -193,10 +204,12 @@ class PositionPriceFetchThread(QThread):
         if not ticker or not day:
             return None
         try:
-            start = (_dt.date.fromisoformat(day) - _dt.timedelta(days=10)).isoformat()
-            close = _last_on_or_before(self._closes_of(get_valuation_history(ticker, start)), day)
+            since = (_dt.date.fromisoformat(day) - _dt.timedelta(days=10)).isoformat()
+            first = min(day, self._check_from.get(self._names[i], day))
+            start = (_dt.date.fromisoformat(first) - _dt.timedelta(days=10)).isoformat()
+            close = _last_on_or_before(self._closes_of(get_valuation_history(ticker, start)), day, since)
             if close is not None and is_us_market(market):
-                rate = _last_on_or_before(get_usd_krw_base_history(start), day)
+                rate = _last_on_or_before(get_usd_krw_base_history(start), day, since)
                 close = close * rate if rate else None
         except Exception:
             # boundary: one lot's check must not drop the other rows; history sources raise arbitrary types.
@@ -234,9 +247,14 @@ class PositionPriceFetchThread(QThread):
         return wk1, wk2, mth1
 
 
-def _last_on_or_before(series: dict, day: str) -> float | None:
-    """The value of the latest key <= `day` in a {YYYY-MM-DD: value} dict."""
-    keys = [k for k in series if k <= day]
+def _is_price(value) -> bool:
+    """True for a positive, finite number (not None, 0, NaN or infinity)."""
+    return isinstance(value, (int, float)) and math.isfinite(value) and value > 0
+
+
+def _last_on_or_before(series: dict, day: str, since: str = "") -> float | None:
+    """The value of the latest key <= `day` (and >= `since`) in a {YYYY-MM-DD: value} dict."""
+    keys = [k for k in series if since <= k <= day]
     return series[max(keys)] if keys else None
 
 
@@ -532,9 +550,11 @@ class AssetTrendThread(QThread):
             # Not onto a series that came back empty: one live point would hide
             # that every earlier day is valued at the buy price (`missing`) and
             # make today's TWR jump (code review fable 2026-12-08 portfolio 5).
-            if prices.get(ticker) and price and price > 0:
+            # A finite price only: an infinite one would make today's value,
+            # and the TWR / MWR with it, infinite (code review 2026-12-12).
+            if prices.get(ticker) and _is_price(price):
                 prices[ticker][today] = price
-        if k and k > 0:
+        if _is_price(k):
             kospi[today] = k
 
     @staticmethod

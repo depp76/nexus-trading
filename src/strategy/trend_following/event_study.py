@@ -6,7 +6,15 @@ strategy would have been filled) across the conditions the strategy proposes
 to filter on: volume confirmation, foreign+institution net buying vs selling
 over the prior 20 sessions, and breakouts carried by retail alone. Each row
 also carries the KOSPI-adjusted excess return so a bull-market drift does not
-masquerade as a filter effect.
+masquerade as a filter effect. The excess is averaged over the events whose
+stock and index returns are both known (spec 9-33).
+
+Both legs end at the close of t+h (spec 9-34). The stock leg starts at the
+t+1 open, the fill; the index leg at the close of t, the event day -- the
+last index value before that fill, the dataset having no index opens -- so
+both cover the h sessions t+1 .. t+h, and the index leg also the night
+before the fill. (Until 2026-12-12 it started at the close of t+1, one
+session short: the fill day's market move stayed in the excess.)
 """
 from __future__ import annotations
 
@@ -25,7 +33,9 @@ def _stats(rows: np.ndarray, excess: np.ndarray, horizons) -> dict:
         r = rows[:, k]
         e = excess[:, k]
         good = np.isfinite(r)
-        rr, ee = r[good], e[good]
+        # The excess return on its own sample (spec 9-33; 10-16 H13): one
+        # event without an index value made the group's mean excess NaN.
+        rr, ee = r[good], e[good & np.isfinite(e)]
         out[f"mean_{h}"] = float(np.mean(rr)) if rr.size else float("nan")
         out[f"median_{h}"] = float(np.median(rr)) if rr.size else float("nan")
         out[f"hit_{h}"] = float(np.mean(rr > 0)) if rr.size else float("nan")
@@ -64,10 +74,11 @@ def run_event_study(ds, feats: Features, params: StrategyParams, horizons=HORIZO
     for k, h in enumerate(horizons):
         end_px = b.close[ts + h, js]
         rets[:, k] = end_px / base - 1.0
+        # close[t] -> close[t+h]: the same h sessions as the stock leg (spec 9-34)
         if idx_cols is None:
-            mkt = idx[ts + h] / idx[ts + 1] - 1.0
+            mkt = idx[ts + h] / idx[ts] - 1.0
         else:
-            mkt = idx_cols[ts + h, js] / idx_cols[ts + 1, js] - 1.0
+            mkt = idx_cols[ts + h, js] / idx_cols[ts, js] - 1.0
         excess[:, k] = rets[:, k] - mkt
 
     groups: list[tuple[str, np.ndarray]] = [("all breakouts", np.ones(ts.size, dtype=bool))]

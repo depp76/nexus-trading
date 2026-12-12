@@ -303,8 +303,17 @@ class TestUsdPrincipalAndWeeklyRate(unittest.TestCase):
         r = _build(flows, [], {}, "2026-12-02", kospi=kospi, fx={"2026-11-01": 1_000.0})
         weekly = r["weekly"]
         self.assertGreater(len(weekly), 1)
-        self.assertEqual(weekly[0]["twr"], -1.0)
-        self.assertTrue(all(w["week_twr"] is None and w["week_twr_usd"] is None for w in weekly[1:]))
+        # Since 2026-12-12 (user decision, docs/ui.md 8.143) a day that ends at
+        # 0 is not chained -- the growth never reaches 0 through build -- so the
+        # week keeps its TWR and the weeks after it have a rate. (Was: -100%,
+        # then no weekly rate.)
+        self.assertEqual(weekly[0]["twr"], 0.0)
+        self.assertTrue(all(w["week_twr"] == 0.0 and w["week_twr_usd"] == 0.0 for w in weekly[1:]))
+        # weekly_rows itself still gives no weekly rate after a growth of 0.
+        from portfolio.assets_calc import Series, weekly_rows
+        lost = [dict(d, twr=-1.0, twr_usd=-1.0) for d in r["daily"]]
+        rows = weekly_rows(lost, Series(kospi))
+        self.assertTrue(all(w["week_twr"] is None and w["week_twr_usd"] is None for w in rows[1:]))
 
     def test_the_tab_shows_that_week_and_clears_its_kpis_for_an_empty_result(self):
         from ui.assets_tab import COL, TradingRecordTab
@@ -314,7 +323,12 @@ class TestUsdPrincipalAndWeeklyRate(unittest.TestCase):
         tab = TradingRecordTab()
         dash = DashboardTab()                                        # the KPIs are the Dashboard's (8.77)
         tab.result_ready.connect(dash.set_asset_result)
-        tab.show_result(_build(flows, [], {}, "2026-12-02", kospi=kospi))
+        result = _build(flows, [], {}, "2026-12-02", kospi=kospi)
+        # A week without a weekly rate (a growth of 0 before it; chain_twr gives
+        # none since 2026-12-12, so the rows are given one here).
+        for row in result["table"]:
+            row["week_twr"] = None
+        tab.show_result(result)
         self.assertEqual(tab._table.item(0, COL["week_twr"]).text(), "-")
         self.assertEqual(dash.kpi_cells["principal"][0].text(), "1,000")
         tab.show_result(_build([], [], {}, "2026-12-02"))           # the last rows were deleted
