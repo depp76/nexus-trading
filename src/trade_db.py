@@ -211,12 +211,23 @@ def init_db() -> None:
                 cma         REAL NOT NULL,
                 cum_pl      REAL NOT NULL,
                 twr         REAL NOT NULL,
-                saved_at    TEXT NOT NULL
+                saved_at    TEXT NOT NULL,
+                accrued     REAL
             )
         """)
+        # accrued (code review 2026-12-12): the deposit interest in the row's
+        # total. NULL in a snapshot saved before the column existed
+        # (assets_calc.snapshot_differs handles both).
+        _add_column(conn, "weekly_snapshots", "accrued", "REAL")
         conn.commit()
         # Total Assets snapshots (trading_record.json), once
         _migrate_asset_records_json(conn)
+
+
+def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    """Add `column` to a table created before it existed; nothing when it is there."""
+    if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 # ── Total Assets snapshots (asset_records) ────────────────────────────────────
@@ -587,18 +598,20 @@ def apply_kis_import(records: list[dict], kis_imports: list, skipped: list | Non
 
 
 _SNAPSHOT_FIELDS = ("week", "date", "total", "principal", "withdrawal", "securities", "stocks", "cash", "cma",
-                    "cum_pl", "twr")
+                    "cum_pl", "twr", "accrued")
 
 
 def load_weekly_snapshots() -> dict[str, dict]:
-    """week ("2026-W49") -> the saved snapshot of that closed week (docs/ui.md 8.59)."""
+    """week ("2026-W49") -> the saved snapshot of that closed week (docs/ui.md 8.59);
+    "accrued" is None in one saved before that column existed."""
     with _open() as conn:
         return {r["week"]: dict(r) for r in conn.execute(
             f"SELECT {', '.join(_SNAPSHOT_FIELDS)}, saved_at FROM weekly_snapshots")}
 
 
 def save_weekly_snapshots(rows: list[dict]) -> str:
-    """Save (insert or replace) snapshots in one transaction; returns their saved_at."""
+    """Save (insert or replace) snapshots in one transaction; returns their saved_at.
+    A row without "accrued" is saved with NULL there."""
     now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if not rows:
         return now
@@ -609,8 +622,19 @@ def save_weekly_snapshots(rows: list[dict]) -> str:
             conn.executemany(
                 f"INSERT INTO weekly_snapshots ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))}) "
                 f"ON CONFLICT(week) DO UPDATE SET {updates}",
-                [tuple(r[c] for c in _SNAPSHOT_FIELDS) + (now,) for r in rows])
+                [tuple(r.get(c) if c == "accrued" else r[c] for c in _SNAPSHOT_FIELDS) + (now,) for r in rows])
     return now
+
+
+def fill_snapshot_accrued(accrued: dict[str, float]) -> None:
+    """Give the snapshots saved before the `accrued` column their figure
+    (week -> accrued); one that has a figure keeps it, and saved_at stays."""
+    if not accrued:
+        return
+    with _open() as conn:
+        with conn:
+            conn.executemany("UPDATE weekly_snapshots SET accrued = ? WHERE week = ? AND accrued IS NULL",
+                             [(float(v), week) for week, v in accrued.items()])
 
 
 def load_split_factors() -> dict[str, float]:

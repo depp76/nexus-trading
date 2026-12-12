@@ -435,8 +435,10 @@ class AssetTrendThread(QThread):
     progress(text); finished(result, error): result is {"flows", "trades",
     "prices" (ticker -> {date: close}), "kospi", "fx", "fx_source", "splits"
     (orig_key -> the split factor the KIS balance settled, docs/ui.md 8.58),
-    "snapshots" (week -> the closed week's saved snapshot, 8.59)},
-    error "" on success."""
+    "snapshots" (week -> the closed week's saved snapshot, 8.59),
+    "kospi_missing" (KOSPI's daily history came back empty: it is the trading
+    calendar, so assets_calc.build freezes and compares no week without it;
+    code review 2026-12-12)}, error "" on success."""
     progress = pyqtSignal(str)
     finished = pyqtSignal(object, str)
 
@@ -466,9 +468,12 @@ class AssetTrendThread(QThread):
                                           fx_start)
             # From 2025-W01 even when the ledger starts later: the lead weeks (8.112).
             kospi = self._closes(get_historical_data("KS11", min(start, KOSPI_FETCH_START)))
+            kospi_missing = not kospi           # before the live point below: that one day is no calendar
+            if kospi_missing:
+                logger.warning("KOSPI daily history is empty: Total Assets has no trading calendar")
             self._overlay_live(trades, prices, kospi, _dt.date.today().isoformat())
             result = {"flows": flows, "trades": trades, "prices": prices,
-                      "kospi": kospi, "fx": fx, "fx_source": fx_source,
+                      "kospi": kospi, "fx": fx, "fx_source": fx_source, "kospi_missing": kospi_missing,
                       "splits": trade_db.load_split_factors(),
                       "snapshots": trade_db.load_weekly_snapshots()}
         except Exception as e:

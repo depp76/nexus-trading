@@ -369,6 +369,9 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         footer line under the tables (user direction 2026-12-02): a manual
         run reports in the footer row (8.47), with the tickers valued at cost."""
         closed_now = self._save_new_snapshots(result)
+        self._fill_snapshot_accrued(result)
+        gap_note = self._calendar_gap_note(result)
+        gap_is_new = bool(gap_note) and gap_note != self._calendar_gap_note(self._result)
         self.result_ready.emit(result)
         if auto and not closed_now and self._result and _same_result(result, self._result):
             return
@@ -378,7 +381,26 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             missing = result.get("missing") or []
             self.status_message.emit(tr("총자산 계산 완료", "Total assets ready") + (tr(
                 f" · 시세 · 환율 없는 보유 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",
-                f" · {len(missing)} held tickers without a price or FX rate valued at cost ({', '.join(missing)})") if missing else ""))
+                f" · {len(missing)} held tickers without a price or FX rate valued at cost ({', '.join(missing)})") if missing else "")
+                + (" · " + gap_note if gap_note else ""))
+        elif gap_is_new:
+            # The 60 s tick says nothing in the footer row, except when it just
+            # stopped freezing weeks (code review 2026-12-12).
+            self.status_message.emit(gap_note)
+
+    @staticmethod
+    def _calendar_gap_note(result: dict) -> str:
+        """The footer text for a result whose trading calendar is missing or
+        short (assets_calc.calendar_gaps); "" when it is whole."""
+        if result.get("kospi_missing"):
+            return tr("KOSPI 일봉을 읽지 못함: 평가일이 기록이 있는 날뿐이라 마감 저장 · 비교를 건너뜀",
+                      "KOSPI daily history is missing: only days with a record are valued, "
+                      "closed weeks are neither saved nor compared")
+        n = len(result.get("calendar_gaps") or [])
+        if not n:
+            return ""
+        return tr(f"KOSPI 거래일이 빠진 마감 주 {n}개는 저장 · 비교를 건너뜀",
+                  f"{n} closed week(s) without their KOSPI sessions are neither saved nor compared")
 
     # ---closed weeks (docs/ui.md 8.59) ---
     def _save_new_snapshots(self, result: dict) -> bool:
@@ -406,6 +428,25 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             snapshots[snap["week"]] = dict(snap, saved_at=saved_at)
         logger.info("closed %d week(s): %s", len(news), ", ".join(s["week"] for s in news))
         return True
+
+    def _fill_snapshot_accrued(self, result: dict) -> None:
+        """Give the snapshots saved before the `accrued` column the accrued
+        deposit interest of their row (assets_calc.snapshot_accrued: only
+        those that agree with it), so a later interest payment is not a
+        difference. A failed write is logged; the next run tries again."""
+        accrued = result.get("snapshot_accrued") or {}
+        if not accrued:
+            return
+        try:
+            trade_db.fill_snapshot_accrued(accrued)
+        except sqlite3.Error:
+            logger.error("weekly snapshots' accrued interest could not be saved", exc_info=True)
+            return
+        snapshots = result.get("snapshots") or {}
+        for week, value in accrued.items():
+            if week in snapshots and snapshots[week].get("accrued") is None:
+                snapshots[week] = dict(snapshots[week], accrued=value)
+        result["snapshot_accrued"] = {}
 
     def _sync_resnap_button(self) -> None:
         n = len(self._result.get("snapshot_diffs") or {})
@@ -468,6 +509,10 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                       "Open week: live values (Sat to Fri, closed the Monday after its Friday)"), None
         key = week_key(w["date"])
         snap = (self._result.get("snapshots") or {}).get(key)
+        if w.get("calendar_gap"):
+            return tr("마감한 주, KOSPI 거래일을 읽지 못해 이 행은 주의 마지막 거래일이 아닐 수 있음: 저장 · 비교하지 않음",
+                      "Closed week, but its KOSPI sessions are missing, so this row may not be the week's "
+                      "last session: neither saved nor compared"), None
         if snap is None:
             return tr("마감한 주, 아직 저장 전 (시세 없는 종목 또는 환율 대체가 풀리면 저장)",
                       "Closed week, not saved yet (saved once every price and the base rate are in)"), None
@@ -521,6 +566,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         currency button: in USD each amount over the row's rate, the
         principal as principal_usd, `-` on a day without a rate."""
         table = self._table
+        gap_weeks = set(self._result.get("calendar_gaps") or [])
         table.setSortingEnabled(False)
         table.setUpdatesEnabled(False)
         try:
@@ -555,6 +601,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
                     cells[key].setToolTip(base_tip)
                 note, snap = self._week_note(w)
                 cells["date"].setToolTip(note)
+                if week_key(w["date"]) in gap_weeks and not w.get("lead"):
+                    cells["date"].setForeground(QColor(WARN))
                 if snap is not None:
                     tip = tr(f"마감 값 {snap['total']:,.0f} · 지금 계산 {w['total']:,.0f} · 차이 {w['total'] - snap['total']:+,.0f}\n"
                              f"원금: 마감 {snap['principal']:,.0f} · 지금 {w['principal']:,.0f}",
