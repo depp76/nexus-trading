@@ -295,7 +295,7 @@ def format_growth_table(code: str, as_of=None, **kw) -> str:
 def issues(conn: sqlite3.Connection | None = None, db_path: str | None = None) -> dict:
     """What collection could not do cleanly (plan 4-1 / 4-4): counts per kind,
     the unmapped metrics, and the fs_div changes / no-data periods / Q4 values
-    resting on a later Q3."""
+    resting on a later Q3 / negative Q4 revenues left empty."""
     with _reader(conn, db_path) as db:
         if db is None:
             return {"counts": [], "unmapped": [], "listed": []}
@@ -312,7 +312,8 @@ def issues(conn: sqlite3.Connection | None = None, db_path: str | None = None) -
                           "JOIN filing f ON f.rcept_no = u.rcept_no ORDER BY c.corp_name, u.rcept_no, u.metric"),
             "listed": q("SELECT i.kind, c.stock_code, c.corp_name, i.fiscal_year, i.fiscal_q, i.detail, i.rcept_no "
                         "FROM fin_issue i JOIN company c ON c.corp_code = i.corp_code "
-                        "WHERE i.kind IN ('fs_div_change', 'no_data', 'q4_uses_later_q3', 'unit_suspect') "
+                        "WHERE i.kind IN ('fs_div_change', 'no_data', 'q4_uses_later_q3', 'q4_negative_revenue', "
+                        "'unit_suspect') "
                         "ORDER BY i.kind, c.corp_name, i.fiscal_year, i.fiscal_q"),
         }
 
@@ -326,6 +327,7 @@ ISSUE_LABELS = {
     "owners_from_net_income": "비지배지분 없음: 지배주주순이익 = 순이익",
     "q4_uses_later_q3": "4분기 계산에 사업보고서 이후 정정된 3분기 사용",
     "unit_suspect": "금액 단위 오류 의심: 저장 안 함",
+    "q4_negative_revenue": "4분기 계산 매출 음수 (연간 < 3분기 누적): 비움",
 }
 
 
@@ -340,7 +342,7 @@ def format_issues(limit: int = 50, **kw) -> str:
         for r in rep["unmapped"][:limit]:
             lines.append(f"  {r['stock_code']} {r['corp_name']} {r['fiscal_year']} {r['reprt_code']} "
                          f"{r['metric']} ({r['rcept_no']})")
-    for kind in ("fs_div_change", "no_data", "q4_uses_later_q3", "unit_suspect"):
+    for kind in ("fs_div_change", "no_data", "q4_uses_later_q3", "q4_negative_revenue", "unit_suspect"):
         items = [r for r in rep["listed"] if r["kind"] == kind]
         if items:
             lines.append(f"== {ISSUE_LABELS[kind]} (최대 {limit}건)")

@@ -14,7 +14,7 @@ read side is ``readonly.open_readonly`` (since 2026-12-04, code review/gemini.md
 P0): this module imports no other module of the package, so every layer can
 use it. The collector's connection is opened in WAL mode so a reader is never
 blocked (plan 3); the schema script (tables, views, migrations) runs only when
-the stored ``schema_version`` differs from ``SCHEMA_VERSION``, and the read
+the stored ``schema_version`` is older than ``SCHEMA_VERSION``, and the read
 side never writes: a query no longer takes the write lock or recreates the
 views while a collector is running (review_agy H1).
 """
@@ -59,7 +59,11 @@ import sqlite3
 #   periods asked again, a half / Q3 three-month amount equal to its cumulative becomes
 #   the cumulative minus the quarter before, short fiscal years get their last quarter,
 #   the unit check runs again per currency with a level change kept.
-SCHEMA_VERSION = 19
+# 20 (2026-12-12, review fable #12, docs/ui.md 8.144): a computed Q4 revenue below zero
+#   (annual total < Q3 cumulative) is stored empty with a q4_negative_revenue issue; the
+#   years that have such a row are derived again. Since 20 a migration is one transaction
+#   and a file of a newer version is never touched (review fable #11).
+SCHEMA_VERSION = 20
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -217,7 +221,8 @@ CREATE TABLE IF NOT EXISTS fin_issue (
   corp_code TEXT NOT NULL,
   fiscal_year INTEGER, fiscal_q INTEGER,
   kind TEXT NOT NULL,                -- revenue_na / owners_from_net_income / fs_div_change / from_document /
-                                     -- no_data / q4_uses_later_q3 / unit_suspect
+                                     -- no_data / q4_uses_later_q3 / unit_suspect /
+                                     -- q4_negative_revenue
   detail TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (rcept_no, kind, detail)
 );
@@ -311,6 +316,19 @@ def _stored_version(conn: sqlite3.Connection) -> int | None:
         return None
 
 
+def run_script(conn: sqlite3.Connection, script: str) -> None:
+    """Run an SQL script statement by statement inside the caller's
+    transaction. ``executescript`` commits first, which split a migration into
+    pieces a failure left half applied (review fable 2026-12-12 #11)."""
+    pending = ""
+    for part in script.split(";"):
+        pending += part + ";"
+        if sqlite3.complete_statement(pending):
+            conn.execute(pending)
+            pending = ""
+    # What is left after the last ";" is whitespace and comments only.
+
+
 def _add_segment_level(conn: sqlite3.Connection) -> None:
     """segment_rev before schema 11 had no level and a key without it: rebuilt
     with every existing row at the segment level."""
@@ -319,7 +337,7 @@ def _add_segment_level(conn: sqlite3.Connection) -> None:
         return
     conn.execute("ALTER TABLE segment_rev RENAME TO segment_rev_old")
     conn.execute("DROP INDEX IF EXISTS ix_segment_rev_period")
-    conn.executescript(_SCHEMA)
+    run_script(conn, _SCHEMA)
     keep = ", ".join(cols)
     conn.execute(f"INSERT INTO segment_rev({keep}, level) SELECT {keep}, "
                  "CASE WHEN source = 'biz_product' THEN 'product' ELSE 'segment' END FROM segment_rev_old")

@@ -57,7 +57,7 @@ from data.dart.client import (
     is_fatal, kst_today,
 )
 from data.dart.lock import LockLost, SyncLock
-from data.dart.migrations import connect
+from data.dart.migrations import SchemaTooNew, connect
 from data.dart.readonly import open_readonly
 from data.dart.store import get_state, now_iso, set_state
 
@@ -176,6 +176,23 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
         conn.close()
 
 
+def ensure_schema(db_path: str | None = None) -> bool:
+    """Bring an existing dart.db to the current schema (migrations.connect) and
+    say whether it is current now. A missing file is left missing (the first
+    run creates it) and a newer one untouched. The app's DART thread calls it
+    before it reads anything, since readers never migrate (review fable
+    2026-12-12 #11)."""
+    path = db_path or paths.DART_DB_FILE
+    if not os.path.exists(path):
+        return False
+    try:
+        connect(path).close()
+    except SchemaTooNew as e:
+        logger.warning("DART schema left as it is: %s", e)
+        return False
+    return True
+
+
 def is_initial_load(status: dict) -> bool:
     """Whether the first full collection is still under way (plan 11-8 label)."""
     return not status.get("list_done") or status.get("periods_pending", 0) > INITIAL_PENDING_PERIODS
@@ -238,7 +255,12 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
     today = today or _dt.date.fromisoformat(kst_today())
     key = api_key_from_env() if api_key is _KEY_FROM_ENV else api_key
 
-    conn = connect(db_path)
+    try:
+        conn = connect(db_path)
+    except SchemaTooNew as e:
+        # A newer app's file: not migrated back, and no run is recorded in it.
+        logger.warning("DART sync skipped: %s", e)
+        return SyncResult("failed", run_id, error=str(e))
     try:
         if not key:
             _record_run(conn, run_id, trigger, mode, "no_key", 0, 0, "DART_API_KEY is not set", finished=True)

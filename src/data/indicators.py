@@ -171,15 +171,25 @@ def _fill_52w(changes, df, current_price, mode, today):
     """52-week high/low and the current price's distance from each: closing
     prices and the current price itself, so a new high or low made today is the
     end of the range, not a price outside it (docs/ui.md 8.129). `today`: now on
-    the clock the bars are dated by (_session_clock)."""
+    the clock the bars are dated by (_session_clock).
+
+    A bar dated today is left out: it is the session the current price belongs
+    to, read as a snapshot that may be hours old (cached until _HIST_DAY_FINAL),
+    so its close is no settled price -- a snapshot at 110 made the high 110 at a
+    price of 102 (review fable 2026-12-12 #8, docs/ui.md 8.144). The current
+    price stands in for it, as in _fill_ma_ratios."""
     cutoff_52w = (today - timedelta(days=365)).date()
     df_52w = df.filter(pl.col("Date") >= cutoff_52w)
     if df_52w.is_empty():
         df_52w = df
+    had_bars = not df_52w.is_empty()
+    df_52w = df_52w.filter(pl.col("Date").cast(pl.Date) < today.date())
     high_val = df_52w.select(pl.col("Close").max()).item()
     low_val  = df_52w.select(pl.col("Close").min()).item()
     high_52w = float(high_val) if high_val is not None else 0.0
     low_52w  = float(low_val)  if low_val  is not None else 0.0
+    if had_bars and df_52w.is_empty():          # today's bar was the only one: the range is the price
+        high_52w = low_52w = current_price
     if high_52w > 0:
         high_52w = max(high_52w, current_price)
     if low_52w > 0:
