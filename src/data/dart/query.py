@@ -382,8 +382,12 @@ def get_segments(code: str, as_of=None, *, include_adjustments: bool = False,
         corp = _resolve_corp(db, code)
         if corp is None:
             return []
-        newest = segment_periods(corp, as_of, conn=db)
-        rows = [dict(r) for r in db.execute("SELECT * FROM segment_rev WHERE corp_code = ?", (corp,))]
+        return _segment_rows(db, corp, segment_periods(corp, as_of, conn=db), include_adjustments)
+
+
+def _segment_rows(db: sqlite3.Connection, corp: str, newest: dict, include_adjustments: bool) -> list[dict]:
+    """get_segments' rows of `corp` given its segment_periods (`newest`)."""
+    rows = [dict(r) for r in db.execute("SELECT * FROM segment_rev WHERE corp_code = ?", (corp,))]
     out = [r for r in rows
            if newest.get((r["fiscal_year"], r["fiscal_q"]), {}).get("rcept_no") == r["rcept_no"]
            and (include_adjustments or not str(r["segment_code"] or "").startswith("_"))]
@@ -591,13 +595,15 @@ def company_financials(code: str, conn: sqlite3.Connection | None = None,
             return None
         comp = db.execute("SELECT corp_code, stock_code, corp_name, market, fiscal_month, unsupported FROM company "
                           "WHERE corp_code = ?", (corp,)).fetchone()
-        # Amounts and status of one and the same receipt per period (review_codex 2 P2).
-        seg_status = {k: (v["status"], v["source"]) for k, v in segment_periods(corp, conn=db).items()}
+        # Amounts and status of one and the same receipt per period (review_codex 2 P2):
+        # segment_periods is read once for both (code review/gemini.md 2026-12-12 P1).
+        newest = segment_periods(corp, conn=db)
+        seg_status = {k: (v["status"], v["source"]) for k, v in newest.items()}
         state = dict(db.execute("SELECT key, value FROM sync_state WHERE key IN ('last_run', 'last_run_status')"))
         out = {
             "company": dict(comp) if comp else {"corp_code": corp},
             "rows": get_financials(corp, conn=db),
-            "segments": get_segments(corp, include_adjustments=True, conn=db),
+            "segments": _segment_rows(db, corp, newest, True),
             "segment_status": seg_status,
             "unmatched": unmatched_codes(db, corp),
             "user_maps": [dict(r) for r in db.execute(

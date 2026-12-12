@@ -69,7 +69,12 @@ import sqlite3
 #   file; only migrations read it) and no longer written. The space comes back after the
 #   migration commits: sync.ensure_schema compacts a file that is mostly free pages
 #   (sync.vacuum), and `tools/dart_sync.py --vacuum` does it on request.
-SCHEMA_VERSION = 22
+# 23 (2026-12-12, code review/gemini.md P0): indexes ix_fin_issue_period on fin_issue(corp_code,
+#   fiscal_year, fiscal_q), ix_fin_fetch_src on fin_fetch(src_rcept_no) and ix_segment_rev_rcept on
+#   segment_rev(rcept_no) -- a company's issues (derive_q4, the unit check), the fetch marks
+#   pointing at a receipt and a receipt's segment rows were found by scans of the whole tables
+#   (store_period, filings._forget_receipt). No data changes.
+SCHEMA_VERSION = 23
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -191,6 +196,7 @@ CREATE TABLE IF NOT EXISTS fin_fetch (
   fetched_at TEXT,
   retry_after TEXT                   -- awaiting_correction / error: asked again from this day (schema 8)
 );
+CREATE INDEX IF NOT EXISTS ix_fin_fetch_src ON fin_fetch(src_rcept_no);
 
 -- Segment revenue requests (stage 4): one row per filing (the newest receipt
 -- of a period) whose segments were read, so a run resumes with the rest.
@@ -204,6 +210,7 @@ CREATE TABLE IF NOT EXISTS seg_fetch (
   version TEXT                       -- segments.versions.read_version() of the reading (schema 19)
 );
 CREATE INDEX IF NOT EXISTS ix_segment_rev_period ON segment_rev(corp_code, fiscal_year, fiscal_q);
+CREATE INDEX IF NOT EXISTS ix_segment_rev_rcept ON segment_rev(rcept_no);
 
 CREATE TABLE IF NOT EXISTS fin_unmapped (
   rcept_no TEXT NOT NULL,
@@ -223,6 +230,7 @@ CREATE TABLE IF NOT EXISTS fin_issue (
   detail TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (rcept_no, kind, detail)
 );
+CREATE INDEX IF NOT EXISTS ix_fin_issue_period ON fin_issue(corp_code, fiscal_year, fiscal_q);
 
 """
 

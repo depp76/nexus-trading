@@ -122,15 +122,21 @@ _TERM = re.compile(r"제(\d+)(?:\([당전]\))?기")
 _YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
 
 
+_ITEM_NO = re.compile(r"^[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩIVX\d]+[.)]")
+_NOTE_MARK = re.compile(r"\((주|주석|\*|Note)[^)]*\)|\(\*\d*\)|\*\d*$")
+_TAIL_REMARK = re.compile(r"\([^)]*\)$")
+_SEGMENT_WORD = re.compile(r",(영업|보고)?부문$")
+
+
 def normalise(name: str) -> str:
     """The draft segment_code of a reported name: no spaces, item numbers,
     note marks, a trailing "부문" / "사업부문" / "사업부" / "사업" (so "CE부문",
     "CE 부문" and "CE사업부" agree) or parenthesised remarks."""
     n = _SPLIT.sub("", html.unescape(docs.LINE_BREAK.sub(" ", name or "")))
-    n = re.sub(r"^[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩIVX\d]+[.)]", "", n)
-    n = re.sub(r"\((주|주석|\*|Note)[^)]*\)|\(\*\d*\)|\*\d*$", "", n)
-    n = re.sub(r"\([^)]*\)$", "", n)
-    n = re.sub(r",(영업|보고)?부문$", "", n)          # "기타, 영업부문" (an XBRL label) is "기타"
+    n = _ITEM_NO.sub("", n)
+    n = _NOTE_MARK.sub("", n)
+    n = _TAIL_REMARK.sub("", n)
+    n = _SEGMENT_WORD.sub("", n)          # "기타, 영업부문" (an XBRL label) is "기타"
     for suffix in ("사업부문", "사업본부", "사업부", "부문", "사업"):
         if len(n) > len(suffix) and n.endswith(suffix):
             n = n[: -len(suffix)]
