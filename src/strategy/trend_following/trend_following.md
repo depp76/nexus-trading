@@ -1156,6 +1156,46 @@ BM2·BM4와 개발 2구간(2021-22 / 2023-24)별 표, BM1 대비 알파·베타�
   TR ETF로). 결과가 바뀐다. (3) E5 시도 횟수에 Strategy 탭 실행이 들어가지 않는다 — 탭 실행도 셀지(원장 기록 방식 포함).
 - 테스트: `tests/strategy/trend_following/test_review_2026_12_12_p2.py`.
 
+### 9-37. 리서치 경로 속도 개선 — 결과는 바이트 단위로 같다 (성능 점검 2026-12-12, `code review/gemini.md`)
+
+전략 규칙·파라미터·스펙 버전(v07)·체결·비용·리포트 수치는 그대로다. 계산 순서와 재사용만 바꿨고, 모든 배열은 이전과 같은 함수·같은 입력으로
+만들어지므로 비트 단위로 같다. 기준선 `dev_2021_2024_nex23`에서 6-2 매트릭스 전 변형(A0~C3, 0/1/2배 비용, 이벤트 스터디 포함)의
+`run_research` 마크다운·전 지표·NAV·거래 목록, 강건성(E1/E2/E4/E5, A2 오염·현금 이자 0 참고 포함), 팩터 IC 리포트를 변경 전후로 저장해
+비교했고 전부 바이트 단위로 같았다(진단 실행, 리포트 파일 없음, E5에 넣지 않음, 홀드아웃 미사용; 원장 줄 수 변화 없음).
+
+- **진입 마스크 사전 계산 (`backtest.py`, `scoring_policy.py`)**: 포트폴리오와 무관한 진입 조건(A 계열 L2·돌파·유동성·거래·V·F,
+  B의 52주 근접도·적격, C 계열의 게이트·매수 백분위·거래)을 실행마다 T×N 배열로 한 번 만들고(`TrendFollowingPolicy.entry_base`/`high52_base`,
+  `ScoringPolicy.buy_base`, 첫 결정 때), `decide`는 그 행에서 보유·주문 대기 종목을 빼고 L1을 적용한다. 원소별 AND의 순서만 바뀌므로 후보가 같다.
+  캐시된 행은 뷰라 제자리 연산(`&=`)을 쓰지 않는다. 스칼라 유한성 검사는 `math.isfinite`(NumPy 스칼라에 같은 답), `Engine._mark`는 아무도
+  읽지 않던 계좌 합계를 더 이상 반환하지 않는다(`_record`가 그대로 합산).
+- **비용 모델 (`costs.py`)**: `normalize_market`은 문자열 값별로 결과를 기억하고, `tax_rate`는 체결마다 세율표를 정렬하지 않는다(표 밖 연도만
+  `min`/`max`로 가장 가까운 행, 9-36과 같은 값).
+- **점수판 중간 배열 공유 (`scoring.py` `ScoreMemo`, `research.cached_scores`)**: C1~C3와 E2 N6/N7(`score_ma_long` 50/80)의 점수판 9개가
+  유동성 마스크·이동평균·52주 범위·ATR%·지표별 백분위 순위를 그 배열을 만드는 파라미터 필드를 키로 공유한다. 같은 책(`PriceBook`)에만
+  쓰이고(다른 책이면 비움), 캐시는 `cached_scores`의 딕셔너리에 `SCORE_MEMO_KEY`로 둔다. 백테스트용 점수판(`cached_scores`, `run_backtest`의
+  대체 계산)은 참고용 R10 백분위(`pct["r10"]`)를 계산하지 않는다(`compute_scores(include_reference_r10=False)`; 점수·게이트·주문은 읽지 않음).
+  기본값은 이전처럼 포함하므로 팩터 IC(6-1-2)·Universe 추천·신호 공급자는 그대로다.
+- **E2 주변값의 부분 재계산 (`signals.with_params`)**: N1/N2(`breakout_window`)는 돌파 배열만, N3(`trend_ma_long`)는 L2 추세만(MA20은 공유),
+  N4/N5(`regime_ma`)는 L1 레짐만 다시 계산한다(`with_check_weekday`와 같은 방식). 그 밖의 필드가 섞이면 `compute_features` 전체로 돌아가고,
+  `score_*`/`gate_*`만 바뀌면 기본 특성 묶음을 그대로 쓴다(이전과 같음).
+- **`align_frame` (`strategy/common/prices.py`)**: Date(또는 시간대 없는 Datetime) 열과 정수·실수 값 열이면 polars에서 바로 float64 배열로 옮기고
+  날짜별 마지막 행(`keep="last"`)을 `np.searchsorted`로 달력에 놓는다. 문자열·시간대 있는 날짜·불리언 값·`date`가 아닌 달력 항목은 이전의
+  pandas 재색인을 그대로 쓴다(`pd.to_numeric` 강제 변환 포함). `PriceBook.from_frames`·`flow_arrays`는 달력 키를 한 번만 만든다
+  (`calendar_keys`). 스냅샷 재실행은 이 경로를 쓰지 않고, 네트워크 적재와 신호 공급자 입력이 쓴다.
+- **측정 (기준선 스냅샷, 같은 PC에서 이전/이후 번갈아 3회씩, 최솟값)**: `run_research` 전 매트릭스 1.46 → 0.75초, `run_robustness`(E1·E2, 107회)
+  3.85 → 1.88초, 점수판 9개(C1~C3 × MA 60/50/80) 1.05 → 0.23초, 팩터 IC 0.79 → 0.81초(변경 없음, 측정 잡음). `from_frames` 200종목 × 1,000세션
+  (합성 프레임) 0.85 → 0.08초.
+- **하지 않은 것**: (1) 백테스트의 프로세스 병렬화(`ProcessPoolExecutor`): Windows spawn에서 작업자 2/4/8개의 기동·임포트만 2.4/3.2/5.0초로
+  강건성 전체(약 1.9초)보다 길어 이득이 없다. Strategy 탭 스레드·취소·진행 메시지 경로도 바뀌어야 한다 — 보류. (2) 팩터 IC 순위의 NumPy/SciPy 대체:
+  pandas `rank(axis=1)`는 이미 C 구현(호출당 약 7ms)이고, 순위마다 마스크(`isfinite(x) & isfinite(fwd) & liquid`)가 팩터마다 달라 `fwd` 순위를
+  재사용할 수 없다 — 기각. (3) `load_dataset`의 지수·목록·BM·CD91 병렬 조회: 오프라인에서 측정할 수 없고 종목·수급 이력은 이미 병렬이다 —
+  보류(하게 되면 `record_holdout_open`은 어떤 조회보다 먼저 둔다). (4) `summarize_run`의 BM1/BM3 요약 중복과 BM3 MA200·BM4 중복: 119회 합계
+  약 0.1초 중 일부라 기각. (5) 신호 공급자 `check_stock`의 MA·L1 1차원 중복 계산은 호출당 약 0.4ms(호출 전체 약 0.19초는 전 종목
+  `compute_features`) — 기각; 한 종목 열만으로 특성을 계산하는 경량 경로는 `has_flows`·`flow_coverage`가 전체 표본 기준이라 보류.
+- 테스트: `tests/strategy/trend_following/test_perf_2026_12_12.py`(이전 코드의 사본과 비교: 세 합성 데이터셋에서 전 변형 × 0/1/2배 비용의
+  NAV·현금·거래·비용 원장, 점수판 9개의 모든 배열, 모든 E2 주변값과 조합의 특성 묶음, `align_frame` 무작위 프레임 300개와 대체 경로, 세율·시장명,
+  강건성 E2 실행).
+
 ## 10. v07 연구 계획 — C 계열 추세선 60일 통일 (등록, 미시행, 2026-11-18)
 
 > **기록 (2026-11-18 갱신)**: 이 장은 v07 연구의 등록(10-1~10-9)·구현(10-10)·결과(10-11)·성과 판정(10-12)·기본값 전환(10-13)의 기록이다.

@@ -50,12 +50,26 @@ TICK_SIZE_TABLES: list[tuple[date, dict[str, list[tuple[float, int]]]]] = [
 US_COST_MARKETS = frozenset({"NASDAQ", "NYSE"})
 
 
-def normalize_market(market) -> str:
-    """'KOSPI' | 'KOSDAQ' | 'ETF' | 'NASDAQ' | 'NYSE' -- anything unknown is treated as KOSPI."""
+def _normalize_market(market) -> str:
     m = str(market or "").strip().upper()
     if m in ("KOSDAQ", "ETF") or m in US_COST_MARKETS:
         return m
     return "KOSPI"
+
+
+# normalize_market runs several times per fill (tick, limit, commission, tax); the engine passes the
+# same few market strings every time, so the answer is memoised by the value itself (spec 9-37).
+_MARKET_MEMO: dict = {}
+
+
+def normalize_market(market) -> str:
+    """'KOSPI' | 'KOSDAQ' | 'ETF' | 'NASDAQ' | 'NYSE' -- anything unknown is treated as KOSPI."""
+    if type(market) is str:
+        m = _MARKET_MEMO.get(market)
+        if m is None:
+            m = _MARKET_MEMO[market] = _normalize_market(market)
+        return m
+    return _normalize_market(market)
 
 
 def is_us_market(market) -> bool:
@@ -132,13 +146,15 @@ class CostModel:
 
     # -- rates -----------------------------------------------------------------
     def tax_rate(self, trade_date: date, market) -> float:
-        if not self.tax_table:
+        table = self.tax_table
+        if not table:
             return 0.0
-        years = sorted(self.tax_table)
         year = trade_date.year
-        if year not in self.tax_table:
-            year = years[0] if year < years[0] else years[-1]
-        return float(self.tax_table[year].get(normalize_market(market), 0.0))
+        if year not in table:
+            # the nearest row (spec 9-36); only a year outside the table pays for min/max (9-37)
+            first = min(table)
+            year = first if year < first else max(table)
+        return float(table[year].get(normalize_market(market), 0.0))
 
     def years_outside_tax_table(self, years) -> list[int]:
         """The fill years `tax_rate` answers with the nearest table row instead of a row of their

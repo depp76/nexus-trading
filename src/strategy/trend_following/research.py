@@ -22,7 +22,7 @@ from strategy.trend_following.costs import CostModel
 from strategy.trend_following.dataset import ResearchCancelled, check_dev_window
 from strategy.trend_following.event_study import run_event_study, HORIZONS
 from strategy.trend_following.metrics import summarize_run
-from strategy.trend_following.scoring import compute_scores
+from strategy.trend_following.scoring import ScoreMemo, compute_scores
 from strategy.trend_following.signals import compute_features
 
 BENCHMARK_LABELS = {
@@ -106,14 +106,23 @@ def score_cache_key(params: StrategyParams) -> StrategyParams:
     return replace(params, check_weekday=StrategyParams().check_weekday)
 
 
+# The cache's entry for the ScoreMemo its score books share (spec 9-37); every other key is a StrategyParams.
+SCORE_MEMO_KEY = "score_memo"
+
+
 def cached_scores(ds, applied: StrategyParams, cache: dict | None):
     """``compute_scores(ds.stocks, applied)``, looked up in / stored into `cache` (keyed by
-    ``score_cache_key``; None computes without caching). Score books are read-only."""
+    ``score_cache_key``; None computes without caching). Score books are read-only.
+
+    The books are for the backtest only: they leave out the reference-only R10 percentile, and
+    the books of one cache share their intermediate arrays through one ``ScoreMemo`` (stored
+    under ``SCORE_MEMO_KEY``), which leaves every array bit-identical (spec 9-37)."""
     if cache is None:
-        return compute_scores(ds.stocks, applied)
+        return compute_scores(ds.stocks, applied, include_reference_r10=False)
     key = score_cache_key(applied)
     if key not in cache:
-        cache[key] = compute_scores(ds.stocks, applied)
+        memo = cache.setdefault(SCORE_MEMO_KEY, ScoreMemo())
+        cache[key] = compute_scores(ds.stocks, applied, memo=memo, include_reference_r10=False)
     return cache[key]
 
 
