@@ -54,7 +54,8 @@ def run_event_study(ds, feats: Features, params: StrategyParams, horizons=HORIZO
     idx_cols = ds.index_cols() if getattr(ds, "index_by_market", None) else None
     idx = np.asarray(ds.index_close, dtype=float)
 
-    event_mask = feats.breakout & feats.liquid
+    # a halted session (volume 0) is no entry candidate in the engine either (2-0, spec 9-35)
+    event_mask = feats.breakout & feats.liquid & feats.traded
     if require_trend:
         event_mask &= feats.trend_ok
     ts, js = np.nonzero(event_mask)
