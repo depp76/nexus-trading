@@ -1407,6 +1407,11 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
     def _on_chart_motion(self, event):
         if event.inaxes not in (self.ax, self.ax_dd) or event.xdata is None or not self._chart_series:
             return
+        # A move within the same trading day changes nothing on screen: no readout
+        # rebuild and no redraw (code review/gemini.md 2026-12-12 P0, docs/ui.md 8.150).
+        if (self._crosshair is not None and self._crosshair.get_visible()
+                and self._snap_x(float(event.xdata)) == self._crosshair.get_xdata()[0]):
+            return
         x = self._update_readout(float(event.xdata))
         if self._crosshair is not None and x is not None:
             for line in (self._crosshair, self._crosshair_dd):
@@ -1421,6 +1426,16 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
             self.canvas.draw_idle()
         self._update_readout(None)
 
+    def _snap_x(self, xdata: float | None) -> float:
+        """The x of the longest series' trading day nearest `xdata` (its last day when None)."""
+        ref_x = max(self._chart_series, key=lambda s: len(s[2]))[2]
+        if xdata is None:
+            return float(ref_x[-1])
+        i = int(np.clip(np.searchsorted(ref_x, xdata), 1, len(ref_x) - 1)) if len(ref_x) > 1 else 0
+        if len(ref_x) > 1 and abs(ref_x[i - 1] - xdata) <= abs(ref_x[i] - xdata):
+            i -= 1
+        return float(ref_x[i])
+
     def _update_readout(self, xdata: float | None) -> float | None:
         """Show every series' NAV at the trading day nearest `xdata` (the last
         day when None) and return that day's x, or None when nothing is plotted."""
@@ -1429,14 +1444,7 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
             return None
         # Snap to the nearest date of the longest series, then read each series at
         # its own last date on or before it (benchmarks may start later or end earlier).
-        ref_x = max(self._chart_series, key=lambda s: len(s[2]))[2]
-        if xdata is None:
-            x = float(ref_x[-1])
-        else:
-            i = int(np.clip(np.searchsorted(ref_x, xdata), 1, len(ref_x) - 1)) if len(ref_x) > 1 else 0
-            if len(ref_x) > 1 and abs(ref_x[i - 1] - xdata) <= abs(ref_x[i] - xdata):
-                i -= 1
-            x = float(ref_x[i])
+        x = self._snap_x(xdata)
         parts = [f'<span style="color:{TEXT_MUTED};">{num2date(x):%Y-%m-%d}</span>']
         for label, color, xs, ys in self._chart_series:
             j = int(np.searchsorted(xs, x, side="right")) - 1

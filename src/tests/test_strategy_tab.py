@@ -278,6 +278,37 @@ class TestTrendFollowingTab(unittest.TestCase):
         self.assertFalse(tab._crosshair.get_visible())
         self.assertEqual(tab.readout_lbl.text(), latest)
 
+    def test_hover_within_one_day_does_not_redraw(self):
+        """docs/ui.md 8.150: a move that snaps to the day already shown changes nothing."""
+        from types import SimpleNamespace
+        from unittest import mock
+        from matplotlib.dates import date2num
+        ds = synthetic_dataset()
+        result = run_research(ds, ResearchRequest(start=date(2021, 1, 4), variant_ids=("A0",),
+                                                  cost_multipliers=(1.0,), run_event_study=False))
+        tab = TrendFollowingTab()
+        tab._on_research_finished(result, "")
+        a0 = next(r for r in result.runs_at(1.0) if r.id == "A0")
+        k = len(a0.dates) // 2
+        x_k = float(date2num(a0.dates[k]))
+        with mock.patch.object(tab.canvas, "draw_idle") as draw, \
+                mock.patch.object(tab, "_update_readout", wraps=tab._update_readout) as readout:
+            tab._on_chart_motion(SimpleNamespace(inaxes=tab.ax, xdata=x_k + 0.1))
+            text = tab.readout_lbl.text()
+            tab._on_chart_motion(SimpleNamespace(inaxes=tab.ax, xdata=x_k + 0.2))
+            tab._on_chart_motion(SimpleNamespace(inaxes=tab.ax_dd, xdata=x_k - 0.1))
+            self.assertEqual(draw.call_count, 1)
+            self.assertEqual(readout.call_count, 1)
+            self.assertEqual(tab.readout_lbl.text(), text)
+            # the next day moves the crosshair and redraws
+            tab._on_chart_motion(SimpleNamespace(inaxes=tab.ax, xdata=float(date2num(a0.dates[k + 1]))))
+            self.assertEqual(draw.call_count, 2)
+            self.assertIn(f"{a0.dates[k + 1]:%Y-%m-%d}", tab.readout_lbl.text())
+            # after leaving, the same day shows again
+            tab._on_chart_leave(None)
+            tab._on_chart_motion(SimpleNamespace(inaxes=tab.ax, xdata=float(date2num(a0.dates[k + 1]))))
+            self.assertTrue(tab._crosshair.get_visible())
+
     def test_save_writes_markdown(self):
         import os
         import tempfile
