@@ -26,7 +26,7 @@ def run_backtest(ds, feats: Features, params: StrategyParams, variant: Variant, 
         params = variant.apply(params)
         eng = Engine(ds.stocks, ds.rf_period, params, cost_model, ds.start_idx, label or variant.id, adv=feats.adv,
                      cash_interest=cash_interest)
-        sb = scores if scores is not None else compute_scores(ds.stocks, params)
+        sb = scores if scores is not None else compute_scores(ds.stocks, params, include_reference_r10=False)
         return eng.run(ScoringPolicy(feats, params, variant, sb))
     eng = Engine(ds.stocks, ds.rf_period, params, cost_model, ds.start_idx, label or variant.id, adv=feats.adv,
                  cash_interest=cash_interest)

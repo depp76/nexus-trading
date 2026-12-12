@@ -19,6 +19,8 @@ rule applies to it: it stays until MA{n}Div < 0 or the stop (9-16 decision 1).
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from strategy.trend_following.backtest import Engine, Order, TrendFollowingPolicy
@@ -41,6 +43,16 @@ class ScoringPolicy(TrendFollowingPolicy):
         if scores.T != len(feats.check_day):
             raise ValueError("score book and features cover different sessions")
         self.sb = scores
+        self._buy_base: np.ndarray | None = None
+
+    def buy_base(self) -> np.ndarray:
+        """T x N: gate passed, total rank >= score_buy_pct and traded -- the portfolio-independent
+        part of the weekly buy mask, built once per run instead of every check day (spec 9-37)."""
+        if self._buy_base is None:
+            sb, f = self.sb, self.f
+            with np.errstate(invalid="ignore"):
+                self._buy_base = sb.gate & (sb.total_rank >= self.p.score_buy_pct) & f.traded
+        return self._buy_base
 
     def decide(self, t: int, eng: Engine) -> list[Order]:
         f, p, sb, b = self.f, self.p, self.sb, eng.book
@@ -53,7 +65,7 @@ class ScoringPolicy(TrendFollowingPolicy):
                 continue
             j = pos.col
             c = b.close[t, j]
-            if not np.isfinite(c):
+            if not math.isfinite(c):
                 continue
             reason = None
             if sb.ma50_div[t, j] < 0:
@@ -87,9 +99,7 @@ class ScoringPolicy(TrendFollowingPolicy):
         for tk in pending_buys:
             if tk in b._col:
                 held[b.col(tk)] = True
-        rank = sb.total_rank[t]
-        with np.errstate(invalid="ignore"):
-            mask = sb.gate[t] & (rank >= p.score_buy_pct) & f.traded[t] & ~held & entry_ok
+        mask = self.buy_base()[t] & ~held & entry_ok
         cands = np.flatnonzero(mask)
         if cands.size == 0:
             return orders

@@ -183,7 +183,7 @@ class Engine:
         if self.adv is None or t < 0:
             return None
         v = self.adv[t, col]
-        return float(v) if np.isfinite(v) else None
+        return float(v) if math.isfinite(v) else None
 
     def _adv_open(self, t: int, col: int):
         """ADV known at session t's open, i.e. through t-1. `adv[t]` holds t's own
@@ -252,7 +252,7 @@ class Engine:
         self.cash -= price * qty + cost.total
         self._ledger(t, cost, price * qty)
         pos = self.positions.get(ticker)
-        stop = price - stop_offset if stop_offset is not None and np.isfinite(stop_offset) else None
+        stop = price - stop_offset if stop_offset is not None and math.isfinite(stop_offset) else None
         if pos is None:
             # marked at the fill price until _mark runs: the session's close is not known at the open,
             # and weight_cap_qty values positions at last_close for the buys filled after this one
@@ -309,11 +309,11 @@ class Engine:
                 continue
             px = b.open[t, pos.col]
             prev_close = b.close[t - 1, pos.col] if t > 0 else np.nan
-            if not np.isfinite(px) or px <= 0 or b.volume[t, pos.col] == 0:     # no price, or halted (volume 0)
+            if not math.isfinite(px) or px <= 0 or b.volume[t, pos.col] == 0:     # no price, or halted (volume 0)
                 o.tries += 1
                 keep.append(o)
                 continue
-            if self.cm.block_limit_up_down and np.isfinite(prev_close) and self.cm.is_limit_down(
+            if self.cm.block_limit_up_down and math.isfinite(prev_close) and self.cm.is_limit_down(
                     d, b.market_of(pos.ticker), px, prev_close):
                 o.tries += 1
                 keep.append(o)
@@ -329,8 +329,8 @@ class Engine:
                 continue
             px = b.open[t, col]
             prev_close = b.close[t - 1, col] if t > 0 else np.nan
-            blocked = (not np.isfinite(px) or px <= 0 or b.volume[t, col] == 0) or (
-                self.cm.block_limit_up_down and np.isfinite(prev_close)
+            blocked = (not math.isfinite(px) or px <= 0 or b.volume[t, col] == 0) or (
+                self.cm.block_limit_up_down and math.isfinite(prev_close)
                 and self.cm.is_limit_up(d, b.market_of(o.ticker), px, prev_close))
             if blocked:
                 o.tries += 1
@@ -348,11 +348,13 @@ class Engine:
 
         self.pending = keep
 
-    def _mark(self, t: int) -> float:
+    def _mark(self, t: int) -> None:
+        """Marks every position at session t's close and closes the long-missing ones. Returned
+        the account value until 2026-12-12; nobody read it and ``_record`` sums it again (9-37)."""
         b = self.book
         for pos in list(self.positions.values()):
             c = b.close[t, pos.col]
-            if np.isfinite(c) and c > 0:
+            if math.isfinite(c) and c > 0:
                 pos.last_close = float(c)
                 pos.missing_run = 0
             else:
@@ -361,7 +363,6 @@ class Engine:
                     price = self.cm.fill_price(b.dates[t], b.market_of(pos.ticker), pos.last_close, "sell")
                     self._execute_sell(t, pos, pos.qty, price, "delisted")
                     self.pending = [o for o in self.pending if o.ticker != pos.ticker]
-        return self.cash + self.positions_value()
 
     def _year_end_reset(self, t: int) -> None:
         b = self.book
@@ -467,11 +468,37 @@ class TrendFollowingPolicy(Policy):
         self.p = params
         self.v = variant
         self.max_positions = params.max_positions
+        self._entry_base: np.ndarray | None = None
+        self._high52_base: tuple[np.ndarray, np.ndarray] | None = None
+
+    def entry_base(self) -> np.ndarray:
+        """T x N: the portfolio-independent part of the 2-3 entry mask (L2 trend, breakout,
+        liquidity, traded, + V / F by variant), built once per run on the first decision instead
+        of on every session; ``decide`` only takes out held names and applies the L1 state.
+        The same element-wise AND as before, so the candidates are identical (spec 9-37)."""
+        if self._entry_base is None:
+            f, v = self.f, self.v
+            base = f.trend_ok & f.breakout & f.liquid & f.traded
+            if v.volume:
+                base = base & f.vol_ok
+            if v.flow:
+                base = base & f.flow_ok
+            self._entry_base = base
+        return self._entry_base
+
+    def high52_base(self) -> tuple[np.ndarray, np.ndarray]:
+        """(proximity with -inf for missing, eligibility before L1) of variant B, T x N, once per run (9-37)."""
+        if self._high52_base is None:
+            f = self.f
+            finite = np.isfinite(f.high52_prox)
+            self._high52_base = (np.where(finite, f.high52_prox, -np.inf),
+                                 f.trend_ok & f.liquid & f.traded & finite)
+        return self._high52_base
 
     def _size(self, t: int, j: int, equity: float, close: float) -> int:
         """2-4: shares = min(1% equity / (2 x ATR20), 20% equity / price), whole shares."""
         a = self.f.atr[t, j]
-        if not (np.isfinite(a) and a > 0 and np.isfinite(close) and close > 0 and equity > 0):
+        if not (math.isfinite(a) and a > 0 and math.isfinite(close) and close > 0 and equity > 0):
             return 0
         risk_qty = math.floor(equity * self.p.risk_per_trade / (self.p.atr_multiple * a))
         cap_qty = math.floor(equity * self.p.max_weight / close)
@@ -490,7 +517,7 @@ class TrendFollowingPolicy(Policy):
             if tk in exiting:
                 continue
             c = b.close[t, pos.col]
-            if not (np.isfinite(c) and c > 0):
+            if not (math.isfinite(c) and c > 0):
                 continue
             excess = pos.qty - int(math.floor(cap * equity / c))
             if excess > 0:
@@ -517,7 +544,7 @@ class TrendFollowingPolicy(Policy):
         return Order(ticker, "sell", None, reason)
 
     def _equal_size(self, equity: float, close: float) -> int:
-        if not (np.isfinite(close) and close > 0 and equity > 0):
+        if not (math.isfinite(close) and close > 0 and equity > 0):
             return 0
         weight = min(self.p.max_weight, 1.0 / max(1, self.p.max_positions))
         return max(0, int(math.floor(equity * weight / close)))
@@ -533,7 +560,7 @@ class TrendFollowingPolicy(Policy):
                 continue
             j = pos.col
             c = b.close[t, j]
-            if not np.isfinite(c):
+            if not math.isfinite(c):
                 continue
             reason = None
             if f.exit_channel[t, j]:
@@ -575,11 +602,7 @@ class TrendFollowingPolicy(Policy):
         for tk in pending_buys:
             if tk in b._col:
                 held[b.col(tk)] = True
-        mask = f.trend_ok[t] & f.breakout[t] & f.liquid[t] & f.traded[t] & ~held & entry_ok
-        if v.volume:
-            mask &= f.vol_ok[t]
-        if v.flow:
-            mask &= f.flow_ok[t]
+        mask = self.entry_base()[t] & ~held & entry_ok
         cands = np.flatnonzero(mask)
         if cands.size == 0:
             return orders
@@ -600,10 +623,11 @@ class TrendFollowingPolicy(Policy):
         f, p, b = self.f, self.p, eng.book
         if not f.check_day[t]:
             return []
-        prox = np.where(np.isfinite(f.high52_prox[t]), f.high52_prox[t], -np.inf)
-        eligible = f.trend_ok[t] & f.liquid[t] & f.traded[t] & np.isfinite(f.high52_prox[t])
+        prox_all, eligible_all = self.high52_base()
+        prox = prox_all[t]
+        eligible = eligible_all[t]
         if entry_ok is not None:
-            eligible &= entry_ok
+            eligible = eligible & entry_ok      # never in place: the row is a view of the cached base
         cands = np.flatnonzero(eligible)
         if cands.size == 0:
             return []
