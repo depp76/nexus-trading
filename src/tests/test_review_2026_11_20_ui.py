@@ -364,20 +364,41 @@ _MAIN_SCRIPT = textwrap.dedent(r'''
     print("AGAIN_NOOP", main.switch_language(w, "ko") is w and app._nexus_main_window is new)
     print("FAILURES_KEPT", new._failures.active() is not None)
 
+    # Spec changed by user decision 2026-12-12 (code review P2): the waits run
+    # to deadlines made once, right after the stop requests, one per budget --
+    # not a fresh budget per thread. A recording QDeadlineTimer keeps this
+    # free of wall-clock timing.
+    events = []
+
+    class D:
+        def __init__(self, ms): self.ms = ms; events.append(("deadline", ms))
+
     class T:
         def __init__(self): self.waits, self.terminated = [], False
         def isRunning(self): return True
         def blockSignals(self, b): pass
         def quit(self): pass
-        def wait(self, ms): self.waits.append(ms); return False
+        def wait(self, d): self.waits.append(d); events.append(("wait", d.ms)); return False
         def terminate(self): self.terminated = True
-    backup, other = T(), T()
-    fake = types.SimpleNamespace(request_stop_background_work=lambda: [backup, other], _auto_backup_thread=backup,
+    backup, other, third = T(), T(), T()
+
+    def request():
+        events.append(("request", None))
+        return [backup, other, third]
+    fake = types.SimpleNamespace(request_stop_background_work=request, _auto_backup_thread=backup,
                                  _BACKUP_STOP_WAIT_MS=main.MainWindow._BACKUP_STOP_WAIT_MS,
                                  _THREAD_STOP_WAIT_MS=main.MainWindow._THREAD_STOP_WAIT_MS)
-    main.MainWindow.stop_background_work(fake)
-    print("NO_TERMINATE", not backup.terminated and not other.terminated
-          and backup.waits == [30000] and other.waits == [2000])
+    real_deadline = main.QDeadlineTimer
+    main.QDeadlineTimer = D
+    try:
+        main.MainWindow.stop_background_work(fake)
+    finally:
+        main.QDeadlineTimer = real_deadline
+    print("NO_TERMINATE", not any(t.terminated for t in (backup, other, third))
+          and [d.ms for d in backup.waits] == [30000] and [d.ms for d in other.waits] == [2000]
+          and other.waits[0] is third.waits[0]
+          and events == [("request", None), ("deadline", 30000), ("deadline", 2000),
+                         ("wait", 30000), ("wait", 2000), ("wait", 2000)])
     sys.stdout.flush()
     os._exit(0)
 ''')
