@@ -146,7 +146,7 @@ class TestSignalCacheGeneration(unittest.TestCase):
         with patch.object(tab, "_reload_table"), patch.object(tab, "update_status_display"), \
                 patch("ui.universe_tab.AllDataFetchThread"):
             tab.refresh_data()                               # the rows are being replaced
-        worker.finished.emit(_picks(), "")
+        worker.finished.emit(_picks(), "", "C2", worker.cache_generation)
         self.assertIsNone(tab._signal_cache.get("C2"))
         self.assertFalse(tab.signal_btn.isChecked())
         self.assertEqual(tab._signal_order, {})
@@ -155,7 +155,7 @@ class TestSignalCacheGeneration(unittest.TestCase):
         fresh.cache_generation = tab._signal_cache.generation
         fresh.finished.connect(tab._on_signals_finished)
         picks = _picks()
-        fresh.finished.emit(picks, "")
+        fresh.finished.emit(picks, "", "C2", fresh.cache_generation)
         self.assertIs(tab._signal_cache.get("C2"), picks)
         self.assertTrue(tab.signal_btn.isChecked())
 
@@ -171,7 +171,7 @@ class TestSignalCacheGeneration(unittest.TestCase):
         worker.cache_generation = ctx.generation
         worker.finished.connect(sec._on_universe_done)
         sec._running.add("C2")
-        worker.finished.emit(_picks(), "")
+        worker.finished.emit(_picks(), "", "C2", worker.cache_generation)
         self.assertIsNone(cache.get("C2"))
         self.assertIn("유니버스가 새로 고쳐져", sec._errors["C2"])
         self.assertNotIn("C2", sec._running)

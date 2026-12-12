@@ -218,6 +218,10 @@ BM_ETF_COST_MARKET = {BM_TR_TICKER: "ETF", BM_PRICE_FALLBACK_TICKER: "ETF", "229
                       "QQQ": "NASDAQ", "SPY": "NYSE"}
 BM_ETF_NAMES = {BM_TR_TICKER: "KODEX 200TR", BM_PRICE_FALLBACK_TICKER: "KODEX 200", "229200": "KODEX 코스닥150",
                 "QQQ": "Invesco QQQ", "SPY": "SPDR S&P 500"}
+# BM ETFs whose series is total return (spec 9-36): KODEX 200TR reinvests its distributions, and
+# QQQ / SPY come from Yahoo with auto_adjust=True (dividend-adjusted closes). KODEX 200 and
+# KODEX 코스닥150 (229200) are price-only, so a mix holding either is labelled price-only.
+BM_TOTAL_RETURN_ETFS = frozenset({BM_TR_TICKER, "QQQ", "SPY"})
 
 
 def normalize_markets(markets) -> tuple[str, ...]:

@@ -161,7 +161,7 @@ class TestLoadMultiMarket(unittest.TestCase):
                    {"Code": "SMALL", "Name": "Small", "Marcap": 1e9}]      # 1.3조 KRW
         fx = pl.DataFrame({"Date": days, "Close": np.full(len(days), FX)})
         with patch.object(dsmod, "get_historical_data", side_effect=hist), \
-             patch.object(dsmod, "_fetch_kr_listing_naver", return_value=kr_rows), \
+             patch.object(dsmod, "get_kr_listing_ranked", return_value=kr_rows), \
              patch.object(dsmod, "get_us_listing_ranked", return_value=us_rows), \
              patch.object(dsmod, "get_usd_krw_history", return_value=fx), \
              patch.object(dsmod, "get_cd91_series", return_value=None), \

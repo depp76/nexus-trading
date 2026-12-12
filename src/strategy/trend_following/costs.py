@@ -140,6 +140,13 @@ class CostModel:
             year = years[0] if year < years[0] else years[-1]
         return float(self.tax_table[year].get(normalize_market(market), 0.0))
 
+    def years_outside_tax_table(self, years) -> list[int]:
+        """The fill years `tax_rate` answers with the nearest table row instead of a row of their
+        own (spec 9-36: research warns about them; the rate itself is unchanged)."""
+        if not self.tax_table:
+            return []
+        return sorted({int(y) for y in years} - {int(y) for y in self.tax_table})
+
     def _slippage_rate_for(self, value: float, adv) -> float:
         rate = self.slippage_rate
         if self.slippage_liquidity_coeff and adv is not None and adv > 0:

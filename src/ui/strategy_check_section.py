@@ -435,8 +435,8 @@ class StrategyCheckSection(QWidget):
             return
         self._running.add(vid)
         self._errors.pop(vid, None)
-        thread = SignalPicksThread(self._ctx.items, vid, n_top=10)
-        thread.cache_generation = self._ctx.generation      # the rows this dialog was opened with
+        thread = SignalPicksThread(self._ctx.items, vid, n_top=10,
+                                   generation=self._ctx.generation)     # the rows this dialog was opened with
         thread.progress.connect(self._on_universe_progress)
         thread.finished.connect(self._on_universe_done)
         self._track(thread)
@@ -453,13 +453,13 @@ class StrategyCheckSection(QWidget):
             except RuntimeError:
                 pass        # the label was replaced (another variant picked)
 
-    def _on_universe_done(self, picks, error: str) -> None:
-        thread = self.sender()
-        vid = getattr(thread, "variant_id", None) or (picks.variant_id if picks is not None else self.variant())
+    def _on_universe_done(self, picks, error: str, variant_id: str = "", generation: int | None = None) -> None:
+        """SignalPicksThread.finished: `variant_id` / `generation` are the thread's echo (spec 9-36)."""
+        vid = variant_id or (picks.variant_id if picks is not None else self.variant())
         self._running.discard(vid)
         if picks is None:
             self._errors[vid] = "" if error == CANCELLED_MESSAGE else tr(f"계산 실패: {error}", f"Failed: {error}")
-        elif not self._ctx.cache.put(picks, generation=getattr(thread, "cache_generation", None)):
+        elif not self._ctx.cache.put(picks, generation=generation):
             # The Universe was refreshed after this dialog opened: its rows (this run's
             # input) are old, so the run is neither cached nor shown.
             self._errors[vid] = tr("유니버스가 새로 고쳐져 계산 결과를 버렸습니다. 창을 다시 열어 계산하세요.",
