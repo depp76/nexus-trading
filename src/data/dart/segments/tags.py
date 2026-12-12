@@ -113,6 +113,11 @@ def _money_unit(text: str) -> float | None:
     return None
 
 
+_ACODE = re.compile(r'ACODE="([^"]*)"')
+_ACONTEXT = re.compile(r'ACONTEXT="([^"]*)"')
+_ADECIMAL = re.compile(r'ADECIMAL="(-?\d+)"')
+
+
 def _tag_facts(cells, unit: float | None, fs_div: str) -> tuple[list, list]:
     """The tagged revenue cells as (when, span, dims, value, label path) and
     the tagged operating-income cells as (when, span, dims, value), of the
@@ -129,8 +134,8 @@ def _tag_facts(cells, unit: float | None, fs_div: str) -> tuple[list, list]:
     facts = []
     op_facts = []
     for r0, _r1, c0, _c1, attrs, body in cells:
-        code = re.search(r'ACODE="([^"]*)"', attrs)
-        ctx = re.search(r'ACONTEXT="([^"]*)"', attrs)
+        code = _ACODE.search(attrs)
+        ctx = _ACONTEXT.search(attrs)
         if not code or not ctx or (code.group(1) not in _TAG_REVENUE and code.group(1) != _TAG_OP):
             continue
         parsed = parse_tag_context(ctx.group(1))
@@ -140,7 +145,7 @@ def _tag_facts(cells, unit: float | None, fs_div: str) -> tuple[list, list]:
         when, span, dims = parsed
         if dims.get("ConsolidatedAndSeparateFinancialStatementsAxis", want) != want:
             continue
-        dec = re.search(r'ADECIMAL="(-?\d+)"', attrs)
+        dec = _ADECIMAL.search(attrs)
         scale = unit if unit is not None else 10.0 ** -int(dec.group(1)) if dec else 1.0
         if code.group(1) == _TAG_OP:
             op_facts.append((when, span, dims, v * scale))

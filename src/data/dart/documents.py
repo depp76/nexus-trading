@@ -48,8 +48,14 @@ _FIN_WORDS = ("이자수익", "순이자이익", "보험수익", "보험서비�
 LINE_BREAK = re.compile(r"&(?:amp;)?cr;|&#1[03];|&#x0?[ad];", re.I)
 
 
+# Compiled once: _text runs on every cell and title the readers look at (code
+# review/gemini.md 2026-12-12 P1; the same patterns as before).
+_TAG = re.compile(r"<[^>]+>")
+_SPACES = re.compile(r"\s+")
+
+
 def _text(cell: str) -> str:
-    return re.sub(r"\s+", "", html.unescape(LINE_BREAK.sub(" ", re.sub(r"<[^>]+>", "", cell))))
+    return _SPACES.sub("", html.unescape(LINE_BREAK.sub(" ", _TAG.sub("", cell))))
 
 
 def _amount(cell: str):
