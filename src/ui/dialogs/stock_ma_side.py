@@ -210,7 +210,7 @@ class StockMaSidePanel:
 
         is_wti_futures = bool(inv) and self._ticker == "CL=F" and 'Contract' in inv[0]
         if is_wti_futures:
-            self.title = _section_label(tr("선물 가격 (향후 8개 계약월)", "Futures Price (Next 8 Contract Months)"))
+            self.title = _section_label(tr("선물 가격", "Futures Price"))
             self.table = _build_futures_table(inv)
         elif inv:
             self.title = _section_label(tr(f"투자자별 순매수 (최근 {len(inv)}일)",

@@ -483,14 +483,14 @@ class TestWtiTitleOnTable(unittest.TestCase):
         d.close()
 
     def test_names_and_title(self):
-        """docs/ui.md 8.151: the name cell reads "WTI 2027-01" and the title says the contracts are ahead."""
+        """docs/ui.md 8.151: the name cell reads "WTI 2027-01" and the title is plain "선물 가격"."""
         rows = [{"Contract": "2027-01", "Symbol": "CLF27.NYM", "Close": 77.2},
                 {"Contract": "2027-02", "Symbol": "CLG27.NYM", "Close": 76.55}]
         d = StockMaDialog("CL=F", "WTI", "Index", _df(), investor_data=rows)
         table = d._side.table
         self.assertEqual([table.item(i, 0).text() for i in range(2)], ["WTI 2027-01", "WTI 2027-02"])
         self.assertEqual(table.item(0, 1).text(), "CLF27.NYM")
-        self.assertEqual(d._side.title.text(), "선물 가격 (향후 8개 계약월)")
+        self.assertEqual(d._side.title.text(), "선물 가격")
         d.close()
 
 
