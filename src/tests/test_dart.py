@@ -235,7 +235,8 @@ class TestFinancials(_TmpMixin, unittest.TestCase):
                                   add={"rev": "350000000", "op": "17000000", "ni": "14000000", "own": "14000000"}))
         self.assertEqual(self._rows(conn, 3), [])
         self.assertEqual([tuple(r) for r in conn.execute("SELECT fiscal_q, kind FROM fin_issue")], [(3, "unit_suspect")])
-        self.assertTrue(conn.execute("SELECT COUNT(*) FROM fin_raw WHERE rcept_no = '20241114000003'").fetchone()[0])
+        # The reply is not kept in the DB either: fin_raw was dropped at schema 22 (user decision 2026-12-12).
+        self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'fin_raw'").fetchone())
         fin.store_period(conn, SMALL, 2024, "11011", "OFS", _is_rows("480", "30", "20", "20", "20250310000004"))
         q4 = [r for r in query.get_financials(SMALL, conn=conn) if r["fiscal_q"] == 4 and r["metric"] == "revenue"][0]
         self.assertEqual((q4["value_q"], q4["value_ytd"]), (None, 480.0))      # no Q3 to subtract
@@ -685,8 +686,7 @@ class TestFollowUps(_TmpMixin, unittest.TestCase):
         self.assertEqual(got["op_income"]["rcept_no"], "20250814000020")
         self.assertEqual(sorted(r[0] for r in conn.execute("SELECT kind FROM fin_issue")),
                          ["from_document", "revenue_na"])
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM fin_raw WHERE rcept_no = '20250814000020'").fetchone()[0],
-                         0)
+        self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'fin_raw'").fetchone())
         # Statement sections are cached: reprocessing calls no document again.
         n = len(self.fake.requests)
         conn.execute("DELETE FROM fin_fetch")
@@ -776,6 +776,11 @@ class TestReviewStore(_TmpMixin, unittest.TestCase):
                                if not line.startswith(("  currency TEXT DEFAULT", "  avail_dt TEXT",
                                                        "  ytd_derived INTEGER", "  q_derived INTEGER")))
         conn.executescript(old_schema)
+        # fin_raw as a file of that age has it (dropped at schema 22, after the currency fill read it).
+        conn.execute("CREATE TABLE fin_raw (rcept_no TEXT NOT NULL, fs_div TEXT NOT NULL, sj_div TEXT NOT NULL, "
+                     "account_id TEXT, account_nm TEXT, ord INTEGER, thstrm_amount REAL, thstrm_add_amount REAL, "
+                     "frmtrm_amount REAL, frmtrm_add_amount REAL, currency TEXT, "
+                     "PRIMARY KEY (rcept_no, fs_div, sj_div, ord))")
         conn.execute("INSERT INTO sync_state(key, value) VALUES ('schema_version', '3')")
         conn.execute("INSERT INTO fin_std VALUES ('C1', 2025, 1, 'CFS', 'revenue', 5, 5, 0, 'r1', '2025-05-15')")
         conn.execute("INSERT INTO fin_raw(rcept_no, fs_div, sj_div, ord, currency) VALUES ('r1', 'CFS', 'IS', 1, 'USD')")
