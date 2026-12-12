@@ -6,10 +6,11 @@ and Total Assets' inputs (AssetTrendThread).
 
 Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
 """
+import contextvars
 import datetime as _dt
 import logging
 import math
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -80,8 +81,12 @@ class PositionPriceFetchThread(QThread):
 
     def _run(self) -> list:
         name_to_info = self._resolve_kr_codes()
-        price_map = self._fetch_kr_prices(name_to_info)
-        us_price_map, us_price_map_usd = self._fetch_us_prices(name_to_info)
+        # Naver's and Yahoo's quotes at once (code review/gemini.md 2026-12-12 P2). The KR
+        # step reads a copy of the map: the US step adds its names to it meanwhile.
+        with ThreadPoolExecutor(max_workers=1) as exe:
+            f_kr = exe.submit(self._fetch_kr_prices, dict(name_to_info))
+            us_price_map, us_price_map_usd = self._fetch_us_prices(name_to_info)
+            price_map = f_kr.result()
 
         def _compute_pl(i, name):
             return self._compute_pl(i, name, name_to_info, price_map, us_price_map, us_price_map_usd)
@@ -437,6 +442,11 @@ class DividendScheduleThread(QThread):
         self.finished.emit(schedule, error)
 
 
+# Daily histories AssetTrendThread reads at a time (Naver's siseJson for KR codes,
+# Yahoo for the rest; a full Universe refresh asks siseJson 20 at a time a market).
+ASSET_FETCH_WORKERS = 4
+
+
 class AssetTrendThread(QThread):
     """The Total Assets tab's inputs (docs/ui.md 8.40, 8.44): the cash-flow
     ledger, the trades and a daily close for every traded ticker, plus USD/KRW
@@ -481,18 +491,32 @@ class AssetTrendThread(QThread):
             starts = [f["date"] for f in flows] + [t["buy_date"] for t in trades if t.get("buy_date")]
             start = min(starts) if starts else start_date()
             tickers = sorted({t["ticker"] for t in trades if t.get("ticker")})
-            prices = {}
-            for i, ticker in enumerate(tickers, 1):
-                if self.isInterruptionRequested():
-                    return
-                self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})", f"Loading prices... ({i}/{len(tickers)})"))
-                prices[ticker] = self._closes(get_valuation_history(ticker, start))
-            self.progress.emit(tr("매매기준율 불러오는 중...", "Loading USD/KRW base rates..."))
             fx_start = (_dt.date.fromisoformat(start) - _dt.timedelta(days=10)).isoformat()   # a rate for a weekend start
-            fx, fx_source = self.merge_fx(get_usd_krw_base_history(fx_start), self._closes(get_usd_krw_history()),
-                                          fx_start)
-            # From 2025-W01 even when the ledger starts later: the lead weeks (8.112).
-            kospi = self._closes(get_historical_data("KS11", min(start, KOSPI_FETCH_START)))
+            # The histories ASSET_FETCH_WORKERS at a time, the rates and KOSPI beside them
+            # (code review/gemini.md 2026-12-12 P0: one after another). Each task runs in
+            # a copy of this thread's context, so kis_history_fallback() holds in it.
+            exe = ThreadPoolExecutor(max_workers=ASSET_FETCH_WORKERS)
+            try:
+                def submit(fn, *args):
+                    return exe.submit(contextvars.copy_context().run, fn, *args)
+                f_base = submit(get_usd_krw_base_history, fx_start)
+                f_yahoo = submit(get_usd_krw_history)
+                # From 2025-W01 even when the ledger starts later: the lead weeks (8.112).
+                f_kospi = submit(get_historical_data, "KS11", min(start, KOSPI_FETCH_START))
+                pending = {submit(get_valuation_history, ticker, start): ticker for ticker in tickers}
+                histories = {}
+                for i, future in enumerate(as_completed(pending), 1):
+                    if self.isInterruptionRequested():
+                        return
+                    self.progress.emit(tr(f"시세 불러오는 중... ({i}/{len(tickers)})",
+                                          f"Loading prices... ({i}/{len(tickers)})"))
+                    histories[pending[future]] = future.result()
+                prices = {ticker: self._closes(histories[ticker]) for ticker in tickers}
+                self.progress.emit(tr("매매기준율 불러오는 중...", "Loading USD/KRW base rates..."))
+                fx, fx_source = self.merge_fx(f_base.result(), self._closes(f_yahoo.result()), fx_start)
+                kospi = self._closes(f_kospi.result())
+            finally:
+                exe.shutdown(wait=False, cancel_futures=True)
             kospi_missing = not kospi           # before the live point below: that one day is no calendar
             if kospi_missing:
                 logger.warning("KOSPI daily history is empty: Total Assets has no trading calendar")
@@ -526,28 +550,33 @@ class AssetTrendThread(QThread):
         kr = [t for t in held if is_kr_code(t)]
         us = [t for t in held if not is_kr_code(t)]
         # Each source on its own: one that fails leaves the others' values
-        # (code review/gemini.md 2026-12-08 P1).
+        # (code review/gemini.md 2026-12-08 P1). Yahoo and KOSPI are asked in the
+        # background while this thread asks for the KR prices (code review/gemini.md
+        # 2026-12-12 P0), and read after them, in the order they used to be asked.
         live, k = {}, None
-        if kr:
+        with ThreadPoolExecutor(max_workers=2) as exe:
+            f_us = exe.submit(yf_quote_batch, us, timeout=10) if us else None
+            f_kospi = exe.submit(get_kr_index_prices, ("KOSPI",))
+            if kr:
+                try:
+                    # The combined KRX + NXT price, as the daily bars are since 2026-09-14 (docs/ui.md 8.107).
+                    live.update(get_kr_prices(kr, nxt=True))
+                except Exception:
+                    # boundary: live prices are a refinement; the KR quote chain runs collector code.
+                    logger.warning("Live KR prices for Total Assets failed", exc_info=True)
+            if f_us is not None:
+                try:
+                    for sym, q in f_us.result().items():
+                        if isinstance(q, dict) and q.get("regularMarketPrice"):
+                            live[sym] = float(q["regularMarketPrice"])
+                except Exception:
+                    # boundary: yf_quote_batch raises arbitrary third-party types.
+                    logger.warning("Live US prices for Total Assets failed", exc_info=True)
             try:
-                # The combined KRX + NXT price, as the daily bars are since 2026-09-14 (docs/ui.md 8.107).
-                live.update(get_kr_prices(kr, nxt=True))
+                k = f_kospi.result().get("KOSPI")
             except Exception:
-                # boundary: live prices are a refinement; the KR quote chain runs collector code.
-                logger.warning("Live KR prices for Total Assets failed", exc_info=True)
-        if us:
-            try:
-                for sym, q in yf_quote_batch(us, timeout=10).items():
-                    if isinstance(q, dict) and q.get("regularMarketPrice"):
-                        live[sym] = float(q["regularMarketPrice"])
-            except Exception:
-                # boundary: yf_quote_batch raises arbitrary third-party types.
-                logger.warning("Live US prices for Total Assets failed", exc_info=True)
-        try:
-            k = get_kr_index_prices(("KOSPI",)).get("KOSPI")
-        except Exception:
-            # boundary: live prices are a refinement.
-            logger.warning("Live KOSPI for Total Assets failed", exc_info=True)
+                # boundary: live prices are a refinement.
+                logger.warning("Live KOSPI for Total Assets failed", exc_info=True)
         for ticker, price in live.items():
             # Not onto a series that came back empty: one live point would hide
             # that every earlier day is valued at the buy price (`missing`) and
