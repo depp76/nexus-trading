@@ -1,9 +1,9 @@
 """tests/test_chart_ma_warmup.py — docs/ma60_unification_2026-11-18.md step
 [1a]: the MA chart's MA20 / MA60 / MA200 (MA10 gone; MA50 too since spec v07), strict chart
 averages (min_samples=window) with warm-up history loaded ahead of the first
-shown day, the divergence / RSI values unchanged, and the major-index series'
-60 / 200-day lines (data.market.fetch_index_mas; the index window that drew
-them, IndexMaDialog, was removed on 2026-12-12). Synthetic prices only; the loader is patched."""
+shown day and the divergence / RSI values unchanged (the major-index series'
+60 / 200-day lines, data.market.fetch_index_mas, were removed with their last
+caller on 2026-12-12). Synthetic prices only; the loader is patched."""
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -143,30 +143,6 @@ class TestStockFetchWarmup(unittest.TestCase):
         with patch.object(market, "_load_ohlcv_window", loader):
             full = market._load_with_warmup("X", display)
         self.assertGreaterEqual(full.filter(pl.col("Date") < display).height, 199)
-
-
-class TestIndexMas(unittest.TestCase):
-
-    def _fetch(self, hist, days=365):
-        with patch.object(market, "_load_ohlcv_window", _Loader(hist)):
-            return market.fetch_index_mas("^KS11", days)
-
-    def test_lines_are_60_and_200_with_values_from_the_first_shown_day(self):
-        hist = _history(date(2015, 1, 1))
-        df, err = self._fetch(hist)
-        self.assertIsNone(err)
-        self.assertEqual(df.columns, ["Date", "Close", "SMA60", "SMA200"])
-        self.assertGreaterEqual(df.get_column("Date")[0], datetime.now().date() - timedelta(days=365))
-        self.assertEqual(df.get_column("SMA200").null_count(), 0)
-        self.assertEqual(df.get_column("SMA60").null_count(), 0)
-        # same values as over the whole history: the cut never changes a day
-        whole = add_chart_mas(hist, (60, 200)).join(df.select(["Date", "SMA200"]), on="Date", suffix="_shown")
-        self.assertTrue(_frame_equal(whole.get_column("SMA200"), whole.get_column("SMA200_shown")))
-
-    def test_short_history_stays_missing_and_is_labelled(self):
-        df, _ = self._fetch(_history(datetime.now().date() - timedelta(days=520)))   # ~110 sessions before
-        self.assertGreater(df.get_column("SMA200").null_count(), 0)
-        self.assertEqual(df.get_column("SMA60").null_count(), 0)
 
 
 class TestStockChartMenu(unittest.TestCase):

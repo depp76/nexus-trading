@@ -17,7 +17,7 @@ import time
 from datetime import datetime
 import pandas as pd
 import polars as pl
-from data.cache import fdr   # lazy: imported on first use (data.cache.LazyModule)
+from data.cache import fdr, fdr_call   # fdr: imported on first use (data.cache.LazyModule)
 
 import data.cache as _dc
 from data.cache import (
@@ -202,7 +202,7 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
                     return _to_polars(df_pd)
                 return pl.DataFrame()
 
-            df_pd = fdr.DataReader(ticker, start)
+            df_pd = fdr_call(fdr.DataReader, ticker, start)
             return _to_polars(df_pd)
 
         staged = yf_bulk_get(f"{ticker}_{start}")
@@ -237,7 +237,7 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
                 logger.debug("yahooquery history fetch failed for %s", ticker, exc_info=True)
 
         if df_pd is None or (hasattr(df_pd, 'empty') and df_pd.empty):
-            df_pd = fdr.DataReader(yf_ticker, start)     # FDR asks Yahoo too (8.135)
+            df_pd = fdr_call(fdr.DataReader, yf_ticker, start)     # FDR asks Yahoo too (8.135)
 
         return _to_polars(df_pd)
     except Exception:

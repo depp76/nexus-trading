@@ -31,7 +31,69 @@ _KR3Y_PAGES = 7          # about 420 sessions: the change table's one year and i
 _KR3Y_REFETCH_TTL = timedelta(minutes=30)
 
 
+class FeedBreaker:
+    """Circuit breaker of one Naver feed, as data.quotes' ProviderHealth: after
+    `fails_to_skip` failed calls in a row the feed is put aside for
+    `retry_after` seconds -- calls are answered empty without a request -- and
+    then one call tries it again; a success brings it back. One WARNING line
+    when it is put aside (with the last error) and one when it is back (with the
+    calls skipped meanwhile); the single failures are DEBUG, so a Universe
+    refresh of hundreds of codes cannot flood the log (code review 2026-12-12 P2)."""
+
+    def __init__(self, name: str, fails_to_skip: int = 3, retry_after: float = 600.0):
+        self.name, self.fails_to_skip, self.retry_after = name, fails_to_skip, retry_after
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        self.fails, self.retry_at, self.skipped, self.trips = 0, 0.0, 0, 0
+
+    def usable(self) -> bool:
+        """True when a call may go out. Once the pause is over, the first caller
+        claims the retry (the next pause starts now), so only one call probes."""
+        with self._lock:
+            if self.fails < self.fails_to_skip:
+                return True
+            now = time.monotonic()
+            if now >= self.retry_at:
+                self.retry_at = now + self.retry_after
+                return True
+            self.skipped += 1
+            return False
+
+    def ok(self) -> None:
+        with self._lock:
+            if self.fails >= self.fails_to_skip:
+                logger.warning("Naver %s feed back; %d calls skipped while it was aside", self.name, self.skipped)
+            self.fails, self.skipped = 0, 0
+
+    def failed(self, error) -> None:
+        with self._lock:
+            self.fails += 1
+            if self.fails < self.fails_to_skip:
+                return
+            self.retry_at = time.monotonic() + self.retry_after
+            if self.fails == self.fails_to_skip:
+                self.trips += 1
+                logger.warning("Naver %s feed failed %d times in a row (last: %s); put aside for %.0f min",
+                               self.name, self.fails, error, self.retry_after / 60)
+            else:
+                logger.warning("Naver %s feed still failing (%s); aside for another %.0f min, %d calls skipped",
+                               self.name, error, self.retry_after / 60, self.skipped)
+
+
+# The siseJson daily bars (_fast_kr_history). While aside a KR code gets an empty
+# frame; data.history's own fallbacks (KIS inside kis_history_fallback(), Yahoo for
+# the KR indices) are what they were when Naver gives nothing.
+_DAILY_BREAKER = FeedBreaker("daily-bar")
+
+
 def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
+    """A KR code's or index's (KOSPI / KOSDAQ) daily bars from Naver's siseJson;
+    an empty frame when Naver has none, the request fails, or the feed is put
+    aside (_DAILY_BREAKER). An answer without bars (an unknown code) is no failure."""
+    if not _DAILY_BREAKER.usable():
+        return pl.DataFrame()
     try:
         start_str = start.replace("-", "")
         end_str = datetime.now().strftime("%Y%m%d")
@@ -75,10 +137,14 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
                     logger.debug("Skipping malformed Naver OHLCV row %r", row, exc_info=True)
             if rows:
                 df = pl.DataFrame(rows)
+                _DAILY_BREAKER.ok()
                 return df.unique(subset=["Date"], keep="last").sort("Date")
     except (*PAYLOAD_ERRORS, SyntaxError) as e:
         # PAYLOAD_ERRORS for the fetch/rows, SyntaxError from ast.literal_eval on a garbled body.
         logger.debug("_fast_kr_history failed for ticker=%s: %s", ticker, e)
+        _DAILY_BREAKER.failed(f"{ticker}: {e}")
+        return pl.DataFrame()
+    _DAILY_BREAKER.ok()
     return pl.DataFrame()
 
 

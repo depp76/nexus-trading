@@ -80,6 +80,43 @@ class LazyModule:
 
 fdr = LazyModule("FinanceDataReader")
 
+# How long one FinanceDataReader call may take. FDR's own requests carry no timeout,
+# so an unresponsive host held the caller for the OS connect timeout or longer
+# (code review 2026-12-12 P2).
+FDR_TIMEOUT_S = 30.0
+
+
+class FdrTimeout(TimeoutError):
+    """A FinanceDataReader call gave no answer within its timeout."""
+
+
+def fdr_call(fn, *args, timeout: float | None = None):
+    """`fn(*args)` -- a FinanceDataReader function, looked up by the caller
+    (`fdr_call(fdr.DataReader, code, start)`) so tests can patch it -- run in a
+    daemon thread. Returns its result or re-raises its exception; raises
+    FdrTimeout (logged at WARNING) when it has not answered after `timeout`
+    seconds (default FDR_TIMEOUT_S, read at call time). The thread is then left to finish on its own: Python cannot stop
+    it, and being a daemon it does not hold the app open at exit."""
+    timeout = FDR_TIMEOUT_S if timeout is None else timeout
+    box: dict = {}
+
+    def run():
+        try:
+            box["value"] = fn(*args)
+        except BaseException as e:      # handed to the caller as it is
+            box["error"] = e
+
+    worker = threading.Thread(target=run, name="fdr-call", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        name = getattr(fn, "__name__", repr(fn))
+        logger.warning("FinanceDataReader %s%r gave no answer in %.0f s; given up", name, args, timeout)
+        raise FdrTimeout(f"FinanceDataReader {name} timed out after {timeout:.0f} s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
 # What fetching and parsing one external payload can raise when the source is down or
 # answers with something unexpected: transport/HTTP errors, an undecodable body
 # (json.JSONDecodeError is a ValueError), and a payload whose shape differs from the

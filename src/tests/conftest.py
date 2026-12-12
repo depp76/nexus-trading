@@ -126,6 +126,9 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setattr(history, "_EMPTY_AT", {})
     monkeypatch.setattr(flows, "_SESSION_MEMO", {})
     monkeypatch.setattr(flows, "_RECENT_CHECKED", {})
+    # ... and the Naver daily-bar feed is in use.
+    from data.collectors import naver as naver_collector
+    naver_collector._DAILY_BREAKER.reset()
     monkeypatch.setitem(globals(), "_settings_ini", str(tmp_path / "qsettings.ini"))
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))

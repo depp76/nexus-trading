@@ -9,6 +9,12 @@
 5. data.collectors.naver: a stale KR3Y series is asked for again at most every
    _KR3Y_REFETCH_TTL.
 6. data.cache.kr_index_name: the one KOSPI / KOSDAQ alias map.
+Second pass (user decisions on the deferred items):
+7. data.collectors.naver: a circuit breaker on the Naver daily-bar feed.
+8. data.market._kr_listing: a Naver listing with no page read fails the market
+   (IncompleteListing) instead of switching to FDR's listing.
+9. data.cache.fdr_call: every FinanceDataReader call gives up after a timeout.
+10. data.market.fetch_index_mas / fetch_all_indices_mas removed (no caller).
 All network calls are patched."""
 import json
 import os
@@ -264,6 +270,116 @@ class TestKrIndexName(unittest.TestCase):
         with patch("data.collectors.naver.fetch_naver_realtime_index_prices", return_value={"KOSPI": 2500.0}):
             got = quotes.get_kr_index_prices(["^KS11"])
         self.assertEqual(got, {"KOSPI": 2500.0, "^KS11": 2500.0, "KS11": 2500.0})
+
+
+
+# ── 7. Naver daily-bar circuit breaker ──────────────────────────────────────
+
+class TestNaverDailyBarBreaker(unittest.TestCase):
+    def setUp(self):
+        naver._DAILY_BREAKER.reset()
+        self.addCleanup(naver._DAILY_BREAKER.reset)
+        self.now = [1000.0]
+        for target, kwargs in (("data.collectors.naver.time.sleep", {}),
+                               ("data.collectors.naver.time.monotonic", {"side_effect": lambda: self.now[0]})):
+            p = patch(target, **kwargs)
+            p.start()
+            self.addCleanup(p.stop)
+
+    @staticmethod
+    def _bars():
+        reply = MagicMock()
+        reply.raise_for_status.return_value = None
+        reply.text = "[['date','open','high','low','close','volume'],['20261211',1,2,0.5,1.5,100]]"
+        return reply
+
+    def test_three_failures_put_the_feed_aside_until_the_retry_time(self):
+        with patch.object(naver._NAVER_SESSION, "get", side_effect=requests.ConnectionError("blocked")) as get, \
+                self.assertLogs("data.collectors.naver", level="WARNING") as logs:
+            for _ in range(naver._DAILY_BREAKER.fails_to_skip):
+                self.assertTrue(naver._fast_kr_history("005930", "2026-12-01").is_empty())
+            sent = get.call_count
+            self.assertTrue(naver._fast_kr_history("005930", "2026-12-01").is_empty())
+            self.assertEqual(get.call_count, sent)                 # aside: no request
+        self.assertEqual(len([r for r in logs.records if r.levelname == "WARNING"]), 1)   # one line per trip
+        self.now[0] += naver._DAILY_BREAKER.retry_after
+        with patch.object(naver._NAVER_SESSION, "get", return_value=self._bars()), \
+                self.assertLogs("data.collectors.naver", level="WARNING") as logs:
+            self.assertEqual(naver._fast_kr_history("005930", "2026-12-01").height, 1)   # the retry
+        self.assertIn("1 calls skipped", logs.output[0])
+        self.assertEqual(naver._DAILY_BREAKER.fails, 0)
+
+    def test_an_answer_without_bars_is_no_failure(self):
+        empty = MagicMock()
+        empty.raise_for_status.return_value = None
+        empty.text = "[['date','open','high','low','close','volume']]"
+        with patch.object(naver._NAVER_SESSION, "get", return_value=empty):
+            for _ in range(5):
+                self.assertTrue(naver._fast_kr_history("999999", "2026-12-01").is_empty())
+        self.assertEqual(naver._DAILY_BREAKER.fails, 0)
+
+    def test_kis_fallback_still_answers_while_naver_is_aside(self):
+        naver._DAILY_BREAKER.fails = naver._DAILY_BREAKER.fails_to_skip
+        naver._DAILY_BREAKER.retry_at = self.now[0] + 60
+        kis_bars = _frame([date(2026, 12, 11)])
+        with patch.object(naver._NAVER_SESSION, "get") as get, \
+                patch("data.history.get_kis_daily_history", return_value=kis_bars) as kis:
+            self.assertTrue(history.kr_daily_history("005930", "2026-12-01").is_empty())   # no other source
+            with history.kis_history_fallback():
+                self.assertEqual(history.kr_daily_history("005930", "2026-12-01").height, 1)
+        get.assert_not_called()
+        self.assertEqual(kis.call_count, 1)
+
+
+# ── 8. KR listing: no silent switch to FDR ──────────────────────────────────
+
+class TestKrListingTotalFailure(unittest.TestCase):
+    def test_a_naver_error_fails_the_market(self):
+        from data import listing, market
+        with patch.object(market, "_fetch_kr_listing_naver", side_effect=requests.ConnectionError("down")), \
+                patch.object(listing, "_fetch_kr_listing_fdr_fallback") as fdr_listing:
+            with self.assertRaises(naver.IncompleteListing):
+                market._kr_listing("KOSDAQ", 100)
+        fdr_listing.assert_not_called()
+
+    def test_research_loader_keeps_its_fdr_rule(self):
+        from data import listing
+        with patch.object(listing, "_fetch_kr_listing_naver", return_value=[]), \
+                patch.object(listing, "_fetch_kr_listing_fdr_fallback", return_value=[{"Code": "005930"}]):
+            self.assertEqual(listing.get_kr_listing_ranked("KOSPI", 10), [{"Code": "005930"}])
+
+
+# ── 9. FinanceDataReader timeout ────────────────────────────────────────────
+
+class TestFdrCall(unittest.TestCase):
+    def test_result_and_error_pass_through(self):
+        self.assertEqual(dcache.fdr_call(lambda a, b: a + b, 1, 2), 3)
+        with self.assertRaises(KeyError):
+            dcache.fdr_call(lambda: {}["x"])
+
+    def test_a_call_that_hangs_is_given_up(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with self.assertLogs("data.cache", level="WARNING"), self.assertRaises(dcache.FdrTimeout):
+            dcache.fdr_call(lambda code: release.wait(5), "USD/KRW", timeout=0.05)
+
+    def test_history_treats_a_timeout_as_no_data(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        fake = MagicMock()
+        fake.DataReader.side_effect = lambda *a: release.wait(5)
+        with patch.object(history, "fdr", fake), patch.object(dcache, "FDR_TIMEOUT_S", 0.05), \
+                self.assertLogs("data.cache", level="WARNING"):
+            self.assertTrue(history._fetch_historical_uncached("USD/KRW", "2026-01-01").is_empty())
+
+
+# ── 10. removed index MA helpers ────────────────────────────────────────────
+
+class TestIndexMaHelpersRemoved(unittest.TestCase):
+    def test_gone(self):
+        from data import market
+        self.assertFalse(hasattr(market, "fetch_index_mas"))
+        self.assertFalse(hasattr(market, "fetch_all_indices_mas"))
 
 
 if __name__ == "__main__":
