@@ -465,7 +465,7 @@ class TestWtiTitleOnTable(unittest.TestCase):
     """docs/ui.md 8.147: WTI's futures title sits just above its table (a small gap), whose top stays on the chart's."""
 
     def test_title_right_above_table(self):
-        rows = [{"Contract": f"WTI {m}", "Symbol": f"CL{m}", "Close": 70.0 + m} for m in range(1, 9)]
+        rows = [{"Contract": f"2027-0{m}", "Symbol": f"CL{m}", "Close": 70.0 + m} for m in range(1, 9)]
         d = StockMaDialog("CL=F", "WTI", "Index", _df(), investor_data=rows)
         d.showNormal()
         d.resize(1400, 800)
@@ -480,6 +480,17 @@ class TestWtiTitleOnTable(unittest.TestCase):
         from ui.dialogs.stock_ma_side import TITLE_TABLE_GAP
         self.assertEqual(table_top - title_bottom, TITLE_TABLE_GAP)     # close, not touching
         self.assertLessEqual(abs(side.table.mapToGlobal(QPoint(0, 0)).y() - d._canvas.mapToGlobal(QPoint(0, 0)).y()), 1)
+        d.close()
+
+    def test_names_and_title(self):
+        """docs/ui.md 8.151: the name cell reads "WTI 2027-01" and the title says the contracts are ahead."""
+        rows = [{"Contract": "2027-01", "Symbol": "CLF27.NYM", "Close": 77.2},
+                {"Contract": "2027-02", "Symbol": "CLG27.NYM", "Close": 76.55}]
+        d = StockMaDialog("CL=F", "WTI", "Index", _df(), investor_data=rows)
+        table = d._side.table
+        self.assertEqual([table.item(i, 0).text() for i in range(2)], ["WTI 2027-01", "WTI 2027-02"])
+        self.assertEqual(table.item(0, 1).text(), "CLF27.NYM")
+        self.assertEqual(d._side.title.text(), "선물 가격 (향후 8개 계약월)")
         d.close()
 
 
