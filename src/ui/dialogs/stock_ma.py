@@ -64,7 +64,6 @@ rows, number formatting and the right-panel alignment:
                                   bond Y zoom
   stock_ma_consts.py the module constants (re-exported here)
 """
-import itertools
 import logging
 
 import numpy as np
@@ -84,6 +83,7 @@ from ui.dialogs.stock_ma_consts import (  # noqa: F401 -- re-exported for caller
     _DEFAULT_PERIOD, _DEFAULT_MARGINS, _MARGIN_PAD_PX, _MIN_RIGHT_PX, _SLOT_RATIOS, _SERIES,
     _PRICE_SERIES, _DEFAULT_SERIES, _MA_KEYS, _MA_COLUMNS, _INDEX_COLOR, _CHANNEL_KEYS, _PRICE_TOGGLES,
 )
+from ui.dialogs.stock_ma_helpers import volume_up
 from ui.dialogs.stock_ma_hover import _HoverMixin
 from ui.dialogs.stock_ma_plot import _PlotMixin
 from ui.dialogs.stock_ma_side import StockMaSidePanel
@@ -176,6 +176,7 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         """Artists / state the interaction handlers refer to."""
         self._lines = {}          # "Close" | "MA20" | ... | "EW" | "IDX" -> Line2D
         self._price_raw = {}      # price-panel key -> source array (_rescale_price_lines)
+        self._applied_scale = {}  # same keys -> (Line2D, multiplier its Y was last set with)
         self._rebase = {}         # price-panel key -> price-axis multiplier
         self._end_labels = {}     # same keys -> Annotation
         self._crosshairs = []     # one axvline per panel
@@ -494,10 +495,9 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         # One width for every possible summary, so ticking never moves the row
         # (_build_view_row then widens it to the 기간 combo if that is wider).
         widest = 0
-        for n in range(len(keys) + 1):
-            for combo in itertools.combinations(keys, n):
-                btn.setText(self._ma_summary(combo))
-                widest = max(widest, btn.sizeHint().width())
+        for text in self._ma_summaries(keys):
+            btn.setText(text)
+            widest = max(widest, btn.sizeHint().width())
         btn.setFixedWidth(widest)
         self._sync_ma_button()
         return btn
@@ -515,6 +515,20 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
             cb.setEnabled(False)
             cb.setToolTip(tr(f"{key}을 계산할 만큼 거래일 이력이 없습니다.",
                              f"Not enough trading history for {key}."))
+
+    @classmethod
+    def _ma_summaries(cls, keys) -> list:
+        """Every text _ma_summary gives for some subset of `keys`, each once.
+        A summary names the first ticked line and counts the rest, so the
+        runs of keys starting at each key with each length cover them all:
+        O(K^2) texts to measure instead of 2^K subsets (performance review
+        2026-12-12 P2)."""
+        keys = list(keys)
+        texts = [cls._ma_summary(())]
+        for p in range(len(keys)):
+            for n in range(1, len(keys) - p + 1):
+                texts.append(cls._ma_summary(keys[p:p + n]))
+        return list(dict.fromkeys(texts))
 
     @staticmethod
     def _ma_summary(keys) -> str:
@@ -690,5 +704,32 @@ class StockMaDialog(_PlotMixin, _HoverMixin, _ViewMixin, QDialog):
         arr = self._col(name)
         return arr is not None and bool(np.isfinite(np.asarray(arr, dtype=float)).any())
 
+    def _chart_cached(self, key, compute):
+        """`compute()` once per chart frame (_df): the columns as NumPy arrays
+        and what is derived from them (the volume panel's up/down rule) are
+        read on every hover move and pan frame (performance review
+        2026-12-12: each read converted the Polars column again). A new
+        frame starts a new cache."""
+        store = getattr(self, "_chart_cache", None)
+        if store is None or store[0] is not self._df:
+            store = self._chart_cache = (self._df, {})
+        values = store[1]
+        if key not in values:
+            values[key] = compute()
+        return values[key]
+
     def _col(self, name: str):
-        return self._df.get_column(name).to_numpy() if name in self._df.columns else None
+        """Column `name` as a NumPy array (None when absent), shared between
+        callers and therefore read-only."""
+        def read():
+            if name not in self._df.columns:
+                return None
+            arr = self._df.get_column(name).to_numpy()
+            arr.flags.writeable = False
+            return arr
+        return self._chart_cached(("col", name), read)
+
+    def _volume_up(self):
+        """volume_up() of this chart's bars, for the volume panel and its
+        hover badge (computed once per frame, codex review 2026-12-12 P1)."""
+        return self._chart_cached("volume_up", lambda: volume_up(self._col("Close"), self._col("Open")))
