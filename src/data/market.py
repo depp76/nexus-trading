@@ -54,7 +54,7 @@ from data.collectors.yahoo import (
     quote_traded_on,
 )
 from data.quotes import get_kr_index_prices, get_kr_quotes
-from data.market_pulse import attach_market_pulse
+from data.market_pulse import INDEX_TICKER as PULSE_INDEX_TICKER, attach_market_pulse
 from data.collectors.kis import KIS_ERRORS, _KST, fetch_kis_index_prices, kis_error_text
 from data.krx_calendar import is_krx_open_day
 from data.collectors.krx import (
@@ -347,15 +347,21 @@ def fetch_index_members(market: str, top_n: int) -> list:
             return fetch_us_index_members(market, top_n)
         listing = _kr_listing(market, top_n)
         codes = [r['Code'] for r in listing]
-        quotes = get_kr_quotes(codes, nxt=True)
+        # The three at once, as fetch_kr_market_data asks them (code review/gemini.md
+        # 2026-12-12 P2): the same pools, so no more requests at a time than a full build.
+        with ThreadPoolExecutor(max_workers=3) as exe:
+            f_quotes = exe.submit(get_kr_quotes, codes, nxt=True)
+            f_per = exe.submit(fetch_naver_per_batch, codes)
+            f_annual = exe.submit(fetch_naver_annual_consensus_batch, codes)
+            quotes = f_quotes.result()
+            per_by_code, annual_by_code = f_per.result(), f_annual.result()
         hist = {}
         for r in listing:
             quote = quotes.get(r['Code'])
             if quote is not None:
                 krx_price, _day = _krx_basis(quote, quote.price)
                 hist[r['Code']] = (r['Name'], r['Marcap'], quote.price, {}, krx_price)
-        return _assemble_kr_results(listing, hist, market, fetch_naver_per_batch(codes),
-                                    fetch_naver_annual_consensus_batch(codes))
+        return _assemble_kr_results(listing, hist, market, per_by_code, annual_by_code)
     except Exception:
         # boundary: contract is [] on any failure; the index cells keep their last members.
         logger.warning("fetch_index_members failed for market=%s", market, exc_info=True)
@@ -943,17 +949,27 @@ def refresh_close_only_rows(rows: list) -> bool:
 def fetch_major_indices_as_stocks():
     n = len(INDEX_TICKERS)
     results = []
-    with ThreadPoolExecutor(max_workers=n) as executor:
+    # KOSPI / KOSDAQ breadth and foreign net buying ride on their index rows (8.108).
+    # They are asked beside the indices, on stand-ins for those rows, and copied onto
+    # them afterwards (code review/gemini.md 2026-12-12 P0: they used to wait for the
+    # whole index pool).
+    stand_ins = [{"ticker": t, "is_index": True} for t in (*PULSE_INDEX_TICKER.values(), "^TNX")]
+    with ThreadPoolExecutor(max_workers=n + 1) as executor:
+        pulse = executor.submit(attach_market_pulse, stand_ins)
         futures = {executor.submit(fetch_indice_as_stock, item): item for item in INDEX_TICKERS.items()}
         for future in as_completed(futures):
             res = future.result()
             if res:
                 results.append(res)
+        try:
+            pulse.result()
+        except Exception:
+            # boundary: the pulse is extra; the index rows stand without it.
+            logger.warning("Market pulse failed", exc_info=True)
     results.sort(key=lambda x: x.get('index_order', 99))
-    # KOSPI / KOSDAQ breadth and foreign net buying ride on their index rows (8.108).
-    try:
-        attach_market_pulse(results)
-    except Exception:
-        # boundary: the pulse is extra; the index rows stand without it.
-        logger.warning("Market pulse failed", exc_info=True)
+    by_ticker = {r.get("ticker"): r for r in results}
+    for stand_in in stand_ins:
+        row = by_ticker.get(stand_in["ticker"])
+        if row is not None:
+            row.update({k: v for k, v in stand_in.items() if k not in ("ticker", "is_index")})
     return results

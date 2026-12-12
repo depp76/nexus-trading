@@ -173,10 +173,13 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
 
     refused = threading.Event()     # set by the first KrxApiError: the other dates are not asked
 
+    pace = [request_delay]          # 0 for a lone date below: the pause spaces calls out, one needs none
+
     def _throttled_fetch(bd):
         if refused.is_set():
             return _SKIPPED
-        time.sleep(request_delay)
+        if pace[0]:
+            time.sleep(pace[0])
         try:
             return fetch_krx_derivative_index_day(bd)
         except KrxApiError:
@@ -206,6 +209,8 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
                 _VKOSPI_LAST_FAIL_TS["ts"] = now_ts
 
         if missing:
+            if len(missing) == 1:
+                pace[0] = 0.0
             any_success = False
             refused_logged = False
             with ThreadPoolExecutor(max_workers=max_workers) as exe:

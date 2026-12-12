@@ -211,11 +211,25 @@ class _UsBulkRun:
     naver_mcaps: dict
     lock: object
     yf_semaphore: object
+    # The Naver market caps while their prefetch still runs (a Future of the dict),
+    # read on the first symbol that needs one (naver_mcap).
+    naver_mcaps_pending: object = None
+    mcap_lock: object = field(default_factory=threading.Lock)
     # The lookback start, fixed once per run: the bulk download, the staging key and
     # the per-symbol get_historical_data call must agree even across midnight (H2).
     start: str = field(default_factory=start_date)
     yf_bulk_keys_added: set = field(default_factory=set)
     done_count: int = 0
+
+    def naver_mcap(self, symbol: str) -> float:
+        """The Naver market cap (USD) of a bare symbol, 0 when it has none; waits
+        for the prefetch the first time one is needed."""
+        if self.naver_mcaps_pending is not None:
+            with self.mcap_lock:
+                if self.naver_mcaps_pending is not None:
+                    self.naver_mcaps = self.naver_mcaps_pending.result()
+                    self.naver_mcaps_pending = None
+        return self.naver_mcaps.get(symbol, 0)
 
     def tick(self) -> None:
         """Count one finished symbol and report progress (called from each symbol worker)."""
@@ -553,7 +567,7 @@ def _resolve_us_market_cap(symbol: str, yf_symbol: str, meta: _UsChunkMeta, run:
     """USD market cap: chunk quote metadata, then the Naver prefetch, then yfinance fast_info."""
     usd_marcap = meta.market_cap.get(yf_symbol, 0)
     if usd_marcap == 0:
-        usd_marcap = run.naver_mcaps.get(symbol.split('.')[0], 0)
+        usd_marcap = run.naver_mcap(symbol.split('.')[0])
     if usd_marcap == 0:
         try:
             import yfinance as yf
@@ -643,16 +657,19 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
     chunks = [symbols_with_names[i:i + chunk_size] for i in range(0, total, chunk_size)]
     num_chunks = len(chunks)
 
-    naver_mcaps = _prefetch_naver_us_market_caps(market_name, total)
-
+    # Naver's market caps (only for a symbol Yahoo gives none) load beside the chunks
+    # instead of before them (code review/gemini.md 2026-12-12 P1): Naver's pages and
+    # Yahoo's chunks are separate hosts and pools.
+    prefetch = ThreadPoolExecutor(max_workers=1)
     run = _UsBulkRun(
         market_name=market_name,
         fx_rate=fx_rate,
         total=total,
         progress_callback=progress_callback,
-        naver_mcaps=naver_mcaps,
+        naver_mcaps={},
         lock=threading.Lock(),
         yf_semaphore=threading.Semaphore(3),
+        naver_mcaps_pending=prefetch.submit(_prefetch_naver_us_market_caps, market_name, total),
     )
 
     results = []
@@ -660,7 +677,9 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
         with ThreadPoolExecutor(max_workers=min(num_chunks, 6)) as executor:
             for rs in executor.map(lambda c: _process_us_chunk(c, run), chunks):
                 results.extend(rs)
+        run.naver_mcap("")          # a prefetch that raised raises here, as it did before the chunks
     finally:
+        prefetch.shutdown(wait=True)
         # Release this run's staged frames even when a chunk raised; a key an
         # overlapping run (NASDAQ + S&P 500) still holds stays until it finishes.
         yf_bulk_release(run.yf_bulk_keys_added)
