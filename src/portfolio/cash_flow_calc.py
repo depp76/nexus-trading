@@ -143,16 +143,25 @@ def _weekdays_before(day: str, n: int) -> str:
     return d.isoformat()
 
 
+def lot_held_qty(t: dict, day: str) -> float:
+    """Shares one trade record (a lot) holds at the end of `day`: its qty from
+    its buy date, less its sell_qty from its sell date, never below 0. The
+    one rule for "held on a day" (code review 2026-12-12 P2: Total Asset's
+    valuation, the dividend estimate and the live-price overlay each had a
+    copy, and the two summing ones let a lot sold in more shares than it
+    was bought in -- a split -- take shares off the ticker's other lots)."""
+    if (t.get("buy_date") or "9999") > day:
+        return 0.0
+    qty = float(t.get("qty") or 0.0)
+    sell_date = t.get("sell_date") or ""
+    if sell_date and sell_date <= day:
+        qty -= float(t.get("sell_qty") or 0.0)
+    return max(qty, 0.0)
+
+
 def held_qty(trades: list[dict], ticker: str, day: str) -> float:
     """Shares of `ticker` held at the end of `day` by the trade records."""
-    qty = 0.0
-    for t in trades:
-        if t.get("ticker") != ticker or (t.get("buy_date") or "9999") > day:
-            continue
-        qty += float(t.get("qty") or 0.0)
-        if t.get("sell_date") and t["sell_date"] <= day:
-            qty -= float(t.get("sell_qty") or 0.0)
-    return max(qty, 0.0)
+    return sum(lot_held_qty(t, day) for t in trades if t.get("ticker") == ticker)
 
 
 _SCHEDULE_MEMO_PREFIXES = ("배당일정 추정", "Schedule estimate")   # _dividend_memo's own text

@@ -52,7 +52,7 @@ import math
 
 from data_fetcher import is_us_market
 from i18n import tr
-from portfolio.cash_flow_calc import CMA_SIGN, STOCK_SIGN, replay
+from portfolio.cash_flow_calc import CMA_SIGN, STOCK_SIGN, lot_held_qty, replay
 from portfolio.split_calc import split_factor
 
 _EXTERNAL = {"deposit": 1, "withdrawal": -1}
@@ -80,14 +80,7 @@ class Series:
         return bool(self.dates)
 
 
-def _held_qty(t: dict, date: str) -> float:
-    if (t.get("buy_date") or "9999") > date:
-        return 0.0
-    qty = float(t.get("qty") or 0.0)
-    sell_date = t.get("sell_date") or ""
-    if sell_date and sell_date <= date:
-        qty -= float(t.get("sell_qty") or 0.0)
-    return max(qty, 0.0)
+_held_qty = lot_held_qty     # the one "held on a day" rule (cash_flow_calc)
 
 
 def _close(t: dict, day: str, prices: dict, fx: Series, us_tickers: set[str]) -> tuple[float, bool]:

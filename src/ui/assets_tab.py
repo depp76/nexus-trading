@@ -361,7 +361,12 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             if not self._auto:
                 self.status_message.emit(tr(f"총자산 계산 실패: {error}", f"Total assets failed: {error}"))
             return
-        self.show_result(build(inputs, _dt.date.today().isoformat()), auto=self._auto)
+        today = _dt.date.today().isoformat()
+        built, built_for = inputs.get("built") or (None, None)
+        # AssetTrendThread builds the result off the UI thread; a result for
+        # another day (a run across midnight) or inputs without one are built here.
+        self.show_result(built if built is not None and built_for == today else build(inputs, today),
+                         auto=self._auto)
 
     def show_result(self, result: dict, auto: bool = False):
         """Show a computed result. An auto update that changed nothing
