@@ -63,7 +63,9 @@ import sqlite3
 #   (annual total < Q3 cumulative) is stored empty with a q4_negative_revenue issue; the
 #   years that have such a row are derived again. Since 20 a migration is one transaction
 #   and a file of a newer version is never touched (review fable #11).
-SCHEMA_VERSION = 20
+# 21 (2026-12-12, review fable P2): index ix_fin_std_rcept on fin_std(rcept_no) -- a receipt's rows
+#   were found by a scan of the whole table (filings._forget_receipt). No data changes.
+SCHEMA_VERSION = 21
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (
@@ -131,6 +133,7 @@ CREATE TABLE IF NOT EXISTS fin_std (
                                      -- the only rows a re-stored earlier quarter computes again
   PRIMARY KEY (corp_code, fiscal_year, fiscal_q, metric, rcept_no)
 );
+CREATE INDEX IF NOT EXISTS ix_fin_std_rcept ON fin_std(rcept_no);
 
 CREATE TABLE IF NOT EXISTS segment_rev (
   corp_code TEXT NOT NULL,

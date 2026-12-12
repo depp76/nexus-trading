@@ -365,7 +365,7 @@ def mark_unsupported(conn, corp_code: str, reason: str = UNSUPPORTED_SHORT_CYCLE
 
 def _forget_company(conn, corp_code: str) -> None:
     """_forget_receipt for every receipt of a company, a table at a time (one
-    statement per table, not one per receipt: fin_std has no rcept_no index)."""
+    statement per table, not one per receipt)."""
     receipts = "(SELECT rcept_no FROM filing WHERE corp_code = ?)"
     for table in ("fin_std", "fin_issue", "fin_unmapped", "segment_rev"):
         conn.execute(f"DELETE FROM {table} WHERE corp_code = ?", (corp_code,))
