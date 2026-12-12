@@ -452,12 +452,15 @@ def _hist_df_is_stale(df, fetched_at=None) -> bool:
 
     A frame that already has today's bar but was fetched before _HIST_DAY_FINAL
     is stale once after that time, so the day's final bar replaces the intraday
-    one (code review/gemini.md 2026-12-08 P2)."""
+    one (code review/gemini.md 2026-12-08 P2).
+
+    Those two "the bars are final now" rules come before the TTL: a frame read
+    at 19:50 was otherwise served as the day's final bar until 20:20, and a
+    reversal pattern judged on it after 20:10 (review fable 2026-12-12 #9,
+    docs/ui.md 8.144). The TTL only bounds the look for a bar not there yet."""
     if df is None or df.is_empty():
         return False
     now = datetime.now()
-    if fetched_at is not None and now - fetched_at < _HIST_CACHE_STALE_TTL:
-        return False
     if now.weekday() >= 5:  # Sat/Sun: nothing new, but a frame read before the week's bars were final
         settled = (now - timedelta(days=now.weekday() - 5)).replace(
             hour=_WEEKEND_FINAL.hour, minute=_WEEKEND_FINAL.minute, second=0, microsecond=0)
@@ -469,11 +472,11 @@ def _hist_df_is_stale(df, fetched_at=None) -> bool:
         return False
     if callable(getattr(last_date, "date", None)):     # a datetime, not a date
         last_date = last_date.date()
-    if last_date < now.date():
-        return True
-    # Today's bar read before the day's bars are final: fetch it once after.
-    return (fetched_at is not None and fetched_at.date() == now.date()
-            and fetched_at.time() < _HIST_DAY_FINAL <= now.time())
+    if last_date >= now.date():
+        # Today's bar read before the day's bars are final: fetch it once after.
+        return (fetched_at is not None and fetched_at.date() == now.date()
+                and fetched_at.time() < _HIST_DAY_FINAL <= now.time())
+    return fetched_at is None or now - fetched_at >= _HIST_CACHE_STALE_TTL
 
 
 def _pdf_is_stale(pdf) -> bool:

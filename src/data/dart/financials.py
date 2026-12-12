@@ -397,6 +397,21 @@ def _recompute_derived_following(conn, corp_code: str, fiscal_year: int, q: int)
 
 DERIVED_BASE = 1          # Q4 under the annual report's receipt
 DERIVED_LATER_Q3 = 2      # Q4 restated under the receipt of a Q3 correction that came after the annual
+# fin_issue kinds derive_q4 records; it rebuilds them on every call.
+_Q4_ISSUES = ("q4_uses_later_q3", "q4_negative_revenue")
+
+
+def _q4_value(conn, metric, value, rcept_no, corp_code, fiscal_year):
+    """A computed Q4 three-month value as stored. Revenue below zero means the
+    annual total and the Q3 cumulative do not fit together (one of them was
+    restated): it is stored empty with a ``q4_negative_revenue`` issue, so no
+    YoY, margin or trailing sum is built on it (review fable 2026-12-12 #12,
+    docs/ui.md 8.144). A negative operating or net income is a loss, a real
+    figure, and is kept."""
+    if metric == "revenue" and value is not None and value < 0:
+        record_issue(conn, rcept_no, corp_code, fiscal_year, 4, "q4_negative_revenue", f"{value:g}")
+        return None
+    return value
 
 
 def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
@@ -421,7 +436,7 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
     conn.execute("DELETE FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 AND derived = ?",
                  (corp_code, fiscal_year, DERIVED_LATER_Q3))
     conn.execute("DELETE FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 "
-                 "AND kind = 'q4_uses_later_q3'", (corp_code, fiscal_year))
+                 f"AND kind IN ({', '.join('?' * len(_Q4_ISSUES))})", (corp_code, fiscal_year, *_Q4_ISSUES))
     bases = conn.execute(
         "SELECT metric, fs_div, COALESCE(currency, 'KRW') AS currency, value_ytd, rcept_no, rcept_dt FROM fin_std "
         "WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 ORDER BY rcept_no", (corp_code, fiscal_year)).fetchall()
@@ -438,6 +453,7 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
                           r["currency"])
             q3_ytd = q3["value_ytd"] if q3 is not None else None
             value_q = r["value_ytd"] - q3_ytd if (r["value_ytd"] is not None and q3_ytd is not None) else None
+            value_q = _q4_value(conn, r["metric"], value_q, r["rcept_no"], corp_code, fiscal_year)
         conn.execute(
             "UPDATE fin_std SET value_q = ?, derived = ?, avail_dt = NULL WHERE corp_code = ? AND fiscal_year = ? "
             "AND fiscal_q = 4 AND metric = ? AND rcept_no = ?",
@@ -465,7 +481,8 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
         conn.execute(
             "INSERT OR REPLACE INTO fin_std(corp_code, fiscal_year, fiscal_q, fs_div, metric, value_q, value_ytd, "
             "derived, rcept_no, rcept_dt, currency) VALUES (?, ?, 4, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (corp_code, fiscal_year, q["fs_div"], q["metric"], annual["value_ytd"] - q["value_ytd"],
+            (corp_code, fiscal_year, q["fs_div"], q["metric"],
+             _q4_value(conn, q["metric"], annual["value_ytd"] - q["value_ytd"], q["rcept_no"], corp_code, fiscal_year),
              annual["value_ytd"], DERIVED_LATER_Q3, q["rcept_no"], q["rcept_dt"], q["currency"]))
         record_issue(conn, q["rcept_no"], corp_code, fiscal_year, 4, "q4_uses_later_q3", q["metric"])
 

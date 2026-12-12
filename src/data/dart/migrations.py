@@ -9,8 +9,11 @@ while ``store`` keeps the schema and the helpers every layer uses. They were in
 ``store`` until 2026-12-04 and imported those modules inside functions, which
 made one import cycle of the whole package (code review/gemini.md P0).
 
-Only the collector (``sync``) and ``readonly.open_readonly`` -- for a file left
-at an older schema -- reach this module.
+Only the collector (``sync``: ``run_sync`` and ``ensure_schema``) reaches this
+module; readers never migrate (review fable 2026-12-12 #11). A migration runs
+in one ``BEGIN IMMEDIATE`` transaction -- a failure leaves the file as it was,
+and of two processes the second waits and finds the file current -- and a file
+of a newer version than this code's is never touched (``SchemaTooNew``).
 """
 from __future__ import annotations
 
@@ -24,8 +27,17 @@ from data.dart.financials import (
 )
 from data.dart.segments.candidates import Candidate
 from data.dart.store import (
-    _SCHEMA, _VIEWS, SCHEMA_VERSION, _add_q_derived, _add_segment_level, _stored_version, set_state,
+    _SCHEMA, _VIEWS, SCHEMA_VERSION, _add_q_derived, _add_segment_level, _stored_version, run_script, set_state,
 )
+
+
+class SchemaTooNew(sqlite3.DatabaseError):
+    """dart.db was written by a newer version of the app: this code neither
+    migrates it back nor writes to it (review fable 2026-12-12 #11)."""
+
+    def __init__(self, stored: int):
+        super().__init__(f"dart.db is at schema {stored}, newer than this app's {SCHEMA_VERSION}: left untouched")
+        self.stored = stored
 
 
 def _add_segment_axis(conn: sqlite3.Connection) -> None:
@@ -63,9 +75,10 @@ def _fix_fiscal_calendars(conn: sqlite3.Connection) -> None:
 
 
 def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
-    """Bring the DB to SCHEMA_VERSION: tables, column additions, data fixes, views."""
+    """Bring the DB to SCHEMA_VERSION: tables, column additions, data fixes,
+    views. Inside the caller's transaction: nothing here commits."""
     _add_segment_level(conn)
-    conn.executescript(_SCHEMA)
+    run_script(conn, _SCHEMA)
     _add_segment_axis(conn)
     if "currency" not in {r[1] for r in conn.execute("PRAGMA table_info(fin_std)")}:
         conn.execute("ALTER TABLE fin_std ADD COLUMN currency TEXT DEFAULT 'KRW'")
@@ -161,27 +174,52 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
         for corp, year in conn.execute(
                 "SELECT DISTINCT corp_code, fiscal_year FROM fin_std WHERE fiscal_q = 4").fetchall():
             derive_q4(conn, corp, year)
+    if old is not None and 7 <= old < 20:
+        # 20 (2026-12-12, review fable #12, docs/ui.md 8.144): a computed Q4
+        # revenue below zero is stored empty with a q4_negative_revenue issue;
+        # the years holding one are derived again (below 7 every year is, above).
+        for corp, year in conn.execute(
+                "SELECT DISTINCT corp_code, fiscal_year FROM fin_std WHERE fiscal_q = 4 AND metric = 'revenue' "
+                "AND COALESCE(derived, 0) IN (1, 2) AND value_q < 0").fetchall():
+            derive_q4(conn, corp, year)
     if old is not None and old < 2:
         conn.execute("DELETE FROM fin_fetch WHERE status = 'no_data'")
     if old is not None and old < 3:
         conn.execute("DELETE FROM fin_fetch WHERE status = 'unmapped'")
         conn.execute("DELETE FROM fin_unmapped")
-    conn.executescript(_VIEWS)
+    run_script(conn, _VIEWS)
     set_state(conn, "schema_version", str(SCHEMA_VERSION))
-    conn.commit()
+
+
+def _check_not_newer(old: int | None) -> None:
+    if old is not None and old > SCHEMA_VERSION:
+        raise SchemaTooNew(old)
 
 
 def connect(path: str) -> sqlite3.Connection:
     """A read-write dart.db (WAL, rows by name) for the collector. The schema
-    script and migrations run only when the stored version is not current."""
+    script and migrations run only when the stored version is older, in one
+    BEGIN IMMEDIATE transaction; the version is read again inside it, so a
+    migration another process finished meanwhile is not run twice. A newer
+    file raises SchemaTooNew without a write (review fable 2026-12-12 #11)."""
     conn = sqlite3.connect(path, timeout=30)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=30000")
         old = _stored_version(conn)
+        _check_not_newer(old)
         if old != SCHEMA_VERSION:
-            conn.execute("PRAGMA journal_mode=WAL")
-            _migrate(conn, old)
+            conn.execute("PRAGMA journal_mode=WAL")     # not inside a transaction
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                old = _stored_version(conn)
+                _check_not_newer(old)
+                if old != SCHEMA_VERSION:
+                    _migrate(conn, old)
+                conn.commit()
+            except BaseException:   # kept broad: roll back and re-raise
+                conn.rollback()
+                raise
     except BaseException:       # kept broad: cleanup and re-raise (code review/gemini.md 2026-12-04 P2-5)
         conn.close()            # a failed migration must not leave the file open (reviews/gemini.md 2026-12-01)
         raise

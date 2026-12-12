@@ -264,10 +264,12 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   periods the API answers 013 -- financial filers before 2023 H2), `store.py` (schema incl. `fin_issue`,
   views `v_fin_latest`/`v_fin_growth` with the calendar quarter, `SCHEMA_VERSION`, state helpers; imports no
   module of the package), `migrations.py` (`connect()`, the collector's read-write connection, runs the schema
-  script and the data-fix migrations only on a version change; it uses `filings`/`financials`/`segments`, so it
+  script and the data-fix migrations only when the stored version is older, in one `BEGIN IMMEDIATE` transaction,
+  and raises `SchemaTooNew` without a write for a newer file; it uses `filings`/`financials`/`segments`, so it
   sits above them), `readonly.py` (`open_readonly()`, what every reader uses -- never open dart.db read-write just
-  to query it; it imports `migrations` only to bring an old file up to date, which keeps `query` -- imported at
-  start-up -- from loading the segment readers). Split out of `store.py` on 2026-12-04 (code review/gemini.md P0:
+  to query it; since 2026-12-12 (docs/ui.md 8.144) it never migrates and reads an older file as it is: the app's
+  `DartSyncThread` calls `sync.ensure_schema()` first; it imports no module of the package, which keeps `query` --
+  imported at start-up -- from loading the segment readers). Split out of `store.py` on 2026-12-04 (code review/gemini.md P0:
   the package had one import cycle; `tests/test_review_2026_12_04_gemini.py` checks there is none), `query.py` (`get_financials(code,
   as_of=)`: only filings received by then -- the one read entry point for screens and strategies; also
   the growth table and issue reports), `lock.py` (`cache/dart/sync.lock`), `sync.py` (`run_sync(mode,

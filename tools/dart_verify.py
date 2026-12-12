@@ -55,7 +55,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Check dart.db against the 2025 verification figures.")
     ap.add_argument("--db", default=paths.DART_DB_FILE, help="dart.db to check (default: the app's)")
     args = ap.parse_args(argv)
-    conn = readonly.open_readonly(args.db, migrate=False)      # the user's data: never migrated here
+    conn = readonly.open_readonly(args.db)      # read-only: the user's data is never migrated here
     if conn is None:
         print(f"no dart.db at {args.db}")
         return 2

@@ -44,7 +44,9 @@ class TestHistoryCacheAfterTheClose(unittest.TestCase):
         self.assertTrue(self._stale(at(10), at(20, 30)))
         self.assertFalse(self._stale(at(10), at(19, 0)))          # still trading
         self.assertFalse(self._stale(at(20, 20), at(21, 0)))      # read after the close already
-        self.assertFalse(self._stale(at(20, 0), at(20, 15)))      # within the TTL
+        # Read at 20:00, before the close settled: fetched again at 20:15 although within
+        # the TTL (review fable 2026-12-12 #9, docs/ui.md 8.144; was assertFalse).
+        self.assertTrue(self._stale(at(20, 0), at(20, 15)))
 
 
 class TestNaverQuotes(unittest.TestCase):

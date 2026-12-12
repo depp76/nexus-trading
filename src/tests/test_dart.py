@@ -781,6 +781,8 @@ class TestReviewStore(_TmpMixin, unittest.TestCase):
         conn.execute("INSERT INTO fin_raw(rcept_no, fs_div, sj_div, ord, currency) VALUES ('r1', 'CFS', 'IS', 1, 'USD')")
         conn.commit()
         conn.close()
+        # The collector migrates; readers never do (review fable 2026-12-12 #11, docs/ui.md 8.144).
+        self.assertTrue(dsync.ensure_schema(self.db))
         ro = readonly.open_readonly(self.db)
         self.addCleanup(ro.close)
         self.assertEqual(ro.execute("SELECT currency FROM fin_std").fetchone()[0], "USD")
@@ -1358,7 +1360,7 @@ class TestReviewCodex(_TmpMixin, unittest.TestCase):
         conn.execute("INSERT INTO fin_fetch(rcept_no, status) VALUES ('r1', 'unmapped')")
         conn.commit()
         conn.close()
-        ro = readonly.open_readonly(self.db, migrate=False)
+        ro = readonly.open_readonly(self.db)
         self.assertFalse(store.schema_is_current(ro))
         ro.close()
         check = sqlite3.connect(self.db)
@@ -1905,7 +1907,8 @@ class TestQDerived(_TmpMixin, unittest.TestCase):
 
     def test_migration_classifies_the_stored_rows(self):
         self._schema_13()
-        ro = readonly.open_readonly(self.db)                       # a reader migrates an old file first
+        connect(self.db).close()            # the collector migrates; readers never do (docs/ui.md 8.144)
+        ro = readonly.open_readonly(self.db)
         self.addCleanup(ro.close)
         self.assertTrue(store.schema_is_current(ro))
         got = {(r["corp_code"], r["fiscal_q"], r["metric"]): (r["value_q"], r["value_ytd"], r["derived"], r["q_derived"])
@@ -1943,7 +1946,7 @@ class TestQDerived(_TmpMixin, unittest.TestCase):
 
     def test_a_reader_that_does_not_migrate_still_reads_a_schema_13_file(self):
         self._schema_13()
-        ro = readonly.open_readonly(self.db, migrate=False)
+        ro = readonly.open_readonly(self.db)
         self.addCleanup(ro.close)
         self.assertFalse(store.schema_is_current(ro))
         rows = ro.execute("SELECT metric, value_q, derived FROM v_fin_latest WHERE corp_code = 'DIR' "

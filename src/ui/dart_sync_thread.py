@@ -64,7 +64,7 @@ class DartSyncThread(QThread):
     sync_done = pyqtSignal(object)
 
     def __init__(self, at_start: bool = True, *, runner=None, status_reader=None, due=None, force: bool = False,
-                 parent=None):
+                 schema_check=None, parent=None):
         super().__init__(parent)
         self.at_start = at_start
         self.force = force              # run even when the daily rule would not (the app continuing a backlog)
@@ -72,6 +72,9 @@ class DartSyncThread(QThread):
         self._runner = runner or dart_sync.run_sync
         self._status = status_reader or dart_sync.collection_status
         self._due = due or dart_sync.is_due
+        # Readers never migrate dart.db: this thread brings an older file up to
+        # date first, off the UI thread (review fable 2026-12-12 #11).
+        self._schema_check = schema_check or dart_sync.ensure_schema
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -79,6 +82,7 @@ class DartSyncThread(QThread):
     def run(self):
         out = {"status": "failed", "error": None, "result": None, "info": None}
         try:
+            self._schema_check()
             info = self._status()
             out["info"] = info
             if info.get("calls_left", 1) <= 0:
