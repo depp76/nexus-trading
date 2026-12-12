@@ -343,32 +343,64 @@ def _fetch_naver_per_single(code: str) -> tuple:
     callers fill it from the EPS (data.cache.per_from_eps). Signs are kept.
     The consensus BPS is not on this page: fetch_naver_annual_consensus_batch.
     """
+    return code, _per_answer(code)[0]
+
+
+def _per_answer(code: str) -> tuple:
+    """(values, answered): _fetch_naver_per_single's values and whether Naver
+    answered (status 200 and a parsed reply), which is what fetch_naver_per_batch
+    may keep for _PER_CACHE_TTL; a failed request is never kept."""
     out = {"tper": None, "fper": None, "eps": None, "feps": None, "bps": None}
     try:
         url = f"https://m.stock.naver.com/api/stock/{code}/integration"
         r = _NAVER_SESSION.get(url, timeout=5)
-        if r.status_code == 200:
-            data = r.json()
-            for item in data.get('totalInfos', []):
-                field = _NAVER_PER_FIELDS.get(item.get('code')) or _NAVER_PER_KEYS.get(item.get('key', ''))
-                if field is None:
-                    continue
-                num = _naver_signed_number(item.get('value'))
-                if num is not None:
-                    out[field] = round(num, 1) if field in ("tper", "fper") else num
+        if r.status_code != 200:
+            return out, False
+        data = r.json()
+        for item in data.get('totalInfos', []):
+            field = _NAVER_PER_FIELDS.get(item.get('code')) or _NAVER_PER_KEYS.get(item.get('key', ''))
+            if field is None:
+                continue
+            num = _naver_signed_number(item.get('value'))
+            if num is not None:
+                out[field] = round(num, 1) if field in ("tper", "fper") else num
     except PAYLOAD_ERRORS:
         logger.debug("_fetch_naver_per_single failed for code=%s", code, exc_info=True)
-    return code, out
+        return {k: None for k in out}, False
+    return out, True
+
+
+# PER / EPS / BPS replies kept for 30 minutes (docs/ui.md 8.149, user decision
+# 2026-12-12): the shown PER is the live price over the EPS (market._kr_per_fields,
+# cache.refresh_row_per), so only the EPS and book values -- which move with a
+# filing, not with the price -- can be up to 30 minutes old. code -> (monotonic, values).
+_PER_CACHE_TTL = 30 * 60
+_PER_CACHE: dict = {}
+_PER_LOCK = threading.Lock()
+
+
+def _per_cached(code: str) -> tuple:
+    now = time.monotonic()
+    with _PER_LOCK:
+        hit = _PER_CACHE.get(code)
+    if hit is not None and now - hit[0] < _PER_CACHE_TTL:
+        return code, dict(hit[1])
+    vals, answered = _per_answer(code)
+    if answered:
+        with _PER_LOCK:
+            _PER_CACHE[code] = (now, dict(vals))
+    return code, vals
 
 
 def fetch_naver_per_batch(codes: list, max_workers: int = 30) -> dict:
     """Concurrently fetch PER and EPS for a list of Korean stock codes:
-    {code: {"tper", "fper", "eps", "feps"}} (see _fetch_naver_per_single)."""
+    {code: {"tper", "fper", "eps", "feps"}} (see _fetch_naver_per_single).
+    A code answered within _PER_CACHE_TTL is not asked again (docs/ui.md 8.149)."""
     result = {}
     if not codes:
         return result
     with ThreadPoolExecutor(max_workers=max_workers) as exe:
-        futures = {exe.submit(_fetch_naver_per_single, c): c for c in codes}
+        futures = {exe.submit(_per_cached, c): c for c in codes}
         for fut in as_completed(futures):
             try:
                 code, vals = fut.result()
