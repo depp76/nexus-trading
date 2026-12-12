@@ -61,6 +61,10 @@ from ui.delegates import TradeStateDelegate
 _BTN_H = BTN_H   # inputs on the toolbar line up with the buttons
 
 
+# What the price fetch writes on a record and the trades table does not hold.
+_QUOTE_FIELDS = ("curr_price", "wk1", "wk2", "mth1")
+
+
 def _is_quote(price) -> bool:
     """A usable real-time price: a finite number above 0 (0 / None / NaN is no quote)."""
     try:
@@ -513,11 +517,21 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # A 60 s quote started before this reload must not overwrite the
         # fresh prices the full fetch below brings (review_agy M7).
         retire_thread(self, "_rt_price_thread")
+        # The table stores no quote (trade_db loads curr_price as 0): the
+        # records being replaced hand theirs over, so the KPIs do not fall
+        # back to cost until the fetch below answers -- or for good when it
+        # fails (code review 2026-12-12).
+        quotes = self._quotes_by_key()
         self._closed_data = []
         self._open_data   = []
         for rec in all_trades:
             self._compute_pl_fields(rec)
+            rec.update(quotes.get(rec.get("orig_key"), {}))
             if rec.get("sell_date") or rec.get("sell_price"):
+                sell_price = rec.get("sell_price", 0.0)
+                if _is_quote(rec.get("curr_price", 0.0)) and sell_price > 0:
+                    # Opportunity cost after selling, as _on_prices_ready sets it.
+                    rec["curr_pl_pct"] = (rec["curr_price"] - sell_price) / sell_price * 100
                 self._closed_data.append(rec)
             else:
                 self._open_data.append(rec)
@@ -530,6 +544,21 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     def _reload_current(self):
         self.load_from_db()
+
+    def _quotes_by_key(self) -> dict:
+        """orig_key -> the quote fields the listed records hold (the current
+        price and the period returns the price fetch filled), for the records
+        a reload builds in their place. A quote is the market's price per
+        current share, whatever the lot's split factor (set_split changes the
+        lot's shares and buy price only), so it is carried as it is."""
+        out: dict = {}
+        for rec in self._open_data + self._closed_data:
+            key = rec.get("orig_key")
+            fields = {f: rec[f] for f in _QUOTE_FIELDS if f in rec and (
+                _is_quote(rec[f]) if f == "curr_price" else rec[f])}
+            if key is not None and fields:
+                out[key] = fields
+        return out
 
     def _split_of(self, rec: dict) -> float:
         """An open lot's split factor: KIS's, else the price test's, else 1 (8.58)."""

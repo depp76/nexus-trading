@@ -64,7 +64,7 @@ import trade_db
 from i18n import tr
 from threads.account_threads import AssetTrendThread, KisCashThread
 from portfolio.cash_flow_calc import (
-    KIS_START, check_proposals, check_summary, kis_check_key, split_auto, still_proposed,
+    KIS_START, PROPOSED_KEY, check_proposals, check_summary, kis_check_key, split_auto, still_proposed,
 )
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
@@ -840,6 +840,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         try:
             # A KIS-check row gets a key from what it is, so the same row saved
             # twice is added once (trade_db.add_cash_flows skips a known key).
+            rows = [{k: v for k, v in r.items() if k != PROPOSED_KEY} for r in rows]
             n = trade_db.add_cash_flows([
                 dict(r, source=r.get("source") or "kis_check",
                      ext_key=r.get("ext_key") or (kis_check_key(r) if (r.get("source") or "kis_check") == "kis_check"

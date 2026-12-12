@@ -3,7 +3,7 @@ input validation and the amount = price x qty fallback, headless."""
 import unittest
 from unittest.mock import patch, MagicMock
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 app = QApplication.instance() or QApplication([])
 
@@ -11,6 +11,14 @@ from ui.dialogs.trade_edit import TradeEntryDialog  # noqa: E402
 
 
 class TestTradeEntryDialog(unittest.TestCase):
+
+    def setUp(self):
+        # The save asks once before it is final (code review 2026-12-12; the
+        # confirmation itself is tested in test_review_2026_12_12_inputs.py).
+        patcher = patch("ui.dialogs.trade_edit.QMessageBox.question",
+                        return_value=QMessageBox.StandardButton.Yes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _dlg(self):
         dlg = TradeEntryDialog()
