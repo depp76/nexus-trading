@@ -33,6 +33,7 @@ import datetime as _dt
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -236,29 +237,43 @@ def attach_market_pulse(rows: list) -> bool:
     futures' flows into the KOSPI pulse (``pulse["futures"]``, 8.114) and
     the HY OAS into the US 10Y row (``row["hy_oas"]``) of a Universe row
     list, in place; what did not come back keeps the row's previous value.
-    True when any market came back."""
+    True when any market came back.
+
+    The sources are asked at once (code review/gemini.md 2026-12-12 P0: up to
+    19 calls in a row on the first refresh of a day) and read in the order
+    they used to be asked, so a failure surfaces where it did. The futures are
+    asked whenever the KOSPI row is there; they are put on its pulse only when
+    it has one, as before."""
     by_ticker = {r.get("ticker"): r for r in rows or [] if r.get("is_index")}
-    got = False
-    for market in MARKETS:
-        row = by_ticker.get(INDEX_TICKER[market])
-        if row is None:
-            continue
-        old = row.get("pulse") or {}
-        pulse = fetch_market_pulse(market)
-        if pulse is not None:
-            row["pulse"] = pulse
-            got = True
-        if market == "KOSPI" and row.get("pulse"):
-            futures = fetch_futures_flows() or old.get("futures")
-            if futures:
-                # A new dict: when the pulse above failed, row["pulse"] is still the one
-                # the UI thread's row holds (the 60 s tick copies rows shallowly).
-                row["pulse"] = {**row["pulse"], "futures": futures}
+    markets = [m for m in MARKETS if INDEX_TICKER[m] in by_ticker]
     tnx = by_ticker.get("^TNX")
+    tasks = {m: (fetch_market_pulse, m) for m in markets}
+    if "KOSPI" in markets:
+        tasks[FUTURES] = (fetch_futures_flows,)
     if tnx is not None:
-        hy = get_hy_oas()
-        if hy is not None:
-            tnx["hy_oas"] = hy
+        tasks["hy_oas"] = (get_hy_oas,)
+    if not tasks:
+        return False
+    got = False
+    with ThreadPoolExecutor(max_workers=len(tasks)) as exe:
+        asked = {key: exe.submit(*call) for key, call in tasks.items()}
+        for market in markets:
+            row = by_ticker[INDEX_TICKER[market]]
+            old = row.get("pulse") or {}
+            pulse = asked[market].result()
+            if pulse is not None:
+                row["pulse"] = pulse
+                got = True
+            if market == "KOSPI" and row.get("pulse"):
+                futures = asked[FUTURES].result() or old.get("futures")
+                if futures:
+                    # A new dict: when the pulse above failed, row["pulse"] is still the one
+                    # the UI thread's row holds (the 60 s tick copies rows shallowly).
+                    row["pulse"] = {**row["pulse"], "futures": futures}
+        if tnx is not None:
+            hy = asked["hy_oas"].result()
+            if hy is not None:
+                tnx["hy_oas"] = hy
     return got
 
 

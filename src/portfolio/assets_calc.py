@@ -48,7 +48,9 @@ from __future__ import annotations
 import bisect
 import calendar
 import datetime as _dt
+import functools
 import math
+import sys
 
 from data_fetcher import is_us_market
 from i18n import tr
@@ -181,13 +183,18 @@ def lagging_tickers(trades: list[dict], prices: dict, us_tickers: set[str], kr_s
     dates for a KR lot, the US series' dates for a US one): a series that
     stopped early -- a failed fetch, or a halted stock (docs/ui.md 8.99)."""
     out = set()
+    seen = set()            # a ticker's answer is the same for each of its lots (perf review 2026-12-12)
+    kr_last, us_last = kr_sessions.date_at(day), us_sessions.date_at(day)
     for t in trades:
         ticker = t.get("ticker") or ""
+        if ticker in seen:
+            continue
         series = prices.get(ticker)
         if not series or not _held_qty(t, day):
             continue
+        seen.add(ticker)
         used = series.date_at(day)
-        market = (us_sessions if ticker in us_tickers else kr_sessions).date_at(day)
+        market = us_last if ticker in us_tickers else kr_last
         if used and market and used < market:
             out.add(ticker)
     return sorted(out)
@@ -199,6 +206,7 @@ def _cost(t: dict, qty: float) -> float:
     return float(t.get("buy_amount") or 0.0) * qty / full if full else 0.0
 
 
+@functools.lru_cache(maxsize=4096)       # called per row by weekly_rows, calendar_gaps, week_pl (pure)
 def week_of(date: str) -> tuple[int, int]:
     """The (ISO year, ISO week) a day is counted in (docs/ui.md 8.85): its own
     week Monday to Friday; a Saturday or Sunday belongs to the next week, so
@@ -271,6 +279,27 @@ def accrued(periods: list[tuple[str, str, float]], day: str) -> float:
     return total
 
 
+def _accrual_reader(periods: list[tuple[str, str, float]]):
+    """`accrued(periods, day)` and the part of it paid by `day`, for many days:
+    the period dates are parsed once instead of twice a period a day (perf
+    review 2026-12-12). The same sums in the same order, so the same floats."""
+    parsed = [(after, until, amount, _dt.date.fromisoformat(after).toordinal(),
+               _dt.date.fromisoformat(until).toordinal()) for after, until, amount in periods]
+
+    def read(day: str) -> tuple[float, float]:
+        total = 0.0
+        day_ord = None
+        for after, until, amount, after_ord, until_ord in parsed:
+            if day >= until:
+                total += amount
+            elif day > after:
+                if day_ord is None:
+                    day_ord = _dt.date.fromisoformat(day).toordinal()
+                total += amount * (day_ord - after_ord) / (until_ord - after_ord)
+        return total, sum(amount for _after, until, amount, _a, _u in parsed if day >= until)
+    return read
+
+
 def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series], fx: Series,
                  days: list[str], us_tickers: set[str]) -> list[dict]:
     """One dict per day: cash, stocks, cma, securities, principal, withdrawal,
@@ -283,6 +312,8 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
     (accrual_periods, docs/ui.md 8.61), not on the day it was paid."""
     replay_rows, _ = replay(flows)
     periods = accrual_periods(flows, days[-1]) if days else []
+    accrual = _accrual_reader(periods)
+    lots = _LotBook(trades, prices, us_tickers)
     out = []
     fi = ti_b = ti_s = ri = 0
     flows_sorted = sorted(flows, key=lambda f: f["date"])
@@ -312,20 +343,11 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
             principal, withdrawal = replay_rows[ri]["principal"], replay_rows[ri]["withdrawal_total"]
             cma_principal = replay_rows[ri]["cma_principal"]
             ri += 1
-        stocks, stock_cost, stale = 0.0, 0.0, 0
-        for t in trades:
-            qty = _held_qty(t, day)
-            if not qty:
-                continue
-            close, ok = _close(t, day, prices, fx, us_tickers)
-            stale += not ok
-            stocks += qty * close
-            stock_cost += _cost(t, qty)
-        day_accrued = accrued(periods, day)
-        day_paid = sum(amount for _after, until, amount in periods if day >= until)
+        rate = fx.at(day) if fx else None
+        stocks, stock_cost, stale = lots.value(day, rate)
+        day_accrued, day_paid = accrual(day)
         day_cash = cash + day_accrued
         securities = day_cash + stocks + cma
-        rate = fx.at(day) if fx else None
         # A day without a rate keeps its new principal waiting: it is added at
         # the first rate that follows instead of being left out of the USD
         # principal for good, which showed it as USD profit (review 2026-12-02).
@@ -339,6 +361,70 @@ def daily_values(flows: list[dict], trades: list[dict], prices: dict[str, Series
                     "cma_principal": cma_principal, "stock_cost": stock_cost, "accrued": day_accrued,
                     "accruing": day_accrued - day_paid})
     return out
+
+
+class _LotBook:
+    """The lots held day by day for `daily_values` (perf review 2026-12-12,
+    code review/codex.md P1 and gemini.md P0): every day valued every trade
+    ever made (500 days x 2,000 lots: 1,000,000 held-quantity checks for
+    10,000 lots held). A lot's held quantity (`_held_qty`) changes only on
+    its buy and sell dates, so it is worked out again only when one of them
+    is reached, and each day values the lots held then in the trades' order --
+    the order the old loop added them in, so the sums are the same floats.
+    A lot's close is `_close`'s, looked up once per ticker and day, with the
+    day's USD/KRW read once."""
+
+    def __init__(self, trades: list[dict], prices: dict, us_tickers: set[str]):
+        self._trades = trades
+        self._events = sorted((d, i) for i, t in enumerate(trades)
+                              for d in {t.get("buy_date") or "9999", t.get("sell_date") or ""} if d)
+        self._next = 0
+        self._held: dict[int, tuple[float, float]] = {}     # trade index -> (qty, cost)
+        self._order: list[int] = []
+        # _close's lookups: the series by `ticker or ""`, the US test on the ticker as it is.
+        self._keys = [(t.get("ticker") or "", t.get("ticker") in us_tickers) for t in trades]
+        self._prices = prices
+        self._last: str | None = None
+
+    def value(self, day: str, rate: float | None) -> tuple[float, float, int]:
+        """(stocks, stock_cost, stale) at the end of `day`, as the old loop over every trade gave them.
+        The days come in order; one that goes back starts the book over."""
+        if self._last is not None and day < self._last:
+            self._next, self._held = 0, {}
+        self._last = day
+        changed = False
+        while self._next < len(self._events) and self._events[self._next][0] <= day:
+            i = self._events[self._next][1]
+            self._next += 1
+            t = self._trades[i]
+            qty = _held_qty(t, day)
+            if qty:
+                self._held[i] = (qty, _cost(t, qty))
+            else:
+                self._held.pop(i, None)
+            changed = True
+        if changed:
+            self._order = sorted(self._held)
+        stocks, stock_cost, stale = 0.0, 0.0, 0
+        closes: dict[tuple, float | None] = {}
+        for i in self._order:
+            qty, cost = self._held[i]
+            key = self._keys[i]
+            if key in closes:
+                close = closes[key]
+            else:
+                series = self._prices.get(key[0])
+                close = series.at(day) if series else None
+                if close is not None and key[1]:
+                    close = close * rate if rate else None
+                closes[key] = close
+            if close is None:
+                stale += 1
+                stocks += qty * float(self._trades[i].get("buy_price") or 0.0)
+            else:
+                stocks += qty * close
+            stock_cost += cost
+        return stocks, stock_cost, stale
 
 
 # A day is chained only when the money it started with -- the day before's
@@ -403,7 +489,9 @@ def chain_twr(daily: list[dict]) -> list[dict]:
 # exactly once there: a ledger whose flows allow two rates shows none rather
 # than whichever one a solver lands on. Two rates inside one grid step leave
 # no sign change between its ends; `_hidden_roots` finds them at the NPV's
-# turning point (code review 2026-12-12, second round).
+# turning point (code review 2026-12-12, second round). Flows that change sign
+# once go straight to the bisection (`_one_change_bracket`, perf review
+# 2026-12-12): the same step, the same root, without the 801-point scan.
 _MWR_GRID = [0.01 * (10_000 ** (i / 800)) for i in range(801)]     # span growth 0.01 .. 100
 
 
@@ -466,19 +554,29 @@ def xirr(cash_flows: list[tuple[str, float]]) -> tuple[float | None, int]:
     flows = [((_dt.date.fromisoformat(d) - first).days / span, v) for d, v in sorted(by_day.items())]
     if not any(v < 0 for _, v in flows) or not any(v > 0 for _, v in flows):
         return None, span
+    changes = sum(a * b < 0 for (_, a), (_, b) in zip(flows, flows[1:]))
+    if changes == 1:
+        found = _one_change_bracket(flows)
+        if found is not None:
+            return _bisect_bracket(flows, found), span
     values = [_npv(g, flows) for g in _MWR_GRID]
     exact = [i for i, v in enumerate(values) if v == 0]                 # a root on a grid point, the last one too
     brackets = [i for i in range(len(values) - 1) if values[i] * values[i + 1] < 0]
     roots = len(exact) + len(brackets)
     # One change of sign along the dates allows one rate at most (Descartes'
     # rule holds for real exponents); only other ledgers can hide a pair.
-    if roots <= 1 and sum(a * b < 0 for (_, a), (_, b) in zip(flows, flows[1:])) > 1:
+    if roots <= 1 and changes > 1:
         roots += _hidden_roots(flows, values)
     if roots != 1:
         return None, span
     if exact:
         return _MWR_GRID[exact[0]], span
-    lo, hi = _MWR_GRID[brackets[0]], _MWR_GRID[brackets[0] + 1]
+    return _bisect_bracket(flows, brackets[0]), span
+
+
+def _bisect_bracket(flows: list[tuple[float, float]], i: int) -> float:
+    """The root inside grid step i (its ends' NPVs of opposite signs), bisected."""
+    lo, hi = _MWR_GRID[i], _MWR_GRID[i + 1]
     f_lo = _npv(lo, flows)
     for _ in range(100):
         mid = (lo + hi) / 2
@@ -487,7 +585,66 @@ def xirr(cash_flows: list[tuple[str, float]]) -> tuple[float | None, int]:
             hi = mid
         else:
             lo, f_lo = mid, f_mid
-    return (lo + hi) / 2, span
+    return (lo + hi) / 2
+
+
+# How far |NPV| must stand above the rounding of its sum, relative to the sum
+# of its terms' sizes, before its sign is taken as settled (per flow; the sum
+# of n terms rounds by about n ulps, each term's power and division by two).
+_SIGN_MARGIN = 64 * sys.float_info.epsilon
+_GUARD_STEPS = 2
+
+
+def _one_change_bracket(flows: list[tuple[float, float]]) -> int | None:
+    """The grid step `xirr`'s full scan would bisect when the flows change sign
+    once along the dates, found with about 20 NPVs instead of 801 (perf
+    review 2026-12-12, code review/codex.md P1); None when the answer is not
+    certain this way, and `xirr` scans the grid as before -- also when the
+    full scan finds no root, an end of the grid is one, or the grid values
+    near the root are not all of the sign they should have.
+
+    Why the skipped grid values cannot differ from the scan's: with one sign
+    change at t_s, h(g) = g ** t_s x NPV(g) is a sum of terms that all move
+    the same way as g grows (Descartes), so the NPV has one root and the
+    share of |NPV| in the sum of its terms' sizes only grows away from it.
+    Once that share is above _SIGN_MARGIN at the guard points on both sides
+    of the step found, every grid value beyond them has the sign of its side
+    in floating point too -- no other bracket, no zero -- and the guard steps
+    themselves are evaluated."""
+    n = len(flows)
+    margin = _SIGN_MARGIN * (n + 8)
+    last = len(_MWR_GRID) - 1
+    cache: dict[int, float] = {}
+
+    def value(i: int) -> float:
+        if i not in cache:
+            cache[i] = _npv(_MWR_GRID[i], flows)
+        return cache[i]
+
+    def settled(i: int) -> bool:
+        size = sum(abs(v) / _MWR_GRID[i] ** t for t, v in flows)
+        return abs(value(i)) > margin * size
+
+    lo, hi = 0, last
+    if not (value(lo) * value(hi) < 0):
+        return None                             # no root or an end one: the scan decides
+    while hi - lo > 1:                          # value(lo) and value(hi) keep their signs
+        mid = (lo + hi) // 2
+        v = value(mid)
+        if v == 0:
+            return None
+        if (v < 0) == (value(lo) < 0):
+            lo = mid
+        else:
+            hi = mid
+    left, right = max(0, lo - _GUARD_STEPS), min(last, hi + _GUARD_STEPS)
+    if any(not (value(j) * value(lo) > 0) for j in range(left, lo)):
+        return None
+    if any(not (value(j) * value(hi) > 0) for j in range(hi + 1, right + 1)):
+        return None
+    if (left > 0 and not settled(left)) or (right < last and not settled(right)):
+        return None
+    return lo
 
 
 def annual_rate(growth: float | None, days: int) -> float | None:

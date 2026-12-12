@@ -110,6 +110,10 @@ def _segment_contexts(x: str, want: str) -> dict:
     return contexts
 
 
+_CONTEXT_REF = re.compile(r"contextRef=\"([^\"]+)\"")
+_NEGATIVE_SIGN = re.compile(r"sign=\"-\"")
+
+
 def _segment_facts(x: str, contexts: dict, labels: dict) -> tuple[dict, dict, dict]:
     """The revenue and operating-income facts of the segment contexts:
     (by_period: (start, end, family) -> {"rev", "op"} by segment name,
@@ -118,14 +122,14 @@ def _segment_facts(x: str, contexts: dict, labels: dict) -> tuple[dict, dict, di
     adjust: dict = {}
     other: dict = {}
     for m in _FACT.finditer(x):
-        ref = re.search(r"contextRef=\"([^\"]+)\"", m.group(2))
+        ref = _CONTEXT_REF.search(m.group(2))
         if not ref or ref.group(1) not in contexts:
             continue
         kind, member, start, end, family = contexts[ref.group(1)]
         val = docs._amount(m.group(3))
         if val is None:
             continue
-        if re.search(r"sign=\"-\"", m.group(2)):
+        if _NEGATIVE_SIGN.search(m.group(2)):
             val = -val
         if kind == "adjust":
             name = _ADJ_NAMES.get(member, member)

@@ -18,10 +18,17 @@ def atomic_save_json(file_path: str, data: Any, indent: int = 2) -> None:
     abs_path = os.path.abspath(file_path)
     dir_name = os.path.dirname(abs_path)
     os.makedirs(dir_name, exist_ok=True)
+    # dumps, not dump: with indent=None it takes the C encoder (dump streams
+    # through the pure-Python one whatever the indent); the bytes are the same.
+    try:
+        text = json.dumps(data, ensure_ascii=False, indent=indent)
+    except (TypeError, ValueError) as e:      # not serialisable: nothing was written
+        logger.error("Failed to atomically save JSON to %s: %s", file_path, e, exc_info=True)
+        raise
     fd, temp_path = tempfile.mkstemp(dir=dir_name, prefix=".tmp_", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=indent)
+            f.write(text)
         os.replace(temp_path, abs_path)
     except Exception as e:  # kept broad: remove the temp file whatever failed, then re-raise
         if os.path.exists(temp_path):

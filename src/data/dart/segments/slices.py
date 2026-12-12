@@ -8,10 +8,9 @@ import logging
 import os
 import re
 
-from data.dart import documents as docs
 from data.dart.segments import versions
 from data.dart.segments.tables import (
-    segment_spans,
+    doc_titles, segment_spans,
 )
 from data.dart.segments.business import (
     biz_spans,
@@ -36,12 +35,30 @@ _SLICE_MARK = re.compile(r"^<!--seg_slice v(\d+)-->")
 _SLICE_CUT = "\n<!--cut-->\n"
 
 
+# The last table opening and closing tag of a part, matched as `str.upper()`
+# then `rfind` matched them (the tags' letters have no other case forms), without
+# two upper-case copies of every part (code review/gemini.md 2026-12-12 P0).
+_TABLE_OPEN = re.compile(r"<TABLE", re.I)
+_TABLE_CLOSE = re.compile(r"</TABLE>", re.I)
+
+
+def _last(pattern: re.Pattern, text: str) -> int:
+    """Start of the last match of `pattern` in `text`, -1 when none (str.rfind)."""
+    last = -1
+    for m in pattern.finditer(text):
+        last = m.start()
+    return last
+
+
 def slice_document(doc: str) -> str:
-    """The parts of a document the segment readers use (see above), in order."""
-    spans = [(m.start(), m.end()) for m in docs._TITLE.finditer(doc)]
-    spans += biz_spans(doc)
+    """The parts of a document the segment readers use (see above), in order.
+    The document's titles are scanned once (tables.doc_titles) and handed to
+    the region finders."""
+    titles = doc_titles(doc)
+    spans = [(a, b) for a, b, _t in titles]
+    spans += biz_spans(doc, titles)
     for consolidated in (True, False):
-        spans += segment_spans(doc, consolidated)
+        spans += segment_spans(doc, consolidated, titles)
     spans += [(max(0, tm.start() - _TAG_CONTEXT), tm.end()) for tm in _tagged_tables(doc)]
     merged: list[list[int]] = []
     for a, b in sorted(spans):
@@ -54,7 +71,7 @@ def slice_document(doc: str) -> str:
         part = doc[a:b]
         # A part cut inside a table: closed, so it does not run on into the
         # next part's tables when the whole slice is scanned for tagged ones.
-        if part.upper().rfind("<TABLE") > part.upper().rfind("</TABLE>"):
+        if _last(_TABLE_OPEN, part) > _last(_TABLE_CLOSE, part):
             part += "</TABLE>"
         parts.append(part)
     return _SLICE_CUT.join(parts)

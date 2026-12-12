@@ -2924,7 +2924,7 @@ TWR의 0원 처리는 같은 날 사용자 결정으로). 고친 것은 모두
 - **UI 탭**:
   - 받기에 실패했거나 언어 전환으로 끊긴 켠 시장을 60초 틱이 다시 받는다(실패 뒤 10분 간격).
   - 지수 행 우클릭 메뉴에서 "유니버스에서 제거"를 없앴다. 예전에 지운 지수 행은 다음 전체 갱신 때 돌아온다.
-  - `apply_col_filters`의 복구 처리를 `finally`로 옮겼다.
+  - `apply_col_filters`의 복구 처리를 `finally`로 옮겼다(정렬 토글 자체는 8.148에서 없앴다).
   - 언어 전환 때 넘기는 상태를 늘렸다: Universe 정렬, Total Asset 서브탭과 정렬, 시작 KIS 조회 재시도.
   - Strategy 종료일 상한이 자정 뒤에도 오늘이다.
   - 저장 리포트의 홀드아웃 머리줄은 영어다. 비교표의 벤치마크 설명은 UI 언어를 따른다. 진행 줄 폭은 UI 언어 문구 길이에 맞춘다.
@@ -2982,3 +2982,60 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 
 - 테스트: `test_stock_ma_dialog.py` `TestWtiTitleOnTable`(제목 아랫선 + 8px = 표 윗선 = 차트 윗선),
   `test_right_panel_lines_up_with_the_buttons_and_the_chart`(투자자 표 제목: 머리 행 높이 → 표 위 8px, 사용자 결정으로 기대값 변경).
+
+### 8.148 속도 개선: 성능 리뷰 반영 (2026-12-12, 사용자 지시)
+
+`code review/codex.md` · `gemini.md`(성능 리뷰, git 밖)를 영역 6개로 나눠 고쳤다. 원칙은 **결과가 바뀌지 않는 개선만**이다. 영역마다 수정 전 코드와
+비교하는 테스트를 두었다(`test_perf_2026_12_12_{data,ui,ma_chart,portfolio,dart}.py`, `strategy/trend_following/test_perf_2026_12_12.py`).
+
+- **포트폴리오** (`assets_calc`):
+  - `daily_values`는 보유 lot만 매일 더한다(`_LotBook`; 매수일 · 매도일에만 수량을 다시 계산). 환율 · 종가는 하루 한 번 조회하고, 이자 기간은 한 번만 파싱한다.
+  - XIRR은 부호가 한 번 바뀌면 격자 구간을 이분 탐색으로 찾는다. 확정이 안 되면 종전의 801점 검사를 쓴다.
+  - 그 밖에 `week_of` 캐시, `lagging_tickers` 중복 제거, `chart_buys`의 `Series`를 한 번만 만들기.
+  - 효과: 500일 × 2,000건에서 `build` 224 → 56ms, XIRR 27 → 4ms.
+  - 검증: 무작위 장부 400개와 XIRR 600건이 수정 전과 비트 단위로 같다.
+- **UI 표**:
+  - Universe 필터가 행 숨김만 바꾸고 다시 정렬하지 않는다. 범위 조건이 걸린 열만 읽는다(`row_values(keys=)`).
+  - 고정 열은 내용이 바뀐 셀만 다시 쓴다. 보유 상태 갱신은 한 번에 처리한다(`update_row_statuses`).
+  - 효과(1,800행): 검색 키 입력 42 → 8ms, 60초 틱 72 → 32ms.
+  - 언어 전환 때 Dashboard MWR 캐시를 넘긴다(128 → 0.1ms). Strategy 탭 `import_state`는 차트를 한 번만 그린다.
+  - **`universe_cache.json`은 한 줄짜리 압축 JSON**이다(`atomic_save_json(indent=None)`; 내용은 같고 1.6 → 1.2MB, 저장 85 → 28ms). `indent=2` 호출자는 바이트까지 같다.
+- **MA 차트**:
+  - 차트 데이터마다 열 배열과 거래량 상승 배열을 한 번만 만든다(`_col`, `_volume_up`). 호버는 변환 없이 이 배열을 쓴다.
+  - 팬 · 줌의 봉 간격 중앙값, 라벨 폭 측정, 같은 배율의 `set_ydata`를 재사용하거나 건너뛴다. MA 드롭다운 폭 측정은 O(K²) 문구로 줄였다.
+  - 효과(3,650봉): 팬 7.2 → 2.6ms, 휠 줌 6.2 → 0.9ms, 스크롤바 7.7 → 4.0ms. 다시 그리기(약 70~90ms)는 그대로다(blitting은 8.146 결정대로 하지 않음).
+  - 검증: 축 범위 · 여백 · 배지 값이 수정 전과 비트 단위로 같다.
+- **전략** (spec 9-37):
+  - `align_frame`이 polars → numpy · `searchsorted`로 바뀌었다(200종목 0.85 → 0.08초).
+  - 점수판 중간 배열을 공유한다(`ScoreMemo`; 9개 1.05 → 0.23초). 진입 마스크는 실행당 한 번 만든다. E2 이웃은 바뀐 배열만 다시 계산한다(`with_params`). 세율 · 시장명은 기억해 둔다.
+  - 효과: `run_research` 1.46 → 0.75초, `run_robustness` 3.85 → 1.88초.
+  - 검증: 기준선 스냅샷의 연구 · 강건성 · 팩터 IC 출력이 바이트 단위로 같다. 홀드아웃은 열지 않았다.
+- **DART**:
+  - 인덱스 3개(`fin_fetch(src_rcept_no)`, `segment_rev(rcept_no)`, `fin_issue(corp_code, fiscal_year, fiscal_q)`; **스키마 23**)로 조회가 5~14ms에서 0.01~0.03ms가 됐다.
+  - `<TITLE>`은 한 번만 스캔하고(`tables.doc_titles`), `biz_candidates`는 표마다 한 번만 배치한다. 내부 루프의 정규식은 미리 컴파일한다. `company_financials`가 `segment_periods`를 한 번만 부른다.
+  - 효과: 13MB 문서 자르기 241 → 147ms.
+  - 검증: 캐시된 슬라이스 18,640개, XBRL 57개, 손익 원문 4,325개의 출력이 수정 전과 같다(파서 버전은 올리지 않아 다시 읽기 없음).
+  - 사용자 dart.db: 다음 시작 때 22 → 23(인덱스만, 0.34초, +4MB).
+- **데이터 계층**:
+  - 동시에 받게 한 것:
+    - 시장 펄스(KOSPI · KOSDAQ · 선물 · HY OAS; 첫 호출 957 → 303ms)
+    - 60초 경량 갱신의 지수 · US · KR3Y · VKOSPI · 펄스(900 → 200ms)
+    - Total Asset의 종목 이력(워커 4개; 20종목 1,328 → 360ms)
+    - Yahoo 시총 프리페치, 꺼진 시장 구성 종목, MA 차트 투자자 동향 · WTI 곡선, 보유 종목 KR · US 시세
+  - 원천별 동시 요청 수는 기존 최대치를 넘지 않는다.
+  - Naver 일봉은 재시도 중 차단기가 내려가면 남은 재시도를 멈춘다(`FeedBreaker.aside()`). VKOSPI는 빠진 날이 하루면 0.3초 대기를 생략한다.
+  - Total Asset의 "시세 불러오는 중 (i/n)"은 이제 시작한 개수가 아니라 끝난 개수다.
+- **하지 않거나 보류한 것**:
+  - 사용자 결정(추천대로)으로 하지 않은 것:
+    - Strategy 탭 지연 생성, 거래 내역 부분 갱신, Dashboard 첫 XIRR의 스레드 이동
+    - `v_fin_growth` 재작성, 세그먼트 대기열 scandir, MA 차트 리사이즈 캐시 완화(1e-14px 차이)
+    - 전략 점검 한 종목 경로
+  - 백테스트 다중 프로세스: 데이터가 커지면 다시 측정한다.
+  - 결정 대기:
+    - Naver PER · EPS 배치의 캐시(하루 또는 짧은 TTL; 전체 새로고침마다 약 1,200건)
+    - 차트 OHLCV를 `_HIST_CACHE`로 통일(당일 봉 고정, US 원천 변경)
+  - 하지 않은 것(이득에 비해 위험):
+    - Yahoo · KIS 동시 요청 늘리기
+    - `fx` · `listing`의 `requests.get` 세션화
+    - DART 호출당 커밋 병합(실패 호출의 기록이 롤백으로 사라짐)
+

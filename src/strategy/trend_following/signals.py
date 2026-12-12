@@ -11,7 +11,7 @@ NaN) when the dataset has no investor-flow data.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import date
 
 import numpy as np
@@ -271,6 +271,49 @@ def with_check_weekday(f: Features, ds, params: StrategyParams) -> Features:
     regime_on, check_day, regime_cols = _regime_features(
         ds.stocks, idx, getattr(ds, "index_by_market", None), params, f.liquid.shape)
     return replace(f, regime_on=regime_on, check_day=check_day, regime_cols=regime_cols)
+
+
+# Fields whose change rebuilds only some feature arrays (``with_params``, spec 9-37): the
+# breakout channel, the L2 trend (its long MA and slope; the short MA is shared), the L1 regime.
+_PARTIAL_FIELDS = {
+    "breakout_window": "breakout",
+    "trend_ma_long": "trend", "trend_slope_lookback": "trend",
+    "regime_ma": "regime", "regime_slope_lookback": "regime", "check_weekday": "regime",
+}
+# Fields compute_features never reads (the 2-5 score fields; test_robustness_cache.py checks it).
+FEATURE_FREE_PREFIXES = ("score_", "gate_")
+
+
+def with_params(f: Features, ds, base: StrategyParams, params: StrategyParams) -> Features:
+    """``compute_features(ds, params)`` from `f` = ``compute_features(ds, base)``: when `params`
+    differs from `base` only in the fields of ``_PARTIAL_FIELDS`` (and score-only fields), only
+    the arrays those fields feed are rebuilt -- with the same expressions as compute_features, so
+    the result is bit-identical -- and the rest is shared with `f`; any other difference falls
+    back to a full ``compute_features``. `f` itself when nothing it holds changes. The robustness
+    E2 neighbours N1-N5 move one such field each (spec 9-37)."""
+    changed = {fl.name for fl in fields(StrategyParams) if getattr(base, fl.name) != getattr(params, fl.name)}
+    changed = {c for c in changed if not c.startswith(FEATURE_FREE_PREFIXES)}
+    if not changed:
+        return f
+    if not changed <= set(_PARTIAL_FIELDS):
+        return compute_features(ds, params)
+    parts = {_PARTIAL_FIELDS[c] for c in changed}
+    b = ds.stocks
+    close = b.close
+    p = params
+    upd = {}
+    if "breakout" in parts:
+        prev_high = shift(rolling(b.high, p.breakout_window, "max"), 1)
+        upd["breakout"] = close > prev_high
+    if "trend" in parts:
+        ma_s = f.ma_short
+        ma_l = rolling(close, p.trend_ma_long, "mean")
+        upd["trend_ok"] = (close > ma_l) & (ma_l > shift(ma_l, p.trend_slope_lookback)) & (ma_s > ma_l)
+    if "regime" in parts:
+        idx = np.asarray(ds.index_close, dtype=float)
+        upd["regime_on"], upd["check_day"], upd["regime_cols"] = _regime_features(
+            b, idx, getattr(ds, "index_by_market", None), p, close.shape)
+    return replace(f, **upd)
 
 
 def entry_regime(f, t: int, n: int) -> np.ndarray:

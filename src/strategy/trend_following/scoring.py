@@ -93,47 +93,100 @@ class ScoreBook:
         return len(self.tickers)
 
 
-def compute_scores(book: PriceBook, params: StrategyParams | None = None) -> ScoreBook:
-    """2-5 (1)-(3) on every session of `book`."""
+class ScoreMemo:
+    """Intermediate arrays of ``compute_scores`` shared by several score books of one book
+    (spec 9-37): C1-C3 and the E2 neighbours N6 / N7 differ in one or two fields, so the
+    liquidity mask, the moving averages, the 52-week range and the percentile ranks of the
+    indicators they share are computed once. Each entry is keyed by the parameter fields it is
+    built from, and the arrays are the very ones a separate call would build (the same
+    functions on the same inputs), so a score book is bit-identical with or without the memo.
+    Entries are read-only; the memo is dropped when it is handed a different book."""
+
+    def __init__(self):
+        self.book = None
+        self.store: dict = {}
+
+    def bind(self, book) -> ScoreMemo:
+        if self.book is not book:
+            self.book = book
+            self.store = {}
+        return self
+
+    def get(self, key, build):
+        out = self.store.get(key)
+        if out is None:
+            out = self.store[key] = build()
+        return out
+
+
+def compute_scores(book: PriceBook, params: StrategyParams | None = None, memo: ScoreMemo | None = None,
+                   include_reference_r10: bool = True) -> ScoreBook:
+    """2-5 (1)-(3) on every session of `book`.
+
+    `memo` (a ``ScoreMemo``) shares the intermediate arrays with earlier calls on the same book;
+    ``include_reference_r10=False`` leaves the reference-only R10 percentile out of ``pct``
+    (nothing in the score, gate or backtest reads it; only the 6-1-2 report does). Spec 9-37."""
     p = params or StrategyParams()
+    m = (memo or ScoreMemo()).bind(book)
     close, high, low, vol = book.close, book.high, book.low, book.volume
 
-    adv = rolling(close * vol, p.volume_window, "mean")
-    with np.errstate(invalid="ignore"):
-        liquid = adv >= p.min_avg_trading_value
+    k_liq = ("liquid", p.volume_window, p.min_avg_trading_value)
 
-    ma_l = rolling(close, p.score_ma_long, "mean")
-    ma_s = rolling(close, p.score_ma_short, "mean")
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ma50_div = close / ma_l - 1.0
-        ma20_div = close / ma_s - 1.0
-        r10 = close / shift(close, REFERENCE_R10_WINDOW) - 1.0
-        r3 = close / shift(close, p.score_r_short) - 1.0
+    def _liquid():
+        adv = rolling(close * vol, p.volume_window, "mean")
+        with np.errstate(invalid="ignore"):
+            return adv >= p.min_avg_trading_value
+    liquid = m.get(k_liq, _liquid)
 
-        # 52-week range position. Like signals.high52_prox, 80% of the window
-        # is enough history (a name listed ~10 months ago still gets a value).
-        min_periods = max(20, int(p.score_range_window * 0.8))
-        hi = rolling(high, p.score_range_window, "max", min_periods=min_periods)
-        lo = rolling(low, p.score_range_window, "min", min_periods=min_periods)
-        if p.score_range_mode == "high52_prox":
-            range52 = close / hi
-        else:
-            range52 = np.where(hi > lo, (close - lo) / (hi - lo), np.nan)
+    def _ratio_to(fn_key, build):
+        def inner():
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return build()
+        return m.get(fn_key, inner)
 
-        atr_pct = atr(high, low, close, p.atr_window) / close
-        if p.score_vol_normalize:
-            scale = np.where(atr_pct > 0, atr_pct, np.nan)
-            ma20_n, r10_n, r3_n = ma20_div / scale, r10 / scale, r3 / scale
-        else:
-            ma20_n, r10_n, r3_n = ma20_div, r10, r3
+    k_ma50 = ("ma_long_div", p.score_ma_long)
+    k_ma20 = ("ma_short_div", p.score_ma_short)
+    k_r3 = ("r_short", p.score_r_short)
+    ma50_div = _ratio_to(k_ma50, lambda: close / rolling(close, p.score_ma_long, "mean") - 1.0)
+    ma20_div = _ratio_to(k_ma20, lambda: close / rolling(close, p.score_ma_short, "mean") - 1.0)
+    r10 = _ratio_to(("r10",), lambda: close / shift(close, REFERENCE_R10_WINDOW) - 1.0)
+    r3 = _ratio_to(k_r3, lambda: close / shift(close, p.score_r_short) - 1.0)
+
+    # 52-week range position. Like signals.high52_prox, 80% of the window
+    # is enough history (a name listed ~10 months ago still gets a value).
+    min_periods = max(20, int(p.score_range_window * 0.8))
+    k_hilo = ("hilo", p.score_range_window)
+    hi, lo = m.get(k_hilo, lambda: (rolling(high, p.score_range_window, "max", min_periods=min_periods),
+                                    rolling(low, p.score_range_window, "min", min_periods=min_periods)))
+    k_range = ("range52", p.score_range_window, p.score_range_mode)
+    if p.score_range_mode == "high52_prox":
+        range52 = _ratio_to(k_range, lambda: close / hi)
+    else:
+        range52 = _ratio_to(k_range, lambda: np.where(hi > lo, (close - lo) / (hi - lo), np.nan))
+
+    k_atr = ("atr_pct", p.atr_window)
+    atr_pct = _ratio_to(k_atr, lambda: atr(high, low, close, p.atr_window) / close)
+    if p.score_vol_normalize:
+        def _norm(key, raw):
+            return _ratio_to(("norm", key, k_atr), lambda: raw / np.where(atr_pct > 0, atr_pct, np.nan))
+        k_ma20n, k_r10n, k_r3n = ("norm", k_ma20, k_atr), ("norm", ("r10",), k_atr), ("norm", k_r3, k_atr)
+        ma20_n, r3_n = _norm(k_ma20, ma20_div), _norm(k_r3, r3)
+        r10_n = _norm(("r10",), r10) if include_reference_r10 else None
+    else:
+        k_ma20n, k_r10n, k_r3n = k_ma20, ("r10",), k_r3
+        ma20_n, r10_n, r3_n = ma20_div, r10, r3
+
+    def _pct(key, values):
+        return m.get(("pct", key, k_liq), lambda: pct_rank_rows(values, liquid))
 
     pct = {
-        "ma50_div": pct_rank_rows(ma50_div, liquid),
-        "range52": pct_rank_rows(range52, liquid),
-        "ma20_div": pct_rank_rows(ma20_n, liquid),
-        "r10": pct_rank_rows(r10_n, liquid),     # reference only
-        "r3": pct_rank_rows(r3_n, liquid),
+        "ma50_div": _pct(k_ma50, ma50_div),
+        "range52": _pct(k_range, range52),
+        "ma20_div": _pct(k_ma20n, ma20_n),
     }
+    if include_reference_r10:
+        pct["r10"] = _pct(k_r10n, r10_n)     # reference only
+    pct["r3"] = _pct(k_r3n, r3_n)
 
     with np.errstate(invalid="ignore"):
         overheated = liquid & (pct["ma20_div"] > p.gate_overheat_pct)

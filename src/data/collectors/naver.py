@@ -61,6 +61,14 @@ class FeedBreaker:
             self.skipped += 1
             return False
 
+    def aside(self) -> bool:
+        """True while the feed is put aside and its pause is not over. Unlike
+        usable() it claims nothing: a call already under way asks it before
+        its next retry, and stops when other calls have put the feed aside
+        meanwhile (code review/gemini.md 2026-12-12 P1)."""
+        with self._lock:
+            return self.fails >= self.fails_to_skip and time.monotonic() < self.retry_at
+
     def ok(self) -> None:
         with self._lock:
             if self.fails >= self.fails_to_skip:
@@ -86,6 +94,8 @@ class FeedBreaker:
 # frame; data.history's own fallbacks (KIS inside kis_history_fallback(), Yahoo for
 # the KR indices) are what they were when Naver gives nothing.
 _DAILY_BREAKER = FeedBreaker("daily-bar")
+_DAILY_BAR_SCHEMA = [("Date", pl.Date), ("Open", pl.Float64), ("High", pl.Float64), ("Low", pl.Float64),
+                     ("Close", pl.Float64), ("Volume", pl.Float64)]
 
 
 def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
@@ -94,6 +104,8 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
     aside (_DAILY_BREAKER). An answer without bars (an unknown code) is no failure."""
     if not _DAILY_BREAKER.usable():
         return pl.DataFrame()
+    # This call is the one probe of a feed put aside: it keeps its retries and its count.
+    probing = _DAILY_BREAKER.fails >= _DAILY_BREAKER.fails_to_skip
     try:
         start_str = start.replace("-", "")
         end_str = datetime.now().strftime("%Y%m%d")
@@ -109,10 +121,13 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
                 if attempt == 2:
                     raise e
                 time.sleep(1)
-                
-        text = res.text.replace('\n', '').replace('\t', '').replace(' ', '')
-        text = re.sub(r'\'', '"', text)
-        
+                if not probing and _DAILY_BREAKER.aside():
+                    # Other calls put the feed aside meanwhile: no more retries, and no
+                    # failure of its own to count (the pause is already running).
+                    return pl.DataFrame()
+
+        text = res.text.replace('\n', '').replace('\t', '').replace(' ', '').replace("'", '"')
+
         try:
             data = json.loads(text.strip())
         except json.JSONDecodeError:
@@ -120,23 +135,18 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
             data = ast.literal_eval(text.strip())
 
         if len(data) > 1:
+            # Row tuples with a fixed schema, not a dict a row: the same frame for less
+            # work (1,200 codes a full refresh; code review/gemini.md 2026-12-12 P2).
             rows = []
             for row in data[1:]:
                 try:
                     ymd = int(row[0])
-                    d_obj = _date(ymd // 10000, (ymd % 10000) // 100, ymd % 100)
-                    rows.append({
-                        "Date": d_obj,
-                        "Open": float(row[1]),
-                        "High": float(row[2]),
-                        "Low": float(row[3]),
-                        "Close": float(row[4]),
-                        "Volume": float(row[5])
-                    })
+                    rows.append((_date(ymd // 10000, (ymd % 10000) // 100, ymd % 100),
+                                 float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])))
                 except (ValueError, TypeError, IndexError):
                     logger.debug("Skipping malformed Naver OHLCV row %r", row, exc_info=True)
             if rows:
-                df = pl.DataFrame(rows)
+                df = pl.DataFrame(rows, schema=_DAILY_BAR_SCHEMA, orient="row")
                 _DAILY_BREAKER.ok()
                 return df.unique(subset=["Date"], keep="last").sort("Date")
     except (*PAYLOAD_ERRORS, SyntaxError) as e:

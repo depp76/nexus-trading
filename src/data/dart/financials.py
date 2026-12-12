@@ -251,8 +251,7 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
         _warn_fs_div_change(conn, corp_code, fiscal_year, q, fs_div, src)
     financial = is_financial(rows) if financial is None else financial
     nci = has_nci_line(rows) if nci is None else nci
-    for metric in () if suspect else METRICS:
-        row = find_metric(rows, metric, extra.get(metric, ()))
+    for metric, row in () if suspect else zip(METRICS, found):     # find_metric's rows, found above
         derived = 0
         if row is None and metric == "revenue" and financial:
             record_issue(conn, src, corp_code, fiscal_year, q, "revenue_na", "financial-sector statement")

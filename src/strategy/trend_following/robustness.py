@@ -40,7 +40,9 @@ from strategy.trend_following.research import (
     SUMMARY_COLUMNS, ResearchRequest, ResearchResult, _check_stop, _num, _pct, _say, _table, cached_scores,
     cash_flow_table, run_research,
 )
-from strategy.trend_following.signals import compute_features, with_check_weekday
+from strategy.trend_following.signals import (
+    FEATURE_FREE_PREFIXES, compute_features, with_check_weekday, with_params,
+)
 
 WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri")
 GROUP_BASE = "6-2 base matrix (variant x cost)"
@@ -296,7 +298,7 @@ _stop = _check_stop        # the matrix runner's cancel check (one copy, review 
 # Feature arrays never read a 2-5 score field (compute_features takes none of them), so an E2
 # neighbour that moves only one of these (N6 / N7: score_ma_long) reuses the base features
 # (review 2026-11-20 M11; test_robustness_cache.py checks compute_features ignores them).
-SCORE_ONLY_PREFIXES = ("score_", "gate_")
+SCORE_ONLY_PREFIXES = FEATURE_FREE_PREFIXES
 
 
 def variant_for_neighbor(vid: str, field_name: str | None):
@@ -351,7 +353,8 @@ def _e2_neighbor_runs(ds, p, variant_ids, base1, cm1, counter, progress, should_
                       score_cache: dict | None = None) -> tuple[list[NeighborRun], list[dict], list[str]]:
     """Checklist E2 (spec 6-4, 9-17): (runs, warm-up checks, skipped notes) over the
     pre-registered ``E2_NEIGHBORS``; a neighbour the snapshot warm-up cannot cover is skipped.
-    A neighbour on a score-only field reuses the base features `feats` (SCORE_ONLY_PREFIXES)."""
+    A neighbour on a score-only field reuses the base features `feats` (SCORE_ONLY_PREFIXES); one on
+    breakout_window / trend_ma_long / regime_ma rebuilds only the arrays it feeds (``with_params``, 9-37)."""
     score_cache = {} if score_cache is None else score_cache
     neighbor_runs: list[NeighborRun] = []
     checks: list[dict] = []
@@ -368,8 +371,8 @@ def _e2_neighbor_runs(ds, p, variant_ids, base1, cm1, counter, progress, should_
                            f"{chk['needed_sessions']} needed; not run (the window is never shortened) -- report to the CIO")
             continue
         pn = neighbor_params(p, f, v)
-        featsn = (feats if feats is not None and f.startswith(SCORE_ONLY_PREFIXES)
-                  else compute_features(ds, pn))
+        # only the arrays the moved field feeds are rebuilt; a score-only field reuses `feats` (9-37)
+        featsn = with_params(feats, ds, p, pn) if feats is not None else compute_features(ds, pn)
         for vid in wanted:
             _stop(should_stop)
             _say(progress, tr(f"E2: {vid} {f}={v} ({nid})...", f"E2: {vid} with {f}={v} ({nid})..."))

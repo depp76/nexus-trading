@@ -213,6 +213,10 @@ class AllDataFetchThread(QThread):
             self.finished_all.emit(all_data)
 
 
+def _index_members(market):
+    return fetch_index_members(market, UNIVERSE_MARKET_SIZES[market])
+
+
 class IndexMembersThread(QThread):
     """The members behind the index rows' PER / PBR for markets that are switched
     off (docs/ui.md 8.131). finished_all({market: rows}): [] for a market that failed."""
@@ -223,14 +227,18 @@ class IndexMembersThread(QThread):
         self.markets = tuple(markets)
 
     def run(self):
+        # The markets at once (code review/gemini.md 2026-12-12 P2), as AllDataFetchThread
+        # builds them: no more requests at a time than a refresh with them switched on.
         out = {}
-        for market in self.markets:
-            try:
-                out[market] = fetch_index_members(market, UNIVERSE_MARKET_SIZES[market])
-            except Exception:
-                # boundary: QThread.run; one market must not lose the others.
-                logger.warning("Index members failed for %s", market, exc_info=True)
-                out[market] = []
+        with ThreadPoolExecutor(max_workers=max(1, len(self.markets))) as exe:
+            asked = {market: exe.submit(_index_members, market) for market in self.markets}
+            for market, future in asked.items():
+                try:
+                    out[market] = future.result()
+                except Exception:
+                    # boundary: QThread.run; one market must not lose the others.
+                    logger.warning("Index members failed for %s", market, exc_info=True)
+                    out[market] = []
         self.finished_all.emit(out)
 
 
@@ -329,6 +337,43 @@ def _reversal_due(item: dict, settled) -> bool:
         return False
 
 
+# Rows whose changes one tick computes at a time: each may read its daily history
+# (Naver's siseJson, which a full refresh asks 20 at a time a market).
+CHANGES_WORKERS = 8
+
+
+def _stand_ins(rows: list) -> list:
+    """[(row, its copy)] for the index rows of `rows`: what _on_stand_ins updates."""
+    return [(row, dict(row)) for row in rows if row.get("is_index")]
+
+
+def _on_stand_ins(update, pairs: list) -> tuple[list, BaseException | None]:
+    """`update(stand_ins)` (refresh_close_only_rows, attach_market_pulse: each writes
+    keys of its own into index rows, in place) on the copies of _stand_ins, so it
+    can run while the quotes are written into the rows themselves. ([(row, {key:
+    value it wrote})], the exception it raised or None)."""
+    before = [dict(stand_in) for _row, stand_in in pairs]
+    error = None
+    try:
+        update([stand_in for _row, stand_in in pairs])
+    except Exception as e:
+        # boundary: logged by _copy_stand_ins, where the call itself used to be.
+        error = e
+    return [(row, {k: v for k, v in stand_in.items() if k not in old or old[k] is not v})
+            for (row, stand_in), old in zip(pairs, before)], error
+
+
+def _copy_stand_ins(done: tuple, failure: str) -> None:
+    """Write into the rows what _on_stand_ins' update wrote into their stand-ins;
+    its exception is logged as `failure`, as the call's own was."""
+    written, error = done
+    for row, changed in written:
+        if changed:
+            row.update(changed)
+    if error is not None:
+        logger.warning(failure, exc_info=error)
+
+
 class UniverseLightweightFetchThread(QThread):
     finished_all = pyqtSignal(list)
     status_message = pyqtSignal(str)  # short progress text for the shown tab's footer row
@@ -361,8 +406,22 @@ class UniverseLightweightFetchThread(QThread):
         )
 
         error = ""
+        # Every source at once (code review/gemini.md 2026-12-12 P0: six stages in a row).
+        # Not as a `with`: a failed quote stage returns at once, as before, and leaves
+        # the side fetches to finish on their own.
+        exe = ThreadPoolExecutor(max_workers=5)
         try:
             kr_tickers, kr_index_tickers, us_yf_tickers = _quote_sources(self.current_data)
+            # The other sources in the background while this thread asks for the KR
+            # quotes; read after them in the order they used to be asked.
+            f_index = exe.submit(get_kr_index_prices, kr_index_tickers) if kr_index_tickers else None
+            f_us = exe.submit(fetch_us_quotes, us_yf_tickers) if us_yf_tickers else None
+            f_kr3y = exe.submit(get_kr3y_quote) if _has_kr3y(self.current_data) else None
+            # VKOSPI and the market pulse write only their own keys of the index rows,
+            # which no quote below touches: they run on stand-ins beside the quotes and
+            # are copied over after them (_on_stand_ins).
+            f_close = exe.submit(_on_stand_ins, refresh_close_only_rows, _stand_ins(self.current_data))
+            f_pulse = exe.submit(_on_stand_ins, attach_market_pulse, _stand_ins(self.current_data))
 
             prices_dict = {}
             quote_days = {}      # {ticker: the day its quote traded} for a quote that is no Quote
@@ -372,22 +431,23 @@ class UniverseLightweightFetchThread(QThread):
                                              f"Fetching KR quotes... ({len(kr_tickers)} tickers)"))
                 kr_quotes = get_kr_quotes(kr_tickers, nxt=True)   # NXT pre/after (8.97); Naver, then KIS (8.102)
                 prices_dict.update({code: q.price for code, q in kr_quotes.items()})
-            if kr_index_tickers:
-                prices_dict.update(get_kr_index_prices(kr_index_tickers))
-            if us_yf_tickers:
+            if f_index is not None:
+                prices_dict.update(f_index.result())
+            if f_us is not None:
                 self.status_message.emit(tr("Yahoo Finance 응답 기다리는 중...", "Waiting for Yahoo Finance response..."))
-                for ticker, (price, day) in fetch_us_quotes(us_yf_tickers).items():
+                for ticker, (price, day) in f_us.result().items():
                     prices_dict[ticker], quote_days[ticker] = price, day
             if (kr_tickers or kr_index_tickers or us_yf_tickers) and not prices_dict:
                 error = tr("시세를 받지 못함 (Naver/KIS/Yahoo)", "no quotes received (Naver/KIS/Yahoo)")
             # The KR 3Y yield's live quote from Naver (docs/ui.md 8.123; a full refresh only before).
             # After the check above: one bond quote must not hide that every other quote failed.
-            if _has_kr3y(self.current_data):
-                kr3y = get_kr3y_quote()
+            if f_kr3y is not None:
+                kr3y = f_kr3y.result()
                 if kr3y is not None:
                     prices_dict[_KR3Y], quote_days[_KR3Y] = kr3y
 
             reversals = 0
+            due = []             # (item, ticker, new_price, day) whose changes are computed again
             for item in self.current_data:
                 ticker = item.get("ticker", "")
                 if not ticker or ticker not in prices_dict or not _usable_price(item, prices_dict[ticker]):
@@ -406,12 +466,22 @@ class UniverseLightweightFetchThread(QThread):
                     reversals += 1
                     item["reversal_day"] = item["quote_day"]
                 if moved:
+                    due.append((item, ticker, new_price, day))
+
+            # The changes of the rows that moved, CHANGES_WORKERS at a time (code review/
+            # gemini.md 2026-12-12 P0): after the close up to REVERSAL_ROWS_PER_TICK rows read
+            # their daily history again. Written into the rows here, in the rows' order.
+            def changes_of(entry):
+                item, ticker, new_price, day = entry
+                # Every change follows the shown quote (NXT's in its sessions; the
+                # MA divergences too since docs/ui.md 8.107).
+                return fetch_historical_changes(ticker, new_price, mode=item.get("change_mode", "pct"), quote_date=day)
+
+            with ThreadPoolExecutor(max_workers=CHANGES_WORKERS) as pool:
+                computed = [pool.submit(changes_of, entry) for entry in due]
+                for (item, ticker, new_price, _day), future in zip(due, computed):
                     try:
-                        chg_mode = item.get("change_mode", "pct")
-                        # Every change follows the shown quote (NXT's in its sessions; the
-                        # MA divergences too since docs/ui.md 8.107).
-                        chg = fetch_historical_changes(ticker, new_price, mode=chg_mode, quote_date=day)
-                        item["changes"] = chg
+                        item["changes"] = future.result()
                         if item.get("is_index", False):
                             item["usd_price"] = new_price
                         # PER follows the price (2026-11-20): price / the stored EPS.
@@ -425,22 +495,15 @@ class UniverseLightweightFetchThread(QThread):
             # VKOSPI: KRX publishes a session the next morning, after the day's first
             # full refresh has run -- the tick picks it up (8.122; the series is
             # asked of KRX at most once per 30 minutes).
-            try:
-                refresh_close_only_rows(self.current_data)
-            except Exception:
-                # boundary: a close-only index is extra; the quotes above stand without it.
-                logger.warning("Close-only index refresh failed", exc_info=True)
+            _copy_stand_ins(f_close.result(), "Close-only index refresh failed")
             # The KOSPI / KOSDAQ breadth and foreign flows of the Dashboard (8.108).
-            try:
-                attach_market_pulse(self.current_data)
-            except Exception:
-                # boundary: the pulse is extra; the quotes above stand without it.
-                logger.warning("Market pulse failed", exc_info=True)
+            _copy_stand_ins(f_pulse.result(), "Market pulse failed")
         except Exception as e:
             # boundary: the thread must reach finally and report the error.
             logger.warning("Error in UniverseLightweightFetchThread: %s", e, exc_info=True)
             error = str(e) or type(e).__name__
         finally:
+            exe.shutdown(wait=False)
             if error:
                 self.failed.emit(error)
             self.finished_all.emit(self.current_data)

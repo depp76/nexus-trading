@@ -42,7 +42,8 @@ def chart_buys(lots: list[dict], closes: dict[str, float], fx: dict[str, float] 
     left out: its won price has no place on a dollar axis."""
     rates = Series(fx or {})
     us = {t["ticker"] for t in lots if is_us_market(t.get("market"))}
-    prices = {t["ticker"]: Series(closes) for t in lots}
+    series = Series(closes)         # one ticker: one series for every lot (perf review 2026-12-12)
+    prices = {t["ticker"]: series for t in lots}
     merged: dict[tuple, float] = {}
     for t in split_adjusted(lots, prices, rates, us, splits):
         price, qty = float(t.get("buy_price") or 0.0), float(t.get("qty") or 0.0)

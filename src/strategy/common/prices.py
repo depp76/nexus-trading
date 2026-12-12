@@ -39,12 +39,85 @@ def _to_date(d) -> date:
     return datetime.strptime(str(d)[:10], "%Y-%m-%d").date()
 
 
-def align_frame(df: pl.DataFrame | None, calendar: list[date], cols: list[str]) -> dict[str, np.ndarray]:
+_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+
+
+def calendar_keys(calendar: list[date]) -> np.ndarray | None:
+    """`calendar` as int64 days since 1970-01-01 for ``align_frame``'s fast path, or None when an
+    entry is not a plain ``date`` (a datetime / Timestamp compares unequal to every date, which
+    only the pandas path reproduces). Spec trend_following.md 9-37."""
+    if not all(type(d) is date for d in calendar):
+        return None
+    return np.fromiter((d.toordinal() - _EPOCH_ORDINAL for d in calendar), dtype=np.int64, count=len(calendar))
+
+
+def _frame_day_keys(df: pl.DataFrame) -> pl.Series | None:
+    """The Date column as days since 1970 (Int64, nulls kept), or None for a dtype the fast path
+    does not take (strings, time-zone-aware datetimes, objects)."""
+    s = df["Date"]
+    if s.dtype == pl.Date:
+        return s.to_physical().cast(pl.Int64)
+    if isinstance(s.dtype, pl.Datetime) and s.dtype.time_zone is None:
+        return s.dt.date().to_physical().cast(pl.Int64)
+    return None
+
+
+def _align_fast(df: pl.DataFrame, cal: np.ndarray, cols: list[str], present: list[str]) -> dict[str, np.ndarray] | None:
+    """Fast path of ``align_frame``: polars columns straight into float64 arrays, the last row of
+    each date mapped onto the calendar with ``np.searchsorted`` instead of a pandas object-index
+    reindex. Bit-identical to the pandas path for a Date / naive Datetime column and integer /
+    float value columns (the int -> float64 cast is the same rounding); None for anything else,
+    which the caller then aligns the pandas way."""
+    if any(not (df.schema[c].is_integer() or df.schema[c].is_float()) for c in present):
+        return None
+    days = _frame_day_keys(df)
+    if days is None:
+        return None
+    keep = days.is_not_null().to_numpy()
+    keys = days.to_numpy()[keep].astype(np.int64)     # a null Date never matches (pandas: NaT)
+    n_cal = len(cal)
+    out = {}
+    if keys.size == 0:
+        return {c: np.full(n_cal, np.nan) for c in cols}
+    # last row of every date (drop_duplicates keep="last"): unique over the reversed keys
+    uniq, first_rev = np.unique(keys[::-1], return_index=True)
+    last_row = keys.size - 1 - first_rev
+    pos = np.searchsorted(uniq, cal)
+    pos_c = np.minimum(pos, uniq.size - 1)
+    hit = (pos < uniq.size) & (uniq[pos_c] == cal)
+    src_rows = last_row[pos_c[hit]]
+    for c in cols:
+        arr = np.full(n_cal, np.nan)
+        if c in present:
+            vals = df[c].cast(pl.Float64).to_numpy()
+            if not keep.all():
+                vals = vals[keep]
+            arr[hit] = vals[src_rows]
+        out[c] = arr
+    return out
+
+
+def align_frame(df: pl.DataFrame | None, calendar: list[date], cols: list[str],
+                cal_keys: np.ndarray | None = None) -> dict[str, np.ndarray]:
     """Reindex a polars frame with a Date column onto `calendar`; missing
-    dates become NaN. Returns one float array per requested column."""
+    dates become NaN. Returns one float array per requested column.
+
+    A Date (or naive Datetime) column with numeric value columns goes through ``_align_fast``;
+    `cal_keys` is ``calendar_keys(calendar)`` when the caller aligns many frames on one calendar.
+    Everything else keeps the pandas reindex (spec 9-37)."""
     if df is None or df.is_empty() or "Date" not in df.columns:
         return {c: np.full(len(calendar), np.nan) for c in cols}
     present = [c for c in cols if c in df.columns]
+    cal = cal_keys if cal_keys is not None else calendar_keys(calendar)
+    if cal is not None and len(cal) == len(calendar):
+        fast = _align_fast(df, cal, cols, present)
+        if fast is not None:
+            return fast
+    return _align_pandas(df, calendar, cols, present)
+
+
+def _align_pandas(df: pl.DataFrame, calendar: list[date], cols: list[str], present: list[str]) -> dict[str, np.ndarray]:
+    """The original pandas reindex (any Date / value dtype; ``pd.to_numeric`` coerces non-numbers)."""
     pdf = df.select(["Date"] + present).to_pandas()
     pdf["Date"] = pd.to_datetime(pdf["Date"]).dt.date
     pdf = pdf.drop_duplicates("Date", keep="last").set_index("Date").reindex(calendar)
@@ -94,8 +167,9 @@ class PriceBook:
         tickers = list(frames)
         T, N = len(calendar), len(tickers)
         arrays = {c: np.full((T, N), np.nan) for c in _OHLCV}
+        cal_keys = calendar_keys(calendar)          # once for every ticker (9-37)
         for j, tk in enumerate(tickers):
-            cols = align_frame(frames[tk], calendar, _OHLCV)
+            cols = align_frame(frames[tk], calendar, _OHLCV, cal_keys)
             for c in _OHLCV:
                 arrays[c][:, j] = cols[c]
         book = cls(
@@ -142,11 +216,12 @@ def _flow_arrays(stocks: PriceBook, calendar: list[date], flow_frames: dict[str,
     T, N = stocks.T, stocks.N
     flow_fi = np.full((T, N), np.nan)
     flow_retail = np.full((T, N), np.nan)
+    cal_keys = calendar_keys(calendar)
     for tk, fdf in flow_frames.items():
         if tk not in stocks._col or fdf is None or fdf.is_empty():
             continue
         j = stocks.col(tk)
-        cols = align_frame(fdf, calendar, ["Foreigner", "Institution", "Retail", "Close"])
+        cols = align_frame(fdf, calendar, ["Foreigner", "Institution", "Retail", "Close"], cal_keys)
         px = cols["Close"]
         # Amount proxy: net quantity x the same page's close (spec 2-3 normalises
         # by trading value, so both sides are in KRW).

@@ -5,8 +5,10 @@ The index MA dialog's IndexMaThread / index_regimes were removed on 2026-12-12
 
 Split out of threads/fetch_threads.py on 2026-12-03 (code review gemini.md #1).
 """
+import contextvars
 import datetime as _dt
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -119,25 +121,35 @@ class StockMaThread(QThread):
                                self.market, self.change_mode, [], [])
 
     def _run(self):
-        # MA20 feeds the MA20 divergence ratio; the chart's lines are the SMA columns.
-        df, err = fetch_stock_ma_multi(self.ticker, self.market, windows=(20,))
+        # The investor flows (or the WTI curve) need nothing of the price frame: they
+        # are asked beside it (code review/gemini.md 2026-12-12 P2), in a copy of this
+        # thread's context (kis_history_fallback), and read where they used to be asked.
+        with ThreadPoolExecutor(max_workers=1) as exe:
+            side = exe.submit(contextvars.copy_context().run, self._side_data)
+            # MA20 feeds the MA20 divergence ratio; the chart's lines are the SMA columns.
+            df, err = fetch_stock_ma_multi(self.ticker, self.market, windows=(20,))
 
-        # The KODEX 200 equal-weight line on the KOSPI chart (data.market).
-        if self.ticker in ("KS11", "^KS11"):
-            from data_fetcher import attach_equal_weight
-            df = attach_equal_weight(df)
+            # The KODEX 200 equal-weight line on the KOSPI chart (data.market).
+            if self.ticker in ("KS11", "^KS11"):
+                from data_fetcher import attach_equal_weight
+                df = attach_equal_weight(df)
 
-        # The index of the stock's market, for the chart's "시장지수" toggle.
-        if self.market in MARKET_INDEX_MARKETS and df is not None:
-            df = attach_market_index(df, self.market)
+            # The index of the stock's market, for the chart's "시장지수" toggle.
+            if self.market in MARKET_INDEX_MARKETS and df is not None:
+                df = attach_market_index(df, self.market)
 
-        investor_data = []
-        if self.market in ("KOSPI", "KOSDAQ") or (self.market == "Index" and self.ticker in ("KS11", "KQ11", "^KS11", "^KQ11")):
-            from data_fetcher import fetch_investor_trend
-            investor_data = fetch_investor_trend(self.ticker, days=60)
-        elif self.ticker == "CL=F":
-            from data_fetcher import fetch_wti_futures_curve
-            investor_data = fetch_wti_futures_curve()
+            investor_data = side.result()
         overlays = stock_chart_overlays(self.ticker, self.market, df, self.variant)
         self.finished.emit(self.ticker, self.name, df, err or "", investor_data, self.market, self.change_mode,
                            overlays, held_buys(self.ticker, df))
+
+    def _side_data(self) -> list:
+        """The panel under the chart: 60 days of investor flows for a KR stock or
+        index, the futures curve for WTI, [] otherwise."""
+        if self.market in ("KOSPI", "KOSDAQ") or (self.market == "Index" and self.ticker in ("KS11", "KQ11", "^KS11", "^KQ11")):
+            from data_fetcher import fetch_investor_trend
+            return fetch_investor_trend(self.ticker, days=60)
+        if self.ticker == "CL=F":
+            from data_fetcher import fetch_wti_futures_curve
+            return fetch_wti_futures_curve()
+        return []

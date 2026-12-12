@@ -31,6 +31,13 @@ from ui.universe_columns import (
 _RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
 
+def _bounded_keys(ranges: dict) -> list:
+    """The range keys a filter state actually bounds (a non-None end): the
+    only column values ui.universe_views.matches() reads."""
+    return [k for k, b in (ranges or {}).items()
+            if b and any(x is not None for x in (list(b) + [None, None])[:2])]
+
+
 def _reversal_code(item) -> int | None:
     """The row's one-day reversal level (data.indicators.reversal_pattern), or
     None: index rows, rows not in %, and rows it could not be judged on."""
@@ -371,7 +378,7 @@ class StockTable(QTableWidget):
         if logical == 0:
             self._reposition_frozen()
 
-    def _sync_frozen_column(self):
+    def _sync_frozen_column(self, hidden_only=False):
         """Mirror column 0's cell content and row-hidden state into the
         frozen overlay. Called after anything that reorders or (un)hides
         rows -- load_data()'s sort reapply, apply_col_filters()'s row-hide
@@ -379,18 +386,47 @@ class StockTable(QTableWidget):
         by the current indicator without emitting sortIndicatorChanged, so a
         price change under a Price/Chg sort moves rows the overlay would
         otherwise not follow). IdentityDelegate reads Qt.ItemDataRole.UserRole,
-        so that has to be copied along with the display text."""
-        if self._frozen.rowCount() != self.rowCount():
-            self._frozen.setRowCount(self.rowCount())
-        for row in range(self.rowCount()):
-            src = self.item(row, 0)
-            if src is None:
-                continue
-            mirror = QTableWidgetItem(src.text())
-            mirror.setTextAlignment(src.textAlignment())
-            mirror.setData(Qt.ItemDataRole.UserRole, src.data(Qt.ItemDataRole.UserRole))
-            self._frozen.setItem(row, 0, mirror)
-            self._frozen.setRowHidden(row, self.isRowHidden(row))
+        so that has to be copied along with the display text.
+
+        Only the rows whose mirror differs are written (a 60 s tick changes a
+        few rows, a search keystroke only hidden states; perf review
+        2026-12-12), with the overlay's repaints held until the end.
+        `hidden_only` (apply_col_filters, which changes nothing else) copies
+        just the hidden states, so a 60 s tick's update + re-filter makes one
+        full pass, not two."""
+        frozen = self._frozen
+        if hidden_only and frozen.rowCount() == self.rowCount():
+            frozen.setUpdatesEnabled(False)
+            try:
+                for row in range(self.rowCount()):
+                    hidden = self.isRowHidden(row)
+                    if frozen.isRowHidden(row) != hidden:
+                        frozen.setRowHidden(row, hidden)
+            finally:
+                frozen.setUpdatesEnabled(True)
+            return
+        role = Qt.ItemDataRole.UserRole
+        frozen.setUpdatesEnabled(False)
+        try:
+            if frozen.rowCount() != self.rowCount():
+                frozen.setRowCount(self.rowCount())
+            for row in range(self.rowCount()):
+                src = self.item(row, 0)
+                if src is None:
+                    continue
+                text, align, payload = src.text(), src.textAlignment(), src.data(role)
+                mirror = frozen.item(row, 0)
+                if (mirror is None or mirror.text() != text or mirror.textAlignment() != align
+                        or mirror.data(role) != payload):
+                    mirror = QTableWidgetItem(text)
+                    mirror.setTextAlignment(align)
+                    mirror.setData(role, payload)
+                    frozen.setItem(row, 0, mirror)
+                hidden = self.isRowHidden(row)
+                if frozen.isRowHidden(row) != hidden:
+                    frozen.setRowHidden(row, hidden)
+        finally:
+            frozen.setUpdatesEnabled(True)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -762,15 +798,28 @@ class StockTable(QTableWidget):
         """Repaints just the identity cell's badge/marker for one ticker
         (docs/ui.md 1.7), in place of the old add_action_buttons() call that
         used to rebuild the Tg/MA/Del cell widgets after a status toggle."""
-        row = self._ticker_to_row().get(ticker)
-        if row is None:
+        self.update_row_statuses({ticker: status})
+
+    def update_row_statuses(self, statuses: dict):
+        """update_row_status() for several tickers ({ticker: status}) with one
+        row scan and one overlay sync (Trading History's held tickers mark
+        many rows at once: one call per ticker scanned the table each time).
+        The cells are looked up as items, not rows: the status write can move
+        a row when the table is sorted by the identity column."""
+        if not statuses:
             return
-        item = self.item(row, COL_IDENTITY)
-        if item is None:
+        cells = {}
+        for row in range(self.rowCount()):
+            item = self.item(row, COL_IDENTITY)
+            data = self._row_identity(row)
+            if data is not None and data["ticker"] in statuses:
+                cells[data["ticker"]] = item
+        if not cells:
             return
-        data = dict(item.data(Qt.ItemDataRole.UserRole) or {})
-        data["status"] = status
-        item.setData(Qt.ItemDataRole.UserRole, data)
+        for ticker, item in cells.items():
+            data = dict(item.data(Qt.ItemDataRole.UserRole) or {})
+            data["status"] = statuses[ticker]
+            item.setData(Qt.ItemDataRole.UserRole, data)
         self.viewport().update()
         self._sync_frozen_column()
 
@@ -1041,13 +1090,17 @@ class StockTable(QTableWidget):
         })
         self.setItem(row, COL_TREND, trend_item)
 
-    def row_values(self, row) -> dict:
+    def row_values(self, row, keys=None) -> dict:
         """One view row as the plain dict ui.universe_views.matches() takes:
         identity fields plus each range-filterable column's stored value
-        (None where the cell has no value: "-" cells, no 52W range yet)."""
+        (None where the cell has no value: "-" cells, no 52W range yet).
+        `keys` limits the column values read to those range keys (the ones a
+        filter state bounds, _bounded_keys); None reads every column."""
         data = self._row_identity(row) or {}
         values = {}
-        for key, col in _RANGE_FILTER_COLS.items():
+        cols = _RANGE_FILTER_COLS.items() if keys is None else \
+            [(k, _RANGE_FILTER_COLS[k]) for k in keys if k in _RANGE_FILTER_COLS]
+        for key, col in cols:
             item = self.item(row, col)
             # _filter_value when a cell sorts on something else (US caps sort in USD, filter in KRW 억).
             v = getattr(item, "_filter_value", getattr(item, "_sort_key", None)) if item is not None else None
@@ -1078,18 +1131,22 @@ class StockTable(QTableWidget):
             {_RANGE_FILTER_COLS[k] for k, b in state["ranges"].items()
              if k in _RANGE_FILTER_COLS and b and any(x is not None for x in b)})
 
-        hdr = self._filter_header
-        sort_col = hdr.sortIndicatorSection()
-        sort_order = hdr.sortIndicatorOrder()
+        # Only the columns a range bounds are read (matches() looks at no other
+        # value; a name search reads none; perf review 2026-12-12).
+        keys = _bounded_keys(state["ranges"])
+        # Sorting stays on: hiding rows does not reorder them, and the table
+        # is already in its sort order (load_data / update_changed_rows /
+        # header clicks sort it), so the old off/on toggle only re-sorted
+        # every row on each search keystroke (perf review 2026-12-12).
         self.setUpdatesEnabled(False)  # suppress repaints while toggling row visibility
-        self.setSortingEnabled(False)
         try:
             for row in range(self.rowCount()):
-                self.setRowHidden(row, not view_matches(self.row_values(row), state))
+                hide = not view_matches(self.row_values(row, keys), state)
+                if self.isRowHidden(row) != hide:
+                    self.setRowHidden(row, hide)
         finally:
-            # Re-enable sorting and restore the exact same sort indicator so Qt
-            # does not apply a different sort order -- also when a row's test raised.
-            self.setSortingEnabled(True)
-            hdr.setSortIndicator(sort_col, sort_order)
-            self._sync_frozen_column()
+            # Hiding rows changes nothing else the overlay mirrors; a content
+            # change syncs where it happens (load_data, update_changed_rows,
+            # update_row_statuses, the deferred sync after a header click).
+            self._sync_frozen_column(hidden_only=True)
             self.setUpdatesEnabled(True)

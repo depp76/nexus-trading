@@ -17,24 +17,39 @@ from data.dart.segments.candidates import (
 )
 
 
-def _notes_range(doc: str, consolidated: bool) -> tuple[int, int]:
+def _notes_range(doc: str, consolidated: bool, titles: list | None = None) -> tuple[int, int]:
     """(start, end) of the (consolidated or separate) notes in a document;
     the other kind when the wanted one is not there."""
-    found = _notes_range_of(doc, consolidated)
-    return found if found[1] > found[0] else _notes_range_of(doc, not consolidated)
+    found = _notes_range_of(doc, consolidated, titles)
+    return found if found[1] > found[0] else _notes_range_of(doc, not consolidated, titles)
 
 
-def _notes_range_of(doc: str, consolidated: bool) -> tuple[int, int]:
-    titles = [(m.start(), _SPLIT.sub("", docs._text(m.group(1)))) for m in docs._TITLE.finditer(doc)]
+def doc_titles(doc: str) -> list[tuple[int, int, str]]:
+    """(start, end, text without spaces) of every <TITLE> of a document, in
+    order. The region finders below take it from a caller that needs several
+    of them on one document (slices.slice_document), so a 3-15 MB document is
+    scanned for its titles once, not once per finder (code review/gemini.md
+    2026-12-12 P0)."""
+    return [(m.start(), m.end(), _SPLIT.sub("", docs._text(m.group(1)))) for m in docs._TITLE.finditer(doc)]
+
+
+_TOP_ITEM = re.compile(r"^(\d+|[IVX]+)\.")
+_SUB_ITEM = re.compile(r"^\d+\.\d")
+_KIND_TAIL = re.compile(r"\((연결|별도)\)$")
+
+
+def _notes_range_of(doc: str, consolidated: bool, titles: list | None = None) -> tuple[int, int]:
+    if titles is None:
+        titles = doc_titles(doc)
     key = "연결재무제표주석" if consolidated else "재무제표주석"
     start = None
-    for i, (pos, t) in enumerate(titles):
+    for i, (pos, _end, t) in enumerate(titles):
         if t.endswith(key) and (consolidated or "연결" not in t):
             start = pos
             # The notes end at the next top-level item ("4.재무제표", "IV.이사의...").
-            for pos2, t2 in titles[i + 1:]:
-                if re.match(r"^(\d+|[IVX]+)\.", t2) and not re.search(r"\((연결|별도)\)$", t2) \
-                        and not re.match(r"^\d+\.\d", t2) and ("주석" in t2 or "재무제표" in t2 or t2[:2] in ("IV", "V.")):
+            for pos2, _end2, t2 in titles[i + 1:]:
+                if _TOP_ITEM.match(t2) and not _KIND_TAIL.search(t2) \
+                        and not _SUB_ITEM.match(t2) and ("주석" in t2 or "재무제표" in t2 or t2[:2] in ("IV", "V.")):
                     return start, pos2
             return start, len(doc)
     return 0, 0
@@ -49,23 +64,27 @@ def segment_regions(doc: str, consolidated: bool) -> list[str]:
     return [doc[a:b] for a, b in segment_spans(doc, consolidated)]
 
 
-def segment_spans(doc: str, consolidated: bool) -> list[tuple[int, int]]:
+def segment_spans(doc: str, consolidated: bool, titles: list | None = None) -> list[tuple[int, int]]:
     """(start, end) of the places that may hold the segment note, most likely first: note titles
     ("4.영업부문(연결)"), headings inside the notes text ("29.부문별보고",
     also split over spans), and as a last resort the text around a statement
     that there is a single segment. Each is the heading plus the tables that
     follow (~80k characters at most). An accounting-policy item about segments
     ("저. 영업부문") also looks like a heading, so several places are kept and
-    their tables all become candidates -- the check picks."""
-    start, end = _notes_range(doc, consolidated)
+    their tables all become candidates -- the check picks. `titles`:
+    doc_titles(doc) when the caller has it."""
+    if titles is None:
+        titles = doc_titles(doc)
+    start, end = _notes_range(doc, consolidated, titles)
     if end <= start:
         return []
     starts: list[int] = []
-    for m in docs._TITLE.finditer(doc, start, end):
-        t = _SPLIT.sub("", docs._text(m.group(1)))
+    # The titles inside [start, end): `start` is a title's own start and `end`
+    # one's or the document's end, so these are what a scan of that window finds.
+    inside = [x for x in titles if x[0] >= start and x[1] <= end]
+    for i, (a, b, t) in enumerate(inside):
         if _HEADING.search(t) and len(t) < 40:
-            nxt = docs._TITLE.search(doc, m.end(), end)
-            return [(m.start(), nxt.start() if nxt else min(end, m.end() + 80_000))]
+            return [(a, inside[i + 1][0] if i + 1 < len(inside) else min(end, b + 80_000))]
     for m in _BLOCK.finditer(doc, start, end):
         if _NOTE_HEADING.match(_SPLIT.sub("", docs._text(m.group(2)))):   # "29.부문별보고:..." may run on
             starts.append(m.start())
@@ -152,6 +171,9 @@ def _context_kind(context: list[str]) -> str | None:
     return None
 
 
+_YTD_MARK = re.compile(r"(누적|누계|[69]개월|12개월)")
+
+
 def _marks(labels) -> tuple:
     """(when, span, term, year) of a column's header labels: "prev" / "cur"
     from 전기 / 당기 marks, "q" / "ytd" from "3개월" / "누적", the fiscal term
@@ -165,7 +187,7 @@ def _marks(labels) -> tuple:
             when = "cur"
         if "3개월" in t:
             span = "q"
-        elif re.search(r"(누적|누계|[69]개월|12개월)", t) and span is None:
+        elif _YTD_MARK.search(t) and span is None:
             span = "ytd"
         m = _TERM.search(t)
         if m and term is None:

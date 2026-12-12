@@ -11,6 +11,10 @@ from data.dart.segments.base import (
 )
 
 
+
+_REMARK = re.compile(r"\([^)]*\)")
+_WHITESPACE = re.compile(r"\s")
+
 class Candidate:
     """One way of reading a table (or the XBRL facts): segments, adjustments,
     the table's total, and where it came from."""
@@ -160,7 +164,7 @@ class Candidate:
         """Whether most items are kinds of sale (제품 / 상품 / 용역 / 기타), not
         business lines -- a breakdown the business section shows next to them."""
         def is_kind(name: str) -> bool:
-            n = re.sub(r"\([^)]*\)", "", re.sub(r"\s", "", name))
+            n = _REMARK.sub("", _WHITESPACE.sub("", name))
             return bool(n) and (n in _SALES_KINDS or not _KIND_WORDS.sub("", n) or bool(_TIMING.search(n)))
         kinds = sum(1 for n, _ in self.items if is_kind(n))
         return bool(self.items) and kinds * 2 > len(self.items)

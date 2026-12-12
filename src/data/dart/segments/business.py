@@ -14,7 +14,7 @@ from data.dart.segments.candidates import (
     Candidate,
 )
 from data.dart.segments.tables import (
-    _context_kind, _context_period, _data_tables, _marks, _notes_range_of, _periods, _unit_before,
+    _context_kind, _context_period, _data_tables, _marks, _notes_range_of, _periods, _unit_before, doc_titles,
 )
 
 # Plan 5-1's third source, made the first choice for a product breakdown (user
@@ -39,19 +39,20 @@ def biz_regions(doc: str) -> list[str]:
     return [doc[a:b] for a, b in biz_spans(doc)]
 
 
-def biz_spans(doc: str) -> list[tuple[int, int]]:
-    """(start, end) of biz_regions' sections."""
-    titles = list(docs._TITLE.finditer(doc))
-    notes_at = min((s for s in (_notes_range_of(doc, True)[0], _notes_range_of(doc, False)[0]) if s > 0),
-                   default=len(doc))
+def biz_spans(doc: str, titles: list | None = None) -> list[tuple[int, int]]:
+    """(start, end) of biz_regions' sections. `titles`: tables.doc_titles(doc)
+    when the caller has it."""
+    if titles is None:
+        titles = doc_titles(doc)
+    notes_at = min((s for s in (_notes_range_of(doc, True, titles)[0], _notes_range_of(doc, False, titles)[0])
+                    if s > 0), default=len(doc))
     out = []
-    for i, m in enumerate(titles):
-        if m.start() >= notes_at:
+    for i, (start, end, t) in enumerate(titles):
+        if start >= notes_at:
             break
-        t = _SPLIT.sub("", docs._text(m.group(1)))
         if _BIZ_TITLE.search(t) and len(t) < 40:
-            end = titles[i + 1].start() if i + 1 < len(titles) else min(len(doc), m.end() + 80_000)
-            out.append((m.start(), min(end, m.start() + 120_000)))
+            nxt = titles[i + 1][0] if i + 1 < len(titles) else min(len(doc), end + 80_000)
+            out.append((start, min(nxt, start + 120_000)))
     return out
 
 
@@ -154,6 +155,13 @@ _DATE_HEAD = re.compile(r"(일자|개시일|시기|시점|연월|년월|일$)")
 _DATE_CELL = re.compile(r"^(19|20)\d\d[.\-/]\d{1,2}(?:[.\-/]\d{1,2})?\.?$")
 
 
+_PRICE_HEAD = re.compile(r"(단가|가격|수량)")
+_SHARE_HEAD = re.compile(r"(비율|비중|구성비|%)")
+_AMOUNT_HEAD = re.compile(r"(매출|금액)")
+_REMARK = re.compile(r"\([^)]*\)")
+_CONSOLIDATED_PREFIX = re.compile(r"^연결(기준)?")
+
+
 def _biz_amount_columns(body, heads: list[str]) -> list[int]:
     """The columns of amounts: numbers in at least half the rows -- a dash
     ("-": none in that period) counts with them when the column has a number
@@ -163,9 +171,9 @@ def _biz_amount_columns(body, heads: list[str]) -> list[int]:
     return [c for c in range(len(heads))
             if any(_biz_amount(r[c]) is not None for r in body)
             and sum(_biz_amount(r[c]) is not None or _is_dash(r[c]) for r in body) * 2 >= len(body)
-            and not re.search(r"(단가|가격|수량)", heads[c])
+            and not _PRICE_HEAD.search(heads[c])
             and not _ORDER_HEAD.search(heads[c])
-            and not (re.search(r"(비율|비중|구성비|%)", heads[c]) and not re.search(r"(매출|금액)", heads[c]))
+            and not (_SHARE_HEAD.search(heads[c]) and not _AMOUNT_HEAD.search(heads[c]))
             and not _date_column(body, c, heads[c])]
 
 
@@ -185,9 +193,9 @@ def _biz_column_items(body, body_cells, k: int, c: int, label_cols: list[int], u
             continue
         v *= unit
         sub = [s for s in (_biz_name(r[x]) for x in deeper) if s and s != key]
-        if _SUBTOTAL.search(key) or not re.sub(r"\([^)]*\)", "", key):
+        if _SUBTOTAL.search(key) or not _REMARK.sub("", key):
             continue                       # a subtotal (its lines are rows of their own) or a mark "(가)"
-        if is_total(key) or _is_revenue_caption(re.sub(r"^연결(기준)?", "", key)):
+        if is_total(key) or _is_revenue_caption(_CONSOLIDATED_PREFIX.sub("", key)):
             if total is None and (not sub or is_total(sub[-1])):
                 total = v                  # "합계 | 수출" is a part of the total, "합계 | 합계" the total
             continue
@@ -252,7 +260,8 @@ def _unique_readings(cands: list) -> list:
 
 
 def biz_table_candidates(table: str, unit: float, context=(), section_title: str = "",
-                         first_year: int | None = None, cur_term: int | None = None) -> list[Candidate]:
+                         first_year: int | None = None, cur_term: int | None = None,
+                         cells: list | None = None) -> list[Candidate]:
     """Candidates of one business-section table: per label column (the item
     level) and amount column (the period).
 
@@ -274,8 +283,10 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
     a column of an older year or term is a prior period even alone. A
     column whose period is not stated, in a table another column of which
     names the current period, may not be short of revenue by a residual
-    (Candidate.residual_ok; code review fable 2026-12-09 #3)."""
-    cells = _matrix_cells(table)
+    (Candidate.residual_ok; code review fable 2026-12-09 #3). `cells`:
+    _matrix_cells(table) when the caller has it (biz_candidates)."""
+    if cells is None:
+        cells = _matrix_cells(table)
     m = [[body for body, _origin in row] for row in cells]
     if len(m) < 2:
         return []
@@ -323,9 +334,11 @@ def biz_table_candidates(table: str, unit: float, context=(), section_title: str
     return _unique_readings(out)
 
 
-def _header_marks(table: str) -> list[tuple]:
-    """(term, year) pairs of a table's header cells (the rows before its first amount row)."""
-    m = _matrix(table)
+def _header_marks(table: str, m: list | None = None) -> list[tuple]:
+    """(term, year) pairs of a table's header cells (the rows before its first
+    amount row). `m`: _matrix(table) when the caller has it."""
+    if m is None:
+        m = _matrix(table)
     first = next((i for i, r in enumerate(m) if any(_biz_amount(x) is not None for x in r[1:])), len(m))
     out = []
     for row in m[:first]:
@@ -340,7 +353,12 @@ def report_term(regions, first_year: int | None) -> int | None:
     """The fiscal term the report is about, from the business section's table
     headers: a header naming a year with its term ("2024년(제15기)") gives the
     term of `first_year`; else the highest term named."""
-    marks = [mk for region in regions for tm, _ctx in _data_tables(region) for mk in _header_marks(tm.group(0))]
+    return _term_of([mk for region in regions for tm, _ctx in _data_tables(region)
+                     for mk in _header_marks(tm.group(0))], first_year)
+
+
+def _term_of(marks: list[tuple], first_year: int | None) -> int | None:
+    """report_term from the tables' (term, year) header marks."""
     if first_year is not None:
         paired = [t + first_year - y for t, y in marks if t is not None and y is not None]
         if paired:
@@ -352,16 +370,21 @@ def report_term(regions, first_year: int | None) -> int | None:
 def biz_candidates(doc: str, first_year: int | None = None) -> list[Candidate]:
     """Candidates of the business section's tables, a product breakdown
     (item column not headed 부문 / 사업) before a segment one. `first_year`:
-    the calendar year the report's period starts in, when known."""
+    the calendar year the report's period starts in, when known. Each table is
+    found and laid out once, for report_term's header marks and for its
+    candidates (code review/gemini.md 2026-12-12 P0)."""
     out = []
-    regions = biz_regions(doc)
-    cur_term = report_term(regions, first_year)
-    for region in regions:
+    regions = [(region, [(tm, context, _matrix_cells(tm.group(0))) for tm, context in _data_tables(region)])
+               for region in biz_regions(doc)]
+    cur_term = _term_of([mk for _region, tabs in regions for tm, _ctx, cells in tabs
+                         for mk in _header_marks(tm.group(0), [[body for body, _o in row] for row in cells])],
+                        first_year)
+    for region, tabs in regions:
         title = docs._TITLE.match(region)
         section = docs._text(title.group(1)) if title else ""
-        for tm, context in _data_tables(region):
+        for tm, context, cells in tabs:
             out.extend(biz_table_candidates(tm.group(0), _unit_before(region, tm.start()), context, section,
-                                            first_year, cur_term))
+                                            first_year, cur_term, cells))
     return [c for c in out if is_product_breakdown(c)]
 
 
