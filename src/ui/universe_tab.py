@@ -113,6 +113,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.all_data = []
+        # all_data rows a tick changed while another tab was in front (docs/ui.md 8.160)
+        self._pending_rows: set = set()
         self.market_status = {}
         # Markets switched on in the toolbar: both what a refresh fetches and
         # which rows show (docs/ui.md 2.1). Restored from custom_settings.json
@@ -621,7 +623,37 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         docs/ui.md 2.4 Market rail they used to live in is gone). The index
         rows' PER and PBR are summed again from the rows now here (ui.index_valuation)."""
         self._value_indices()
+        self._pending_rows.clear()                    # every row is drawn now
         self.table.load_data(self.all_data, self.custom_settings.get("highlights", {}))
+
+    def showEvent(self, event):  # noqa: N802 -- Qt override
+        super().showEvent(event)
+        if self._pending_rows:
+            rows, self._pending_rows = self._pending_rows, set()
+            self._show_changed_rows(rows)
+
+    def _show_changed_rows(self, changed_rows: set) -> None:
+        """Redraw the rows a tick changed and filter again, keeping the scroll
+        position. Not while the window is up with another tab in front: the
+        rows wait in _pending_rows for showEvent. A market-hours tick rebuilt
+        ~1,200 rows' cells (~0.23 s of the UI thread) for a table nobody was
+        looking at (review fable 2026-12-13 ui #4, docs/ui.md 8.160); all_data,
+        the Dashboard's index rows and the footer are kept up to date."""
+        if not changed_rows:
+            return
+        if self.window().isVisible() and not self.isVisible():
+            self._pending_rows |= changed_rows
+            return
+        highlights = self.custom_settings.get("highlights", {})
+        v_scroll = self.table.verticalScrollBar().value()
+        # Incremental update: only the rows whose price/changes actually
+        # changed get their cells rebuilt, PER included (the thread recomputes
+        # it from the new price, data.cache.refresh_row_per); unchanged rows
+        # are not touched at all, unlike a full load_data().
+        self.table.update_changed_rows(self.all_data, changed_rows, highlights)
+        self.filter_table()
+        # Restore scroll position to prevent jumping
+        self.table.verticalScrollBar().setValue(v_scroll)
 
     def delete_stock(self, ticker):
         reply = QMessageBox.question(
@@ -1391,21 +1423,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                     row[key] = new[key]
         # The index rows' PER and PBR follow their members' new prices.
         changed_rows.update(self._value_indices())
-        highlights = self.custom_settings.get("highlights", {})
-
-        # Save current scroll position
-        v_scroll = self.table.verticalScrollBar().value()
-
-        # Incremental update: only the rows whose price/changes actually
-        # changed get their cells rebuilt, PER included (the thread recomputes
-        # it from the new price, data.cache.refresh_row_per); unchanged rows
-        # are not touched at all, unlike a full load_data().
-        self.table.update_changed_rows(self.all_data, changed_rows, highlights)
-        if changed_rows:
-            self.filter_table()
-
-        # Restore scroll position to prevent jumping
-        self.table.verticalScrollBar().setValue(v_scroll)
+        self._show_changed_rows(changed_rows)
 
         self.update_total_status(tr("가격을 자동 갱신했습니다.", "Auto-updated prices."))
         self.update_last_sync_time()
