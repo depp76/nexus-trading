@@ -117,6 +117,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._rows: list[dict] | None = None      # the last index rows accepted
         self._market_error = ""
         self._result: dict | None = None          # the last Total Asset result
+        self._charts_stale = False                # a result came while another tab was in front
         self._asset_error = ""
         self._build_ui()
         self._render_market()
@@ -287,6 +288,8 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
 
     def showEvent(self, event):  # noqa: N802 -- Qt override
         super().showEvent(event)
+        if self._charts_stale:
+            self._show_charts()
         if self._result is None:
             self.assets_needed.emit()
 
@@ -455,7 +458,20 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             tip = tr(f"평가 기준일 {valued}", f"Valued {valued}") + "\n" + tip
         for strip in (self._kpi, self._perf):
             strip.setToolTip(tip)
-        # Charts redraw only when their own data changed (a market update never reaches here).
+        self._show_charts()
+
+    def _show_charts(self) -> None:
+        """The three charts from the result. Charts redraw only when their own
+        data changed (a market update never reaches here), and not while the
+        window is up with another tab in front: during market hours every
+        60-second tick moved the last point and the three full matplotlib
+        draws took ~0.5 s of the UI thread for a tab nobody was looking at
+        (review fable 2026-12-13 money #6, docs/ui.md 8.160). They catch up
+        in showEvent."""
+        if self.window().isVisible() and not self.isVisible():
+            self._charts_stale = True
+            return
+        self._charts_stale = False
         self._comp_chart.show_data(composition(self._result) if self._result is not None else None)
         self._asset_chart.show_data(asset_series(self._result, AXIS_START.isoformat())
                                     if self._result is not None else None)
