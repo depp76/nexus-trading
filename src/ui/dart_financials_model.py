@@ -316,11 +316,20 @@ class _SegmentPeriods:
     def verified(self, key) -> bool:
         return key in self.meta and self.meta[key]["verified"]
 
+    def codes(self, key) -> frozenset:
+        """The segment codes `key` lists (adjustment rows left out)."""
+        return frozenset(r["segment_code"] for r in self.by_period.get(key, []))
+
     def _ytd_before(self, key, code):
         """The verified cumulative to the quarter before `key`, None when the
-        two periods cannot be joined."""
+        two periods cannot be joined -- also when they list different segments:
+        a later report that regroups its lines made cumulative minus cumulative
+        a figure no segment had (유진로봇 2024 Q4: 66억 of a 19억 quarter, another
+        line -50억; review fable 2026-12-13 dart #1), and a new line had none."""
         prev = (key[0], key[1] - 1)
-        return self.ytd_checked(prev, code) if self.same(prev, key) else None
+        if not self.same(prev, key) or self.codes(prev) != self.codes(key):
+            return None
+        return self.ytd_checked(prev, code)
 
     def ytd_checked(self, key, code):
         """The cumulative amount to `key` from verified periods only (a 3-month

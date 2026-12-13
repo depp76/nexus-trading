@@ -43,6 +43,12 @@ def _members(rows: list, market: str) -> list:
             and (r.get("market") == market or market in (r.get("also_in") or ()))]
 
 
+def member_count(rows: list, market: str) -> int:
+    """How many of `rows` are `market`'s members, as the valuation counts them:
+    a NASDAQ 100 name listed under S&P500 (`also_in`) included."""
+    return len(_members(rows, market))
+
+
 def _company_key(row: dict):
     """One key per company: the name for a US row (one row per share class,
     each carrying the company's cap), else the listing itself."""

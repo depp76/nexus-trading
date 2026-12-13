@@ -854,7 +854,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         if result.get("dividend_error"):
             logger.warning("Cash check: dividend lookup failed: %s", result["dividend_error"])
         if result.get("auto"):
-            auto, rest = split_auto(proposals)
+            auto, rest = split_auto(proposals, dividends_known=not result.get("dividend_error"))
             saved = self._save_cash_rows(auto, checked=True)     # proposed by the ledger just read
             self._set_cash_pending(rest)
             if saved:

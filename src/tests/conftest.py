@@ -124,6 +124,9 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     import data.history as history
     import data.flows as flows
     monkeypatch.setattr(history, "_EMPTY_AT", {})
+    monkeypatch.setattr(history, "_KRX_FALLBACK", set())      # docs/ui.md 8.156
+    from data import market as data_market
+    monkeypatch.setattr(data_market, "_VKOSPI_FINAL", {})     # the day's final VKOSPI (fable 2026-12-13)
     monkeypatch.setattr(flows, "_SESSION_MEMO", {})
     monkeypatch.setattr(flows, "_RECENT_CHECKED", {})
     # ... and the Naver daily-bar feed is in use.

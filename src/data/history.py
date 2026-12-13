@@ -13,6 +13,7 @@ to the old yfinance/FDR path. KR indices fall back to Yahoo's ^KS11 / ^KQ11."""
 import contextlib
 import contextvars
 import logging
+import threading
 import time
 from datetime import datetime
 import pandas as pd
@@ -251,6 +252,18 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
 # Naver's KR daily bars are KRX closes up to 2026-09-11 and the combined KRX +
 # NXT closes (NXT's after-market to 20:00 included) from this day on (docs/ui.md 8.106).
 COMBINED_BARS_FROM = "2026-09-14"
+# KR codes whose last krx=True valuation stood on Naver's combined bars (KIS
+# gave no KRX bars and none were held): Total Asset freezes no week on them.
+_KRX_FALLBACK: set = set()
+_KRX_FALLBACK_LOCK = threading.Lock()
+
+
+def krx_fallback_codes() -> set:
+    """The KR codes now valued at the combined KRX + NXT closes instead of KRX's
+    (docs/ui.md 8.156): a closed week is not frozen, nor held against its
+    snapshot, on them (review fable 2026-12-13 money #3)."""
+    with _KRX_FALLBACK_LOCK:
+        return set(_KRX_FALLBACK)
 
 
 def get_valuation_history(ticker: str, start: str, krx: bool = False) -> pl.DataFrame:
@@ -294,17 +307,26 @@ def get_valuation_history(ticker: str, start: str, krx: bool = False) -> pl.Data
 def _with_krx_closes(code: str, start: str, df: pl.DataFrame) -> pl.DataFrame:
     """`df` (Naver's bars of `code`) with every bar from COMBINED_BARS_FROM
     (or `start`) on taken from KIS's KRX-only daily bars (docs/ui.md 8.156).
-    A day KIS has no bar for keeps Naver's; when KIS fails, Naver's combined
-    bars stand (logged) -- a close off by NXT's after-market is better than none."""
+    A day KIS has no bar for keeps Naver's. A KIS failure is an empty answer
+    to _cached_fetch: the KRX bars it holds stand (stale by at most a day),
+    and KIS is asked again only after _EMPTY_RETRY_SEC; with none held,
+    Naver's combined bars stand -- a close off by NXT's after-market is better
+    than none (review fable 2026-12-13 data #2: a raise dropped the held bars
+    and asked KIS again on every tick)."""
     first = max(start, COMBINED_BARS_FROM)
-    try:
-        krx = _cached_fetch((code, first, "krx"), lambda: get_kis_daily_history(code, first, market="J"))
-    except KIS_ERRORS as e:
-        logger.warning("[history] KRX closes of %s from KIS failed, valuing at the combined closes: %s",
-                       code, kis_error_text(e))
-        return df
-    if krx.is_empty() or "Close" not in krx.columns:
-        logger.warning("[history] KIS gave no KRX closes for %s; valuing at the combined closes", code)
+
+    def fetch() -> pl.DataFrame:
+        try:
+            return get_kis_daily_history(code, first, market="J")
+        except KIS_ERRORS as e:
+            logger.warning("[history] KRX closes of %s from KIS failed: %s", code, kis_error_text(e))
+            return pl.DataFrame()
+    krx = _cached_fetch((code, first, "krx"), fetch)
+    fallback = krx.is_empty() or "Close" not in krx.columns
+    with _KRX_FALLBACK_LOCK:
+        (_KRX_FALLBACK.add if fallback else _KRX_FALLBACK.discard)(code)
+    if fallback:
+        logger.info("[history] no KRX closes for %s; valuing at the combined closes", code)
         return df
     if df.is_empty() or "Date" not in df.columns:
         return krx

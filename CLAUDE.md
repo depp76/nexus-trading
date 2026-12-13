@@ -246,7 +246,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Total Assets and the split test value holdings with (and Trading Universe's US stock rows read, 8.154) -- a Yahoo ticker's split-adjusted but not dividend-adjusted Close,
   KR codes unchanged, docs/ui.md 8.60; with `krx=True` -- Total Asset's KR holdings -- the closes from `COMBINED_BARS_FROM`
   (2026-09-14, where Naver's bars turn KRX + NXT) are KIS's KRX-only bars, and Total Asset / Trading History's live prices are
-  KRX's (`nxt=False`), 8.156), `fx.py`
+  KRX's (`nxt=False`), 8.156; `krx_fallback_codes()` names those valued at the combined closes when KIS failed, and Total Asset freezes no week on them, 8.157), `fx.py`
   (`get_usd_krw_rate`; `get_usd_krw_base_history`, the daily 매매기준율 from Naver cached in
   `cache/usd_krw_base.json`, which Total Assets converts with), `dividend_schedule.py` (`get_dividend_schedule`: KIS dividend schedules cached in `cache/ksd_dividends.json` for the 입출금 장부 memo, docs/ui.md 8.50) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk
@@ -363,7 +363,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Since 2026-12-12 (8.141) KIS fills the days KRX has not published or failed on (index code `0503`,
   `kis.fetch_kis_index_daily`; KRX's row replaces a `_src: "kis"` one; an empty KRX reply is a closed day only when KIS
   has no bar either, 8.153) and gives the live figure from 09:00 on a KRX day with KIS's own 1d change
-  (`market._vkospi_live` -> `kis.fetch_kis_index_quote`, 8.153; called directly -- never through `data.quotes`' Naver -> KIS chain, Naver has no VKOSPI).
+  (`market._vkospi_live` -> `kis.fetch_kis_index_quote`, 8.153; called directly -- never through `data.quotes`' Naver -> KIS chain, Naver has no VKOSPI; after 15:45 the day's figure is asked once, `market._VKOSPI_FINAL`, 8.157).
 
 ### Local state / cache files (gitignored)
 

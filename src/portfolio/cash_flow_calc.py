@@ -134,11 +134,26 @@ def withholding_net(gross: float) -> float:
     return gross - income - int(income * 0.1) // 10 * 10
 
 
-def _weekdays_before(day: str, n: int) -> str:
-    d = _dt.date.fromisoformat(day)
+def _krx_closed(d: _dt.date) -> bool:
+    """A weekend or Dec 31 (KRX is always shut on the year's last day); other
+    holidays are not known here."""
+    return d.weekday() >= 5 or (d.month == 12 and d.day == 31)
+
+
+def cum_dividend_day(record_date: str) -> str:
+    """The last day a buy still settles (T+2) by `record_date`: two sessions
+    before it, or, when the record date is no session (a weekend, Dec 31),
+    two sessions before the last session on or before it. Stepping back two
+    weekdays from a Dec 31 or Sunday record date counted the holdings of the
+    ex-dividend day (review fable 2026-12-13 money #4: a lot bought on
+    2024-12-27 was offered the 2024-12-31 dividend, one sold that day not)."""
+    d = _dt.date.fromisoformat(record_date)
+    while _krx_closed(d):
+        d -= _dt.timedelta(days=1)
+    n = 2
     while n:
         d -= _dt.timedelta(days=1)
-        if d.weekday() < 5:
+        if not _krx_closed(d):
             n -= 1
     return d.isoformat()
 
@@ -184,7 +199,7 @@ def dividend_detail(flow: dict, rows: list[dict], trades: list[dict], ticker: st
     The per-share amount is the schedule row whose pay day is nearest the
     ledger's (within DIVIDEND_MATCH_DAYS). The quantity is the one that gives
     the ledger amount to the won, after withholding or tax-free; failing that,
-    the shares the trades held two weekdays before the record day."""
+    the shares the trades held on the last cum-dividend day (cum_dividend_day)."""
     try:
         day = _dt.date.fromisoformat(flow["date"])
     except (KeyError, TypeError, ValueError):
@@ -205,7 +220,7 @@ def dividend_detail(flow: dict, rows: list[dict], trades: list[dict], ticker: st
         for cand in (q - 1, q, q + 1):
             if cand > 0 and (cand * ps == amount or withholding_net(cand * ps) == amount):
                 return {"qty": float(cand), "per_share": ps}
-    qty = held_qty(trades, ticker, _weekdays_before(best["record_date"], 2)) if best.get("record_date") else 0.0
+    qty = held_qty(trades, ticker, cum_dividend_day(best["record_date"])) if best.get("record_date") else 0.0
     return {"qty": qty, "per_share": ps} if qty else None
 
 
@@ -236,7 +251,7 @@ def expected_dividends(schedule: dict[str, list[dict]], trades: list[dict], flow
                        start: str, today: str) -> list[dict]:
     """Dividends paid from `start` to `today` that the ledger lacks, from the
     schedule (ticker -> data_fetcher.get_dividend_schedule_since rows): the shares
-    held two weekdays before the record day (T+2 settlement) x the dividend
+    held on the last cum-dividend day (T+2 settlement, cum_dividend_day) x the dividend
     per share, net of withholding. Each: {"date", "ticker", "name", "qty",
     "per_share", "gross", "amount", "basis": "schedule"}."""
     names = {t.get("ticker"): t.get("company") or t.get("ticker") for t in trades}
@@ -246,7 +261,7 @@ def expected_dividends(schedule: dict[str, list[dict]], trades: list[dict], flow
             pay = row.get("pay_date") or ""
             if not pay or not start <= pay <= today or not row.get("per_share"):
                 continue
-            qty = held_qty(trades, ticker, _weekdays_before(row["record_date"], 2))
+            qty = held_qty(trades, ticker, cum_dividend_day(row["record_date"]))
             name = names.get(ticker) or row.get("name") or ticker
             if not qty or _already_recorded(flows, name, pay):
                 continue
@@ -407,7 +422,7 @@ def check_proposals(result: dict, flows: list[dict], trades: list[dict], today: 
     return check, suggest(check, today, dividends, cma_interest_days(flows, today))
 
 
-def split_auto(proposals: list[dict]) -> tuple[list[dict], list[dict]]:
+def split_auto(proposals: list[dict], dividends_known: bool = True) -> tuple[list[dict], list[dict]]:
     """(rows the unattended sync records itself, rows left for the user). Only
     interest is recorded unasked (user decision 2026-12-02): `suggest` calls a
     stock-account gap interest only up to SMALL_GAP and a CMA gap only up to
@@ -415,8 +430,15 @@ def split_auto(proposals: list[dict]) -> tuple[list[dict], list[dict]]:
     transfers between the accounts and dividends change what the user owns
     or are estimates, so they wait. So does a negative "interest": money
     that left an account is not income, and recording it unasked would turn
-    an unrecorded withdrawal into a loss (review 2026-12-02)."""
+    an unrecorded withdrawal into a loss (review 2026-12-02).
+
+    With `dividends_known` False (the dividend lookup failed) the stock
+    account's small gap may be a dividend, so its "interest" waits too; the
+    CMA's interest is no dividend and is still recorded (review fable
+    2026-12-13 money #5)."""
     def is_auto(p):
+        if p["kind"] == "interest" and not dividends_known:
+            return False
         return p["kind"] in AUTO_KINDS and float(p["amount"]) > 0
     auto = [dict(p, memo=tr("자동 기록 (KIS 대조)", "Recorded automatically (KIS check)"))
             for p in proposals if is_auto(p)]

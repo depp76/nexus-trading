@@ -854,3 +854,37 @@ class TestReviewAgy2Model(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegroupedSegmentsAreNotDifferenced(unittest.TestCase):
+    """Review fable 2026-12-13 dart #1: a half-year table that regroups the
+    lines (A takes B in, C is new) gave A's Q2 = 30 - 10 = 20 of a 17 quarter."""
+
+    @staticmethod
+    def _data(h1_codes):
+        def seg(fq, code, rev, basis):
+            return {"fiscal_year": 2025, "fiscal_q": fq, "level": "segment", "segment_raw": code,
+                    "segment_code": code, "revenue": rev, "op_income": None, "basis": basis,
+                    "source": "html_segment", "check_status": "ok", "rcept_no": f"r{fq}",
+                    "rcept_dt": "2025-05-15", "axis": "segment"}
+
+        def rev(fq, q, ytd):
+            return {"fiscal_year": 2025, "fiscal_q": fq, "metric": "revenue", "value_q": q, "value_ytd": ytd,
+                    "fs_div": "CFS", "currency": "KRW", "derived": 0, "rcept_no": f"r{fq}",
+                    "rcept_dt": "2025-05-15", "period_end": f"2025-0{3 * fq}", "yoy": None, "qoq": None, "turn": None}
+        return {"rows": [rev(1, 18, 18), rev(2, 17, 35)],
+                "segments": [seg(1, "A", 10, "q"), seg(1, "B", 8, "q")]
+                + [seg(2, c, v, "ytd") for c, v in h1_codes],
+                "segment_status": {(2025, 1): ("ok", "html_segment"), (2025, 2): ("ok", "html_segment")}}
+
+    def test_regrouped_lines_leave_the_quarter_empty(self):
+        from ui import dart_financials_model as fm
+        view = fm.segment_view(self._data([("A", 30), ("C", 5)]), mode="q", level="segment")
+        self.assertEqual([c["label"] for c in view["columns"]], ["2025 1Q"])
+
+    def test_the_same_lines_are_differenced(self):
+        from ui import dart_financials_model as fm
+        view = fm.segment_view(self._data([("A", 21), ("B", 14)]), mode="q", level="segment")
+        values = {s["name"]: s["values"] for s in view["segments"]}
+        self.assertEqual(values["A"], [10, 11])
+        self.assertEqual(values["B"], [8, 6])

@@ -1043,6 +1043,14 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             self.status_message.emit(tr("KIS 자동 반영 실패 (다음 주기에 다시 시도)",
                                         "KIS auto sync failed (retrying next cycle)"))
             return
+        # The deposit follows the account as the lots do: 주식 계좌 = 평가액 + 예수금
+        # was off by every auto-imported buy or sell until a manual 조회 (review fable
+        # 2026-12-13 money #1; 8.28's "예수금 칸은 바꾸지 않는다" predates the read-only
+        # label of 8.73). An unreadable deposit keeps the old value.
+        val = result.get("deposit")
+        if isinstance(val, (int, float)) and math.isfinite(val):
+            self._deposit_lbl.setText(f"{int(val):,}")
+            self._on_deposit_changed()
         try:
             plan = self._plan_from_result(result)
         except sqlite3.Error:
