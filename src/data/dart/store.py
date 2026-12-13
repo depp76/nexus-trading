@@ -74,7 +74,10 @@ import sqlite3
 #   segment_rev(rcept_no) -- a company's issues (derive_q4, the unit check), the fetch marks
 #   pointing at a receipt and a receipt's segment rows were found by scans of the whole tables
 #   (store_period, filings._forget_receipt). No data changes.
-SCHEMA_VERSION = 23
+# 24 (2026-12-13, review fable dart #2 / #5, docs/ui.md 8.158): receipts more than 100 times both
+#   receipts of other periods around them (amounts typed in won under a thousand-won caption) lose
+#   their rows (financials.drop_bracket_suspects); unit-suspect receipts lose their segment rows.
+SCHEMA_VERSION = 24
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (

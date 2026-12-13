@@ -24,7 +24,8 @@ One fetch per (company, fiscal year, report code):
   and only those rows are computed again when an earlier quarter is stored.
 - 4-6 amounts are in the reported currency's unit; ``currency`` is kept in fin_std.
 - A reply whose amounts are a unit off (``unit_suspect``: 10^4 times the company's other
-  receipts, or above 1경) is not stored, with a ``unit_suspect`` issue (docs/ui.md 8.96).
+  receipts, or above 1경; or more than 100 times both receipts of other periods around it,
+  docs/ui.md 8.158) is not stored, with a ``unit_suspect`` issue (docs/ui.md 8.96).
 """
 from __future__ import annotations
 
@@ -234,8 +235,9 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
                  for v in (parse_amount(r.get("thstrm_amount")), parse_amount(r.get("thstrm_add_amount")))
                  if v is not None), default=None)
     near = level_neighbours(conn, corp_code, src, fiscal_year, q) if scale else []
-    suspect = unit_suspect(scale, currency, receipt_scales(conn, corp_code, exclude=src, currency=currency),
-                           [s for _r, s, _stored in near])
+    suspect = (unit_suspect(scale, currency, receipt_scales(conn, corp_code, exclude=src, currency=currency),
+                            [s for _r, s, _stored in near])
+               or bracket_suspect(scale, src, near))
     if scale and not suspect:
         # A receipt put aside next to this one at the same scale was a change of level: read again.
         release_level_suspects(conn, corp_code, near, scale)
@@ -245,6 +247,7 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
         # The reply's amounts are off by a unit (docs/ui.md 8.96): nothing is stored for
         # the receipt, so the period shows the version before it, or nothing.
         record_issue(conn, src, corp_code, fiscal_year, q, "unit_suspect", suspect)
+        drop_receipt_segments(conn, src)
         logger.warning("DART %s %s Q%s (%s): amounts look unit-shifted, not stored: %s",
                        corp_code, fiscal_year, q, src, suspect)
     else:
@@ -299,6 +302,11 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
     derive_q4(conn, corp_code, fiscal_year)
     conn.executemany("INSERT OR IGNORE INTO fin_unmapped(rcept_no, corp_code, metric) VALUES (?, ?, ?)",
                      [(src, corp_code, m) for m in missing])
+    if scale and not suspect:
+        # A stored receipt next to this one may now sit between two far smaller ones.
+        for r, _s, stored in near:
+            if stored:
+                drop_bracket_suspect(conn, corp_code, r)
     return src, missing
 
 
@@ -571,6 +579,84 @@ def unit_suspect(scale: float | None, currency: str | None, others: dict, neighb
                 return None
             return f"largest amount {scale:.3g} vs median {median:.3g} of {len(ref)} other receipts"
     return None
+
+
+# Bracket rule (review fable 2026-12-13 dart #2, docs/ui.md 8.158): the median
+# rule above misses errors of 10^3 -- a filer typing won amounts under a
+# "(단위: 천원)" caption -- which stay below UNIT_SUSPECT_RATIO (대산F&B 2023 Q4
+# revenue 128.7조 between quarters of 308억). A receipt whose largest amount is
+# more than this many times both the receipt of another period right before it
+# and the one right after it (receipt order) is such an error: a real change of
+# level (a SPAC merging) stays up in the receipt after it. On the 2026-12-13
+# dart.db the bracketed receipts were 216-2,300 times the larger neighbour (a
+# first quarter after an annual report: about 1000 / 4), every other receipt
+# 43 times or less.
+BRACKET_RATIO = 100.0
+
+
+def bracket_suspect(scale: float | None, rcept_no: str, near) -> str | None:
+    """Why a receipt of largest amount `scale` stands far above both of its
+    neighbours (`near`: level_neighbours of it), or None. Without a receipt
+    on each side it is not judged."""
+    before = [s for r, s, _st in near if r < rcept_no and s]
+    after = [s for r, s, _st in near if r > rcept_no and s]
+    if not (scale and before and after) or scale <= BRACKET_RATIO * max(before[0], after[0]):
+        return None
+    return f"largest amount {scale:.3g} vs {before[0]:.3g} before and {after[0]:.3g} after"
+
+
+def drop_receipt_segments(conn, rcept_no: str) -> None:
+    """A unit-suspect receipt's segment readings go with its statements: they
+    were checked against the revenue that is not stored (review fable
+    2026-12-13 dart #5). Its seg_fetch mark stays, so it is not read again."""
+    conn.execute("DELETE FROM segment_rev WHERE rcept_no = ?", (rcept_no,))
+
+
+def drop_bracket_suspect(conn, corp_code: str, rcept_no: str) -> str | None:
+    """Take a stored receipt out when bracket_suspect flags it now: its rows
+    removed, a unit_suspect issue recorded, its segments dropped and the
+    quarters computed from it derived again. Returns the reason, or None."""
+    row = conn.execute(
+        "SELECT MIN(fiscal_year), MIN(fiscal_q) FROM fin_std WHERE corp_code = ? AND rcept_no = ? "
+        "AND COALESCE(derived, 0) <> 2", (corp_code, rcept_no)).fetchone()
+    if not row or row[0] is None:
+        return None
+    scale = receipt_scales(conn, corp_code).get(rcept_no)
+    why = bracket_suspect(scale, rcept_no, level_neighbours(conn, corp_code, rcept_no, row[0], row[1]))
+    if not why:
+        return None
+    periods = conn.execute("SELECT DISTINCT fiscal_year, fiscal_q FROM fin_std WHERE corp_code = ? AND rcept_no = ? "
+                           "AND COALESCE(derived, 0) <> 2", (corp_code, rcept_no)).fetchall()
+    for fy, q in periods:
+        conn.execute("DELETE FROM fin_std WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? AND rcept_no = ?",
+                     (corp_code, fy, q, rcept_no))
+    conn.execute("DELETE FROM fin_issue WHERE rcept_no = ?", (rcept_no,))
+    conn.execute("DELETE FROM fin_unmapped WHERE rcept_no = ?", (rcept_no,))
+    for fy, q in periods:
+        record_issue(conn, rcept_no, corp_code, fy, q, "unit_suspect", why)
+    drop_receipt_segments(conn, rcept_no)
+    logger.warning("DART %s %s: amounts look unit-shifted, taken out: %s", corp_code, rcept_no, why)
+    for fy in sorted({p[0] for p in periods}):
+        _recompute_derived_following(conn, corp_code, fy, 1)
+        derive_q4(conn, corp_code, fy)
+    return why
+
+
+def drop_bracket_suspects(conn) -> list[tuple]:
+    """Schema 24 data fix: every stored receipt bracket_suspect flags, judged
+    against the data as it stands before any is taken out, is taken out; the
+    segments of receipts put aside before go too. Returns (corp, receipt)."""
+    found = []
+    for (corp,) in conn.execute("SELECT DISTINCT corp_code FROM fin_std").fetchall():
+        for rcept, scale in receipt_scales(conn, corp).items():
+            fy, q = conn.execute("SELECT MIN(fiscal_year), MIN(fiscal_q) FROM fin_std WHERE corp_code = ? "
+                                 "AND rcept_no = ?", (corp, rcept)).fetchone()
+            if bracket_suspect(scale, rcept, level_neighbours(conn, corp, rcept, fy, q)):
+                found.append((corp, rcept))
+    dropped = [(corp, rcept) for corp, rcept in found if drop_bracket_suspect(conn, corp, rcept)]
+    for (rcept,) in conn.execute("SELECT DISTINCT rcept_no FROM fin_issue WHERE kind = 'unit_suspect'").fetchall():
+        drop_receipt_segments(conn, rcept)
+    return dropped
 
 
 # Two receipts in a row within this factor of each other are one level (unit_suspect).

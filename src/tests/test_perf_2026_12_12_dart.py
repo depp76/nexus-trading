@@ -190,7 +190,7 @@ class TestLookupIndexes(unittest.TestCase):
     def test_the_lookups_use_the_indexes(self):
         conn = migrations.connect(self.db)
         self.addCleanup(conn.close)
-        self.assertEqual(store.SCHEMA_VERSION, 23)
+        self.assertEqual(store.SCHEMA_VERSION, 24)   # 24: docs/ui.md 8.158
         self.assertIn("ix_fin_issue_period", self._plan(
             conn, "DELETE FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 AND kind IN (?, ?)",
             ("C", 2025, "a", "b")))
@@ -218,7 +218,7 @@ class TestLookupIndexes(unittest.TestCase):
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
         self.assertLessEqual({"ix_fin_issue_period", "ix_fin_fetch_src", "ix_segment_rev_rcept"}, names)
         self.assertEqual({t: conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in before}, before)
-        self.assertEqual(store.get_state(conn, "schema_version"), "23")
+        self.assertEqual(store.get_state(conn, "schema_version"), str(store.SCHEMA_VERSION))
 
     def test_a_reader_does_not_add_them(self):
         conn = migrations.connect(self.db)
