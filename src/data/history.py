@@ -248,7 +248,12 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
         return pl.DataFrame()
 
 
-def get_valuation_history(ticker: str, start: str) -> pl.DataFrame:
+# Naver's KR daily bars are KRX closes up to 2026-09-11 and the combined KRX +
+# NXT closes (NXT's after-market to 20:00 included) from this day on (docs/ui.md 8.106).
+COMBINED_BARS_FROM = "2026-09-14"
+
+
+def get_valuation_history(ticker: str, start: str, krx: bool = False) -> pl.DataFrame:
     """Daily history for valuing a holding on a past day (Total Assets, the
     split test of Trading History; docs/ui.md 8.57, 8.60): closes adjusted for
     splits but not for dividends.
@@ -270,14 +275,43 @@ def get_valuation_history(ticker: str, start: str) -> pl.DataFrame:
     Cached in _HIST_CACHE under its own key, (ticker, start, "valuation"), with
     the same staleness rule and single-flight; the US bulk download stages its
     frames for it (valuation_bulk_key). Charts and strategies keep
-    get_historical_data's series."""
+    get_historical_data's series.
+
+    `krx` (Total Asset's holdings, docs/ui.md 8.156): a KR code's closes from
+    COMBINED_BARS_FROM on are KRX's regular-session closes (KIS market "J"),
+    the price the KIS balance and HTS value a holding at and the KOSPI index
+    closes on, not Naver's combined KRX + NXT ones."""
     if is_kr_code(ticker):
-        return get_historical_data(ticker, start)
+        df = get_historical_data(ticker, start)
+        return _with_krx_closes(ticker, start, df) if krx else df
     df = _cached_fetch((ticker, start, "valuation"), lambda: _fetch_unadjusted_uncached(ticker, start))
     if df.is_empty() or "Close" not in df.columns:
         logger.warning("No unadjusted history for %s; valuing with the dividend-adjusted closes", ticker)
         return get_historical_data(ticker, start)
     return df
+
+
+def _with_krx_closes(code: str, start: str, df: pl.DataFrame) -> pl.DataFrame:
+    """`df` (Naver's bars of `code`) with every bar from COMBINED_BARS_FROM
+    (or `start`) on taken from KIS's KRX-only daily bars (docs/ui.md 8.156).
+    A day KIS has no bar for keeps Naver's; when KIS fails, Naver's combined
+    bars stand (logged) -- a close off by NXT's after-market is better than none."""
+    first = max(start, COMBINED_BARS_FROM)
+    try:
+        krx = _cached_fetch((code, first, "krx"), lambda: get_kis_daily_history(code, first, market="J"))
+    except KIS_ERRORS as e:
+        logger.warning("[history] KRX closes of %s from KIS failed, valuing at the combined closes: %s",
+                       code, kis_error_text(e))
+        return df
+    if krx.is_empty() or "Close" not in krx.columns:
+        logger.warning("[history] KIS gave no KRX closes for %s; valuing at the combined closes", code)
+        return df
+    if df.is_empty() or "Date" not in df.columns:
+        return krx
+    cols = [c for c in df.columns if c in krx.columns]
+    krx = krx.select(cols).cast({c: df.schema[c] for c in cols})
+    rest = df.select(cols).filter(~pl.col("Date").is_in(krx["Date"].to_list()))
+    return pl.concat([rest, krx]).sort("Date")
 
 
 def valuation_bulk_key(ticker: str, start: str) -> str:

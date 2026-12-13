@@ -33,10 +33,11 @@ class RealtimePriceThread(QThread):
         self.status_message.emit(tr(f"국내 시세 받는 중... ({len(self.kr_tickers)}종목)",
                                     f"Fetching KR quotes... ({len(self.kr_tickers)} tickers)"))
         from data_fetcher import get_kr_prices
-        # NXT's pre- / after-market price: a live display (docs/ui.md 8.97). The same
+        # KRX's price, its close outside the session: holdings are valued as the
+        # KIS balance values them (docs/ui.md 8.156; NXT's price 8.97-8.155). The same
         # provider chain as the first prices (Naver, then KIS; 8.102), so History's
         # two price threads no longer show one source's price, then the other's.
-        return get_kr_prices(self.kr_tickers, nxt=True)
+        return get_kr_prices(self.kr_tickers, nxt=False)
 
     def _fetch_us(self) -> dict:
         """US quotes converted to KRW."""

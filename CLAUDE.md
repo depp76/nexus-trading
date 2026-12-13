@@ -231,7 +231,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Naver frgn page, cached per ticker under `cache/investor_flows/`), `rates.py`
   (`get_cd91_series`: ECOS with `ECOS_API_KEY`, else `cd91.csv`, else empty), `krx_calendar.py`
   (`get_krx_sessions`: open days from the KIS holiday API, cached in `cache/krx_calendar.json`; `is_krx_session_open`: `kis.is_krx_market_open` plus the holidays, docs/ui.md 8.97),
-  `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window; `get_kis_daily_history`, up to today, is `history.kr_daily_history`'s fallback inside `kis_history_fallback()` -- the MA chart and Total Asset only, docs/ui.md 8.104) and
+  `raw_prices.py` (KIS daily bars, raw or adjusted, never past the development window; `get_kis_daily_history`, up to today, is `history.kr_daily_history`'s fallback inside `kis_history_fallback()` -- the MA chart and Total Asset only, docs/ui.md 8.104 -- with market "UN", and the KRX-only ("J") closes of `get_valuation_history(krx=True)`, 8.156) and
   `price_crosscheck.py` (report-only KIS vs Naver comparison, `python -m data.price_crosscheck`), `provider_check.py`
   (`python -m data.provider_check [CODE ...]`: one live call per provider of each feed, side by side, exit 1 when a Naver feed fails; docs/ui.md 8.105)
   -> `market_pulse.py` (docs/ui.md 8.108: the Dashboard's KOSPI/KOSDAQ breadth and foreign net buying from Naver's index
@@ -244,7 +244,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   (`get_stock_listing`, day-scoped single-flight cache; `kr_markets_of`, a KR code's market from the listings then the Universe's saved list, docs/ui.md 8.55), `history.py` (`get_historical_data`
   routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR; `get_valuation_history`, the closes
   Total Assets and the split test value holdings with (and Trading Universe's US stock rows read, 8.154) -- a Yahoo ticker's split-adjusted but not dividend-adjusted Close,
-  KR codes unchanged, docs/ui.md 8.60), `fx.py`
+  KR codes unchanged, docs/ui.md 8.60; with `krx=True` -- Total Asset's KR holdings -- the closes from `COMBINED_BARS_FROM`
+  (2026-09-14, where Naver's bars turn KRX + NXT) are KIS's KRX-only bars, and Total Asset / Trading History's live prices are
+  KRX's (`nxt=False`), 8.156), `fx.py`
   (`get_usd_krw_rate`; `get_usd_krw_base_history`, the daily 매매기준율 from Naver cached in
   `cache/usd_krw_base.json`, which Total Assets converts with), `dividend_schedule.py` (`get_dividend_schedule`: KIS dividend schedules cached in `cache/ksd_dividends.json` for the 입출금 장부 memo, docs/ui.md 8.50) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
   -> `collectors/yahoo.py` (`yf_quote_batch` is the one Yahoo quote entry point, US bulk

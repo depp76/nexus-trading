@@ -137,7 +137,9 @@ class TestFinding3KrxHoliday(unittest.TestCase):
         self.assertTrue(kis.is_krx_market_open())
 
     # Since 8.102 the KIS quotes are data.quotes' fallback: Naver answers nothing here.
-    def test_holiday_noon_takes_the_nxt_price(self):
+    def test_holiday_noon_keeps_the_krx_close(self):
+        # Trading History values at KRX's price since docs/ui.md 8.156: on a KRX
+        # holiday that is the last KRX close, not NXT's price of the day.
         from data import quotes
         from threads.realtime import RealtimePriceThread
         quotes.reset()
@@ -146,7 +148,7 @@ class TestFinding3KrxHoliday(unittest.TestCase):
             got = RealtimePriceThread(["005930"], [])._fetch_kr()
             krx_calendar.is_krx_session_open()
         quotes.reset()
-        self.assertEqual(got, {"005930": 70500.0})
+        self.assertEqual(got, {"005930": 70000.0})
         sessions.assert_called_once_with(self.NOON.date(), self.NOON.date())     # one lookup a day
 
     def test_trading_day_noon_keeps_the_krx_path(self):

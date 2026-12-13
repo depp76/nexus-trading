@@ -137,17 +137,18 @@ class PositionPriceFetchThread(QThread):
         return name_to_info
 
     def _fetch_kr_prices(self, name_to_info: dict) -> dict:
-        """Step 2: real-time prices via Naver (KRX, NXT in its pre- / after-market), keyed by code ({} on failure)."""
+        """Step 2: KRX prices (Naver, then KIS), keyed by code ({} on failure)."""
         from data_fetcher import get_kr_prices
 
-        # ---Fetch real-time prices via Naver (KRX / NXT) ---
+        # ---KRX prices via Naver, then KIS ---
         unique_codes = list({v["code"] for v in name_to_info.values()})
         price_map: dict = {}
         if unique_codes:
             self.status_message.emit(tr(f"국내 시세 받는 중... ({len(unique_codes)}종목)",
                                          f"Fetching KR quotes... ({len(unique_codes)} tickers)"))
             try:
-                price_map = get_kr_prices(unique_codes, nxt=True)   # NXT pre/after (8.97); Naver, then KIS (8.102)
+                # KRX's price, its close outside the session: the KIS balance's basis (docs/ui.md 8.156).
+                price_map = get_kr_prices(unique_codes, nxt=False)
             except Exception as e:
                 # boundary: each step of this thread runs even when an earlier one failed.
                 logger.warning("[PositionPriceFetch] Naver price error: %s", e, exc_info=True)
@@ -503,7 +504,11 @@ class AssetTrendThread(QThread):
                 f_yahoo = submit(get_usd_krw_history)
                 # From 2025-W01 even when the ledger starts later: the lead weeks (8.112).
                 f_kospi = submit(get_historical_data, "KS11", min(start, KOSPI_FETCH_START))
-                pending = {submit(get_valuation_history, ticker, start): ticker for ticker in tickers}
+                # KRX's closes for the KR stocks held on a day Naver's bars are combined
+                # KRX + NXT ones (docs/ui.md 8.156): the KIS balance values at them.
+                krx = self.krx_valued(trades)
+                pending = {submit(get_valuation_history, ticker, start, ticker in krx): ticker
+                           for ticker in tickers}
                 histories = {}
                 for i, future in enumerate(as_completed(pending), 1):
                     if self.isInterruptionRequested():
@@ -535,6 +540,16 @@ class AssetTrendThread(QThread):
         self.finished.emit(result, "")
 
     @staticmethod
+    def krx_valued(trades: list[dict]) -> set[str]:
+        """KR tickers with a lot held on or after COMBINED_BARS_FROM (not sold
+        before it): their closes from then on come from KRX (docs/ui.md 8.156).
+        The others were valued only on days Naver's bars are KRX's already."""
+        from data_fetcher import COMBINED_BARS_FROM, is_kr_code
+        return {t["ticker"] for t in trades
+                if t.get("ticker") and is_kr_code(t["ticker"])
+                and (not t.get("sell_date") or t["sell_date"] >= COMBINED_BARS_FROM)}
+
+    @staticmethod
     def held_tickers(trades: list[dict], today: str) -> set[str]:
         """Tickers with shares left at `today` (portfolio.cash_flow_calc.lot_held_qty)."""
         from portfolio.cash_flow_calc import lot_held_qty
@@ -559,8 +574,9 @@ class AssetTrendThread(QThread):
             f_kospi = exe.submit(get_kr_index_prices, ("KOSPI",))
             if kr:
                 try:
-                    # The combined KRX + NXT price, as the daily bars are since 2026-09-14 (docs/ui.md 8.107).
-                    live.update(get_kr_prices(kr, nxt=True))
+                    # KRX's price (its close outside the session), as the KRX closes
+                    # the holdings are valued at (docs/ui.md 8.156; NXT's price 8.107-8.155).
+                    live.update(get_kr_prices(kr, nxt=False))
                 except Exception:
                     # boundary: live prices are a refinement; the KR quote chain runs collector code.
                     logger.warning("Live KR prices for Total Assets failed", exc_info=True)

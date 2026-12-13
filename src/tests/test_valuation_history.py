@@ -83,6 +83,65 @@ class TestGetValuationHistory(unittest.TestCase):
         self.assertIs(data_fetcher.get_valuation_history, dh.get_valuation_history)
 
 
+def _kr_frame(closes: dict) -> pl.DataFrame:
+    """A Naver-shaped KR daily frame (Date as pl.Date, prices as floats)."""
+    days = [dt.date.fromisoformat(d) for d in closes]
+    vals = [float(v) for v in closes.values()]
+    return pl.DataFrame({"Date": days, "Open": vals, "High": vals, "Low": vals, "Close": vals,
+                         "Volume": [1.0] * len(vals)})
+
+
+class TestKrxClosesForHoldings(unittest.TestCase):
+    """docs/ui.md 8.156: a KR holding is valued at KRX's close. Naver's bars are
+    KRX's up to 2026-09-11 and combined KRX + NXT from 2026-09-14, so from then
+    on the closes come from KIS's KRX-only ("J") daily bars."""
+
+    def setUp(self):
+        _reset_hist_cache()
+        dh._EMPTY_AT.clear()
+        self.addCleanup(_reset_hist_cache)
+        self.naver = _kr_frame({"2026-09-10": 100, "2026-09-11": 101, "2026-12-10": 190_900, "2026-12-11": 179_500})
+
+    def test_krx_bars_replace_the_combined_ones_from_the_boundary(self):
+        krx = _kr_frame({"2026-12-10": 188_800, "2026-12-11": 175_900})
+        with patch.object(dh, "get_historical_data", return_value=self.naver), \
+                patch.object(dh, "get_kis_daily_history", return_value=krx) as kis:
+            df = dh.get_valuation_history("005930", "2026-09-01", krx=True)
+        kis.assert_called_once_with("005930", "2026-09-14", market="J")
+        self.assertEqual(dict(zip((str(d) for d in df["Date"]), df["Close"])),
+                         {"2026-09-10": 100.0, "2026-09-11": 101.0, "2026-12-10": 188_800.0, "2026-12-11": 175_900.0})
+        self.assertEqual(df.schema, self.naver.schema)
+
+    def test_without_krx_or_for_an_early_sale_naver_stands(self):
+        with patch.object(dh, "get_historical_data", return_value=self.naver), \
+                patch.object(dh, "get_kis_daily_history") as kis:
+            df = dh.get_valuation_history("005930", "2026-09-01")
+        kis.assert_not_called()
+        self.assertEqual(df["Close"].to_list()[-1], 179_500.0)
+
+    def test_a_kis_failure_keeps_the_combined_closes(self):
+        with patch.object(dh, "get_historical_data", return_value=self.naver), \
+                patch.object(dh, "get_kis_daily_history", side_effect=RuntimeError("no KIS")), \
+                self.assertLogs("data.history", "WARNING"):
+            df = dh.get_valuation_history("005930", "2026-09-01", krx=True)
+        self.assertEqual(df["Close"].to_list()[-1], 179_500.0)
+
+    def test_a_day_kis_lacks_keeps_naver_s_bar(self):
+        krx = _kr_frame({"2026-12-10": 188_800})
+        with patch.object(dh, "get_historical_data", return_value=self.naver), \
+                patch.object(dh, "get_kis_daily_history", return_value=krx):
+            df = dh.get_valuation_history("005930", "2026-09-01", krx=True)
+        self.assertEqual(df["Close"].to_list(), [100.0, 101.0, 188_800.0, 179_500.0])
+
+    def test_the_thread_asks_krx_for_kr_lots_held_from_the_boundary(self):
+        from threads.account_threads import AssetTrendThread
+        trades = [{"ticker": "005930", "buy_date": "2026-12-02"},                            # held
+                  {"ticker": "000660", "buy_date": "2026-08-01", "sell_date": "2026-09-14"},  # sold on it
+                  {"ticker": "011200", "buy_date": "2026-01-02", "sell_date": "2026-09-11"},  # sold before
+                  {"ticker": "QQQM", "buy_date": "2026-12-01"}]                               # not KR
+        self.assertEqual(AssetTrendThread.krx_valued(trades), {"005930", "000660"})
+
+
 class TestThreadsUseIt(unittest.TestCase):
 
     def test_asset_trend_thread_values_with_the_valuation_series(self):
@@ -107,7 +166,7 @@ class TestThreadsUseIt(unittest.TestCase):
             t.run()
         self.assertEqual(got["e"], "")
         self.assertEqual(got["r"]["prices"], {"QQQM": {"2026-04-21": 265.0}})
-        valuation.assert_called_once_with("QQQM", "2026-04-21")
+        valuation.assert_called_once_with("QQQM", "2026-04-21", False)      # a US ticker: no KRX closes (8.156)
         self.assertEqual([c.args[0] for c in history.call_args_list], ["KS11"])     # the index only
 
 
