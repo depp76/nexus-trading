@@ -3109,3 +3109,12 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
   - **자기 시장 기준으로 정상인 예외**: KR 3Y 2025-12-31(주식 휴장, 채권 거래), VIX의 미국 휴장일 3일(CBOE 연장 거래, 실제 OHLC), USD/KRW의 미국 휴장일(외환은 거래), JP10Y(일본 달력).
   - **남은 예외**: Yahoo `KRW=X`의 토요일 12-13 봉(주말 호가, 8.153). 주말 동안 USD/KRW의 N일 변화가 이 봉을 한 거래일로 센다.
 - 테스트: `test_valuation_history.py` `TestUniverseUsRowsArePriceMoves`(대량 저장분 사용, 종목 추가, 60초 틱은 미국 종목만). 기존 대량 · 틱 테스트는 새 키 · 인자에 맞춤.
+
+### 8.155 Total Asset 주간 표: KOSPI 대비를 누적 묶음의 TWR 옆으로 (2026-12-13, 사용자 지시)
+
+- **변경**: `KOSPI 대비`(= 누적 TWR − KOSPI 누적 %, %p)가 총자산 오른쪽의 두 줄 합친 머리글 칸에서 **누적 묶음의 세 번째 칸**(손익 · TWR · KOSPI 대비)으로
+  옮겼다. 값의 근거인 TWR 바로 옆에서 읽히고, 총자산 옆은 곧바로 주간 입출금 · 손익 · %가 온다(8.30의 "총자산 바로 오른쪽"을 바꿈).
+- 칸: 날짜 | KOSPI 종가 · 주간 % · 누적 % | 총자산 | 주간 입출금 · 손익 · % | 누적 손익 · TWR · KOSPI 대비 | 구성(주식 · 예수금 · CMA · 출금 · 원금) — 16칸 그대로.
+  합친 머리글은 날짜 · 총자산 둘. 값 · 툴팁("2025년 1주차 기준") · 정렬 · 스냅샷 · Dashboard는 그대로(`ui/assets_tab.py` `COLUMNS` / `_GROUPS` / `_MERGED`만).
+- 주간 표에 누적 MWR 칸은 넣지 않는다(같은 날 검토, 사용자 결정): 표는 KOSPI(입출금 없는 시간가중)와 비교하는 표이고, MWR은 Dashboard KPI · 누적 수익률 차트에 있다.
+- 테스트: `test_assets_trend_calc.py` `test_vs_kospi_sits_in_the_cumulative_group_after_twr`.

@@ -101,16 +101,18 @@ _LABEL_COL_W = 100
 _NAME_COL_W = 180
 _AMOUNT_COL_W = 130
 
-# The weekly table: (key, label). 날짜 · 총자산 · KOSPI 대비 are one header
-# cell over both rows; the rest sit under a group. No week column (user
+# The weekly table: (key, label). 날짜 · 총자산 are one header cell over
+# both rows; the rest sit under a group. KOSPI 대비 (cumulative TWR - KOSPI's
+# cumulative %) is the 누적 group's third column, next to the TWR it comes
+# from (user direction 2026-12-13, docs/ui.md 8.155; beside 총자산 before). No week column (user
 # direction 2026-12-02): the date says which week it is. No USD group either
 # (same day): the 구성 group alone follows the currency button.
 COLUMNS = [
     ("date", tr("날짜", "Date")),
     ("kospi", tr("종가", "Close")), ("kospi_week", tr("주간 %", "Weekly %")), ("kospi_cum", tr("누적 %", "Cum. %")),
-    ("total", tr("총자산", "Total Assets")), ("excess", tr("KOSPI 대비", "vs KOSPI")),
+    ("total", tr("총자산", "Total Assets")),
     ("week_flow", tr("입출금", "Flows")), ("week_pl", tr("손익", "P/L")), ("week_twr", "%"),
-    ("cum_pl", tr("손익", "P/L")), ("twr", "TWR"),
+    ("cum_pl", tr("손익", "P/L")), ("twr", "TWR"), ("excess", tr("KOSPI 대비", "vs KOSPI")),
     ("stocks", tr("주식", "Stocks")), ("cash", tr("예수금", "Cash")), ("cma", "CMA"),
     ("withdrawal", tr("출금", "Withdrawn")), ("principal", tr("원금", "Principal")),
 ]
@@ -124,9 +126,9 @@ def parts_group_label(currency: str) -> str:
 
 
 _GROUPS = [("KOSPI", COL["kospi"], 3, TEXT_SUB), (tr("주간", "Weekly"), COL["week_flow"], 3, TEXT_SUB),
-           (tr("누적", "Cumulative"), COL["cum_pl"], 2, TEXT_SUB),
+           (tr("누적", "Cumulative"), COL["cum_pl"], 3, TEXT_SUB),
            (parts_group_label("KRW"), COL["stocks"], len(PART_KEYS), TEXT_SUB)]
-_MERGED = (COL["date"], COL["total"], COL["excess"])
+_MERGED = (COL["date"], COL["total"])
 
 _PART_LABELS = {"realized": tr("실현 손익", "Realized"), "unrealized": tr("평가 손익", "Unrealized"),
                 "dividend": tr("배당", "Dividends"), "interest": tr("예탁금 이자", "Deposit Interest"),
