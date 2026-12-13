@@ -42,7 +42,7 @@ _VKOSPI_FAIL_COOLDOWN_SEC = 1800
 _VKOSPI_LAST_FAIL_TS: dict = {"ts": 0.0}
 # The service publishes a session's figures the next morning: an empty reply for a date
 # this recent may be "not yet", so it is not cached as a holiday and is asked again; an
-# older empty reply is a closed day and is cached as None.
+# older empty reply is cached as None (a closed day) only once KIS has no bar for it either.
 _VKOSPI_RECENT_DAYS = 7
 # A cached day KIS filled in (docs/ui.md 8.141): KRX's own row replaces it when KRX
 # answers that date; a KRX reply without the row leaves it.
@@ -164,9 +164,10 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
     span a year of business days (one call a day; the Open API counts calls per key).
     When every missing date fails, _pdf_is_stale() would re-trigger this function on each
     call (chart renders, a full refresh); _VKOSPI_LAST_FAIL_TS holds a cooldown after an
-    all-failed attempt so retries back off. A date within _VKOSPI_RECENT_DAYS whose reply
-    is empty is left out of the cache and asked again (KRX publishes a session the next
-    morning); an older empty date is cached as None (a closed day).
+    all-failed attempt so retries back off. A date whose reply is empty is left out of
+    the cache: _fill_from_kis fills it from KIS's bar or, when KIS answers that older
+    date without one, caches it as None (a closed day); a recent one is asked of KRX
+    again (KRX publishes a session the next morning).
     """
     end = end or datetime.now().strftime("%Y-%m-%d")
     bas_dds = [d.strftime("%Y%m%d") for d in pd.bdate_range(start, end)]
@@ -236,10 +237,12 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
                         cache[bd] = item
                     elif _from_kis(cache.get(bd)):
                         pass                    # KRX has not published it yet: KIS's bar stands
-                    elif bd < recent_bd:
-                        cache[bd] = None
                     else:
-                        cache.pop(bd, None)     # not published yet, or a holiday: asked again
+                        # Not published yet, a holiday -- or a session KRX has no row for:
+                        # 2026-08-13 traded (KOSPI, KIS 55.28) and was cached as closed, so
+                        # the series lacked it (docs/ui.md 8.153). _fill_from_kis below
+                        # decides: KIS's bar, or a closed day once KIS answers without one.
+                        cache.pop(bd, None)
             _VKOSPI_LAST_FAIL_TS["ts"] = 0.0 if any_success else now_ts
             _save_vkospi_cache(cache)
 

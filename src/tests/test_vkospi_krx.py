@@ -141,19 +141,17 @@ class TestHistoryCatchUp(unittest.TestCase):
         last = datetime.strptime(self.last, "%Y%m%d").date()
         self.assertEqual(row["as_of"], last.isoformat())
 
-    def test_recent_empty_replies_are_asked_again_older_ones_are_closed_days(self):
+    def test_empty_replies_are_asked_again_without_kis(self):
+        # Without KIS to tell a closed day from a session KRX has no row for, no
+        # empty reply is cached as closed (8.153; with KIS see test_vkospi_kis.py).
         _df, _asked = self._run({self.prev: _item(self.prev, 50.80)})     # the newest not published yet
-        recent = (self.today - timedelta(days=krx._VKOSPI_RECENT_DAYS)).strftime("%Y%m%d")
         self.assertNotIn(self.last, self.saved)                             # left out: asked next time
         self.assertIn(self.prev, self.saved)
-        older_empty = [bd for bd in self.saved if self.saved[bd] is None]
-        self.assertTrue(older_empty)
-        self.assertTrue(all(bd < recent for bd in older_empty))
+        self.assertFalse([bd for bd in self.saved if self.saved[bd] is None])
         # The next run asks the missing recent session again and gets it.
         self.cache = self.saved
         df, asked = self._run({self.last: _item(self.last, 51.27)})
         self.assertIn(self.last, asked)
-        self.assertNotIn(older_empty[0], asked)                           # a closed day stays closed
         self.assertAlmostEqual(df.get_column("Close")[-1], 51.27)
 
     def test_a_recent_none_from_an_older_cache_is_asked_again(self):

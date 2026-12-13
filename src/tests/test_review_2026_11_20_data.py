@@ -225,8 +225,9 @@ class TestYfBulkStaging(unittest.TestCase):
                 patch.object(yahoo, "start_date", return_value="2099-01-01"):
             yahoo._prefetch_chunk_history(["AAPL"], run)
         self.assertEqual(yf_mod.download.call_args.kwargs["start"], "2025-10-06")
-        self.assertEqual(run.yf_bulk_keys_added, {"AAPL_2025-10-06"})
-        with patch.object(yahoo, "get_historical_data", return_value=pl.DataFrame()) as ghd:
+        self.assertEqual(run.yf_bulk_keys_added, {"AAPL_2025-10-06_valuation"})        # for get_valuation_history (8.154)
+        self.assertIs(yf_mod.download.call_args.kwargs["auto_adjust"], False)
+        with patch.object(yahoo, "get_valuation_history", return_value=pl.DataFrame()) as ghd:
             yahoo._process_us_symbol("AAPL", "Apple", yahoo._UsChunkMeta(), run)
         self.assertEqual(ghd.call_args.args, ("AAPL", "2025-10-06"))
 

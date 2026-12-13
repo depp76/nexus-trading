@@ -120,6 +120,19 @@ def test_hy_oas_once_a_day_and_a_failure_retried_later(monkeypatch):
     assert len(calls) == 2                                                      # once a day after a success
 
 
+def test_hy_oas_waits_for_a_slow_fred(monkeypatch):
+    # FRED answered in 8-10 s from 2026-12-11; a 5 s read limit failed every ask (8.152).
+    seen = []
+
+    def get(url, timeout):
+        seen.append(timeout)
+        return _Resp("observation_date,BAMLH0A0HYM2\n2026-12-11,2.90\n")
+    monkeypatch.setattr(mp._FRED_SESSION, "get", get)
+    assert HY(today="20261213", now=0.0)["bp"] == 290.0
+    connect, read = seen[0]
+    assert connect <= 10 and read >= 20
+
+
 # ---8.114: program trading and the KOSPI 200 futures' flows ---
 FUTURES = mp.fetch_futures_flows
 FUT_INTEGRATION = {"dealTrendInfo": {"bizdate": "20261208", "personalValue": "+363",

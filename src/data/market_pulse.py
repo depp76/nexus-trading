@@ -207,6 +207,10 @@ def parse_hy_oas(text: str) -> dict | None:
 
 
 _HY_RETRY_S = 1800     # FRED is slow at times: a failed ask is tried again after 30 minutes
+# (connect, read) seconds. FRED took 8-10 s to answer the CSV from 2026-12-11 on, so the old
+# 5 s read limit failed every ask and the US 10Y card's HY tooltip stayed empty (docs/ui.md
+# 8.152). Asked once a day on a worker thread, a longer wait costs the screen nothing.
+_HY_TIMEOUT = (5, 25)
 
 
 def get_hy_oas(today: str | None = None, now: float | None = None) -> dict | None:
@@ -219,7 +223,7 @@ def get_hy_oas(today: str | None = None, now: float | None = None) -> dict | Non
             return _HY.get("value")
         _HY["retry_at"] = now + _HY_RETRY_S
     try:
-        r = _FRED_SESSION.get(_FRED_URL, timeout=5)
+        r = _FRED_SESSION.get(_FRED_URL, timeout=_HY_TIMEOUT)
         r.raise_for_status()
         value = parse_hy_oas(r.text)
     except PAYLOAD_ERRORS as e:

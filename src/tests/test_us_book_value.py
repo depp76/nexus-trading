@@ -44,7 +44,7 @@ class TestRows(unittest.TestCase):
                 patch.object(yahoo, "yf_quote_batch", return_value=quotes), \
                 patch.object(yahoo, "quote_current_year_eps", return_value={}), \
                 patch.object(yahoo, "_resolve_us_market_cap", return_value=1e9), \
-                patch.object(yahoo, "get_historical_data", return_value=pl.DataFrame()), \
+                patch.object(yahoo, "get_valuation_history", return_value=pl.DataFrame()), \
                 patch.object(yahoo, "fetch_historical_changes", return_value={}), \
                 patch.object(yahoo, "fetch_naver_us_bps_batch", return_value={"ASML": 50.0}) as naver:
             rows = {r["ticker"]: r for r in yahoo.fetch_us_stock_data_bulk([("VST", "V"), ("ASML", "A")], "NASDAQ 100", 1.0)}

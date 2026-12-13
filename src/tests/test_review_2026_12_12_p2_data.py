@@ -182,13 +182,15 @@ class TestBulkPrefetchSkipsFreshSymbols(unittest.TestCase):
     START = "2025-01-01"
 
     def setUp(self):
-        for key in (("AAPL", self.START), ("BRK.B", self.START), ("MSFT", self.START)):
+        # The bulk build stages get_valuation_history's frames (docs/ui.md 8.154).
+        for key in (("AAPL", self.START, "valuation"), ("BRK.B", self.START, "valuation"),
+                    ("MSFT", self.START, "valuation")):
             dcache._HIST_CACHE.pop(key, None)
             dcache._HIST_CACHE_FETCHED_AT.pop(key, None)
-        self.addCleanup(lambda: [dcache._HIST_CACHE.pop((s, self.START), None) for s in ("AAPL", "BRK.B")])
+        self.addCleanup(lambda: [dcache._HIST_CACHE.pop((s, self.START, "valuation"), None) for s in ("AAPL", "BRK.B")])
         for sym in ("AAPL", "BRK.B"):
-            dcache._HIST_CACHE[(sym, self.START)] = _frame([date(2025, 1, 2)])
-            dcache._HIST_CACHE_FETCHED_AT[(sym, self.START)] = datetime.now()
+            dcache._HIST_CACHE[(sym, self.START, "valuation")] = _frame([date(2025, 1, 2)])
+            dcache._HIST_CACHE_FETCHED_AT[(sym, self.START, "valuation")] = datetime.now()
         self.run_state = yahoo._UsBulkRun(market_name="NASDAQ", fx_rate=1400.0, total=3, progress_callback=None,
                                           naver_mcaps={}, lock=threading.Lock(),
                                           yf_semaphore=threading.Semaphore(1), start=self.START)

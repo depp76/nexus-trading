@@ -3058,3 +3058,54 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - 종목명 열은 인도월만(`2027-01`) 보이던 것을 `WTI 2027-01`로 표시한다. 데이터(`fetch_wti_futures_curve`의 `Contract`)는 그대로 `YYYY-MM`.
 - 제목 "선물 가격 (최근 8개월)"은 지난 8개월로 읽혀 "선물 가격 (향후 8개 계약월)"("Futures Price (Next 8 Contract Months)")로 바꿨다가, 같은 날 사용자 지시로 "선물 가격"("Futures Price")으로 단순하게 했다.
 - 테스트: `test_stock_ma_dialog.py` `TestWtiTitleOnTable.test_names_and_title`.
+
+### 8.152 대시보드 지표 점검: KR 3Y 주말 0bp, HY OAS 툴팁 공백 (2026-12-13, 사용자 요청)
+
+- 대시보드의 카드 13개, 수급 카드, 동일가중 툴팁을 실데이터로 점검했다. 아래 두 가지 말고는 모두 정상이었다.
+- **KR 3Y 전일 대비가 주말에 0.0bp로 표시됨:** 네이버 `productDetail`은 장이 끝난 뒤 마지막 종가를 물어본 시각으로 찍어서 준다(토요일 12-12에 금요일 3.557이 `2026-12-12T11:58`으로 옴). `_get_kr3y_df`가 이 값을 토요일 행으로 추가해서 1일 변화가 0bp로 계산됐다(실제는 −6.9bp). 60초 갱신의 `get_kr3y_quote`도 토요일을 `quote_day`로 넘겼다.
+  - 이제 `naver._kr3y_detail_row`가 detail의 날짜를 판단한다. 바로 전 일봉과 종가가 같고 `fluctuations`가 그 일봉의 전일 대비와 같으면, 그 일봉의 재표시로 보고 그 날짜에 둔다. `fluctuations`가 없으면 주말일 때만 그렇게 한다.
+  - 새 거래일이 우연히 같은 수익률로 끝난 경우에는 `fluctuations`가 0이어서 그날의 행으로 들어간다.
+- **US 10Y 카드의 HY OAS 툴팁이 12-11부터 비어 있음:** FRED CSV가 8~10초 걸리는데 읽기 타임아웃이 5초여서 매번 실패했다(INFO 로그만 남음). 타임아웃을 `_HY_TIMEOUT = (5, 25)`로 늘렸다. 하루 한 번(실패하면 30분 뒤 다시) 워커 스레드에서 묻는다.
+- 테스트: `test_kr3y_live.py`(`test_a_restamped_close_is_the_day_it_traded`, `test_full_refresh_adds_no_weekend_row`, `test_detail_row_rules`), `test_market_pulse.py` `test_hy_oas_waits_for_a_slow_fred`.
+
+### 8.153 대시보드 값 · 변화율 대조와 VKOSPI 1일 변화 (2026-12-13, 사용자 요청)
+
+- **대조** (2026-12-13 토요일, 마지막 거래일 12-11): 카드 13개와 S&P500 동일가중의 값과 1일 변화를 앱과 다른 출처에서 각각 계산해 비교했다.
+  - KOSPI · KOSDAQ은 Naver 지수 `basic`, KR 3Y는 Naver `productDetail`의 `fluctuations`(8.152 수정 후), VKOSPI는 KRX `CMPPREVDD_IDX`와 KIS 일봉, 미국 지수 · DXY · US 10Y · VIX · WTI · USD/KRW는 Yahoo 일봉의 마지막 두 종가와 비교했다. 모두 일치했다.
+  - 자산 KPI 15개(`AssetTrendThread` → `assets_calc.build` → `fill_asset_kpis`)는 모두 값이 있다. 다음 관계가 성립한다.
+    - 총자산 = 증권 + 출금
+    - 주식 계좌 = 예수금 + 평가액
+    - 평가 손익 = 평가액 − 원가
+    - KOSPI YTD = 2025-12-30 4214.17 대비 +20.17%
+- **VKOSPI 1일 변화**: 시각과 데이터 상태를 바꿔 가며 11가지 경우를 `fetch_indice_as_stock`으로 시뮬레이션했다. 장전, 장중, 장후, 다음 날 새벽, 주말, 휴장일, 보충 실패를 포함한다. 두 경우가 틀렸다.
+  - 장중인데 시계열에 전 거래일이 없을 때(KRX 미공개이고 KIS 일봉 보충도 실패): 1일 변화가 두 거래일 변화가 됐다.
+  - KIS 달력이 답하지 못한 평일 휴장일: KIS 현재지수가 지난 종가를 그대로 줘서 "오늘 값"이 되고, 1일 변화가 0이 됐다.
+  - **변경**: `kis.fetch_kis_index_quote`가 지수와 KIS 자체의 전일 대비(`bstp_nmix_prdy_vrss`, 방향은 `prdy_vrss_sign`)를 함께 준다. `market._vkospi_live`는 `(값, 변화)`를 돌려주고, 장중 값일 때 행의 `changes["1d"]`는 이 KIS 값이다. 시뮬레이션 11가지가 모두 맞다.
+- **VKOSPI 일봉 구멍**: 2026-08-13은 거래일(KOSPI 있음, KIS 종가 55.28)인데 `vkospi_cache.json`에 휴장일(`None`)로 저장돼 시계열에서 빠져 있었다. 7일이 지난 KRX 빈 응답은 KIS 확인 없이 바로 휴장일이 됐기 때문이다.
+  - **변경**: KRX 빈 응답은 날짜와 상관없이 캐시에 넣지 않는다. 그 날은 `_fill_from_kis`가 KIS 막대로 채우고, KIS가 막대 없이 답하면 휴장일로 정한다.
+  - 기존 캐시의 08-13은 지우고 다시 받아 KIS 값으로 채웠다. 다른 휴장일 23개는 모두 KOSPI도 없는 날이었다.
+- **참고(바꾸지 않음)**:
+  - Yahoo `KRW=X`는 주말에도 호가가 있다(`regularMarketTime` 토요일 03:30 UTC, 1323.70). 그래서 토요일 USD/KRW 카드는 금요일 일봉 종가 대비 −2.21원이다.
+  - `AssetTrendThread._overlay_live`는 주말에도 KOSPI · 보유 종목의 오늘 값을 넣는다. 값은 금요일과 같아서 KPI는 그대로다.
+- 테스트: `test_vkospi_kis.py`(`test_the_change_is_kis_own_not_the_series`, `test_kis_quote_reads_level_and_signed_change`, `test_an_old_session_krx_has_no_row_for_comes_from_kis`), `test_vkospi_krx.py` `test_empty_replies_are_asked_again_without_kis`(옛 "오래된 빈 응답은 휴장일" 테스트를 대체).
+
+### 8.154 Trading Universe 점검: 미국 종목은 배당 미반영 종가로, 변화율은 거래일 기준 (2026-12-13, 사용자 지시)
+
+- **점검** (저장된 KR 1,201행 + 미국 4종목):
+  - 등락 · 3D~120D · MA20/MA60 이격 · 52주 범위를 일봉에서 따로 계산해 보니 전 행 일치. PER · PBR = 가격 ÷ EPS · BPS도 전 행 일치.
+  - EPS · BPS · 시총은 네이버 표본 60개와 일치.
+  - 빈 tPER(185)는 ETF · 리츠, 음수 tPER는 적자 기업, 네이버에 없는 fPER는 연간 컨센서스 대체(8.132)로 모두 의도된 동작이다.
+- **KR 등락 기준(그대로 둠, 사용자 결정)**: 앱의 등락은 통합 종가(NXT 포함, 8.106) 대비라 HTS · 네이버(KRX 종가 대비)와 다르다.
+  - 12-11 기준 차이 중앙값 0.33%p, 1%p 이상 163행, 부호가 반대 41행, 최대 14%p.
+  - 최대 사례 화신정공: 12-10 KRX 마감 뒤 NXT에서 3,040 → 3,450이 되어 앱 +4.64%, HTS +18.75%.
+- **미국 종목 = 배당 미반영 종가**: Universe의 미국 종목 행은 `get_valuation_history`(분할만 반영, `auto_adjust=False`)를 읽는다.
+  - 바꾼 곳: 전체 갱신의 대량 다운로드(`yahoo._prefetch_chunk_history`, `valuation_bulk_key`로 저장), 종목 추가(`market._fetch_us_close`), 60초 틱(`universe_threads`, 지수 · KR 행 제외).
+  - 이전에는 배당 수정 종가라 N일 변화가 배당 포함 수익률이었고(JPM 120D −8.49%, 가격 기준 −9.35%), 52주 고점도 실제로 거래된 가격이 아니었다(NVDA 238.86, 실제 239.24).
+  - 실측: 단일 종목 · 대량 경로 모두 Yahoo 표시 종가로 다시 계산한 값과 일치.
+  - 이평 차트 · 전략 · Trading History의 변화율은 `get_historical_data`(배당 수정) 그대로다.
+- **거래일 기준 확인**: N일 변화는 일봉 배열의 N개 전 봉 대비(`closes[current_i - N]`)라, 일봉이 거래일마다 하나씩이면 거래일 기준이다. lookback 2025-10-29 ~ 2026-12-11로 확인했다.
+  - **KR 1,201종목**: KIS 달력의 KRX 거래일 276일과 정확히 같다. 휴장일 봉도, 빠진 거래일도 없다.
+  - **지수 행**: KOSPI · KOSDAQ · VKOSPI는 KRX 달력, 미국 지수 · US 10Y · WTI · DXY · S&P500 EW는 ^GSPC 날짜와 정확히 같다.
+  - **자기 시장 기준으로 정상인 예외**: KR 3Y 2025-12-31(주식 휴장, 채권 거래), VIX의 미국 휴장일 3일(CBOE 연장 거래, 실제 OHLC), USD/KRW의 미국 휴장일(외환은 거래), JP10Y(일본 달력).
+  - **남은 예외**: Yahoo `KRW=X`의 토요일 12-13 봉(주말 호가, 8.153). 주말 동안 USD/KRW의 N일 변화가 이 봉을 한 거래일로 센다.
+- 테스트: `test_valuation_history.py` `TestUniverseUsRowsArePriceMoves`(대량 저장분 사용, 종목 추가, 60초 틱은 미국 종목만). 기존 대량 · 틱 테스트는 새 키 · 인자에 맞춤.

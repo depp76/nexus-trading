@@ -679,6 +679,33 @@ def _kr3y_rows(items) -> dict:
     return out
 
 
+def _kr3y_detail_row(detail: dict, rows: dict) -> tuple | None:
+    """(Timestamp, close) of Naver's productDetail, placed on the day it really
+    traded. Outside the session Naver stamps the last close with the time it is
+    asked: on Saturday 2026-12-12 Friday's 3.557 came as "2026-12-12T11:58",
+    and the series got a Saturday row equal to Friday's -- the change table's
+    1d read 0 bp instead of -6.9 (docs/ui.md 8.152). Such a quote is the last
+    daily row's again: the same close, its `fluctuations` that row's change
+    (or, without one to compare, a weekend day). `rows` is {Timestamp: close}
+    of the daily pages; None when the detail has no usable figure."""
+    parsed = _kr3y_rows([detail])
+    if not parsed:
+        return None
+    day, value = next(iter(parsed.items()))
+    earlier = sorted(d for d in rows if d < day)
+    if not earlier or abs(rows[earlier[-1]] - value) > 1e-9:
+        return day, value
+    last = earlier[-1]
+    try:
+        fluct = float(str(detail.get("fluctuations")).replace(",", ""))
+    except (TypeError, ValueError):
+        fluct = math.nan
+    if len(earlier) >= 2 and math.isfinite(fluct):
+        same_change = abs((rows[last] - rows[earlier[-2]]) - fluct) < 5e-4
+        return (last, value) if same_change else (day, value)
+    return (last, value) if day.weekday() >= 5 else (day, value)
+
+
 def _kr3y_detail() -> dict:
     """Naver's productDetail of the KR 3Y yield: the live quote in the session
     (``delayTime`` 0), the last close outside it."""
@@ -696,13 +723,18 @@ def get_kr3y_quote() -> tuple[float, _date] | None:
     added: a series without that day must stay stale for _get_kr3y_df, which
     then reads the daily pages again (a failed or missed day is filled in)."""
     try:
-        rows = _kr3y_rows([_kr3y_detail()])
+        detail = _kr3y_detail()
     except PAYLOAD_ERRORS as e:
         logger.info("KR3Y quote failed: %s", e)
         return None
-    if not rows:
+    with _KR3Y_LOCK:
+        cached = _KR3Y_CACHE["df"]
+        daily = {} if cached is None or cached.empty else dict(cached["Close"].items())
+    # A close restamped with the time asked is the day it traded (_kr3y_detail_row).
+    found = _kr3y_detail_row(detail, daily)
+    if found is None:
         return None
-    day, value = next(iter(rows.items()))
+    day, value = found
     with _KR3Y_LOCK:
         cached = _KR3Y_CACHE["df"]
         if cached is not None and not cached.empty and cached.index[-1] == day:
@@ -741,7 +773,10 @@ def _get_kr3y_df():
                 pages = list(exe.map(fetch_page, range(1, _KR3Y_PAGES + 1)))
             rows = _kr3y_rows([item for page in pages for item in page])
             try:
-                rows.update(_kr3y_rows([_kr3y_detail()]))     # today's, in the session
+                # Today's, in the session; outside it the last close again, on its own day.
+                found = _kr3y_detail_row(_kr3y_detail(), rows)
+                if found is not None:
+                    rows[found[0]] = found[1]
             except PAYLOAD_ERRORS as e:
                 logger.info("KR3Y latest quote failed, daily closes only: %s", e)
             if not rows:

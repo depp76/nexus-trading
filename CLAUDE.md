@@ -243,7 +243,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   WebSocket tick feed was removed the same day) -> `listing.py`
   (`get_stock_listing`, day-scoped single-flight cache; `kr_markets_of`, a KR code's market from the listings then the Universe's saved list, docs/ui.md 8.55), `history.py` (`get_historical_data`
   routing KR codes to Naver, bonds to cached series, else yfinance/yahooquery/FDR; `get_valuation_history`, the closes
-  Total Assets and the split test value holdings with -- a Yahoo ticker's split-adjusted but not dividend-adjusted Close,
+  Total Assets and the split test value holdings with (and Trading Universe's US stock rows read, 8.154) -- a Yahoo ticker's split-adjusted but not dividend-adjusted Close,
   KR codes unchanged, docs/ui.md 8.60), `fx.py`
   (`get_usd_krw_rate`; `get_usd_krw_base_history`, the daily 매매기준율 from Naver cached in
   `cache/usd_krw_base.json`, which Total Assets converts with), `dividend_schedule.py` (`get_dividend_schedule`: KIS dividend schedules cached in `cache/ksd_dividends.json` for the 입출금 장부 memo, docs/ui.md 8.50) -> `indicators.py` (`_compute_indicators`, `fetch_historical_changes`)
@@ -359,8 +359,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   session is published the next morning, so the Dashboard card names its date (docs/ui.md 8.122). From 2026-08-28 to
   2026-12-09 it was switched off: the code asked the portal page, whose 403 was taken for a block on the key.
   Since 2026-12-12 (8.141) KIS fills the days KRX has not published or failed on (index code `0503`,
-  `kis.fetch_kis_index_daily`; KRX's row replaces a `_src: "kis"` one) and gives the live figure from 09:00 on a KRX
-  day (`market._vkospi_live`, called directly -- never through `data.quotes`' Naver -> KIS chain, Naver has no VKOSPI).
+  `kis.fetch_kis_index_daily`; KRX's row replaces a `_src: "kis"` one; an empty KRX reply is a closed day only when KIS
+  has no bar either, 8.153) and gives the live figure from 09:00 on a KRX day with KIS's own 1d change
+  (`market._vkospi_live` -> `kis.fetch_kis_index_quote`, 8.153; called directly -- never through `data.quotes`' Naver -> KIS chain, Naver has no VKOSPI).
 
 ### Local state / cache files (gitignored)
 

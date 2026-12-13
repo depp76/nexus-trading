@@ -116,7 +116,7 @@ class TestUsRows(_Clock):
         with patch.object(yahoo, "yf_quote_batch", return_value=quotes), \
                 patch.object(yahoo, "quote_current_year_eps", return_value={s: 10.0 for s in quotes}):
             yahoo._apply_v7_quotes(["X"], meta)
-        with patch.object(yahoo, "get_historical_data", return_value=history):
+        with patch.object(yahoo, "get_valuation_history", return_value=history):
             return yahoo._process_us_symbol("X", "X", meta, run)
 
     def test_live_quote_is_price_change_and_per(self):
@@ -178,7 +178,8 @@ class TestNewSessionAtTheSamePrice(_Clock):
         with patch("data_fetcher.get_kr_quotes", return_value=kr or {}), \
                 patch("data_fetcher.fetch_us_quotes", return_value=us or {}), \
                 patch("data_fetcher.attach_market_pulse"), patch("data_fetcher.refresh_close_only_rows"), \
-                patch.object(indicators, "get_historical_data", return_value=_frame([90, 100])):
+                patch.object(indicators, "get_historical_data", return_value=_frame([90, 100])), \
+                patch("data_fetcher.get_valuation_history", return_value=_frame([90, 100])):     # US rows (8.154)
             t.run()
         return done[0][0]
 

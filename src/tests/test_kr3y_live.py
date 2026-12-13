@@ -78,6 +78,50 @@ class TestKr3yQuote(unittest.TestCase):
                           return_value=_reply({"result": {"localTradedAt": "", "closePrice": "3.656"}})):
             self.assertIsNone(naver.get_kr3y_quote())
 
+    # Saturday 2026-12-12: Naver's detail gave Friday's close stamped with the time asked (8.152).
+    SAT = {"result": {"localTradedAt": "2026-12-12T11:58:13+09:00", "closePrice": "3.5570",
+                      "fluctuations": "-0.0690", "delayTime": 0, "marketStatus": "CLOSE"}}
+
+    def test_a_restamped_close_is_the_day_it_traded(self):
+        cache._KR3Y_CACHE["df"] = pd.DataFrame(
+            {"Close": [3.626, 3.557]}, index=pd.to_datetime(["2026-12-10", "2026-12-11"]))
+        with patch.object(naver._NAVER_SESSION, "get", return_value=_reply(self.SAT)):
+            self.assertEqual(naver.get_kr3y_quote(), (3.557, date(2026, 12, 11)))
+        self.assertEqual(len(cache._KR3Y_CACHE["df"]), 2)
+
+    def test_full_refresh_adds_no_weekend_row(self):
+        cache._KR3Y_CACHE["df"] = None
+        cache._KR3Y_CACHE.pop("tried", None)
+        daily = [{"localTradedAt": "2026-12-11", "closePrice": "3.557"},
+                 {"localTradedAt": "2026-12-10", "closePrice": "3.626"}]
+
+        def get(url, **kw):
+            if url.endswith("/productDetail"):
+                return _reply(self.SAT)
+            return _reply({"result": daily if kw["params"]["page"] == 1 else []})
+        with patch.object(naver._NAVER_SESSION, "get", side_effect=get):
+            df = naver._get_kr3y_df()
+        self.assertEqual([str(d.date()) for d in df.index], ["2026-12-10", "2026-12-11"])
+        self.assertEqual(list(df["Close"]), [3.626, 3.557])
+
+    def test_detail_row_rules(self):
+        rows = {pd.Timestamp("2026-12-10"): 3.626, pd.Timestamp("2026-12-11"): 3.557}
+        sat, fri = pd.Timestamp("2026-12-12"), pd.Timestamp("2026-12-11")
+        self.assertEqual(naver._kr3y_detail_row(self.SAT["result"], rows), (fri, 3.557))
+        # A new session that happens to close at the same yield moved 0, not Friday's -6.9 bp.
+        mon = {"localTradedAt": "2026-12-14T15:30:00+09:00", "closePrice": "3.557", "fluctuations": "0.0000"}
+        self.assertEqual(naver._kr3y_detail_row(mon, rows), (pd.Timestamp("2026-12-14"), 3.557))
+        # A different figure is that day's, whatever the day.
+        live = {"localTradedAt": "2026-12-14T10:00:00+09:00", "closePrice": "3.540", "fluctuations": "-0.017"}
+        self.assertEqual(naver._kr3y_detail_row(live, rows), (pd.Timestamp("2026-12-14"), 3.54))
+        # No change to compare: only a weekend day is put back.
+        bare = {"localTradedAt": "2026-12-12T11:58:13+09:00", "closePrice": "3.557"}
+        self.assertEqual(naver._kr3y_detail_row(bare, rows), (fri, 3.557))
+        self.assertEqual(naver._kr3y_detail_row({**bare, "localTradedAt": "2026-12-14"}, rows),
+                         (pd.Timestamp("2026-12-14"), 3.557))
+        self.assertEqual(naver._kr3y_detail_row(self.SAT["result"], {}), (sat, 3.557))
+        self.assertIsNone(naver._kr3y_detail_row({"closePrice": "-"}, rows))
+
     def test_failure_or_no_figure_is_none(self):
         gone = MagicMock()
         gone.raise_for_status.side_effect = requests.HTTPError("503")
