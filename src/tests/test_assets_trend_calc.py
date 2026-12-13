@@ -557,6 +557,17 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertIn("2025년 1주차", tab._table.item(row, COL["date"]).toolTip())
         self.assertIn("2024-12-27", tab._table.item(row, COL["kospi_cum"]).toolTip())
 
+    def test_vs_kospi_sits_in_the_cumulative_group_after_twr(self):
+        # docs/ui.md 8.155: KOSPI 대비 is cumulative TWR - KOSPI's, so it is the
+        # 누적 group's third column, no longer a merged cell beside 총자산.
+        from ui.assets_tab import _GROUPS, _MERGED, COL
+        self.assertEqual(COL["excess"], COL["twr"] + 1)
+        self.assertEqual(COL["week_flow"], COL["total"] + 1)
+        start, span = next((s, n) for _label, s, n, _c in _GROUPS if s == COL["cum_pl"])
+        self.assertEqual(span, 3)
+        self.assertTrue(start <= COL["excess"] < start + span)
+        self.assertNotIn(COL["excess"], _MERGED)
+
     def test_sub_tabs_leave_a_gap_above_the_table(self):
         # docs/ui.md 8.111: the table sat right on the 주간 | 손익 분해 | 종목별 row.
         from PyQt6.QtWidgets import QApplication, QStackedWidget
@@ -634,8 +645,8 @@ class TestTotalAssetsTab(unittest.TestCase):
         """User direction 2026-12-02: the USD group is gone (the numbers were
         cut off); every other column stays."""
         tab, col = self._tab()
-        self.assertEqual(list(col), ["date", "kospi", "kospi_week", "kospi_cum", "total", "excess", "week_flow",
-                                     "week_pl", "week_twr", "cum_pl", "twr", "stocks", "cash", "cma", "withdrawal",
+        self.assertEqual(list(col), ["date", "kospi", "kospi_week", "kospi_cum", "total", "week_flow",
+                                     "week_pl", "week_twr", "cum_pl", "twr", "excess", "stocks", "cash", "cma", "withdrawal",
                                      "principal"])
         self.assertEqual(tab._table.columnCount(), 16)
         self.assertEqual([g[0] for g in tab._grouped_hdr._sections], ["KOSPI", "주간", "누적", "구성(KRW)"])
