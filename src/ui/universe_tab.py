@@ -27,7 +27,9 @@ Cross-tab communication (mirrors the TradingHistoryTab pattern from Phase 4):
     History tab's realtime price update (mirrors the original call to
     trading_history_tab._start_realtime_price_update()).
 """
+import json
 import logging
+import os
 from collections import Counter
 from datetime import datetime, timedelta
 
@@ -51,7 +53,7 @@ from threads.universe_threads import (
 from threads.strategy_threads import SignalPicksThread, CANCELLED_MESSAGE
 from strategy import signal_api
 from ui.universe_table import StockTable
-from ui.index_valuation import INDEX_MEMBERS, MIN_MEMBERS, apply_index_valuation
+from ui.index_valuation import INDEX_MEMBERS, MIN_MEMBERS, apply_index_valuation, member_count
 from ui.heat_legend import HeatLegend
 from ui.filter_popups import SignalPanel
 from ui.universe_views import (
@@ -495,9 +497,42 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.tg_filter_btn.setText(label)
         self.tg_filter_btn.setChecked(bool(status))   # override the click's own toggle
 
-    def load_custom_settings(self):
-        self.custom_settings = {"added": [], "deleted": [], "highlights": {}}
+    @staticmethod
+    def _read_custom_settings():
+        """The saved settings: {} when there is no file, None when the file is
+        there but cannot be read or is not a JSON object. Read through
+        safe_load_json (what tests replace); a strict parse only tells an
+        empty answer from an unreadable file."""
         data = safe_load_json(CUSTOM_SETTINGS_FILE, default={})
+        if data and not isinstance(data, dict):
+            return None
+        if data or not os.path.exists(CUSTOM_SETTINGS_FILE):
+            return data or {}
+        try:
+            with open(CUSTOM_SETTINGS_FILE, encoding="utf-8") as f:
+                ok = isinstance(json.load(f), dict)
+        except (OSError, ValueError):
+            ok = False
+        return {} if ok else None
+
+    def load_custom_settings(self):
+        """Read custom_settings.json. An unreadable file (a hand edit left a
+        trailing comma) is never replaced by the defaults (review fable
+        2026-12-13 ui #1: the next save wrote them over it): a re-read keeps the
+        settings in memory, and at start the file is set aside as
+        custom_settings.json.corrupt-<time> before the defaults are used."""
+        data = self._read_custom_settings()
+        if data is None:
+            if getattr(self, "custom_settings", None) is not None:
+                return                       # a re-read: what is in memory stands
+            bad = f"{CUSTOM_SETTINGS_FILE}.corrupt-{datetime.now():%Y%m%d_%H%M%S}"
+            try:
+                os.replace(CUSTOM_SETTINGS_FILE, bad)
+                logger.warning("custom_settings.json is unreadable; kept as %s, starting from the defaults", bad)
+            except OSError:
+                logger.warning("custom_settings.json is unreadable and could not be set aside", exc_info=True)
+            data = {}
+        self.custom_settings = {"added": [], "deleted": [], "highlights": {}}
         if data:
             data, renamed = migrate_market_keys(data)   # NASDAQ 100 -> 100 (2026-12-10)
             self.custom_settings.update(data)
@@ -532,12 +567,15 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         off -- or on with its rows still loading -- counts by the members
         fetched for it. A leftover of an off market (a user-added ticker, a
         NASDAQ 100 name that is also in the S&P 500) never stands for the index."""
-        counts = Counter(r.get("market") for r in self.all_data)
         members = {}
         for m in INDEX_MEMBERS.values():
             if m not in self._markets:
                 members[m] = self._index_members.get(m, [])
-            elif counts[m] < MIN_MEMBERS and self._index_members.get(m):
+            # Counted as the valuation counts them (`also_in` too): by `market`
+            # alone, NASDAQ 100 switched on beside S&P 500 had ~15 rows and was
+            # valued from the members fetched while it was off, which no tick
+            # updates (review fable 2026-12-13 ui #2).
+            elif member_count(self.all_data, m) < MIN_MEMBERS and self._index_members.get(m):
                 members[m] = self._index_members[m]
         return apply_index_valuation(self.all_data, members)
 
@@ -881,9 +919,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 # The user's column sort (code review 2026-12-12 P2): the new
                 # table opened in the data order.
                 "sort": self.table.sort_state(),
-                # Markets still to fetch: a failed toggle fetch, or the one the
-                # switch stops now (code review 2026-12-12 P2).
-                "market_retry": sorted(self._market_retry | set(self._running_market_fetch()))}
+                # Markets still to fetch: a failed toggle fetch, the one the switch
+                # stops now (code review 2026-12-12 P2), and one switched on while
+                # that fetch ran (`_markets_pending`, review fable 2026-12-13 ui #3).
+                "market_retry": sorted(self._market_retry | set(self._running_market_fetch())
+                                       | (set(self._missing_markets()) if self._markets_pending else set()))}
 
     def import_state(self, state: dict) -> None:
         members, due = state.get("index_members") or ({}, {})
@@ -908,6 +948,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             self._on_signals_finished(picks, "")   # re-pin with tags in the new language
         else:
             self._last_picks = picks               # kept for a later re-pin (review_agy L4)
+        if self.all_data and not state.get("refreshing"):
+            self._refetch_missing_added()           # re-fetches the old window had in flight
 
     def _update_signal_button(self):
         """전략 신호's text, check state and tooltip (docs/ui.md 8.95): n counts
@@ -1458,6 +1500,21 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             logger.warning("Index rows kept from the previous refresh: %s", ", ".join(x["ticker"] for x in kept))
         return all_data + kept
 
+    def _refetch_missing_added(self, added=None, deleted=None) -> None:
+        """Fetch each user-added ticker (not deleted) that has no row yet. Also
+        run after a language switch (import_state): one that switched while the
+        refresh's re-fetches ran left them out of the new window for the day
+        (review fable 2026-12-13 ui #3). Idempotent: rows present are skipped."""
+        added = self.custom_settings.get("added", []) if added is None else added
+        deleted = self._deleted_tickers() if deleted is None else deleted
+        existing = {x.get("ticker") for x in self.all_data}
+        for item in added:
+            if item["ticker"] in existing or item["ticker"] in deleted:
+                continue
+            thread = self._track_thread(SingleStockFetchThread(item["market"], item["ticker"]))
+            thread.finished.connect(self._on_startup_stock_loaded)
+            thread.start()
+
     def on_finished_all(self, all_data):
         if stale_sender(self, "fetch_thread"):
             return      # a refresh replaced by a newer one; that one clears _full_running
@@ -1499,13 +1556,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             # appended by _render_startup_batch, which saves again)
             self._save_universe_cache()
 
-            existing_tickers = {x.get("ticker") for x in self.all_data}
-            missing_added = [x for x in added if x["ticker"] not in existing_tickers and x["ticker"] not in deleted]
-
-            for item in missing_added:
-                thread = self._track_thread(SingleStockFetchThread(item["market"], item["ticker"]))
-                thread.finished.connect(self._on_startup_stock_loaded)
-                thread.start()
+            self._refetch_missing_added(added, deleted)
 
         except Exception as e:  # boundary: Qt slot handling a finished fetch
             logger.error("Data sort/load error in on_finished_all", exc_info=True)

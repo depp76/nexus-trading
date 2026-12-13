@@ -388,3 +388,40 @@ class TestTotalAssetCashCheck(_Ledger, unittest.TestCase):
         _check, rows = check_proposals(result, trade_db.load_cash_flows(), trades, "2026-12-02")
         self.assertEqual([(r["kind"], r["amount"], r.get("name")) for r in rows],
                          [("dividend", 268_950, "삼성전자")])
+
+
+class TestCumDividendDay(unittest.TestCase):
+    """Review fable 2026-12-13 money #4: a record date that is no session (Dec 31,
+    a weekend) moves to the last session first, then two sessions back (T+2)."""
+
+    def test_record_dates(self):
+        from portfolio.cash_flow_calc import cum_dividend_day
+        self.assertEqual(cum_dividend_day("2024-12-31"), "2024-12-26")   # Tue, KRX shut -> Mon 30 -> Thu 26
+        self.assertEqual(cum_dividend_day("2024-06-30"), "2024-06-26")   # Sun -> Fri 28 -> Wed 26
+        self.assertEqual(cum_dividend_day("2025-03-31"), "2025-03-27")   # a Monday session: Thu before
+        self.assertEqual(cum_dividend_day("2025-06-30"), "2025-06-26")
+
+    def test_a_lot_bought_on_the_ex_date_gets_no_estimate(self):
+        from portfolio.cash_flow_calc import expected_dividends
+        schedule = {"005930": [{"record_date": "2024-12-31", "pay_date": "2025-04-18", "per_share": 363.0}]}
+        ex_day_buy = [{"ticker": "005930", "company": "삼성전자", "buy_date": "2024-12-27", "qty": 100.0}]
+        cum_day_sale = [{"ticker": "005930", "company": "삼성전자", "buy_date": "2024-01-02", "qty": 100.0,
+                         "sell_date": "2024-12-27", "sell_qty": 100.0}]
+        args = dict(start="2025-01-01", today="2025-12-31")
+        self.assertEqual(expected_dividends(schedule, ex_day_buy, [], **args), [])
+        self.assertEqual([d["qty"] for d in expected_dividends(schedule, cum_day_sale, [], **args)], [100.0])
+
+
+class TestSplitAutoWithoutDividends(unittest.TestCase):
+    """Review fable 2026-12-13 money #5: with the dividend lookup failed, a
+    small stock-account gap may be a dividend and is not recorded as interest."""
+
+    def test_interest_waits_cma_interest_does_not(self):
+        from portfolio.cash_flow_calc import split_auto
+        rows = [{"date": "2026-12-13", "kind": "interest", "amount": 8_000.0},
+                {"date": "2026-12-13", "kind": "cma_interest", "amount": 7_209.0}]
+        auto, rest = split_auto(rows, dividends_known=False)
+        self.assertEqual([r["kind"] for r in auto], ["cma_interest"])
+        self.assertEqual([r["kind"] for r in rest], ["interest"])
+        auto, rest = split_auto(rows)
+        self.assertEqual(len(auto), 2)

@@ -126,6 +126,25 @@ class TestKrxClosesForHoldings(unittest.TestCase):
             df = dh.get_valuation_history("005930", "2026-09-01", krx=True)
         self.assertEqual(df["Close"].to_list()[-1], 179_500.0)
 
+    def test_a_kis_failure_keeps_the_held_krx_bars_and_backs_off(self):
+        # Review fable 2026-12-13 data #2: a raise dropped the cached KRX bars
+        # (the build re-valued every day since 2026-09-14 at the combined
+        # closes) and KIS was asked again on every 60-second tick.
+        krx = _kr_frame({"2026-12-10": 188_800, "2026-12-11": 175_900})
+        key = ("005930", "2026-09-14", "krx")
+        with patch.object(dh, "get_historical_data", return_value=self.naver), \
+                patch.object(dh, "get_kis_daily_history", return_value=krx):
+            dh.get_valuation_history("005930", "2026-09-01", krx=True)
+        dcache._HIST_CACHE_FETCHED_AT[key] = dt.datetime(2026, 1, 1)        # stale now
+        with patch.object(dh, "get_historical_data", return_value=self.naver), \
+                patch.object(dh, "get_kis_daily_history", side_effect=RuntimeError("EGW00201")) as kis, \
+                self.assertLogs("data.history", "WARNING"):
+            first = dh.get_valuation_history("005930", "2026-09-01", krx=True)
+            again = dh.get_valuation_history("005930", "2026-09-01", krx=True)
+        self.assertEqual(kis.call_count, 1)                                  # not on the next tick
+        for df in (first, again):
+            self.assertEqual(df["Close"].to_list()[-2:], [188_800.0, 175_900.0])
+
     def test_a_day_kis_lacks_keeps_naver_s_bar(self):
         krx = _kr_frame({"2026-12-10": 188_800})
         with patch.object(dh, "get_historical_data", return_value=self.naver), \
@@ -252,6 +271,46 @@ class TestExDividendLeavesClosedWeeksAlone(unittest.TestCase):
         weekly = self._weekly(adjusted, saved, "2026-06-29")["weekly"]
         _new, diffs = reconcile_snapshots(weekly, saved, "2026-06-29")
         self.assertEqual(sorted(diffs), sorted(saved))
+
+
+class TestFallbackClosesFreezeNoWeek(unittest.TestCase):
+    """Review fable 2026-12-13 money #3: a week valued at the combined closes
+    because KIS gave no KRX ones is neither frozen nor held against its snapshot."""
+    FLOWS = [{"id": 1, "date": "2026-11-30", "kind": "deposit", "amount": 5e6, "source": "manual"}]
+    TRADES = [{"orig_key": "s", "ticker": "005930", "market": "KOSPI", "company": "삼성전자", "buy_date": "2026-12-01",
+               "buy_price": 200_000.0, "qty": 10.0, "buy_amount": 2_000_000.0, "sell_date": "",
+               "sell_price": 0.0, "sell_qty": 0.0, "sell_amount": 0.0}]
+    DAYS = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]
+
+    def _build(self, fallback, snapshots=None):
+        return build({"flows": self.FLOWS, "trades": self.TRADES,
+                      "prices": {"005930": {d: 200_000.0 for d in self.DAYS}},
+                      "kospi": {d: 3000.0 for d in self.DAYS}, "fx": {}, "snapshots": snapshots or {},
+                      "close_fallback": fallback}, "2026-12-13")
+
+    def test_no_snapshot_and_no_diff_on_fallback_closes(self):
+        self.assertEqual(len(self._build([])["snapshot_new"]), 1)
+        got = self._build(["005930"])
+        self.assertEqual(got["snapshot_new"], [])
+        snap = dict(self._build([])["snapshot_new"][0], total=1.0)          # would differ
+        self.assertEqual(self._build(["005930"], {snap["week"]: snap})["snapshot_diffs"], {})
+        self.assertIn(snap["week"], self._build([], {snap["week"]: snap})["snapshot_diffs"])
+
+    def test_the_data_layer_reports_the_fallback(self):
+        _reset_hist_cache()
+        dh._EMPTY_AT.clear()
+        naver = _kr_frame({"2026-12-11": 179_500})
+        with patch.object(dh, "get_historical_data", return_value=naver), \
+                patch.object(dh, "get_kis_daily_history", side_effect=RuntimeError("down")), \
+                self.assertLogs("data.history", "WARNING"):
+            dh.get_valuation_history("005930", "2026-09-01", krx=True)
+        self.assertIn("005930", dh.krx_fallback_codes())
+        _reset_hist_cache()
+        dh._EMPTY_AT.clear()
+        with patch.object(dh, "get_historical_data", return_value=naver), \
+                patch.object(dh, "get_kis_daily_history", return_value=_kr_frame({"2026-12-11": 175_900})):
+            dh.get_valuation_history("005930", "2026-09-01", krx=True)
+        self.assertNotIn("005930", dh.krx_fallback_codes())
 
 
 if __name__ == "__main__":

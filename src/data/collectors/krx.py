@@ -119,6 +119,9 @@ def _from_kis(item) -> bool:
     return isinstance(item, dict) and item.get("_src") == _KIS_SOURCE
 
 
+_KIS_COVER_LEAD_DAYS = 10     # longer than any KRX closure run (Chuseok / Lunar New Year)
+
+
 def _fill_from_kis(cache: dict, bas_dds: list, recent_bd: str, now_ts: float) -> bool:
     """Fill the days before today that KRX left without a row -- not published
     yet (KRX publishes a session the next morning), a failed or refused call,
@@ -133,8 +136,12 @@ def _fill_from_kis(cache: dict, bas_dds: list, recent_bd: str, now_ts: float) ->
     if not gaps or now_ts - _VKOSPI_KIS_FAIL_TS["ts"] < _VKOSPI_FAIL_COOLDOWN_SEC:
         return False
     from data.collectors import kis      # lazy: kis is a sibling collector, only this path needs it
+    # From a few days before the first gap: a bar older than a gap proves KIS's
+    # answer covers it, so a lone weekday holiday is cached as closed instead of
+    # asked of KRX and KIS on every check (review fable 2026-12-13 data #3).
+    lead = (datetime.strptime(gaps[0], "%Y%m%d") - timedelta(days=_KIS_COVER_LEAD_DAYS)).strftime("%Y%m%d")
     try:
-        bars = kis.fetch_kis_index_daily("VKOSPI", gaps[0], gaps[-1])
+        bars = kis.fetch_kis_index_daily("VKOSPI", lead, gaps[-1])
     except kis.KIS_ERRORS as e:
         logger.warning("KIS VKOSPI fill skipped (%d days): %s", len(gaps), kis.kis_error_text(e))
         _VKOSPI_KIS_FAIL_TS["ts"] = now_ts
@@ -153,7 +160,8 @@ def _fill_from_kis(cache: dict, bas_dds: list, recent_bd: str, now_ts: float) ->
             cache[bd] = None
             changed = True
     if changed:
-        logger.info("VKOSPI: %d of %d days without a KRX row filled from KIS", len(bars), len(gaps))
+        logger.info("VKOSPI: %d of %d days without a KRX row filled from KIS",
+                    sum(bd in bars for bd in gaps), len(gaps))
     return changed
 
 
@@ -270,6 +278,20 @@ _VKOSPI_PDF_CACHE: dict = {"df": None, "checked_at": None}
 _VKOSPI_PDF_LOCK = threading.Lock()
 
 
+def _misses_last_weekday(pdf) -> bool:
+    """On a weekend, True when the series ends before the last weekday (Friday):
+    a series read on Friday never has Friday's bar (KRX publishes it the next
+    morning, KIS does not fill today), and _pdf_is_stale serves any frame on
+    Sat/Sun, so the Dashboard showed Thursday's close all weekend (review fable
+    2026-12-13 data #1). Checked at most once per _HIST_CACHE_STALE_TTL by the caller."""
+    now = datetime.now()
+    if now.weekday() < 5 or pdf is None or pdf.empty:
+        return False
+    friday = (now - timedelta(days=now.weekday() - 4)).date()
+    last = pdf.index[-1]
+    return (last.date() if hasattr(last, "date") else last) < friday
+
+
 def _get_vkospi_pdf() -> pd.DataFrame:
     """pandas/DatetimeIndex wrapper matching the _get_kr3y_df / _get_jp10y_df convention.
     A frame whose last bar predates today is checked again at most once per
@@ -280,7 +302,8 @@ def _get_vkospi_pdf() -> pd.DataFrame:
         cached = _VKOSPI_PDF_CACHE["df"]
         checked_at = _VKOSPI_PDF_CACHE["checked_at"]
         recently_checked = checked_at is not None and datetime.now() - checked_at < _HIST_CACHE_STALE_TTL
-        if recently_checked or (cached is not None and not _pdf_is_stale(cached)):
+        if recently_checked or (cached is not None and not _pdf_is_stale(cached)
+                                and not _misses_last_weekday(cached)):
             return cached
         df = fetch_vkospi_history(start_date())
         _VKOSPI_PDF_CACHE["checked_at"] = datetime.now()

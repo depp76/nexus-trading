@@ -107,6 +107,10 @@ _INDEX_DISPLAY_NAMES = {
 # since 8.141 VKOSPI's figure is KIS's live one while the KRX session of the day runs.
 _CLOSE_ONLY_INDICES = frozenset({"VKOSPI"})
 _KRX_OPEN = datetime.strptime("09:00", "%H:%M").time()
+# From here the day's VKOSPI figure is final (KRX closes 15:30): it is asked once
+# and kept, not asked of KIS on every 60-second tick to midnight (review fable 2026-12-13).
+_VKOSPI_FINAL_AT = datetime.strptime("15:45", "%H:%M").time()
+_VKOSPI_FINAL: dict = {}           # date -> (level, change) read after _VKOSPI_FINAL_AT
 
 
 def _vkospi_live(now: datetime | None = None) -> tuple[float, float | None] | None:
@@ -122,11 +126,17 @@ def _vkospi_live(now: datetime | None = None) -> tuple[float, float | None] | No
     now = now or datetime.now(_KST)
     if now.weekday() >= 5 or now.time() < _KRX_OPEN or is_krx_open_day(now.date()) is False:
         return None
+    if now.date() in _VKOSPI_FINAL:
+        return _VKOSPI_FINAL[now.date()]
     try:
-        return fetch_kis_index_quote("VKOSPI")
+        got = fetch_kis_index_quote("VKOSPI")
     except KIS_ERRORS as e:
         logger.info("VKOSPI live quote unavailable (KIS): %s", kis_error_text(e))
         return None
+    if got is not None and now.time() >= _VKOSPI_FINAL_AT:
+        _VKOSPI_FINAL.clear()                 # only today's is ever needed
+        _VKOSPI_FINAL[now.date()] = got
+    return got
 _INDEX_ORDER = {
     "S&P500": 0, "S&P500 Equal Weight": 0.5, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
     "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5, "Dollar Index": 5.6,

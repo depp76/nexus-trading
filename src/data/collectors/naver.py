@@ -731,7 +731,11 @@ def get_kr3y_quote() -> tuple[float, _date] | None:
         cached = _KR3Y_CACHE["df"]
         daily = {} if cached is None or cached.empty else dict(cached["Close"].items())
     # A close restamped with the time asked is the day it traded (_kr3y_detail_row).
-    found = _kr3y_detail_row(detail, daily)
+    try:
+        found = _kr3y_detail_row(detail, daily)
+    except PAYLOAD_ERRORS as e:            # a reply of the wrong shape (review fable 2026-12-13)
+        logger.info("KR3Y quote unreadable: %s", e)
+        return None
     if found is None:
         return None
     day, value = found

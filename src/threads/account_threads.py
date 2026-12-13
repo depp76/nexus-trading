@@ -527,8 +527,11 @@ class AssetTrendThread(QThread):
                 logger.warning("KOSPI daily history is empty: Total Assets has no trading calendar")
             today = _dt.date.today().isoformat()
             self._overlay_live(trades, prices, kospi, today)
+            from data_fetcher import krx_fallback_codes
             result = {"flows": flows, "trades": trades, "prices": prices,
                       "kospi": kospi, "fx": fx, "fx_source": fx_source, "kospi_missing": kospi_missing,
+                      # Held KR tickers valued at the combined closes for want of KRX's (8.156).
+                      "close_fallback": sorted(krx & krx_fallback_codes()),
                       "splits": trade_db.load_split_factors(),
                       "snapshots": trade_db.load_weekly_snapshots()}
             result["built"] = build(result, today), today

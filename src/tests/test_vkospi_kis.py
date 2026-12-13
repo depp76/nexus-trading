@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
+import polars as pl
 from PyQt6.QtWidgets import QApplication
 
 from data import market
@@ -59,6 +60,13 @@ class TestKisIndexDaily(unittest.TestCase):
             kis.fetch_kis_index_daily("VKOSPI", "20261201", "20261211")
 
 
+def _lead(bd: str) -> str:
+    """The start _fill_from_kis asks KIS from: _KIS_COVER_LEAD_DAYS before the first gap."""
+    import datetime as _dt
+    from data.collectors import krx as _krx
+    return (_dt.datetime.strptime(bd, "%Y%m%d") - _dt.timedelta(days=_krx._KIS_COVER_LEAD_DAYS)).strftime("%Y%m%d")
+
+
 class TestFillFromKis(unittest.TestCase):
 
     def setUp(self):
@@ -91,7 +99,8 @@ class TestFillFromKis(unittest.TestCase):
         last = self.past[-1]
         krx_rows = {bd: {"BAS_DD": bd, "IDX_NM": krx.VKOSPI_INDEX_NAME, "CLSPRC_IDX": "40.00"} for bd in self.past[:-1]}
         df, kis_call = self._run({}, krx_rows, kis_bars={last: (47.94, 50.85, 47.58, 49.54)})
-        self.assertEqual(kis_call.call_args.args, ("VKOSPI", last, last))     # only the gap, never today
+        # Only the gap (asked from a few days before it, so the answer covers it), never today.
+        self.assertEqual(kis_call.call_args.args, ("VKOSPI", _lead(last), last))
         self.assertEqual(self.saved[last]["_src"], "kis")
         self.assertAlmostEqual(df.get_column("Close")[-1], 49.54)
         self.assertAlmostEqual(df.get_column("High")[-1], 50.85)
@@ -108,9 +117,33 @@ class TestFillFromKis(unittest.TestCase):
         bars = {bd: (40.0, 41.0, 39.0, 40.5) for bd in self.past if bd != holiday}
         with self.assertLogs("data.collectors.krx", level="WARNING"):       # KRX timed out on every day
             df, kis_call = self._run({}, {}, kis_bars=bars, krx_error=ValueError("read timed out"))
-        self.assertEqual(kis_call.call_args.args[1:], (self.past[0], self.past[-1]))
+        self.assertEqual(kis_call.call_args.args[1:], (_lead(self.past[0]), self.past[-1]))
         self.assertIsNone(self.saved[holiday])                               # inside KIS's answer, a week old: closed
         self.assertEqual(df.height, len(self.past) - 1)
+
+    def test_a_lone_old_holiday_is_cached_closed(self):
+        # Review fable 2026-12-13 data #3: with every other day cached, the
+        # holiday was the only gap; KIS answered it with no bar and nothing
+        # older, so it was never cached and was asked again on every check.
+        holiday = self.past[3]
+        cache = {bd: {"BAS_DD": bd, "IDX_NM": krx.VKOSPI_INDEX_NAME, "CLSPRC_IDX": "40.00"}
+                 for bd in self.past if bd != holiday}
+        earlier = self.past[0] if self.past[0] < holiday else None
+        older_bar = {(datetime.strptime(holiday, "%Y%m%d") - timedelta(days=3)).strftime("%Y%m%d"): (1.0, 1.0, 1.0, 1.0)}
+
+        def kis_answer(_name, start, end):
+            # The bars KIS has in [start, end]: the old one only when the ask reaches it.
+            return {d: b for d, b in older_bar.items() if start <= d <= end}
+        with patch.object(krx, "_load_vkospi_cache", return_value=dict(cache)), \
+                patch.object(krx, "_save_vkospi_cache", side_effect=lambda c: setattr(self, "saved", dict(c))), \
+                patch.object(krx, "_get_krx_auth_key", return_value="KEY"), \
+                patch.object(krx, "fetch_krx_derivative_index_day", return_value=None), \
+                patch.object(kis, "fetch_kis_index_daily", side_effect=kis_answer) as kis_call:
+            krx.fetch_vkospi_history(self.start.isoformat(), request_delay=0)
+        self.assertIsNotNone(earlier)
+        self.assertEqual(kis_call.call_args.args[1:], (_lead(holiday), holiday))
+        self.assertIn(holiday, self.saved)
+        self.assertIsNone(self.saved[holiday])
 
     def test_an_old_session_krx_has_no_row_for_comes_from_kis(self):
         # 2026-08-13 traded (KIS 55.28) but KRX answered it empty, and it was cached
@@ -140,6 +173,10 @@ class TestLiveFigure(unittest.TestCase):
 
     MON_10 = datetime(2026, 12, 14, 10, 0, tzinfo=kis._KST)
 
+    def setUp(self):
+        market._VKOSPI_FINAL.clear()
+        self.addCleanup(market._VKOSPI_FINAL.clear)
+
     def _live(self, now, level=49.54, open_day=True, error=None):
         fetch = MagicMock(return_value=(level, 2.45) if level else None, side_effect=error)
         with patch.object(market, "fetch_kis_index_quote", fetch), \
@@ -150,6 +187,21 @@ class TestLiveFigure(unittest.TestCase):
         level, fetch = self._live(self.MON_10)
         self.assertEqual(level, (49.54, 2.45))
         fetch.assert_called_once_with("VKOSPI")
+
+    def test_the_figure_after_the_close_is_asked_once(self):
+        # Review fable 2026-12-13: one KIS call per 60-second tick to midnight
+        # for a figure final at 15:30. Before 15:45 every tick still asks.
+        for minute in (0, 1):
+            self._live(self.MON_10.replace(hour=15, minute=40 + minute))
+        self.assertEqual(market._VKOSPI_FINAL, {})
+        level, fetch = self._live(self.MON_10.replace(hour=15, minute=50))
+        self.assertEqual(level, (49.54, 2.45))
+        level, fetch = self._live(self.MON_10.replace(hour=21, minute=0), level=1.0)
+        self.assertEqual(level, (49.54, 2.45))
+        fetch.assert_not_called()
+        # The next day asks again.
+        level, fetch = self._live(self.MON_10 + timedelta(days=1), level=50.0)
+        self.assertEqual(level, (50.0, 2.45))
 
     def test_none_before_the_open_on_a_closed_day_or_on_failure(self):
         for now, open_day in ((self.MON_10.replace(hour=8, minute=59), True),
@@ -226,6 +278,45 @@ class TestLiveFigure(unittest.TestCase):
     def test_live_flag_reaches_the_dashboard_rows(self):
         from ui.universe_tab import UniverseTab
         self.assertIn("live", UniverseTab._LW_FIELDS)
+
+
+class _FixedNow(datetime):
+    NOW = datetime(2026, 12, 12, 10, 0)       # Saturday
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.NOW
+
+
+def _series(last: str) -> pd.DataFrame:
+    days = pd.bdate_range(end=last, periods=3)
+    return pd.DataFrame({"Close": [30.0, 31.0, 33.0]}, index=pd.DatetimeIndex(days, name="Date"))
+
+
+class TestWeekendSeriesHasFriday(unittest.TestCase):
+    """Review fable 2026-12-13 data #1: a series read on Friday ends on Thursday
+    (KRX publishes a session the next morning, KIS never fills today), and the
+    weekend rule served it all weekend -- the card showed Thursday's close."""
+
+    def setUp(self):
+        saved = dict(krx._VKOSPI_PDF_CACHE)
+        self.addCleanup(krx._VKOSPI_PDF_CACHE.update, saved)
+
+    def test_a_thursday_series_is_read_again_on_saturday(self):
+        krx._VKOSPI_PDF_CACHE.update(df=_series("2026-12-10"), checked_at=datetime(2026, 12, 11, 20, 0))
+        pl_frame = pl.DataFrame({"Date": [date(2026, 12, 10), date(2026, 12, 11)], "Close": [33.0, 35.0]})
+        with patch.object(krx, "datetime", _FixedNow), \
+                patch.object(krx, "fetch_vkospi_history", return_value=pl_frame) as fetch:
+            pdf = krx._get_vkospi_pdf()
+        fetch.assert_called_once()
+        self.assertEqual(pdf["Close"].iloc[-1], 35.0)
+
+    def test_a_friday_series_is_served_on_saturday(self):
+        krx._VKOSPI_PDF_CACHE.update(df=_series("2026-12-11"), checked_at=datetime(2026, 12, 11, 20, 0))
+        with patch.object(krx, "datetime", _FixedNow), \
+                patch.object(krx, "fetch_vkospi_history") as fetch:
+            krx._get_vkospi_pdf()
+        fetch.assert_not_called()
 
 
 if __name__ == "__main__":

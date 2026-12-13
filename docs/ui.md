@@ -3141,3 +3141,41 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - **적용 결과**: 12-13 주식 8,659,500 → 8,664,500(HMM 23,850 → 23,900). 닫힌 주 2026-W49(12-04)의 주식이 6,667,500 → 6,591,000으로 바뀌어 스냅샷 차이로
   표시된다 — `마감 갱신`으로 새 기준을 저장.
 - 테스트: `test_valuation_history.py` `TestKrxClosesForHoldings`, `test_nxt_prices.py`(History · Total Asset은 `nxt=False`), `test_review_2026_12_07_codex.py`(휴장일에도 KRX 종가).
+
+### 8.157 Fable 5.2 리뷰: Strategy 탭 밖 오류 수정 (2026-12-13, 사용자 지시)
+
+영역 4개(데이터 계층 · DART · 돈 계산과 계좌 화면 · Universe와 UI)를 Fable 5.2 에이전트가 읽기 전용으로 검토했고, 각 지적을 직접 재현한 뒤 고쳤다.
+
+- **VKOSPI**
+  - 주말에 캐시의 마지막 봉이 금요일보다 앞이면, `checked_at` 주기 안에서 다시 묻는다(`krx._misses_last_weekday`).
+  - KIS 보충은 빈 날 10일 전부터 묻는다(`_KIS_COVER_LEAD_DAYS`). 그래서 홀로 떨어진 오래된 휴장일도 휴장으로 저장된다.
+  - 장 마감 15:45 이후의 실시간 값은 그날 한 번만 묻는다(`market._VKOSPI_FINAL`).
+- **KR 3Y**: Naver detail 응답의 모양이 틀리면 `None`이다. 예외로 지표 전체가 비지 않는다.
+- **KRX 종가(8.156)**
+  - KIS가 실패하면 갖고 있던 KRX 봉을 지키고 600초 동안 다시 묻지 않는다.
+  - 대체(통합 종가)로 평가한 종목은 `history.krx_fallback_codes()`가 알린다. `AssetTrendThread` 결과의 `close_fallback`이 그 목록이다.
+  - 2026-09-14 이후 그 종목을 보유한 닫힌 주는 스냅샷을 새로 저장하지 않고, 차이로도 표시하지 않는다(`reconcile_snapshots`).
+- **Trading History**: KIS 자동 반영도 예수금을 채운다. 8.28의 "예수금 칸은 바꾸지 않는다"는 8.73에서 칸이 읽기 전용이 된 뒤로 남은 규칙이었고, 그동안 주식 계좌가 자동 반영된 매매 금액만큼 틀렸다. 값이 없으면(NaN) 이전 값을 유지한다.
+- **배당 추정(입출금 대조 · 장부 메모)**: 보유 수량을 세는 날은 `cash_flow_calc.cum_dividend_day`다.
+  - 기준일이 휴장일(주말 · 12-31)이면 먼저 그 전의 마지막 거래일로 옮기고, 거기서 2거래일 전으로 간다.
+  - 예전 계산은 배당락일의 보유를 셌다. 예: 2024-12-27 매수분에 2024-12-31 배당이 제안됐다.
+- **입출금 자동 기록**: 배당 조회가 실패한 주기에는 증권 계좌의 작은 차액을 이자로 자동 기록하지 않는다(`split_auto(..., dividends_known=False)`). CMA 이자는 그대로 자동 기록한다.
+- **기업 정보 분기 부문 매출**
+  - 두 기간의 부문 목록이 다르면 누계끼리 빼지 않는다(`_SegmentPeriods._ytd_before`).
+  - 예: 유진로봇 2024 Q4는 분기 매출 19억에 자동화검사장비 66억, 다른 품목 −50억으로 나왔다.
+  - dart.db 기준으로, 목록이 다른 기간 차감 열 2,145개가 이제 비어 보인다.
+- **Universe**
+  - 읽을 수 없는 `custom_settings.json`을 기본값으로 덮어쓰지 않는다. 다시 읽을 때 실패하면 메모리의 설정을 유지한다. 시작할 때 실패하면 파일을 `custom_settings.json.corrupt-<시각>`으로 옮겨 둔다.
+  - 지수 PER · PBR의 구성 종목 수는 `also_in` 종목을 포함해 센다(`index_valuation.member_count`).
+  - 언어를 바꿔도 추가한 종목 중 아직 못 받은 것을 다시 받는다.
+  - 토글 조회를 기다리던 시장도 `market_retry`로 넘긴다.
+- **남긴 것(사용자 결정 대기)**
+  - 예탁금 이자를 잔고 비중으로 나누기(TWR 약 +0.48%p 보정).
+  - DART 천 배 단위 오류 표시(5건이 현재 값).
+  - 연간 재작성 4분기의 영업 · 순이익 비우기.
+  - 정정 대기에 막힌 부문 수집.
+  - 대시보드 차트를 숨긴 동안 다시 그리지 않기, Universe 60초 틱의 셀 재생성(성능).
+- 테스트
+  - `test_vkospi_kis.py`(+4), `test_valuation_history.py`(+3)
+  - `test_kis_sync.py`(+1, 1개 수정), `test_cash_flow.py`(+3)
+  - `test_dart_financials_tab.py`(+2), `test_review_2026_12_13_fable_ui.py`(5)

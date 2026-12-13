@@ -396,7 +396,9 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         self.assertEqual(tab._deposit_lbl.text(), "5")
         self.assertIn("boom", warn.call_args.args[2])
 
-    def test_auto_sync_saves_without_the_preview_and_leaves_the_deposit(self):
+    def test_auto_sync_saves_without_the_preview_and_fills_the_deposit(self):
+        # Review fable 2026-12-13 money #1: the deposit stayed while the lots
+        # moved, so 주식 계좌 was off by every auto-imported trade.
         tab = self._tab()
         tab._deposit_lbl.setText("7")
         msgs = []
@@ -406,9 +408,15 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         with patch("ui.history_tab.KisSyncDialog.exec") as dlg_exec:
             tab._on_kis_account_fetched(dict(self._result(execs), costs=costs, auto=True), "")
         dlg_exec.assert_not_called()
-        self.assertEqual(tab._deposit_lbl.text(), "7")
+        self.assertEqual(tab._deposit_lbl.text(), "1,000,000")
         self.assertEqual([(r["company"], r["buy_amount"]) for r in tab._open_data], [("삼성전자", 301.0)])
         self.assertIn("KIS 자동 반영: 체결 1건", msgs[-1])
+
+    def test_auto_sync_keeps_the_deposit_when_kis_sent_none(self):
+        tab = self._tab()
+        tab._deposit_lbl.setText("7")
+        tab._on_kis_account_fetched(dict(self._result([], deposit=float("nan")), auto=True), "")
+        self.assertEqual(tab._deposit_lbl.text(), "7")
 
     def test_auto_sync_tick_is_rate_limited_and_stays_out_of_an_open_preview(self):
         tab = self._tab()

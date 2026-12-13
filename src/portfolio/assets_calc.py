@@ -52,7 +52,7 @@ import functools
 import math
 import sys
 
-from data_fetcher import is_us_market
+from data_fetcher import COMBINED_BARS_FROM, is_us_market
 from i18n import tr
 from portfolio.cash_flow_calc import CMA_SIGN, STOCK_SIGN, lot_held_qty, replay
 from portfolio.split_calc import split_factor
@@ -960,10 +960,12 @@ def reconcile_snapshots(weekly: list[dict], saved: dict[str, dict], today: str,
     (`snapshot_differs`) to that snapshot. The open week is never in either,
     nor is a row marked `calendar_gap` (`calendar_gaps`: the trading calendar
     is missing there, so the row is not the week's close -- it is neither
-    frozen nor held against a snapshot taken from a full calendar)."""
+    frozen nor held against a snapshot taken from a full calendar), nor one
+    marked `close_fallback` (a KR lot valued at the combined KRX + NXT closes
+    because KIS gave no KRX ones, docs/ui.md 8.156)."""
     new, diffs = [], {}
     for row in weekly:
-        if not week_closed(row["date"], today) or row.get("calendar_gap"):
+        if not week_closed(row["date"], today) or row.get("calendar_gap") or row.get("close_fallback"):
             continue
         key = week_key(row["date"])
         snap = saved.get(key)
@@ -1096,9 +1098,15 @@ def build(inputs: dict, today: str) -> dict:
     us_sessions = Series({d: 1.0 for t in us if t in prices for d in prices[t].dates})
     kospi_missing = bool(inputs.get("kospi_missing")) or not kospi
     gaps = calendar_gaps(weekly, kospi, sorted({d for t, p in prices.items() if t not in us for d in p.dates}))
+    fallback = set(inputs.get("close_fallback") or ())
     for row in weekly:
         row["lagging"] = lagging_tickers(trades, prices, us, kospi, us_sessions, row["date"])
         row["calendar_gap"] = kospi_missing or gaps[week_key(row["date"])]
+        # A week with a lot valued at the combined closes for want of KRX's
+        # (docs/ui.md 8.156) is neither frozen nor held against its snapshot
+        # (review fable 2026-12-13 money #3).
+        row["close_fallback"] = bool(fallback) and row["date"] >= COMBINED_BARS_FROM and any(
+            t.get("ticker") in fallback and _held_qty(t, row["date"]) for t in trades)
     saved = inputs.get("snapshots") or {}
     snapshot_new, snapshot_diffs = reconcile_snapshots(weekly, saved, today, inputs.get("fx_source", "base"))
     lead = lead_weeks(weekly, kospi, fx)
