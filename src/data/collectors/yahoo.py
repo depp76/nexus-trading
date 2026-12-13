@@ -28,7 +28,7 @@ from data.cache import (
 )
 from data.frames import _to_polars
 from data.indicators import _round_clock, fetch_historical_changes
-from data.history import get_historical_data, has_fresh_history
+from data.history import get_valuation_history, has_fresh_history, valuation_bulk_key
 from data.listing import get_nasdaq100, get_stock_listing
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import fetch_naver_us_bps_batch
@@ -216,7 +216,7 @@ class _UsBulkRun:
     naver_mcaps_pending: object = None
     mcap_lock: object = field(default_factory=threading.Lock)
     # The lookback start, fixed once per run: the bulk download, the staging key and
-    # the per-symbol get_historical_data call must agree even across midnight (H2).
+    # the per-symbol get_valuation_history call must agree even across midnight (H2).
     start: str = field(default_factory=start_date)
     yf_bulk_keys_added: set = field(default_factory=set)
     done_count: int = 0
@@ -290,16 +290,19 @@ def _prefetch_naver_us_market_caps(market_name: str, total: int) -> dict:
 
 
 def _store_bulk_history(orig_sym: str, single_df, run: _UsBulkRun) -> None:
-    """Stage one symbol's bulk-downloaded history (data.cache.yf_bulk_put; skipped when empty)."""
+    """Stage one symbol's bulk-downloaded history for get_valuation_history
+    (data.cache.yf_bulk_put; skipped when empty)."""
     if not single_df.empty:
-        yf_bulk_put(f"{orig_sym}_{run.start}", _to_polars(single_df), run.yf_bulk_keys_added)
+        yf_bulk_put(valuation_bulk_key(orig_sym, run.start), _to_polars(single_df), run.yf_bulk_keys_added)
 
 
 def _prefetch_chunk_history(yf_symbols: list, run: _UsBulkRun) -> None:
     """Step 0: bulk pre-fetch one chunk's history via yfinance into the staging cache.
     Symbols whose history is already fresh in _HIST_CACHE are left out; nothing is
-    downloaded when all of them are."""
-    yf_symbols = [s for s in yf_symbols if not has_fresh_history(s.replace("-", "."), run.start)]
+    downloaded when all of them are. The closes are as listed, split-adjusted but not
+    for dividends (auto_adjust=False): the rows' changes are price moves, as a KR
+    row's are (data.history.get_valuation_history, docs/ui.md 8.154)."""
+    yf_symbols = [s for s in yf_symbols if not has_fresh_history(s.replace("-", "."), run.start, valuation=True)]
     if not yf_symbols:
         return
     try:
@@ -310,7 +313,7 @@ def _prefetch_chunk_history(yf_symbols: list, run: _UsBulkRun) -> None:
                 start=run.start,
                 progress=False,
                 timeout=15,
-                auto_adjust=True,
+                auto_adjust=False,
                 threads=False
             )
         if bulk_df is not None and not bulk_df.empty:
@@ -586,7 +589,7 @@ def _process_us_symbol(symbol: str, name: str, meta: _UsChunkMeta, run: _UsBulkR
     from (docs/ui.md 8.128)."""
     yf_symbol = symbol.replace(".", "-")
     try:
-        df_history = get_historical_data(symbol, run.start)
+        df_history = get_valuation_history(symbol, run.start)      # no dividend adjustment (8.154)
         usd_price = meta.price.get(yf_symbol, 0.0)
         traded_on = meta.traded_on.get(yf_symbol)
         if usd_price == 0 and not df_history.is_empty() and "Close" in df_history.columns:

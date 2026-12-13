@@ -118,7 +118,7 @@ class TestFetch(unittest.TestCase):
                   "NOCAP": {"regularMarketPrice": 5.0}}
         with patch.object(yahoo, "get_stock_listing", return_value=listing), \
                 patch.object(yahoo, "yf_quote_batch", return_value=quotes), \
-                patch.object(yahoo, "get_historical_data", side_effect=AssertionError("no daily bars")), \
+                patch.object(yahoo, "get_valuation_history", side_effect=AssertionError("no daily bars")), \
                 patch.object(yahoo, "fetch_naver_us_bps_batch", return_value={"AAPL": 50.0, "BRK.B": None}):     # no bookValue
             rows = market.fetch_index_members("S&P500", 510)
         self.assertEqual([r["ticker"] for r in rows], ["AAPL", "BRK.B"])

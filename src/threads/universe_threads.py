@@ -402,7 +402,10 @@ class UniverseLightweightFetchThread(QThread):
             session_settled,
             attach_market_pulse,
             get_kr3y_quote,
+            get_valuation_history,
+            is_kr_code,
             refresh_close_only_rows,
+            start_date,
         )
 
         error = ""
@@ -474,8 +477,13 @@ class UniverseLightweightFetchThread(QThread):
             def changes_of(entry):
                 item, ticker, new_price, day = entry
                 # Every change follows the shown quote (NXT's in its sessions; the
-                # MA divergences too since docs/ui.md 8.107).
-                return fetch_historical_changes(ticker, new_price, mode=item.get("change_mode", "pct"), quote_date=day)
+                # MA divergences too since docs/ui.md 8.107). A US stock's closes are
+                # not adjusted for dividends, as the full refresh's (8.154).
+                history = None
+                if not item.get("is_index", False) and not is_kr_code(ticker):
+                    history = get_valuation_history(ticker, start_date())
+                return fetch_historical_changes(ticker, new_price, df_pd=history, mode=item.get("change_mode", "pct"),
+                                                quote_date=day)
 
             with ThreadPoolExecutor(max_workers=CHANGES_WORKERS) as pool:
                 computed = [pool.submit(changes_of, entry) for entry in due]

@@ -33,7 +33,7 @@ from data.listing import (
     get_stock_listing,
     _get_listing_with_norm,
 )
-from data.history import get_historical_data, kr_daily_history
+from data.history import get_historical_data, get_valuation_history, kr_daily_history
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import (
     _fast_kr_history,
@@ -55,7 +55,7 @@ from data.collectors.yahoo import (
 )
 from data.quotes import get_kr_index_prices, get_kr_quotes
 from data.market_pulse import INDEX_TICKER as PULSE_INDEX_TICKER, attach_market_pulse
-from data.collectors.kis import KIS_ERRORS, _KST, fetch_kis_index_prices, kis_error_text
+from data.collectors.kis import KIS_ERRORS, _KST, fetch_kis_index_quote, kis_error_text
 from data.krx_calendar import is_krx_open_day
 from data.collectors.krx import (
     _get_vkospi_pdf,
@@ -109,22 +109,24 @@ _CLOSE_ONLY_INDICES = frozenset({"VKOSPI"})
 _KRX_OPEN = datetime.strptime("09:00", "%H:%M").time()
 
 
-def _vkospi_live(now: datetime | None = None) -> float | None:
-    """KIS's VKOSPI now (index code 0503, docs/ui.md 8.141) once today's KRX
-    session has begun -- a trading day from 09:00 KST; after 15:30 it is the
-    day's close. None before that (KIS would answer the last session's close,
-    which the history already holds), on a closed day, or when KIS fails. Asked
-    of KIS directly: Naver has no VKOSPI, so data.quotes' Naver -> KIS chain
-    would count every ask as a Naver failure."""
+def _vkospi_live(now: datetime | None = None) -> tuple[float, float | None] | None:
+    """(level, change vs the previous session) of KIS's VKOSPI now (index code
+    0503, docs/ui.md 8.141) once today's KRX session has begun -- a trading day
+    from 09:00 KST; after 15:30 it is the day's close. None before that (KIS
+    would answer the last session's close, which the history already holds), on
+    a closed day, or when KIS fails. Asked of KIS directly: Naver has no VKOSPI,
+    so data.quotes' Naver -> KIS chain would count every ask as a Naver failure.
+    The change is KIS's own (8.153): the daily series can be a session short (its
+    last bar is filled the next day) and a holiday KIS's calendar could not name
+    answers the last session's figures -- both made the series' 1d wrong."""
     now = now or datetime.now(_KST)
     if now.weekday() >= 5 or now.time() < _KRX_OPEN or is_krx_open_day(now.date()) is False:
         return None
     try:
-        level = fetch_kis_index_prices(("VKOSPI",)).get("VKOSPI")
+        return fetch_kis_index_quote("VKOSPI")
     except KIS_ERRORS as e:
         logger.info("VKOSPI live quote unavailable (KIS): %s", kis_error_text(e))
         return None
-    return level if level and level > 0 else None
 _INDEX_ORDER = {
     "S&P500": 0, "S&P500 Equal Weight": 0.5, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
     "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5, "Dollar Index": 5.6,
@@ -456,9 +458,10 @@ def _fetch_single_kr(market, ticker):
 
 
 def _fetch_us_close(ticker):
-    """The daily history the 60 s update reads too (data.history: Yahoo, then
-    FinanceDataReader) and its last non-null close in USD (0.0 when there is none)."""
-    df_p = get_historical_data(ticker, start_date())
+    """The daily history the 60 s update reads too -- Yahoo's closes as listed, not
+    adjusted for dividends (get_valuation_history, docs/ui.md 8.154) -- and its last
+    non-null close in USD (0.0 when there is none)."""
+    df_p = get_valuation_history(ticker, start_date())
     if df_p.is_empty():
         return df_p, 0.0
     close_s = df_p.get_column("Close").drop_nulls()
@@ -875,11 +878,11 @@ def fetch_indice_as_stock(label_ticker):
                 logger.debug("Realtime index quote for %s failed; keeping last close", label, exc_info=True)
 
         # VKOSPI: KIS's figure of the session under way, measured against the last close (8.141).
-        live_day = None
+        live_day = live_change = None
         if label == "VKOSPI":
             live = _vkospi_live()
             if live is not None:
-                current_price, live_day = live, datetime.now(_KST).date()
+                (current_price, live_change), live_day = live, datetime.now(_KST).date()
 
         if is_bond:
             chg_mode = 'bp'
@@ -889,6 +892,8 @@ def fetch_indice_as_stock(label_ticker):
             chg_mode = 'pct'
 
         changes = fetch_historical_changes(fdr_ticker, current_price, df, mode=chg_mode, quote_date=live_day)
+        if live_change is not None:
+            changes["1d"] = live_change      # KIS's own, not the series' (8.153)
         name = _INDEX_DISPLAY_NAMES.get(label, label)
         order = _INDEX_ORDER.get(name, 99)
         # A close-only series (VKOSPI: KRX publishes a session the next morning) says

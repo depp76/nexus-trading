@@ -92,13 +92,15 @@ def _cached_entry(cache_key):
     return cached, not _hist_df_is_stale(cached, fetched_at)
 
 
-def has_fresh_history(ticker: str, start: str) -> bool:
-    """True when get_historical_data(ticker, start) would be served from the
-    cache without a request. The US bulk download skips such symbols (code
-    review 2026-12-12 P2: it downloaded every chunk on each refresh)."""
+def has_fresh_history(ticker: str, start: str, valuation: bool = False) -> bool:
+    """True when get_historical_data(ticker, start) -- with `valuation`,
+    get_valuation_history -- would be served from the cache without a request.
+    The US bulk download skips such symbols (code review 2026-12-12 P2: it
+    downloaded every chunk on each refresh)."""
+    key = (ticker, start, "valuation") if valuation else (ticker, start)
     with _dc._HIST_CACHE_LOCK:
-        cached = _dc._HIST_CACHE.get((ticker, start))
-        fetched_at = _dc._HIST_CACHE_FETCHED_AT.get((ticker, start))
+        cached = _dc._HIST_CACHE.get(key)
+        fetched_at = _dc._HIST_CACHE_FETCHED_AT.get(key)
     return cached is not None and not _hist_df_is_stale(cached, fetched_at)
 
 
@@ -260,9 +262,15 @@ def get_valuation_history(ticker: str, start: str) -> pl.DataFrame:
     get_historical_data unchanged, as does a Yahoo ticker whose unadjusted
     fetch fails (logged) -- a slightly low close is better than none.
 
+    Trading Universe's US stock rows read it too (docs/ui.md 8.154): their
+    changes, MA divergences and 52-week range are price moves, as a KR row's
+    are, and the 52-week high a price that traded -- the dividend-adjusted
+    closes made JPM's 120D -8.49 % for a -9.35 % price move.
+
     Cached in _HIST_CACHE under its own key, (ticker, start, "valuation"), with
-    the same staleness rule and single-flight; charts, indicators and
-    strategies keep get_historical_data's series."""
+    the same staleness rule and single-flight; the US bulk download stages its
+    frames for it (valuation_bulk_key). Charts and strategies keep
+    get_historical_data's series."""
     if is_kr_code(ticker):
         return get_historical_data(ticker, start)
     df = _cached_fetch((ticker, start, "valuation"), lambda: _fetch_unadjusted_uncached(ticker, start))
@@ -272,9 +280,17 @@ def get_valuation_history(ticker: str, start: str) -> pl.DataFrame:
     return df
 
 
+def valuation_bulk_key(ticker: str, start: str) -> str:
+    """The key under which the US bulk download stages a get_valuation_history frame."""
+    return f"{ticker}_{start}_valuation"
+
+
 def _fetch_unadjusted_uncached(ticker: str, start: str) -> pl.DataFrame:
     """Yahoo's daily bars as listed (split-adjusted, not dividend-adjusted);
     an empty frame on any failure."""
+    staged = yf_bulk_get(valuation_bulk_key(ticker, start))
+    if staged is not None:
+        return staged
     try:
         import yfinance as yf
         df_pd = yf.Ticker(yahoo_symbol(ticker)).history(start=start, timeout=10, auto_adjust=False)

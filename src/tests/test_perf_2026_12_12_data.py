@@ -286,7 +286,7 @@ class TestLightweightTickAtOnce(unittest.TestCase):
             "get_kr_index_prices": lambda symbols: {"^KS11": 2.0},
             "fetch_us_quotes": lambda tickers: {"AAPL": (2.0, None)},
             "get_kr3y_quote": lambda: None,
-            "fetch_historical_changes": lambda t, p, mode="pct", quote_date=None: {"for": (t, p)},
+            "fetch_historical_changes": lambda t, p, df_pd=None, mode="pct", quote_date=None: {"for": (t, p)},
             "refresh_close_only_rows": lambda rs: False,
             "attach_market_pulse": lambda rs: False,
         }
@@ -360,7 +360,7 @@ class TestLightweightTickAtOnce(unittest.TestCase):
     def test_the_changes_are_computed_at_once_and_one_failure_stays_apart(self):
         meet = _together(2)
 
-        def changes(ticker, price, mode="pct", quote_date=None):
+        def changes(ticker, price, df_pd=None, mode="pct", quote_date=None):
             meet()
             if ticker == "000660":
                 raise RuntimeError("bug")

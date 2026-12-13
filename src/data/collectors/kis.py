@@ -477,6 +477,42 @@ def fetch_kis_index_prices(names=("KOSPI", "KOSDAQ")) -> dict:
     return out
 
 
+def _signed_change(value, sign) -> float | None:
+    """A KIS "vs the previous day" figure with its direction from the sign code
+    (1 limit up, 2 up, 3 unchanged, 4 limit down, 5 down), whichever way the
+    figure itself is written."""
+    v = _to_float_or_none(value)
+    if v is None:
+        return None
+    sign = str(sign or "").strip()
+    if sign in ("1", "2"):
+        return abs(v)
+    if sign in ("4", "5"):
+        return -abs(v)
+    if sign == "3":
+        return 0.0
+    return v
+
+
+def fetch_kis_index_quote(name: str) -> tuple[float, float | None] | None:
+    """(level, change vs the previous session) of the KIS index `name`
+    (_KIS_INDEX_CODES) now; None when KIS has no positive level. The change is
+    KIS's own (``bstp_nmix_prdy_vrss``): VKOSPI's card takes it while the
+    session runs, so a daily series one session short cannot make it a
+    two-session change (docs/ui.md 8.153). Raises KIS_ERRORS."""
+    r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-index-price", "FHPUP02100000",
+                 {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": _KIS_INDEX_CODES[name]}, timeout=10)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(f"[inquire-index-price] KIS API error: {d.get('msg1', d)}")
+    out = d.get("output") or {}
+    level = _to_float_or_none(out.get("bstp_nmix_prpr"))
+    if level is None or level <= 0:
+        return None
+    return level, _signed_change(out.get("bstp_nmix_prdy_vrss"), out.get("prdy_vrss_sign"))
+
+
 def fetch_kis_index_daily(name: str, start: str, end: str) -> dict:
     """{YYYYMMDD: (open, high, low, close)} of the KIS index `name`
     (_KIS_INDEX_CODES) for the sessions in [start, end] (YYYYMMDD), from

@@ -111,6 +111,59 @@ class TestThreadsUseIt(unittest.TestCase):
         self.assertEqual([c.args[0] for c in history.call_args_list], ["KS11"])     # the index only
 
 
+class TestUniverseUsRowsArePriceMoves(unittest.TestCase):
+    """Trading Universe's US stock rows read the listed closes too (docs/ui.md
+    8.154): JPM's 120D was -8.49 % on the dividend-adjusted closes for a -9.35 %
+    price move, and NVDA's 52-week high 238.86 for a traded 239.24."""
+
+    def test_staged_bulk_frame_serves_the_valuation_history(self):
+        _reset_hist_cache()
+        self.addCleanup(_reset_hist_cache)
+        frame = pl.DataFrame({"Date": [dt.date(2026, 12, 10)], "Close": [100.0]})
+        held = set()
+        dcache.yf_bulk_put(dh.valuation_bulk_key("JPM", "2025-01-01"), frame, held)
+        self.addCleanup(dcache.yf_bulk_release, held)
+        with patch("yfinance.Ticker", side_effect=AssertionError("no request")):
+            self.assertIs(dh.get_valuation_history("JPM", "2025-01-01"), frame)
+        self.assertTrue(dh.has_fresh_history("JPM", "2025-01-01", valuation=True))
+        self.assertFalse(dh.has_fresh_history("JPM", "2025-01-01"))
+
+    def test_single_add_reads_the_listed_closes(self):
+        from data import market
+        listed = pl.DataFrame({"Date": [dt.date(2026, 12, 10), dt.date(2026, 12, 11)], "Close": [330.0, 302.9]})
+        with patch.object(market, "get_valuation_history", return_value=listed) as val, \
+                patch.object(market, "get_historical_data", side_effect=AssertionError("adjusted series")):
+            df, price = market._fetch_us_close("JPM")
+        self.assertIs(df, listed)
+        self.assertEqual(price, 302.9)
+        self.assertEqual(val.call_args.args[0], "JPM")
+
+    def test_tick_reads_them_for_us_stocks_only(self):
+        from threads.universe_threads import UniverseLightweightFetchThread
+        rows = [{"ticker": "JPM", "market": "S&P500", "price": 4e5, "usd_price": 300.0, "currency": "$",
+                 "changes": {}},
+                {"ticker": "005930", "market": "KOSPI", "price": 100.0, "currency": "₩", "changes": {}},
+                {"ticker": "^GSPC", "market": "Index", "is_index": True, "price": 7000.0, "changes": {}}]
+        seen = {}
+
+        def changes(ticker, price, df_pd=None, mode="pct", quote_date=None):
+            seen[ticker] = df_pd
+            return {"1d": 0.0}
+        listed = pl.DataFrame({"Date": [dt.date(2026, 12, 11)], "Close": [302.9]})
+        from data.quotes import Quote
+        with patch("data_fetcher.get_kr_quotes", return_value={"005930": Quote(101.0, 101.0, None, "naver")}), \
+                patch("data_fetcher.fetch_us_quotes", return_value={"JPM": (302.9, None), "^GSPC": (7010.0, None)}), \
+                patch("data_fetcher.get_kr_index_prices", return_value={}), \
+                patch("data_fetcher.attach_market_pulse"), patch("data_fetcher.refresh_close_only_rows"), \
+                patch("data_fetcher.fetch_historical_changes", side_effect=changes), \
+                patch("data_fetcher.get_valuation_history", return_value=listed) as val:
+            UniverseLightweightFetchThread(rows).run()
+        self.assertIs(seen["JPM"], listed)
+        self.assertIsNone(seen["005930"])
+        self.assertIsNone(seen["^GSPC"])
+        self.assertEqual([c.args[0] for c in val.call_args_list], ["JPM"])
+
+
 class TestExDividendLeavesClosedWeeksAlone(unittest.TestCase):
     """The reason for the series: with dividend-adjusted closes every earlier
     close drops at an ex-dividend day and each closed week holding the stock
