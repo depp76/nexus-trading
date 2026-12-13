@@ -98,7 +98,40 @@ def quarter_rows(data: dict) -> list[dict]:
                                                                      ("net_income", ni))},
             "annual_restated": _annual_restated(fq, rev, by.get((fy, 3), {}).get("revenue")),
         })
-    return out
+    return _with_unit_suspects(out, data.get("unit_suspects") or ())
+
+
+def _with_unit_suspects(quarters: list[dict], suspects) -> list[dict]:
+    """An empty quarter for every period whose report was not stored because
+    its amounts looked unit-shifted (data.dart.financials.unit_suspect /
+    bracket_suspect), so the chart and the table show a gap marked
+    "단위 오류" instead of skipping the quarter (대산F&B 2023 Q4 went from Q3
+    straight to the next year; docs/ui.md 8.161). Only between the first and
+    the latest quarter shown: the cards and the header stay on a real report.
+    The statement kind and currency are the quarter's before, so the years
+    around it are not read as a change of basis."""
+    if not quarters or not suspects:
+        return quarters
+    first = (quarters[0]["fiscal_year"], quarters[0]["fiscal_q"])
+    last = (quarters[-1]["fiscal_year"], quarters[-1]["fiscal_q"])
+    have = {(q["fiscal_year"], q["fiscal_q"]) for q in quarters}
+    out = list(quarters)
+    for fy, fq in suspects:
+        if not first < (fy, fq) < last or (fy, fq) in have:
+            continue
+        prev = max((q for q in quarters if (q["fiscal_year"], q["fiscal_q"]) < (fy, fq)),
+                   key=lambda q: (q["fiscal_year"], q["fiscal_q"]))
+        out.append({
+            "fiscal_year": fy, "fiscal_q": fq, "period_end": None,
+            "revenue": None, "revenue_yoy": None, "revenue_qoq": None,
+            "op_income": None, "op_yoy": None, "op_qoq": None, "op_margin": None,
+            "net_income": None, "net_yoy": None, "net_qoq": None, "net_is_owners": prev["net_is_owners"],
+            "turn": None, "derived": False, "lookahead": False, "corrected": False,
+            "rcept_dt": "", "rcept_no": "", "fs_div": prev["fs_div"], "currency": prev["currency"],
+            "ytd": {"revenue": None, "op_income": None, "net_income": None},
+            "annual_restated": False, "unit_suspect": True,
+        })
+    return sorted(out, key=lambda q: (q["fiscal_year"], q["fiscal_q"]))
 
 
 def _annual_restated(fq: int, rev: dict | None, q3: dict | None) -> bool:
@@ -130,6 +163,10 @@ def _quarter_before(key: tuple[int, int], n: int) -> tuple[int, int]:
     return idx // 4, idx % 4 + 1
 
 
+UNIT_SUSPECT_TIP = tr("단위 오류 의심: 보고서 금액이 앞뒤 분기의 100배 이상이라 저장하지 않음",
+                      "unit error suspected: the report's amounts are 100+ times the quarters around it, not stored")
+
+
 def derived_issue(r: dict) -> str | None:
     """Why a computed quarter's figures are doubtful, or None (docs/ui.md 8.125).
 
@@ -140,6 +177,8 @@ def derived_issue(r: dict) -> str | None:
     it rests on a Q3 corrected after the annual report (``lookahead``) or when
     its revenue comes out negative (the annual total below the Q3 cumulative:
     the two filings do not fit together)."""
+    if r.get("unit_suspect"):
+        return UNIT_SUSPECT_TIP
     if not r.get("derived"):
         return None
     if r.get("lookahead"):
@@ -206,6 +245,7 @@ def annual_rows(quarters: list[dict]) -> list[dict]:
                                                                   and vals["revenue"]) else None,
             "turn": _turn(vals["op_income"], prev.get("op_income")),
             "rcept_dt": last["rcept_dt"], "derived": False, "corrected": last["corrected"],
+            "unit_suspect": bool(last.get("unit_suspect")),
             "currency": last["currency"], "fs_div": last["fs_div"], "basis_changed": changed,
         })
     return out

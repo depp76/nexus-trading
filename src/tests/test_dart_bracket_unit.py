@@ -7,8 +7,9 @@ import unittest
 from unittest import mock
 
 from data.dart import financials as fin
+from data.dart import query
 from data.dart.store import SCHEMA_VERSION
-from tests.test_dart_fable_review import CORP, H1, Q1, Q3, _Db
+from tests.test_dart_fable_review import CORP, H1, Q1, Q3, STOCK, _Db
 from tests.test_dart import _is_rows
 
 Q2_2024 = "20240814000002"
@@ -36,6 +37,23 @@ class TestBracketRule(_Db):
         self.assertEqual(self.rows(2024, 2), [])
         self.assertEqual(self.suspects(), [Q2_2024])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM segment_rev").fetchone()[0], 0)
+
+    def test_the_tab_gets_the_period_as_a_marked_gap(self):
+        # docs/ui.md 8.161: the 기업 정보 tab skipped the quarter (대산F&B 2023 Q4).
+        from ui import dart_financials_model as fm
+        self.store(2024, Q1, "3,000,000,000", "20240515000001")
+        self.store(2024, Q3, "3,100,000,000", "20241114000003")
+        self.store(2024, H1, "3,200,000,000,000", Q2_2024)
+        data = query.company_financials(STOCK, conn=self.conn)
+        self.assertEqual(data["unit_suspects"], [(2024, 2)])
+        quarters = fm.quarter_rows(data)
+        self.assertEqual([(q["fiscal_year"], q["fiscal_q"], q.get("unit_suspect", False)) for q in quarters],
+                         [(2024, 1, False), (2024, 2, True), (2024, 3, False)])
+        gap = quarters[1]
+        self.assertIsNone(gap["revenue"])
+        self.assertEqual(gap["fs_div"], quarters[0]["fs_div"])
+        self.assertTrue(fm.derived_issue(gap).startswith("단위 오류"))
+        self.assertEqual(fm.kpis(quarters)["quarter"], (2024, 3))
 
     def test_a_late_receipt_between_two_small_ones_is_not_stored(self):
         self.store(2024, Q1, "3,000,000,000", "20240515000001")

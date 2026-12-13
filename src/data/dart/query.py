@@ -584,8 +584,10 @@ def company_financials(code: str, conn: sqlite3.Connection | None = None,
     the company, its quarterly rows (get_financials, all metrics), its segment
     rows, the segment check status per period, segment names that do not run
     through the years and the user's own segment_map rows, the receipts that
-    are corrections, and the last collection run. None when the stock is not
-    in dart.db (or there is no dart.db yet)."""
+    are corrections, the periods with nothing stored because their amounts
+    looked unit-shifted (``unit_suspects``, docs/ui.md 8.161), and the last
+    collection run. None when the stock is not in dart.db (or there is no
+    dart.db yet)."""
     from data.dart.segments import unmatched_codes
     with _reader(conn, db_path) as db:
         if db is None:
@@ -600,9 +602,14 @@ def company_financials(code: str, conn: sqlite3.Connection | None = None,
         newest = segment_periods(corp, conn=db)
         seg_status = {k: (v["status"], v["source"]) for k, v in newest.items()}
         state = dict(db.execute("SELECT key, value FROM sync_state WHERE key IN ('last_run', 'last_run_status')"))
+        rows = get_financials(corp, conn=db)
+        shown = {(r["fiscal_year"], r["fiscal_q"]) for r in rows}
         out = {
             "company": dict(comp) if comp else {"corp_code": corp},
-            "rows": get_financials(corp, conn=db),
+            "rows": rows,
+            "unit_suspects": sorted({(r[0], r[1]) for r in db.execute(
+                "SELECT fiscal_year, fiscal_q FROM fin_issue WHERE corp_code = ? AND kind = 'unit_suspect'",
+                (corp,))} - shown),
             "segments": _segment_rows(db, corp, newest, True),
             "segment_status": seg_status,
             "unmatched": unmatched_codes(db, corp),

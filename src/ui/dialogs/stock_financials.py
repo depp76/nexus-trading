@@ -585,9 +585,13 @@ class StockFinancialsTab(QWidget):
             if r in other:
                 continue
             if r["revenue"] is None:
-                if self._mode == "q" and r.get("annual_restated"):
-                    # No Q4 revenue: the annual report restated the year (docs/ui.md 8.145).
-                    ax.annotate(tr("연간 재작성", "Annual restated"), xy=(x, 0.02),
+                # No revenue: the annual report restated the year (docs/ui.md 8.145),
+                # or the report's amounts looked unit-shifted and were not stored (8.161).
+                mark = (tr("단위 오류", "Unit error") if r.get("unit_suspect")
+                        else tr("연간 재작성", "Annual restated") if self._mode == "q" and r.get("annual_restated")
+                        else None)
+                if mark:
+                    ax.annotate(mark, xy=(x, 0.02),
                                 xycoords=("data", "axes fraction"), ha="center", va="bottom", rotation=90,
                                 fontsize=FONT_CAPTION, color=TEXT_MUTED)
                 continue
@@ -789,6 +793,8 @@ class StockFinancialsTab(QWidget):
             parts.append(tr("기준 변경", "basis changed"))
         if r.get("annual_restated"):
             parts.append(tr("연간 재작성", "annual restated"))
+        if r.get("unit_suspect"):
+            parts.append(tr("단위 오류", "unit error"))
         turn = r.get("turn")
         color = None
         if turn in fm.TURN_LABELS:
