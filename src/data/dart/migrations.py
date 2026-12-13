@@ -22,7 +22,8 @@ import sqlite3
 from data.dart import filings as fil
 from data.dart.filings import is_attachment_only
 from data.dart.financials import (
-    derive_q4, derive_short_years, drop_foreign_period_rows, drop_unit_suspects, fix_cumulative_quarters,
+    derive_q4, derive_short_years, drop_bracket_suspects, drop_foreign_period_rows, drop_unit_suspects,
+    fix_cumulative_quarters,
     has_fin_raw, release_unit_suspects,
 )
 from data.dart.segments.candidates import Candidate
@@ -184,6 +185,11 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
                 "SELECT DISTINCT corp_code, fiscal_year FROM fin_std WHERE fiscal_q = 4 AND metric = 'revenue' "
                 "AND COALESCE(derived, 0) IN (1, 2) AND value_q < 0").fetchall():
             derive_q4(conn, corp, year)
+    if old is not None and old < 24:
+        # 24 (2026-12-13, review fable dart #2 / #5, docs/ui.md 8.158): receipts a
+        # thousand times above the receipts around them are taken out (the
+        # bracket rule), and unit-suspect receipts lose their segment readings.
+        drop_bracket_suspects(conn)
     if old is not None and old < 2:
         conn.execute("DELETE FROM fin_fetch WHERE status = 'no_data'")
     if old is not None and old < 3:
