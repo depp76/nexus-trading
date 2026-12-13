@@ -407,11 +407,25 @@ def _q4_value(conn, metric, value, rcept_no, corp_code, fiscal_year):
     restated): it is stored empty with a ``q4_negative_revenue`` issue, so no
     YoY, margin or trailing sum is built on it (review fable 2026-12-12 #12,
     docs/ui.md 8.144). A negative operating or net income is a loss, a real
-    figure, and is kept."""
+    figure, and is kept -- but not one from the same pair: _empty_restated_q4
+    empties the version's other metrics after it (docs/ui.md 8.159)."""
     if metric == "revenue" and value is not None and value < 0:
         record_issue(conn, rcept_no, corp_code, fiscal_year, 4, "q4_negative_revenue", f"{value:g}")
         return None
     return value
+
+
+def _empty_restated_q4(conn, corp_code: str, fiscal_year: int) -> None:
+    """Every metric of a Q4 version whose revenue pair does not fit (a
+    q4_negative_revenue issue under its receipt) is stored empty: operating
+    and net income are annual minus Q3 cumulative from the same two filings
+    that do not fit together, so they are artefacts too (review fable
+    2026-12-13 dart #3, docs/ui.md 8.159; 다이나맥 2024 showed a Q4 operating
+    profit of +39억 from an annual of -49억 restated against a Q3 of -88억)."""
+    conn.execute(
+        "UPDATE fin_std SET value_q = NULL WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 "
+        "AND rcept_no IN (SELECT rcept_no FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? "
+        "AND fiscal_q = 4 AND kind = 'q4_negative_revenue')", (corp_code, fiscal_year, corp_code, fiscal_year))
 
 
 def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
@@ -485,6 +499,7 @@ def derive_q4(conn, corp_code: str, fiscal_year: int) -> None:
              _q4_value(conn, q["metric"], annual["value_ytd"] - q["value_ytd"], q["rcept_no"], corp_code, fiscal_year),
              annual["value_ytd"], DERIVED_LATER_Q3, q["rcept_no"], q["rcept_dt"], q["currency"]))
         record_issue(conn, q["rcept_no"], corp_code, fiscal_year, 4, "q4_uses_later_q3", q["metric"])
+    _empty_restated_q4(conn, corp_code, fiscal_year)
 
 
 def _last_quarter(conn, corp_code, fiscal_year) -> int:

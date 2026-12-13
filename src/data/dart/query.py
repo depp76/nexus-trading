@@ -327,7 +327,7 @@ ISSUE_LABELS = {
     "owners_from_net_income": "비지배지분 없음: 지배주주순이익 = 순이익",
     "q4_uses_later_q3": "4분기 계산에 사업보고서 이후 정정된 3분기 사용",
     "unit_suspect": "금액 단위 오류 의심: 저장 안 함",
-    "q4_negative_revenue": "4분기 계산 매출 음수 (연간 < 3분기 누적): 비움",
+    "q4_negative_revenue": "4분기 계산 매출 음수 (연간 < 3분기 누적): 4분기 전체 비움",
     "original_unreadable": "수집 전에 정정된 보고서의 원본 원문에 손익계산서 없음: 원본 수치 없음",
 }
 
