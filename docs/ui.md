@@ -3118,3 +3118,26 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
   합친 머리글은 날짜 · 총자산 둘. 값 · 툴팁("2025년 1주차 기준") · 정렬 · 스냅샷 · Dashboard는 그대로(`ui/assets_tab.py` `COLUMNS` / `_GROUPS` / `_MERGED`만).
 - 주간 표에 누적 MWR 칸은 넣지 않는다(같은 날 검토, 사용자 결정): 표는 KOSPI(입출금 없는 시간가중)와 비교하는 표이고, MWR은 Dashboard KPI · 누적 수익률 차트에 있다.
 - 테스트: `test_assets_trend_calc.py` `test_vs_kospi_sits_in_the_cumulative_group_after_twr`.
+
+### 8.156 보유 종목은 KRX 종가로 평가 · 손익 분해 월별 표 "평가 손익 증감" (2026-12-13, 사용자 지시)
+
+- **요청**: 손익 분해 검토 뒤 — 실현 · 평가 손익의 기준 점검, 월별 표의 평가 손익은 이름만 바꾸고, 평가는 KRX 종가로.
+- **실현 손익의 기준(그대로)**: 로트별 선입선출(`portfolio/kis_sync` 매도는 오래된 매수부터), 매도 순액(수수료 · 세금 뺀) − 그 로트 매수 금액(수수료 포함)의 매도 비율만큼.
+  KIS 기간별매매손익(`TTTC8715R`)은 이동평균 단가이고 매수 수수료를 매수일 손익으로 잡는다. 97건 전체를 이동평균으로 다시 계산해도 연도 · 종목별로 1원도
+  다르지 않다(값이 다른 로트를 일부만 판 적이 없음). 9-13 이후 KIS 669,947 vs 앱 671,183 — 보유 중인 로트의 매수 수수료 1,236원의 시점 차이뿐.
+- **월별 표 칸 이름**: `평가 손익` → `평가 손익 증감`(값은 그대로: 그달 말 평가 손익 − 전달 말). 매도한 달에는 쌓인 평가 이익이 실현 손익으로 옮겨 가며
+  크게 음수가 된다 — 2026-07: 실현 +1억 717만, 평가 −2억 2,244만(6월 말 보유 7로트의 평가 이익 2억 2,375만이 빠짐), 그달 손익 −1억 1,527만(7월 급락,
+  KOSPI 8,476 → 5,594). 종목별 표는 `평가 손익`(지금 보유분) 그대로.
+- **평가 종가를 KRX로**(8.106 · 8.107의 통합 가격을 바꿈): Naver 일봉은 2026-09-14부터 KRX + NXT 통합 종가라, 보유 종목의 평가는 KIS의 KRX 전용 일봉(`J`)으로.
+  - `history.get_valuation_history(code, start, krx=True)`: `COMBINED_BARS_FROM`(2026-09-14)부터의 봉을 `raw_prices.get_kis_daily_history(code, 그날, market="J")`로 바꾼다
+    (`_HIST_CACHE` 키 `(code, 그날, "krx")`). KIS가 그날 봉이 없으면 Naver 봉, KIS가 실패하면 Naver 통합 봉 그대로(경고 기록).
+  - `AssetTrendThread.krx_valued`: 그날 이후 보유한 로트가 있는 KR 종목만 KIS에 묻는다(그 전에 판 종목은 Naver 봉이 이미 KRX).
+  - 오늘 값: Total Asset `_overlay_live`, Trading History `PositionPriceFetchThread` · `RealtimePriceThread`가 `get_kr_prices(..., nxt=False)` —
+    정규장에는 KRX 현재가, 그 밖에는 KRX 종가. Universe · MA 차트 · 전략은 그대로 통합(8.106).
+  - 남는 차이: History의 1주 · 2주 · 1개월 변화는 통합 일봉 기준(지표, 평가 아님).
+- **KIS 잔고 화면의 현재가는 종가가 아니다**(검토 중 확인): 일요일 조회에서 SK하이닉스 1,165,000 · 삼성전자 175,900 · HMM 23,800 — 12-11 KRX 종가
+  1,194,000 · 179,500 · 23,900가 아니라 그날 장중 가격(삼성전자는 그날 저가). 주말의 KIS 평가액은 대조 기준으로 쓰지 않는다.
+  12-11은 SK하이닉스 · 삼성전자의 KRX · 통합 · NXT 종가가 같고 HMM만 KRX 23,900 / 통합 23,850이 달랐다(12-09 · 12-10은 SK하이닉스도 달랐음).
+- **적용 결과**: 12-13 주식 8,659,500 → 8,664,500(HMM 23,850 → 23,900). 닫힌 주 2026-W49(12-04)의 주식이 6,667,500 → 6,591,000으로 바뀌어 스냅샷 차이로
+  표시된다 — `마감 갱신`으로 새 기준을 저장.
+- 테스트: `test_valuation_history.py` `TestKrxClosesForHoldings`, `test_nxt_prices.py`(History · Total Asset은 `nxt=False`), `test_review_2026_12_07_codex.py`(휴장일에도 KRX 종가).

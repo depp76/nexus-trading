@@ -400,7 +400,7 @@ class TestAssetTrendAtOnce(unittest.TestCase):
         meet = _together(3)
         seen = {}
 
-        def history_of(ticker, start):
+        def history_of(ticker, start, krx=False):
             meet()
             seen[ticker] = history._KIS_FALLBACK.get()
             return _frame([float(len(ticker)), 1.0])
@@ -414,7 +414,7 @@ class TestAssetTrendAtOnce(unittest.TestCase):
         self.assertEqual(got["r"]["fx"], {"2026-01-05": 1400.0})
 
     def test_a_failed_history_is_still_the_run_s_error(self):
-        def history_of(ticker, start):
+        def history_of(ticker, start, krx=False):
             if ticker == "B":
                 raise RuntimeError("boom")
             return _frame([1.0])

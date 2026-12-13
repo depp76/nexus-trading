@@ -133,16 +133,18 @@ def _get_daily_prices(ticker: str, start: date, end: date | None, max_date: date
     return rows_to_frame([rows[d] for d in sorted(rows)])
 
 
-def get_kis_daily_history(ticker: str, start: str) -> pl.DataFrame:
+def get_kis_daily_history(ticker: str, start: str, market: str = "UN") -> pl.DataFrame:
     """Split-adjusted daily bars of a KRX code from `start` (YYYY-MM-DD) to
     today, shaped like naver._fast_kr_history's frame (Date, Open, High, Low,
-    Close, Volume as floats): data.history's fallback when Naver gives nothing
-    (docs/ui.md 8.104). The combined KRX + NXT bars (market "UN"), as Naver's
-    are (8.106). Today's bar is the session so far. Raises a KIS_ERRORS
-    member when a page fails."""
+    Close, Volume as floats). `market` "UN" (KRX + NXT combined, as Naver's
+    bars are since 2026-09-14, docs/ui.md 8.106) is data.history's fallback
+    when Naver gives nothing (8.104); "J" (KRX alone) is the holdings'
+    valuation close (8.156). Today's bar is the session so far. Raises a
+    KIS_ERRORS member when a page fails."""
     first = date.fromisoformat(start)
-    # "UN" (KRX + NXT): Naver's daily bars are the combined ones since 2026-09-14 (docs/ui.md 8.106).
-    df = _get_daily_prices(ticker, first, None, date.today(), pause=0.0, adjusted=True, attempts=2, market_div="UN")
+    df = _get_daily_prices(ticker, first, None, date.today(), pause=0.0, adjusted=True, attempts=2,
+                           market_div=market)
     if df.is_empty():
         return pl.DataFrame()
-    return df.select("Date", *(pl.col(c).cast(pl.Float64) for c in ("Open", "High", "Low", "Close", "Volume")))
+    return df.select(pl.col("Date").cast(pl.Date),
+                     *(pl.col(c).cast(pl.Float64) for c in ("Open", "High", "Low", "Close", "Volume")))

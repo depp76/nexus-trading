@@ -133,7 +133,10 @@ _MERGED = (COL["date"], COL["total"])
 _PART_LABELS = {"realized": tr("실현 손익", "Realized"), "unrealized": tr("평가 손익", "Unrealized"),
                 "dividend": tr("배당", "Dividends"), "interest": tr("예탁금 이자", "Deposit Interest"),
                 "cma_interest": tr("CMA 이자", "CMA Interest"), "other": tr("기타", "Other")}
-PL_COLUMNS = [tr("월", "Month"), *(_PART_LABELS[k] for k in PL_PARTS), tr("합계", "Total")]
+# The month table's unrealized is the month's change (a sale's gain moves to
+# realized), so it is named so there (user direction 2026-12-13, docs/ui.md 8.156).
+_MONTH_LABELS = {**_PART_LABELS, "unrealized": tr("평가 손익 증감", "Unrealized Change")}
+PL_COLUMNS = [tr("월", "Month"), *(_MONTH_LABELS[k] for k in PL_PARTS), tr("합계", "Total")]
 STOCK_COLUMNS = [tr("종목", "Stock"), tr("코드", "Code"), _PART_LABELS["realized"], _PART_LABELS["unrealized"],
                  _PART_LABELS["dividend"], tr("합계", "Total")]
 
