@@ -190,7 +190,7 @@ class TestLookupIndexes(unittest.TestCase):
     def test_the_lookups_use_the_indexes(self):
         conn = migrations.connect(self.db)
         self.addCleanup(conn.close)
-        self.assertEqual(store.SCHEMA_VERSION, 24)   # 24: docs/ui.md 8.158
+        self.assertEqual(store.SCHEMA_VERSION, 25)   # 25: docs/ui.md 8.159
         self.assertIn("ix_fin_issue_period", self._plan(
             conn, "DELETE FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = 4 AND kind IN (?, ?)",
             ("C", 2025, "a", "b")))

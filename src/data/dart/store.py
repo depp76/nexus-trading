@@ -77,7 +77,9 @@ import sqlite3
 # 24 (2026-12-13, review fable dart #2 / #5, docs/ui.md 8.158): receipts more than 100 times both
 #   receipts of other periods around them (amounts typed in won under a thousand-won caption) lose
 #   their rows (financials.drop_bracket_suspects); unit-suspect receipts lose their segment rows.
-SCHEMA_VERSION = 24
+# 25 (2026-12-13, review fable dart #3, docs/ui.md 8.159): a Q4 version with a q4_negative_revenue
+#   issue stores every metric's value_q empty, not only the revenue (financials._empty_restated_q4).
+SCHEMA_VERSION = 25
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS company (

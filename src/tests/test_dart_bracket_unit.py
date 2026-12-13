@@ -55,7 +55,7 @@ class TestBracketRule(_Db):
         self.assertEqual(self.suspects(), [])
 
     def test_the_schema_24_migration_takes_stored_ones_out(self):
-        self.assertEqual(SCHEMA_VERSION, 24)
+        self.assertGreaterEqual(SCHEMA_VERSION, 24)
         with mock.patch.object(fin, "BRACKET_RATIO", 1e9):          # stored as a collector before 24 did
             self.store(2024, Q1, "3,000,000,000", "20240515000001")
             self.store(2024, H1, "3,200,000,000,000", Q2_2024)

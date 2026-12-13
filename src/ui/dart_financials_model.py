@@ -145,8 +145,9 @@ def derived_issue(r: dict) -> str | None:
     if r.get("lookahead"):
         return tr("사업보고서 이후 정정된 3분기로 계산", "computed from a Q3 corrected after the annual report")
     if r.get("annual_restated"):
-        return tr("연간 재작성: 연간 매출 < 3분기 누적이라 4분기 매출을 계산할 수 없음",
-                  "annual restated: the annual revenue is below the Q3 cumulative, so there is no Q4 revenue")
+        return tr("연간 재작성: 연간 매출 < 3분기 누적이라 4분기 매출 · 이익을 계산할 수 없음",
+                  "annual restated: the annual revenue is below the Q3 cumulative, so there is no Q4 revenue "
+                  "or profit")
     if r.get("revenue") is not None and r["revenue"] < 0:
         return tr("계산 매출이 음수 (연간 < 3분기 누적)", "computed revenue is negative (annual < Q3 cumulative)")
     return None

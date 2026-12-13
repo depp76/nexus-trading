@@ -185,6 +185,13 @@ def _migrate(conn: sqlite3.Connection, old: int | None) -> None:
                 "SELECT DISTINCT corp_code, fiscal_year FROM fin_std WHERE fiscal_q = 4 AND metric = 'revenue' "
                 "AND COALESCE(derived, 0) IN (1, 2) AND value_q < 0").fetchall():
             derive_q4(conn, corp, year)
+    if old is not None and 20 <= old < 25:
+        # 25 (2026-12-13, review fable dart #3, docs/ui.md 8.159): a Q4 whose
+        # revenue pair does not fit loses its operating and net income too
+        # (below 20 the step above derives those years again).
+        for corp, year in conn.execute(
+                "SELECT DISTINCT corp_code, fiscal_year FROM fin_issue WHERE kind = 'q4_negative_revenue'").fetchall():
+            derive_q4(conn, corp, year)
     if old is not None and old < 24:
         # 24 (2026-12-13, review fable dart #2 / #5, docs/ui.md 8.158): receipts a
         # thousand times above the receipts around them are taken out (the

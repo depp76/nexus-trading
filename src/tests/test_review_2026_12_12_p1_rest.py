@@ -199,13 +199,16 @@ class TestNegativeQ4Revenue(_Db):
                                   add={"rev": "150", "op": "12", "ni": "6", "own": "5"}))
         fin.store_period(conn, SAMSUNG, 2025, "11011", "CFS", _is_rows("130", "10", "4", "4", "20260310000002"))
         self.assertEqual(self._q4(conn, "revenue"), [(None, 1)])
-        self.assertEqual(self._q4(conn, "op_income"), [(-2.0, 1)])      # a loss is a real Q4 figure
+        # Not from the pair that does not fit either (review fable 2026-12-13 dart #3, docs/ui.md 8.159).
+        self.assertEqual(self._q4(conn, "op_income"), [(None, 1)])
+        self.assertEqual(self._q4(conn, "net_income"), [(None, 1)])
         self.assertEqual(self._issues(conn), [("20260310000002", 4, "q4_negative_revenue")])
         rows = [r for r in query.get_financials(SAMSUNG, conn=conn) if r["fiscal_q"] == 4]
         self.assertEqual({r["metric"]: r["value_q"] for r in rows}["revenue"], None)
         # A later annual that fits again clears the issue.
         fin.store_period(conn, SAMSUNG, 2025, "11011", "CFS", _is_rows("190", "10", "4", "4", "20260310000002"))
         self.assertEqual(self._q4(conn, "revenue"), [(40.0, 1)])
+        self.assertEqual(self._q4(conn, "op_income"), [(-2.0, 1)])      # a loss is a real Q4 figure
         self.assertEqual(self._issues(conn), [])
 
     def test_a_later_q3_above_the_annual_stores_no_revenue(self):
@@ -215,6 +218,7 @@ class TestNegativeQ4Revenue(_Db):
                          _is_rows("50", "3", "2", "2", "20250620000009",
                                   add={"rev": "150", "op": "9", "ni": "6", "own": "5"}))
         self.assertEqual(self._q4(conn, "revenue"), [(None, 1), (None, 2)])
+        self.assertEqual(self._q4(conn, "op_income"), [(None, 1), (None, 2)])   # no Q3 known at the annual; the late pair does not fit
         self.assertEqual(self._issues(conn), [("20250620000009", 4, "q4_negative_revenue")])
 
     def test_the_migration_empties_the_stored_negative_rows(self):
@@ -231,8 +235,23 @@ class TestNegativeQ4Revenue(_Db):
         conn.close()
         again = self._connect()
         self.assertEqual(self._q4(again, "revenue"), [(None, 1)])
-        self.assertEqual(self._q4(again, "op_income"), [(-2.0, 1)])
+        self.assertEqual(self._q4(again, "op_income"), [(None, 1)])
         self.assertEqual(self._issues(again), [("20260310000002", 4, "q4_negative_revenue")])
+
+    def test_the_schema_25_migration_empties_the_profit_of_a_restated_q4(self):
+        conn = self._connect()
+        fin.store_period(conn, SAMSUNG, 2025, "11014", "CFS",
+                         _is_rows("50", "3", "2", "2", "20251114000001",
+                                  add={"rev": "150", "op": "12", "ni": "6", "own": "5"}))
+        fin.store_period(conn, SAMSUNG, 2025, "11011", "CFS", _is_rows("130", "10", "4", "4", "20260310000002"))
+        # What schema 24 left: the revenue empty, the profit from the same pair kept.
+        conn.execute("UPDATE fin_std SET value_q = -2 WHERE fiscal_q = 4 AND metric = 'op_income'")
+        store.set_state(conn, "schema_version", "24")
+        conn.commit()
+        conn.close()
+        again = self._connect()
+        self.assertEqual(self._q4(again, "op_income"), [(None, 1)])
+        self.assertEqual(self._q4(again, "revenue"), [(None, 1)])
 
 
 if __name__ == "__main__":
