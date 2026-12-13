@@ -888,3 +888,30 @@ class TestRegroupedSegmentsAreNotDifferenced(unittest.TestCase):
         values = {s["name"]: s["values"] for s in view["segments"]}
         self.assertEqual(values["A"], [10, 11])
         self.assertEqual(values["B"], [8, 6])
+
+
+class TestUnitSuspectGap(unittest.TestCase):
+    """docs/ui.md 8.161: a period not stored for its unit error is an empty,
+    marked quarter between real ones -- never the first or the latest."""
+
+    @staticmethod
+    def _rev(fy, fq):
+        return {"fiscal_year": fy, "fiscal_q": fq, "metric": "revenue", "value_q": 10.0, "value_ytd": 10.0 * fq,
+                "fs_div": "CFS", "currency": "KRW", "derived": 0, "rcept_no": f"r{fy}{fq}",
+                "rcept_dt": f"{fy}-05-15", "period_end": f"{fy}-0{3 * fq}", "yoy": None, "qoq": None, "turn": None}
+
+    def test_only_inner_gaps_and_the_year_row_says_so(self):
+        from ui import dart_financials_model as fm
+        rows = [self._rev(2023, q) for q in (1, 2, 3)] + [self._rev(2024, 1)]
+        data = {"rows": rows, "unit_suspects": [(2022, 4), (2023, 4), (2024, 2)]}
+        quarters = fm.quarter_rows(data)
+        self.assertEqual([(q["fiscal_year"], q["fiscal_q"]) for q in quarters if q.get("unit_suspect")], [(2023, 4)])
+        years = {y["fiscal_year"]: y for y in fm.annual_rows(quarters)}
+        self.assertTrue(years[2023]["unit_suspect"])
+        self.assertIsNone(years[2023]["revenue"])
+        self.assertFalse(years[2024]["unit_suspect"])
+        self.assertFalse(years[2024]["basis_changed"])
+
+    def test_the_note_cell(self):
+        from ui.dialogs.stock_financials import StockFinancialsTab
+        self.assertIn("단위 오류", StockFinancialsTab._note({"unit_suspect": True})[0])
