@@ -423,6 +423,23 @@ class DroppedConnectionRetry(urllib3.util.Retry):
         return super().increment(method, url, response, error, _pool, _stacktrace)
 
 
+class _RetryNoticeAsInfo(logging.Filter):
+    """urllib3 logs each retry as a WARNING ("Retrying (...) after connection
+    broken by ..."). A DroppedConnectionRetry's is expected -- a few a tick at
+    the 60 s update -- so it goes to app.log as INFO and stays off the console
+    (WARNING and above, main.setup_logging; docs/ui.md 8.165). Every other
+    urllib3 warning (a full pool, another session's retries) keeps its level."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (record.levelno == logging.WARNING and isinstance(record.args, tuple) and record.args
+                and isinstance(record.args[0], DroppedConnectionRetry)):
+            record.levelno, record.levelname = logging.INFO, "INFO"
+        return True
+
+
+logging.getLogger("urllib3.connectionpool").addFilter(_RetryNoticeAsInfo())
+
+
 def dropped_connection_retry() -> DroppedConnectionRetry:
     """GET only, at once (no back-off), never on a reply's status."""
     return DroppedConnectionRetry(total=1, connect=1, read=1, status=0, other=0, redirect=0,

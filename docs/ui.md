@@ -3320,3 +3320,15 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
   - `data.quotes._error_text`: KIS의 실패만 `kis_error_text`로, 다른 공급자는 `ConnectionError: ...`처럼 예외 이름과 내용으로 적는다.
 - 테스트: `test_naver_retry.py`(로컬 서버가 재사용 연결을 끊으면 새 연결로 성공, 재시도 없으면 실패, 읽기 시간 초과는 한 번뿐, GET만 · 한 번만),
   `test_quotes.py` `test_a_naver_failure_is_logged_as_naver_s`
+
+### 8.165 Naver 재시도 알림은 INFO · 실패한 시세 묶음은 이유를 남김 (2026-12-14, 사용자 지시)
+
+- **확인(8.164 적용 뒤, 17:09~17:31 저녁 21분)**: market_pulse 실패 0건(직전 19분은 6건). 끊긴 연결 재시도 8건은 모두 틱 시작 시각이었다.
+  시세 묶음 실패는 1건 남았다(17:25:52, 바로 앞에 같은 틱의 재시도 2건). 그 이유는 DEBUG 수준이라 남지 않았다.
+- **변경**
+  - urllib3는 재시도마다 `WARNING Retrying (...) after connection broken by ...`을 남긴다. `DroppedConnectionRetry`의 것만 INFO로 낮춘다
+    (`data.cache._RetryNoticeAsInfo`, `urllib3.connectionpool` 로거의 필터). `app.log`에는 남고 콘솔(WARNING 이상)에는 나오지 않는다.
+    다른 urllib3 경고(연결 풀이 가득 참, 다른 세션의 재시도)는 WARNING 그대로다.
+  - `naver.fetch_naver_realtime_quotes`의 "n of m chunks failed" 줄에 첫 실패의 예외 이름과 내용(160자까지)을 붙인다:
+    `(first: ConnectionError: ...)`.
+- 테스트: `test_naver_retry.py` `TestRetryLogs` 3개

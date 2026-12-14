@@ -267,7 +267,11 @@ def fetch_naver_realtime_quotes(tickers: list, nxt: bool = False, failed: list |
     if errors and not answered and not results:
         raise errors[0]
     if errors:
-        logger.info("Naver realtime prices: %d of %d chunks failed", len(errors), len(chunks))
+        # The first failure's reason (docs/ui.md 8.165): it was only at DEBUG, so a
+        # failed chunk in app.log could not be told from a dropped connection or a 5xx.
+        first = errors[0]
+        reason = f"{type(first).__name__}: {str(first)[:160]}" if str(first) else type(first).__name__
+        logger.info("Naver realtime prices: %d of %d chunks failed (first: %s)", len(errors), len(chunks), reason)
         if failed is not None:
             failed.extend(lost)
     return results
