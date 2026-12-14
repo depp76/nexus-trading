@@ -129,6 +129,15 @@ def _chain(feed: str, calls: dict, wanted: int):
     return {}, None
 
 
+def _error_text(provider: str, e: BaseException) -> str:
+    """One line for a provider's failure. kis_error_text words every network
+    error as KIS's ("KIS connection failed"), so a Naver failure read as KIS's
+    in app.log (docs/ui.md 8.164): only KIS's own errors go through it."""
+    if provider == "kis":
+        return kis.kis_error_text(e)
+    return kis._without_query(f"{type(e).__name__}: {e}") if str(e) else type(e).__name__
+
+
 def _call_provider(feed: str, i: int, name: str, calls: dict, wanted: int):
     """One provider's turn in _chain: (answer, name) when it answered, else None
     (its failure recorded, unless it was a single code it had no quote for)."""
@@ -138,7 +147,7 @@ def _call_provider(feed: str, i: int, name: str, calls: dict, wanted: int):
     try:
         got = calls[name]()
     except _PROVIDER_ERRORS as e:
-        logger.info("[quotes] %s %s failed: %s", feed, name, kis.kis_error_text(e))
+        logger.info("[quotes] %s %s failed: %s", feed, name, _error_text(name, e))
         got, raised = {}, True
     if not got and not raised and wanted == 1:
         return None
