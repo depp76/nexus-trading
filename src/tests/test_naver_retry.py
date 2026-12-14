@@ -1,8 +1,10 @@
 """tests/test_naver_retry.py — the Naver session tries a GET once more on a new
 connection when the server had closed the pooled one (docs/ui.md 8.164)."""
+import logging
 import socket
 import threading
 import unittest
+from unittest.mock import MagicMock, patch
 
 import requests
 import urllib3
@@ -107,6 +109,42 @@ class TestDroppedConnectionRetry(unittest.TestCase):
     def test_the_naver_session_has_it(self):
         self.assertIsInstance(_NAVER_SESSION.get_adapter("https://m.stock.naver.com").max_retries,
                               DroppedConnectionRetry)
+
+
+class TestRetryLogs(unittest.TestCase):
+    """8.165: the retry notice is INFO, the failed chunk names its reason."""
+
+    def test_the_retry_notice_is_info(self):
+        _server = _DroppingServer()
+        self.addCleanup(_server.close)
+        url = f"http://127.0.0.1:{_server.port}/"
+        s = _session(dropped_connection_retry())
+        s.get(url, timeout=2)
+        with self.assertLogs("urllib3.connectionpool", "DEBUG") as logs:
+            s.get(url, timeout=2)
+        notices = [r for r in logs.records if r.getMessage().startswith("Retrying")]
+        self.assertEqual([r.levelname for r in notices], ["INFO"])
+
+    def test_other_urllib3_warnings_keep_their_level(self):
+        with self.assertLogs("urllib3.connectionpool", "WARNING") as logs:
+            logging.getLogger("urllib3.connectionpool").warning("Retrying (%r) after ...", urllib3.util.Retry(1))
+            logging.getLogger("urllib3.connectionpool").warning("Connection pool is full, discarding connection")
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "WARNING"])
+
+    def test_a_failed_chunk_names_its_reason(self):
+        from data.collectors import naver
+        ok = MagicMock()
+        ok.json.return_value = {"datas": [{"itemCode": "005930", "closePrice": "100"}]}
+
+        def get(url, timeout):
+            if "000660" in url:
+                raise requests.ConnectionError("Connection aborted.")
+            return ok
+        codes = ["005930"] + [f"{i:06d}" for i in range(1, 50)] + ["000660"]
+        with patch.object(naver._NAVER_SESSION, "get", side_effect=get), \
+                self.assertLogs("data.collectors.naver", "INFO") as logs:
+            naver.fetch_naver_realtime_quotes(codes)
+        self.assertIn("1 of 2 chunks failed (first: ConnectionError: Connection aborted.)", logs.output[-1])
 
 
 if __name__ == "__main__":
