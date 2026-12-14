@@ -203,9 +203,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
         # Real-time price refresh is driven solely by MainWindow's global 60s
         # auto-update timer (UniverseTab.auto_lightweight_tick ->
-        # _start_realtime_price_update), so the "Auto Update" checkbox really
-        # does stop KIS/Yahoo polling. This tab used to run its own unconditional
-        # QTimer on top of that (roadmap 6-1b).
+        # _start_realtime_price_update); that timer always runs (docs/ui.md 8.162).
+        # This tab used to run its own QTimer on top of it (roadmap 6-1b).
         self._rt_price_thread = None
 
     _SETTINGS_KEYS = ("principal", "deposit", "withdrawal", "cma", "cma_principal")

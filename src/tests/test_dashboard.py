@@ -591,6 +591,22 @@ class TestMainWindowWiring(unittest.TestCase):
             show.assert_called_once()
         self.assertIn("차트", w.dashboard_tab._message.text())
 
+    def test_auto_update_always_runs(self):
+        """8.162: no 자동 갱신 check box; the 60 s timer runs from the start and a
+        language switch's state (old ones with "auto_refresh" included) keeps it on."""
+        import main
+        from PyQt6.QtWidgets import QCheckBox
+        w = main.MainWindow(initial_refresh=False, run_backup=False)
+        self.addCleanup(w.close)
+        self.assertTrue(w.global_auto_timer.isActive())
+        self.assertEqual(w.global_auto_timer.interval(), main.MainWindow.AUTO_REFRESH_MS)
+        self.assertFalse(hasattr(w, "auto_refresh_cb"))
+        self.assertFalse(any("갱신" in cb.text() for cb in w._status_corner.findChildren(QCheckBox)))
+        state = w.export_state()
+        self.assertNotIn("auto_refresh", state)
+        w.import_state({**state, "auto_refresh": False})
+        self.assertTrue(w.global_auto_timer.isActive())
+
     def test_history_row_opens_the_chart(self):
         """8.138: a held stock's chart opens from its Universe row, or from the
         trade's own name and market when the Universe does not list it."""

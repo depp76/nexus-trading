@@ -246,16 +246,15 @@ def remember_splitter(splitter, key: str, default_sizes: list[int]) -> None:
 # ---------------------------------------------------------------------------
 # Header refresh status (docs/ui.md 1.10 / 8.4 / 8.7)
 # ---------------------------------------------------------------------------
-def refresh_state(enabled: bool, last_sync, last_failure, now, interval_ms: int, fallback: str = "") -> tuple:
+def refresh_state(last_sync, last_failure, now, interval_ms: int, fallback: str = "") -> tuple:
     """State of the header's auto-refresh dot: (kind, tooltip), kind one of
-    "off", "waiting", "failed", "late", "fallback", "ok". `last_failure` is the active
+    "waiting", "failed", "late", "fallback", "ok" (no "off" since 8.162: the
+    60-second update always runs). `last_failure` is the active
     failure as (datetime, reason) or None -- MainWindow clears each source's
     failure on that source's next success (docs/ui.md 8.8). "late" = no
     update for more than two intervals. `fallback`: a line saying which
     quotes come from a fallback provider (data.quotes, 8.102) -- updates
     arrive, but not from the usual source."""
-    if not enabled:
-        return "off", tr("자동 갱신이 꺼져 있습니다", "Auto-refresh is off")
     if last_failure is not None:
         at, reason = last_failure
         return "failed", tr(f"{at:%H:%M:%S} 갱신 실패: {reason}", f"Update failed at {at:%H:%M:%S}: {reason}")
@@ -265,7 +264,7 @@ def refresh_state(enabled: bool, last_sync, last_failure, now, interval_ms: int,
         return "late", tr("지연: 두 주기 넘게 갱신 없음", "Late: no update for more than two intervals")
     if fallback:
         return "fallback", fallback
-    return "ok", tr("갱신 중", "Updating")
+    return "ok", tr("60초마다 갱신 중", "Updating every 60 s")
 
 
 _QUOTE_FEEDS = {"stock": ("실시간 시세", "Live quotes"), "index": ("지수 시세", "Index quotes")}
