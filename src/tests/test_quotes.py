@@ -49,6 +49,16 @@ class TestChain(unittest.TestCase):
                                  {"return_value": {"005930": (101.0, 100.0)}})
         self.assertEqual(got["005930"].source, "kis")
 
+    def test_a_naver_failure_is_logged_as_naver_s(self):
+        """8.164: kis_error_text worded every network error "KIS connection failed"."""
+        with self.assertLogs("data.quotes", "INFO") as logs:
+            self._run({"side_effect": requests.ConnectionError("Connection aborted.")},
+                      {"side_effect": requests.ConnectionError("refused")})
+        naver_line = next(line for line in logs.output if "stock naver failed" in line)
+        self.assertIn("ConnectionError: Connection aborted.", naver_line)
+        self.assertNotIn("KIS", naver_line)
+        self.assertTrue(any("stock kis failed: KIS connection failed" in line for line in logs.output))
+
     def test_some_codes_missing_is_not_a_failure(self):
         got, nv, ks = self._run({"return_value": _naver({"005930": 100.0})}, codes=("005930", "000001"))
         self.assertEqual(list(got), ["005930"])

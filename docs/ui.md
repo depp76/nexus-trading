@@ -3305,3 +3305,18 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
   8.156의 "적용 결과" 8,664,500도 통합 종가로 계산된 값이었다. KRX 종가로는 8,513,500이다(지금 계산 · W50 마감 값). 코드 변경 없음.
 - **덧붙임**: 16:00~18:00의 "KRX 가격"(Naver `closePrice`, KIS `J`)은 정규장 종가가 아니라 KRX 시간외 단일가를 10분마다 따라간다
   (`marketSessionType: afterMarket`). 8.156의 "그 밖에는 KRX 종가"는 18시 이후에만 맞다. History · Total Asset의 오늘 값은 그 사이 조금씩 바뀐다.
+
+### 8.164 Naver 요청: 끊긴 연결은 한 번 다시 · quotes 로그의 공급자 이름 (2026-12-14, 사용자 지시)
+
+- **문제**
+  - 60초 틱이 시작될 때마다 Naver 요청 일부가 `('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))`로
+    실패했다. 12-14 09~12시에 시간당 14~35건(대부분 market_pulse, 시세 묶음 실패는 시간당 3~7건, 지수가 KIS로 넘어간 것은 0~6건).
+  - 풀에 남겨 둔 연결을 서버가 이미 닫았는데, `_NAVER_SESSION`에 재시도가 없어서(`HTTPAdapter` 기본 `max_retries=0`) 그대로 실패했다.
+    앱 밖에서 같은 간격 · 30개 동시 재사용으로는 재현되지 않아, 서버가 닫는 이유는 확정하지 못했다.
+  - 로그는 `[quotes] index naver failed: KIS connection failed`였다. `kis.kis_error_text`가 모든 연결 오류를 KIS의 것으로 적었다.
+- **변경**
+  - `data.cache.DroppedConnectionRetry`(`dropped_connection_retry()`): GET만, 응답 전에 실패한 요청(닫힌 연결 · 연결 실패)을 새 연결로 **한 번** 바로 다시.
+    읽기 시간 초과는 다시 하지 않는다(5초 대기가 10초가 되지 않게). 상태 코드로는 다시 하지 않는다. `_NAVER_SESSION`에 건다(Naver의 모든 요청과 market_pulse).
+  - `data.quotes._error_text`: KIS의 실패만 `kis_error_text`로, 다른 공급자는 `ConnectionError: ...`처럼 예외 이름과 내용으로 적는다.
+- 테스트: `test_naver_retry.py`(로컬 서버가 재사용 연결을 끊으면 새 연결로 성공, 재시도 없으면 실패, 읽기 시간 초과는 한 번뿐, GET만 · 한 번만),
+  `test_quotes.py` `test_a_naver_failure_is_logged_as_naver_s`

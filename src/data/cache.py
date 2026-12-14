@@ -410,8 +410,31 @@ _YF_CRUMB_LOCK = threading.Lock()
 # across the many per-ticker requests fired by the collectors in
 # data/collectors/naver.py (real-time price batches, PER lookups, listing
 # pages, investor-trend pages), instead of each call opening a fresh connection.
+class DroppedConnectionRetry(urllib3.util.Retry):
+    """One more try, on a new connection, of a GET that failed before any
+    reply: a pooled connection the server had already closed ("Connection
+    aborted. RemoteDisconnected", docs/ui.md 8.164) or a connect that failed.
+    A read timeout is not tried again -- the server is slow, not gone, and a
+    second wait would double the 5 s a quote may cost."""
+
+    def increment(self, method=None, url=None, response=None, error=None, _pool=None, _stacktrace=None):
+        if isinstance(error, urllib3.exceptions.ReadTimeoutError):
+            raise error.with_traceback(_stacktrace)
+        return super().increment(method, url, response, error, _pool, _stacktrace)
+
+
+def dropped_connection_retry() -> DroppedConnectionRetry:
+    """GET only, at once (no back-off), never on a reply's status."""
+    return DroppedConnectionRetry(total=1, connect=1, read=1, status=0, other=0, redirect=0,
+                                  allowed_methods=frozenset({"GET"}), backoff_factor=0,
+                                  raise_on_status=False)
+
+
 _NAVER_SESSION = requests.Session()
-_NAVER_SESSION.mount("https://", SharedTlsAdapter(pool_maxsize=100))
+# The 60 s tick reuses the pooled connections; Naver closes some of them between
+# ticks, and without a retry each one was a failed quote or market-pulse request
+# at the start of a tick (14-35 an hour on 2026-12-14, docs/ui.md 8.164).
+_NAVER_SESSION.mount("https://", SharedTlsAdapter(pool_maxsize=100, max_retries=dropped_connection_retry()))
 _NAVER_SESSION.headers.update({"User-Agent": "Mozilla/5.0"})
 
 # Session for the Japan MOF JGB CSVs (data/collectors/krx.py::_get_jp10y_df). On 2026-10-19
