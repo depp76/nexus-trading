@@ -9,7 +9,7 @@ import pandas as pd
 import polars as pl
 from PyQt6.QtWidgets import QApplication
 
-from data import market
+from data import cache as data_cache, market
 from data.collectors import kis, krx
 from portfolio.dashboard_calc import as_of_label, market_cards
 
@@ -301,6 +301,11 @@ class TestWeekendSeriesHasFriday(unittest.TestCase):
     def setUp(self):
         saved = dict(krx._VKOSPI_PDF_CACHE)
         self.addCleanup(krx._VKOSPI_PDF_CACHE.update, saved)
+        # _pdf_is_stale (data.cache) reads its own clock: Saturday there too, or a
+        # weekday run calls the Friday series stale and reads it again.
+        clock = patch.object(data_cache, "datetime", _FixedNow)
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def test_a_thursday_series_is_read_again_on_saturday(self):
         krx._VKOSPI_PDF_CACHE.update(df=_series("2026-12-10"), checked_at=datetime(2026, 12, 11, 20, 0))

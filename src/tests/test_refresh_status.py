@@ -73,13 +73,12 @@ class TestUniverseForwardsFailure(unittest.TestCase):
 class TestRefreshState(unittest.TestCase):
     NOW = datetime(2026, 10, 25, 10, 0, 0)
 
-    def state(self, enabled=True, sync_ago=None, fail_ago=None):
+    def state(self, sync_ago=None, fail_ago=None):
         sync = None if sync_ago is None else self.NOW - timedelta(seconds=sync_ago)
         fail = None if fail_ago is None else (self.NOW - timedelta(seconds=fail_ago), "boom")
-        return refresh_state(enabled, sync, fail, self.NOW, 60000)[0]
+        return refresh_state(sync, fail, self.NOW, 60000)[0]
 
     def test_states(self):
-        self.assertEqual(self.state(enabled=False, fail_ago=1), "off")
         self.assertEqual(self.state(), "waiting")
         self.assertEqual(self.state(sync_ago=30), "ok")
         self.assertEqual(self.state(sync_ago=121), "late")
@@ -90,7 +89,7 @@ class TestRefreshState(unittest.TestCase):
         self.assertEqual(self.state(fail_ago=5), "failed")
 
     def test_failed_tooltip_has_time_and_reason(self):
-        _, tip = refresh_state(True, None, (self.NOW, "boom"), self.NOW, 60000)
+        _, tip = refresh_state(None, (self.NOW, "boom"), self.NOW, 60000)
         self.assertEqual(tip, "10:00:00 갱신 실패: boom")
 
 

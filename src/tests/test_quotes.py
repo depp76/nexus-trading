@@ -139,9 +139,9 @@ class TestHeaderLine(unittest.TestCase):
         self.assertEqual(text, "실시간 시세: Naver 실패 → KIS 사용 중 (14:05부터)")
         self.assertEqual(fallback_text([]), "")
         now = since + dt.timedelta(seconds=30)
-        self.assertEqual(refresh_state(True, now, None, now, 60000, text), ("fallback", text))
-        self.assertEqual(refresh_state(True, now, None, now, 60000, "")[0], "ok")
-        failed = refresh_state(True, now, (now, "x"), now, 60000, text)[0]
+        self.assertEqual(refresh_state(now, None, now, 60000, text), ("fallback", text))
+        self.assertEqual(refresh_state(now, None, now, 60000, "")[0], "ok")
+        failed = refresh_state(now, (now, "x"), now, 60000, text)[0]
         self.assertEqual(failed, "failed")                       # a real failure still wins
 
 

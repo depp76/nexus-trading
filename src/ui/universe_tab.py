@@ -1328,7 +1328,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.refresh_started.emit()
 
     def auto_update_tick(self):
-        """Called every 60s by MainWindow's global auto timer (roadmap: Auto Update checkbox).
+        """Called every 60s by MainWindow's global auto timer (always on, docs/ui.md 8.162).
         A full refresh when there are no rows, the last full refresh failed
         or it ran on an earlier day (the indicators move with the daily bars;
         there is no refresh button since 2026-12-02); else the prices only."""

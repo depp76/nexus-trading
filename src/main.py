@@ -7,7 +7,7 @@ import trade_db
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QTabWidget,
-    QCheckBox, QMessageBox,
+    QMessageBox,
 )
 from PyQt6.QtCore import Qt, QDeadlineTimer, QTimer, QTranslator, QLibraryInfo
 from PyQt6.QtGui import QFont, QShortcut, QKeySequence
@@ -256,7 +256,9 @@ class MainWindow(QMainWindow):
 
         header_layout.addStretch()
 
-        # Global Auto Timer
+        # Global Auto Timer: always on (docs/ui.md 8.162; the "자동 갱신" check box
+        # that could stop it was removed). The first tick comes one interval
+        # after the start, which runs its own full refresh.
         self.global_auto_timer = QTimer(self)
         self.global_auto_timer.setInterval(self.AUTO_REFRESH_MS)
         self.global_auto_timer.timeout.connect(self._on_global_auto_timer)
@@ -278,26 +280,21 @@ class MainWindow(QMainWindow):
         self._indicator_timer.timeout.connect(self._update_refresh_indicator)
         self._indicator_timer.start()
 
-        # Check by default (this will trigger the toggled signal and start the timer)
-        self.auto_refresh_cb.setChecked(True)
+        self.global_auto_timer.start()
+        self._update_refresh_indicator()
         return header_layout
 
     def _build_refresh_status(self, header_layout: QHBoxLayout) -> None:
         # Refresh status, all in one place on the header (docs/ui.md 1.10 /
-        # 8.4): state dot . toggle with its interval . last update time. The
-        # dot is OK while updates arrive, WARN once the last one is older than
-        # two intervals, faint while auto-refresh is off. The time used to sit
-        # in a footer row, apart from the toggle.
+        # 8.4): state dot . last update time. The dot is OK while updates
+        # arrive, WARN once the last one is older than two intervals. The
+        # on/off check box between them was removed in 8.162: updates always run.
         self._last_sync_at = None
         # Active failure per source, cleared by that source's next success.
         self._failures = RefreshFailures()
         self._refresh_dot = QLabel("●")
         self._refresh_dot.setFont(create_font(FONT_BODY))
         header_layout.addWidget(self._refresh_dot)
-        self.auto_refresh_cb = QCheckBox(tr(f"자동 갱신 · {self.AUTO_REFRESH_MS // 1000}초",
-                                               f"Auto-refresh · {self.AUTO_REFRESH_MS // 1000}s"))
-        self.auto_refresh_cb.toggled.connect(self._toggle_global_auto_timer)
-        header_layout.addWidget(self.auto_refresh_cb)
         self.update_time_label = QLabel(tr("최근 갱신 -", "last -"))
         self.update_time_label.setObjectName("faint")
         self.update_time_label.setFont(create_font(FONT_BODY, style_name="Semilight"))
@@ -479,7 +476,7 @@ class MainWindow(QMainWindow):
     def export_state(self) -> dict:
         return {
             "geometry": self.saveGeometry(), "maximized": self.isMaximized(),
-            "tab": self.tabs.currentIndex(), "auto_refresh": self.auto_refresh_cb.isChecked(),
+            "tab": self.tabs.currentIndex(),
             "last_sync_at": self._last_sync_at,
             "failures": dict(self._failures._by_source),
             "dart": self.dart_sync.export_state(),
@@ -493,7 +490,6 @@ class MainWindow(QMainWindow):
     def import_state(self, state: dict) -> None:
         self.restoreGeometry(state["geometry"])
         self.tabs.setCurrentIndex(state["tab"])
-        self.auto_refresh_cb.setChecked(state["auto_refresh"])
         if state["last_sync_at"] is not None:
             self._last_sync_at = state["last_sync_at"]
             self.update_time_label.setText(tr(f"최근 갱신 {self._last_sync_at:%H:%M:%S}",
@@ -589,15 +585,6 @@ class MainWindow(QMainWindow):
 
     AUTO_REFRESH_MS = 60000
 
-    def _toggle_global_auto_timer(self, checked):
-        if checked:
-            # The first tick comes one interval later, so toggling back and
-            # forth does not fire a burst of fetches.
-            self.global_auto_timer.start()
-        else:
-            self.global_auto_timer.stop()
-        self._update_refresh_indicator()
-
     def _on_sync_time(self, _text: str):
         self._last_sync_at = datetime.now()
         self._failures.clear("Trading Universe")
@@ -622,13 +609,13 @@ class MainWindow(QMainWindow):
         self._set_failure("Trading History", None)
 
 
-    _REFRESH_DOT_COLOR = {"off": TEXT_EMPTY, "waiting": TEXT_EMPTY, "failed": DANGER, "late": WARN,
+    _REFRESH_DOT_COLOR = {"waiting": TEXT_EMPTY, "failed": DANGER, "late": WARN,
                           "fallback": WARN, "ok": OK}
 
     def _update_refresh_indicator(self):
         # A quote feed on its fallback provider (Naver failed, KIS answers; docs/ui.md 8.102).
         from data_fetcher import provider_status
-        kind, tip = refresh_state(self.auto_refresh_cb.isChecked(), self._last_sync_at, self._failures.active(),
+        kind, tip = refresh_state(self._last_sync_at, self._failures.active(),
                                   datetime.now(), self.AUTO_REFRESH_MS, fallback_text(provider_status()))
         self._refresh_dot.setStyleSheet(f"color: {self._REFRESH_DOT_COLOR[kind]};")
         self._refresh_dot.setToolTip(tip)

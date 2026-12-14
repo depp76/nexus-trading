@@ -158,8 +158,12 @@ class TestFetchHistoricalChanges(unittest.TestCase):
         self.assertEqual(ch["52w_high_diff"], 0.0)
         self.assertAlmostEqual(ch["52w_low_diff"], (cp - min(self.closes)) / min(self.closes) * 100)
         below = fetch_historical_changes("T", self.closes[-1] - 10.0, self.df, mode="pct")
-        self.assertAlmostEqual(below["52w_high"], max(self.closes))
-        self.assertAlmostEqual(below["52w_high_diff"], (self.closes[-1] - 10.0 - max(self.closes)) / max(self.closes) * 100)
+        # A bar dated today is the current session and left out of the range (docs/ui.md
+        # 8.144); _history ends today, so on a weekday the last close is not in it.
+        dates = self.df.get_column("Date").to_list()
+        high = max(c for d, c in zip(dates, self.closes) if d < date.today())
+        self.assertAlmostEqual(below["52w_high"], high)
+        self.assertAlmostEqual(below["52w_high_diff"], (self.closes[-1] - 10.0 - high) / high * 100)
         # The last bar is the current session: its close in the MA windows is cp, not the
         # bar's (possibly stale intraday) close (fable data-layer review 2026-12-09, fix 9).
         self.assertAlmostEqual(ch["ma20_div"], cp / ((sum(self.closes[-20:-1]) + cp) / 20) * 100)
