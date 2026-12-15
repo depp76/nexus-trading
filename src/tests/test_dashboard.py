@@ -441,11 +441,12 @@ class TestDashboardTab(unittest.TestCase):
                          ["^KS11", "^KQ11", "VKOSPI", "KRW=X", "KR3YT",
                           "breadth", "foreign", "institutional", "futures", "program"])
         self.assertEqual(list(self.tab._us.cells),                                  # the Dow since 8.139
-                         ["^GSPC", "^IXIC", "^DJI", "^VIX", "DX-Y.NYB", "^TNX", "^SOX", "CL=F"])
+                         ["^GSPC", "^IXIC", "^DJI", "^VIX", "DX-Y.NYB", "^TNX", "curve", "^SOX", "CL=F"])   # 8.172
         # Every market card is on a strip, once.
         from portfolio.dashboard_calc import MARKET_INDICES
         from portfolio.dashboard_calc import PULSE_CARDS
-        tickers = [k for s in (self.tab._market, self.tab._us) for k in s.cells if k not in PULSE_CARDS]
+        tickers = [k for s in (self.tab._market, self.tab._us) for k in s.cells
+                   if k not in PULSE_CARDS and k != "curve"]
         self.assertEqual(sorted(tickers), sorted(t for _label, t in MARKET_INDICES))
         # 8.110: one cell width over both market strips, so their columns line up.
         widths = {w.width() for s in (self.tab._market, self.tab._us) for w in s.cell_widgets.values()}
@@ -454,7 +455,7 @@ class TestDashboardTab(unittest.TestCase):
         def xs(strip):
             return [w.mapTo(self.tab, w.rect().topLeft()).x() for w in strip.cell_widgets.values()]
         kr, us = xs(self.tab._market), xs(self.tab._us)
-        self.assertEqual(kr[:7], us[:2] + us[3:])                    # a blank cell over the Dow
+        self.assertEqual(kr[:8], us[:2] + us[3:])                    # a blank cell over the Dow
         self.assertEqual(len(self.tab._market.blanks), 1)
         for kr, us in (("^KS11", "^GSPC"), ("^KQ11", "^IXIC"), ("VKOSPI", "^VIX"), ("KRW=X", "DX-Y.NYB"),
                        ("KR3YT", "^TNX")):
