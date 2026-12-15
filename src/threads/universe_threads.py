@@ -17,6 +17,7 @@ from data_fetcher import (
     fetch_index_members,
     fetch_market_data,
     fetch_single_stock,
+    merge_market_betas,
     _fetch_naver_info,
     yahoo_company_name,
     INDEX_TICKERS,
@@ -129,8 +130,10 @@ def _merge_market_rows(all_data: list, market_results: dict, markets) -> list:
             if kept is None:
                 first[x.get("ticker")] = x
                 all_data.append(x)
-            elif kept.get("market") != market and market not in kept.get("also_in", []):
-                kept.setdefault("also_in", []).append(market)
+            elif kept.get("market") != market:
+                if market not in kept.get("also_in", []):
+                    kept.setdefault("also_in", []).append(market)
+                merge_market_betas(kept, x)     # its beta against this market's index too (8.166)
         if not rows:
             empty.append(market)
     return empty

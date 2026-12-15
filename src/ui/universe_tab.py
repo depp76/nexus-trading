@@ -40,7 +40,7 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 
 import paths
 from paths import CUSTOM_SETTINGS_FILE
-from data_fetcher import INDEX_TICKERS, is_kr_code
+from data_fetcher import INDEX_TICKERS, is_kr_code, merge_market_betas, use_market_beta
 from threads.fetch_threads import GeminiStockReportThread
 from threads.universe_threads import (
     SingleStockFetchThread,
@@ -445,6 +445,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             if other is not None:
                 x["also_in"] = [market] + [m for m in x.get("also_in", []) if m not in (market, other)]
                 x["market"] = other
+                use_market_beta(x, other)           # the beta against the index of its new market (8.166)
                 out.append(x)
             elif x.get("ticker") in added:
                 out.append(x)
@@ -466,9 +467,10 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         for x in data:
             old = by_ticker.get(x.get("ticker"))
             market = x.get("market")
-            if old is not None and old.get("market") not in ("Index", market) \
-                    and market not in old.get("also_in", []):
-                old.setdefault("also_in", []).append(market)
+            if old is not None and old.get("market") not in ("Index", market):
+                if market not in old.get("also_in", []):
+                    old.setdefault("also_in", []).append(market)
+                merge_market_betas(old, x)
         have = set(by_ticker)
         new = [x for x in data if x.get("market") in self._markets
                and x.get("ticker") not in deleted and x.get("ticker") not in have]

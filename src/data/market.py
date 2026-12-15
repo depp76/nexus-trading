@@ -332,8 +332,11 @@ def _beta_history(ticker):
 def attach_betas(rows: list, market: str) -> list:
     """`rows` with "beta" and "beta_n" (the returns it took) on every stock row,
     against BETA_BENCHMARKS[market] (data.indicators.market_beta; None when it
-    cannot be computed). The index is read once for the whole list. Returned
-    unchanged for a market without an index or when the index has no history."""
+    cannot be computed), and the pair under `market` in the row's "betas": a name
+    in two markets is one row, and switching its market switches the pair
+    (merge_market_betas, use_market_beta; code review/codex.md 2026-12-15).
+    The index is read once for the whole list. Returned unchanged for a market
+    without an index or when the index has no history."""
     bench_ticker = BETA_BENCHMARKS.get(market)
     if not bench_ticker or not rows:
         return rows
@@ -357,7 +360,23 @@ def attach_betas(rows: list, market: str) -> list:
             logger.warning("attach_betas failed for ticker=%s", ticker, exc_info=True)
             got = None
         row["beta"], row["beta_n"] = got if got else (None, None)
+        row["betas"] = {market: [row["beta"], row["beta_n"]]}
     return rows
+
+
+def merge_market_betas(kept: dict, other: dict) -> None:
+    """Add `other`'s per-market betas to `kept`, the one row a name in two
+    markets keeps; `kept`'s own shown beta is left as it is."""
+    extra = other.get("betas") or {}
+    if extra:
+        kept["betas"] = {**extra, **(kept.get("betas") or {})}
+
+
+def use_market_beta(row: dict, market: str) -> None:
+    """Show the beta `row` has against `market`'s index (a row moved to its other
+    market); none when that market's pair was never computed."""
+    pair = (row.get("betas") or {}).get(market)
+    row["beta"], row["beta_n"] = (pair[0], pair[1]) if pair else (None, None)
 
 
 def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
