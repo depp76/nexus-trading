@@ -478,7 +478,8 @@ def _short_day(day) -> str:
 class YieldCurveChart(_Chart):
     """`data` is dashboard_calc.yield_curve()'s dict (or None before one came).
     The US Treasury par yields by maturity (docs/ui.md 8.171): the latest
-    curve, and 1, 3, 6 and 12 months before it (8.173), the maturities evenly spaced
+    curve, and 1, 3, 6 and 12 months before it (8.173), each named above its
+    30Y point (8.174), the maturities evenly spaced
     (1M .. 30Y), the 10Y-2Y and 10Y-3M spreads in the corner. A marker follows
     the mouse to the nearest maturity: each curve's yield there and the
     latest's change against it in bp."""
@@ -489,7 +490,10 @@ class YieldCurveChart(_Chart):
         self._ax = None
         self._hover = None
         self._spreads = None
+        self.end_labels = {}             # key -> the curve's name above its 30Y point (8.174)
+        self._ends = []                  # (key, maturity index, yield) of each named point
         self.hovered = None
+        self.canvas.mpl_connect("draw_event", self._on_draw)
         self.canvas.mpl_connect("motion_notify_event", self._on_motion)
         self.canvas.mpl_connect("axes_leave_event", self._on_leave)
 
@@ -503,11 +507,10 @@ class YieldCurveChart(_Chart):
         x = list(range(len(data["tenors"])))
         style = {key: (label, color, ls, width) for key, label, color, ls, width in _CURVE_LINES}
         dots = []
-        for key, day, values in reversed(data["lines"]):          # the latest drawn last, on top
-            label, color, ls, width = style[key]
+        for key, _day, values in reversed(data["lines"]):          # the latest drawn last, on top
+            _label, color, ls, width = style[key]
             ax.plot(x, _gaps(values), color=color, linestyle=ls, linewidth=width,
-                    marker="o" if key == "now" else None, markersize=3.5,
-                    label=f"{label} {_short_day(day)}".strip(), zorder=3 if key == "now" else 2)
+                    marker="o" if key == "now" else None, markersize=3.5, zorder=3 if key == "now" else 2)
             dot, = ax.plot([], [], "o", color=color, markersize=5, visible=False, zorder=4)
             dots.append((key, dot))
         ax.set_xticks(x, data["tenors"])
@@ -515,9 +518,7 @@ class YieldCurveChart(_Chart):
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:.2f}%"))
         ax.tick_params(labelsize=7.5)
         ax.grid(alpha=0.2)
-        # The latest first in the legend, as in data["lines"] (it was drawn last).
-        handles, labels = ax.get_legend_handles_labels()
-        ax.legend(handles[::-1], labels[::-1], loc="upper left", fontsize=8.5, frameon=False)
+        self._end_labels(ax, data["lines"], style)
         spreads = data["spreads"]
         parts = [f"{name.replace('-', '−')} {bp:+.0f}bp" for name, bp in spreads.items() if bp is not None]
         # The hover box takes this corner, so the spreads step aside while it shows.
@@ -531,17 +532,84 @@ class YieldCurveChart(_Chart):
                       visible=False, zorder=5)
         self._hover = (vline, dots, box)
 
+    # The end labels' smallest vertical gap and their lift above the point, in points.
+    _LABEL_GAP_PT = 12.0
+    _LABEL_LIFT_PT = 4.0
+
+    def _end_labels(self, ax, lines, style) -> None:
+        """Each curve's name (현재, 1개월 전 ...) above its last point -- the 30Y,
+        or the longest maturity it has -- in its colour, centred on that
+        point (user direction 2026-12-15, docs/ui.md 8.174; a legend with the
+        dates until then, the dates are in the hover box now). How far each
+        is lifted so close curves' names do not overlap is worked out on the
+        canvas in pixels, at each draw (_on_draw): the figure's size is not
+        known here."""
+        self.end_labels, self._ends = {}, []
+        for key, _day, values in lines:
+            last = next((i for i in range(len(values) - 1, -1, -1) if values[i] is not None), None)
+            if last is None:
+                continue
+            label, color, _ls, _w = style[key]
+            self.end_labels[key] = ax.annotate(
+                label, xy=(last, values[last]), xytext=(0, self._LABEL_LIFT_PT), textcoords="offset points",
+                ha="center", va="bottom", fontsize=8.5, color=color,
+                fontweight="bold" if key == "now" else "normal", zorder=4, annotation_clip=False)
+            prev = values[last - 1] if last > 0 else None
+            self._ends.append((key, last, values[last], prev))
+
+    def _on_draw(self, event) -> None:
+        """Lift the end labels apart (_LABEL_GAP_PT at least, lowest curve
+        first) and grow the y axis so the top one stays inside; redraws once
+        when anything moved, which the next draw finds settled. A label is
+        centred on its point, so it clears its own line where the line runs
+        under its left half (a curve falling from 20Y to 30Y)."""
+        ax = self._ax
+        if ax is None or not self._ends:
+            return
+        px_per_pt = self.fig.dpi / 72
+        gap, lift = self._LABEL_GAP_PT * px_per_pt, self._LABEL_LIFT_PT * px_per_pt
+        renderer = getattr(event, "renderer", None)
+        points = []
+        for key, last, value, prev in self._ends:
+            px, y = ax.transData.transform((last, value))
+            line_top = y
+            if prev is not None and renderer is not None:
+                half = self.end_labels[key].get_window_extent(renderer).width / 2
+                ppx, py = ax.transData.transform((last - 1, prev))
+                t = min(half / max(px - ppx, 1e-9), 1.0)
+                line_top = max(y, y + (py - y) * t)          # the line at the label's left edge
+            points.append((line_top, y, key))
+        points.sort()
+        moved, floor = False, -math.inf
+        for line_top, y, key in points:
+            base = max(line_top + lift, floor)
+            floor = base + gap
+            offset = (base - y) / px_per_pt
+            ann = self.end_labels[key]
+            if abs(ann.xyann[1] - offset) > 0.5:
+                ann.xyann = (0, offset)
+                moved = True
+        top = ax.get_window_extent().y1
+        if floor > top + 1:
+            lo, hi = ax.get_ylim()
+            per_px = (hi - lo) / max(ax.get_window_extent().height, 1)
+            ax.set_ylim(lo, hi + (floor - top) * per_px)
+            moved = True
+        if moved:
+            self.canvas.draw_idle()
+
     def hover_text(self, i: int) -> str:
         d = self._data
         labels = {key: label for key, label, *_rest in _CURVE_LINES}
         now = d["lines"][0][2][i]
         lines = [d["tenors"][i]]
-        for key, _day, values in d["lines"]:
+        for key, day, values in d["lines"]:
             v = values[i]
             text = "-" if v is None else f"{v:.2f}%"
             if key != "now" and v is not None and now is not None:
                 text += f"  ({(now - v) * 100:+.0f}bp)"
-            lines.append(f"{labels[key]}  {text}")
+            when = _short_day(day)
+            lines.append(f"{labels[key]}{f' ({when})' if when else ''}  {text}")
         return "\n".join(lines)
 
     def show_hover(self, i: int | None) -> None:

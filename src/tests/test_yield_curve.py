@@ -386,8 +386,37 @@ class TestChartOnTheDashboard(unittest.TestCase):
         chart.show_hover(None)
         self.assertTrue(chart._spreads.get_visible())
         self.assertIn("10Y−2Y +14bp", chart._spreads.get_text())
+        self.assertIn("1개월 전 (26.11.13)", text)                       # the dates moved here (8.174)
         dialog.set_data(None)
         self.assertIsNone(chart._ax)                                   # waiting message
+
+    def test_each_curve_is_named_above_its_30y_point(self):
+        # docs/ui.md 8.174: no legend; 현재 / 1개월 전 ... over the 30Y, pushed apart.
+        from portfolio.dashboard_calc import yield_curve
+        from ui.dialogs import YieldCurveDialog
+        dialog = YieldCurveDialog()
+        self.addCleanup(dialog.close)
+        stored = _stored()
+        stored["months3_ago"]["curve"] = [4.86] * 11                   # 30Y one bp from the latest
+        dialog.set_data(yield_curve([{"ticker": "^TNX", "yield_curve": stored}]))
+        dialog.show()
+        chart = dialog.chart
+        for _ in range(3):
+            chart.canvas.draw()
+            app.processEvents()
+        ax = chart._ax
+        self.assertIsNone(ax.get_legend())
+        labels = chart.end_labels
+        self.assertEqual({k: t.get_text() for k, t in labels.items()},
+                         {"now": "현재", "m1": "1개월 전", "m3": "3개월 전", "m6": "6개월 전", "y1": "1년 전"})
+        last = len(yc.LABELS) - 1
+        self.assertTrue(all(t.xy[0] == last for t in labels.values()))   # on the 30Y
+        renderer = chart.canvas.get_renderer()
+        boxes = sorted((t.get_window_extent(renderer) for t in labels.values()), key=lambda b: b.y0)
+        for low, high in zip(boxes, boxes[1:]):
+            self.assertGreaterEqual(high.y0, low.y1 - 1)               # none overlaps the next
+        top = ax.get_window_extent().y1
+        self.assertLessEqual(boxes[-1].y1, top + 1)                    # all inside the axes
 
 
 if __name__ == "__main__":
