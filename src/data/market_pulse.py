@@ -24,8 +24,11 @@ Also the US high-yield credit spread (ICE BofA US High Yield OAS, FRED
 ``BAMLH0A0HYM2``) for the US 10Y cell's tooltip: FRED's CSV needs no key,
 is asked once a day (a failure again after 30 minutes), and runs a session or two behind (its date is shown).
 
-Sits at the collectors' level (imports only ``data.collectors.naver`` and
-``data.cache``); ``data.market`` and the Universe threads call it.
+And the US Treasury yield curve (``data.yield_curve``, docs/ui.md 8.171) on the
+same US 10Y row, for the Dashboard's curve chart.
+
+Sits at the collectors' level (imports only ``data.collectors.naver``,
+``data.yield_curve`` and ``data.cache``); ``data.market`` and the Universe threads call it.
 """
 from __future__ import annotations
 
@@ -39,6 +42,7 @@ import requests
 
 from data.cache import PAYLOAD_ERRORS, SharedTlsAdapter
 from data.collectors.naver import _NAVER_SESSION
+from data.yield_curve import get_yield_curve
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +243,8 @@ def get_hy_oas(today: str | None = None, now: float | None = None) -> dict | Non
 def attach_market_pulse(rows: list) -> bool:
     """Write each market's pulse into its index row (``row["pulse"]``), the
     futures' flows into the KOSPI pulse (``pulse["futures"]``, 8.114) and
-    the HY OAS into the US 10Y row (``row["hy_oas"]``) of a Universe row
+    the HY OAS and the Treasury yield curve into the US 10Y row (``row["hy_oas"]``,
+    ``row["yield_curve"]``, docs/ui.md 8.171) of a Universe row
     list, in place; what did not come back keeps the row's previous value.
     True when any market came back.
 
@@ -256,6 +261,7 @@ def attach_market_pulse(rows: list) -> bool:
         tasks[FUTURES] = (fetch_futures_flows,)
     if tnx is not None:
         tasks["hy_oas"] = (get_hy_oas,)
+        tasks["yield_curve"] = (get_yield_curve,)
     if not tasks:
         return False
     got = False
@@ -278,6 +284,9 @@ def attach_market_pulse(rows: list) -> bool:
             hy = asked["hy_oas"].result()
             if hy is not None:
                 tnx["hy_oas"] = hy
+            curve = asked["yield_curve"].result()
+            if curve is not None:
+                tnx["yield_curve"] = curve
     return got
 
 

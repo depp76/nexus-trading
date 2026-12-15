@@ -23,6 +23,7 @@ class TestDashboardChartsBehindAnotherTab(unittest.TestCase):
         self.dash = DashboardTab()
         self.tabs.addTab(self.dash, "Dashboard")
         self.tabs.addTab(QWidget(), "Other")
+        self.tabs.resize(1600, 1000)       # four chart cards since 8.171: room for each axes
         self.tabs.show()
         app.processEvents()
 
