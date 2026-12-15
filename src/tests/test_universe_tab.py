@@ -575,6 +575,39 @@ class TestSignalButton(unittest.TestCase):
         self.assertFalse(tab.signal_btn.isChecked())
         self.assertFalse(any("signal_tag" in d for d in tab.all_data))
 
+    def test_third_header_click_restores_the_default_order(self):
+        """docs/ui.md 8.168: ascending -> descending -> none; clearing redraws
+        the data order (Qt alone leaves the rows sorted) and a refresh keeps it."""
+        from PyQt6.QtCore import Qt
+        tab = self._score_tab()
+        tab._reload_table()
+        header = tab.table._filter_header
+        self.assertTrue(header.isSortIndicatorClearable())
+        default = [d["ticker"] for d in tab.all_data]
+
+        def shown():
+            return [tab.table.item(r, 0).data(0x0100)["ticker"] for r in range(tab.table.rowCount())]
+
+        header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)       # by name
+        self.assertEqual(shown(), sorted(default))
+        self.assertNotEqual(sorted(default), default)
+        statuses = []
+        tab.status_text_changed.connect(statuses.append)
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)      # the third click
+        self.assertEqual(tab.table._sort_col, -1)
+        self.assertEqual(shown(), default)
+        self.assertIn("기본 순서", statuses[-1])
+        tab._reload_table()                                           # a refresh keeps it
+        self.assertEqual(shown(), default)
+
+    def test_load_data_clearing_the_indicator_is_not_a_user_clear(self):
+        tab = self._score_tab()
+        cleared = []
+        tab.table.sort_cleared.connect(lambda: cleared.append(1))
+        tab.table.reset_sort()
+        tab._reload_table()                       # sets the indicator to -1 inside load_data
+        self.assertEqual(cleared, [])
+
 
 class TestStrategySignalMenu(unittest.TestCase):
     """"전략 신호" (2026-11-16; one panel with the conditions since 2026-12-06,

@@ -211,6 +211,7 @@ class StockTable(QTableWidget):
       - Ctrl+C: copies the selected rows as TSV
     """
     user_sorted = pyqtSignal()         # a header click chose a sort column (not load_data's own re-apply)
+    sort_cleared = pyqtSignal()        # a third click on the sorted column cleared the sort (docs/ui.md 8.168)
     ai_report_requested = pyqtSignal(str)  # emitted with the row's ticker (roadmap 2-1)
     ma_chart_requested = pyqtSignal(str)   # emitted with the row's ticker
     delete_requested = pyqtSignal(str)     # emitted with the row's ticker
@@ -273,6 +274,10 @@ class StockTable(QTableWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAlternatingRowColors(True)
         self.setSortingEnabled(True)
+        # A third click on the sorted column clears the sort (docs/ui.md 8.168):
+        # ascending -> descending -> none. Qt only drops the arrow and leaves the
+        # rows where they are, so sort_cleared has the tab redraw its data order.
+        self._filter_header.setSortIndicatorClearable(True)
         # docs/ui.md 1.5: don't force-fit columns into the viewport -- once
         # min-widths exceed it, a real horizontal scrollbar should appear
         # instead of silently shrinking every column below its floor.
@@ -726,8 +731,11 @@ class StockTable(QTableWidget):
     def _on_sort_indicator_changed(self, col, order):
         self._sort_col = col
         self._sort_order = order
-        if col >= 0 and not self._loading:
-            self.user_sorted.emit()
+        if not self._loading:
+            if col >= 0:
+                self.user_sorted.emit()
+            else:
+                self.sort_cleared.emit()
         # A live header click reaches here through Qt's own internal
         # sortIndicatorChanged handling, not through load_data()/
         # apply_col_filters(), so the frozen overlay needs its own resync
