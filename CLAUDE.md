@@ -376,7 +376,8 @@ plus the legacy `trading_record.json` (read once by
 `_migrate_asset_records_json`, which skips it when absent; the file was deleted on 2026-11-26 — the import records completion in
 `portfolio.db`'s `migrations` table so deleted rows are never re-imported), and
 the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `cd91.json`,
-`krx_calendar.json`, `nasdaq100.json` (the Nasdaq-100 constituents, served when the request fails), and
+`krx_calendar.json`, `nasdaq100.json` (the Nasdaq-100 constituents, served when the request fails), `us_yield_curve.json` (the US
+Treasury par yield curve, this year and last, for the Dashboard's curve chart, docs/ui.md 8.171), and
 `jp10y.json`, the last MOF JP 10Y series, served when the download fails), and `dart.db`
 (DART filings and financials collected over days within the API's daily limit -- rebuildable only
 slowly, so treat it as data, not a cache) with its raw replies and lock under `cache/dart/`.

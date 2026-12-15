@@ -10,6 +10,8 @@ tabs never reference each other):
 
 - the market cards from Trading Universe's index rows (index_rows_changed /
   refresh_failed), matched by ticker in dashboard_calc.MARKET_INDICES;
+- the US Treasury yield curve from the same index rows (the US 10Y row's
+  "yield_curve", data.yield_curve via the Universe's refresh, 8.171);
 - the rest from Total Asset's result (result_ready / result_failed). Shown
   first, the Dashboard asks for that result (assets_needed ->
   TradingRecordTab.ensure_loaded), so its figures do not wait for a visit to
@@ -39,9 +41,9 @@ from ui.asset_kpis import LEDGER_KEYS, LEDGER_TIP, PERF_GROUPS, WEALTH_GROUPS, f
 from portfolio.dashboard_calc import (
     as_of_label, asset_series, breadth_sign, breadth_tip, change_digits, composition,
     equal_weight_tip, foreign_tip, format_breadth, format_change, format_eok, format_price, futures,
-    futures_tip, hy_oas_tip, market_cards, mwr_series, pbr_tip, perf_series, program_tip, pulse,
+    futures_tip, hy_oas_tip, market_cards, mwr_series, pbr_tip, perf_series, program_tip, pulse, yield_curve,
 )
-from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfChart
+from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfChart, YieldCurveChart
 
 _KPI_PRICE = "00,000.00"
 _KPI_CHANGE = "-$00.00"           # the widest change a market cell reserves (8.79)
@@ -118,6 +120,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._market_error = ""
         self._result: dict | None = None          # the last Total Asset result
         self._charts_stale = False                # a result came while another tab was in front
+        self._curve_stale = False                 # index rows came while another tab was in front
         self._asset_error = ""
         self._build_ui()
         self._render_market()
@@ -248,10 +251,15 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         # Both weekly charts show the same months while scrolling (8.89).
         self._asset_chart.view_changed.connect(self._perf_chart.scroll_to)
         self._perf_chart.view_changed.connect(self._asset_chart.scroll_to)
+        # The US Treasury curve (8.171): a market chart, so after the asset ones it
+        # stands apart at the right end; fed by the index rows, not the result.
+        self._curve_chart = YieldCurveChart()
         for title, chart, stretch in ((tr("운용자산 구성", "Invested Money"), self._comp_chart, 2),
                                       (tr("자산 추이", "Wealth"), self._asset_chart, 3),
                                       (tr("누적 수익률", "Cumulative return"),
-                                       self._perf_chart, 3)):
+                                       self._perf_chart, 3),
+                                      (tr("미국 국채 금리 곡선", "US Treasury yield curve"),
+                                       self._curve_chart, 3)):
             box = QFrame()
             box.setObjectName("DashboardCard")
             lay = QVBoxLayout(box)
@@ -290,6 +298,8 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         super().showEvent(event)
         if self._charts_stale:
             self._show_charts()
+        if self._curve_stale:
+            self._show_curve()
         if self._result is None:
             self.assets_needed.emit()
 
@@ -367,6 +377,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             strip.cells[key][0].setToolTip(close_tip)
             sub.setToolTip("\n".join(t for t in (change_tip, close_tip) if t))
         self._render_pulse(rows)
+        self._show_curve()
         # When they came in is the header's 최근 갱신 (8.100); this row says only what is wrong.
         if self._market_error:
             text = tr("갱신 실패 · 이전 값", "Update failed · last values")
@@ -425,6 +436,16 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         for ticker in ("^KS11", "^KQ11"):
             self._market.cells[ticker][0].setToolTip(pbr_tip(rows, ticker))
         self._us.cells["^GSPC"][0].setToolTip(equal_weight_tip(rows))
+
+    def _show_curve(self) -> None:
+        """The yield curve from the index rows (8.171); like _show_charts not
+        drawn while another tab is in front (8.160), caught up in showEvent.
+        show_data leaves an unchanged curve alone: it changes a few times a day."""
+        if self.window().isVisible() and not self.isVisible():
+            self._curve_stale = True
+            return
+        self._curve_stale = False
+        self._curve_chart.show_data(yield_curve(self._rows) if self._rows is not None else None)
 
     def _perf_series(self) -> dict:
         """perf_series for the current result. The weekly MWR is an XIRR per

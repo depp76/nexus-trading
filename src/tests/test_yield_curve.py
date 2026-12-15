@@ -1,0 +1,208 @@
+"""The US Treasury yield curve on the Dashboard (docs/ui.md 8.171):
+data.yield_curve (CSV, comparisons, the ask schedule and the disk cache), its
+ride on the US 10Y index row, dashboard_calc.yield_curve and the chart."""
+import datetime as dt
+import os
+import unittest
+from unittest.mock import patch
+
+from PyQt6.QtWidgets import QApplication
+
+import paths
+from data import yield_curve as yc
+
+app = QApplication.instance() or QApplication([])
+
+_HEAD = 'Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"'
+
+
+def _row(day: dt.date, base: float) -> str:
+    vals = [base + i * 0.05 for i in range(14)]
+    return day.strftime("%m/%d/%Y") + "," + ",".join(f"{v:.2f}" for v in vals)
+
+
+def _csv(days: list, base=4.0) -> str:
+    return "\n".join([_HEAD] + [_row(d, base) for d in sorted(days, reverse=True)])
+
+
+def _weekdays(start: dt.date, end: dt.date) -> list:
+    out, d = [], start
+    while d <= end:
+        if d.weekday() < 5:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+class TestParse(unittest.TestCase):
+
+    def test_columns_by_name_and_iso_dates(self):
+        days = yc.parse_csv(_HEAD + "\n12/14/2026,4.29,4.34,4.39,4.39,4.50,4.58,4.69,4.72,4.70,4.70,4.76,4.86,5.28,5.24")
+        self.assertEqual(list(days), ["2026-12-14"])
+        self.assertEqual(dict(zip(yc.LABELS, days["2026-12-14"])),
+                         {"1M": 4.29, "3M": 4.39, "6M": 4.58, "1Y": 4.69, "2Y": 4.72, "3Y": 4.70, "5Y": 4.70,
+                          "7Y": 4.76, "10Y": 4.86, "20Y": 5.28, "30Y": 5.24})
+
+    def test_a_missing_column_or_cell_is_none(self):
+        # An older year has no 1.5-month bill; an empty cell is a day a maturity was not quoted.
+        text = 'Date,"1 Mo","3 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr"\n' \
+               "12/12/2025,3.7,3.6,,3.5,3.5,3.6,3.7,3.9,4.2,4.8\nnot a date,1,2"
+        curve = yc.parse_csv(text)["2025-12-12"]
+        self.assertIsNone(curve[yc.LABELS.index("6M")])
+        self.assertIsNone(curve[yc.LABELS.index("30Y")])
+        self.assertEqual(curve[yc.LABELS.index("10Y")], 4.2)
+        self.assertEqual(yc.parse_csv(""), {})
+
+
+class TestBuild(unittest.TestCase):
+
+    def test_month_and_year_ago_are_the_last_day_on_or_before(self):
+        days = {d.isoformat(): [1.0] * len(yc.TENORS) for d in _weekdays(dt.date(2025, 11, 1), dt.date(2026, 12, 14))}
+        out = yc.build(days)
+        self.assertEqual(out["date"], "2026-12-14")
+        self.assertEqual(out["month_ago"]["date"], "2026-11-13")     # 11-14 is a Saturday
+        self.assertEqual(out["year_ago"]["date"], "2025-12-12")      # 2025-12-14 is a Sunday
+        self.assertEqual(out["tenors"], list(yc.LABELS))
+
+    def test_a_short_history_has_no_comparison(self):
+        out = yc.build({"2026-12-14": [1.0] * len(yc.TENORS)})
+        self.assertIsNone(out["month_ago"])
+        self.assertIsNone(out["year_ago"])
+        self.assertIsNone(yc.build({}))
+
+
+class TestGetYieldCurve(unittest.TestCase):
+    TODAY = dt.date(2026, 12, 15)
+
+    def setUp(self):
+        yc.reset()
+        self.asked = []
+        self.fail = set()
+        self.files = {2025: _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 31)), 3.5),
+                      2026: _csv(_weekdays(dt.date(2026, 1, 2), dt.date(2026, 12, 14)), 4.0)}
+        p = patch.object(yc, "_ask", side_effect=self._ask)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(yc.reset)
+
+    def _ask(self, year):
+        self.asked.append(year)
+        if year in self.fail:
+            import requests
+            raise requests.ConnectionError("down")
+        return yc.parse_csv(self.files[year])
+
+    def test_both_years_then_only_the_current_after_the_refresh_interval(self):
+        out = yc.get_yield_curve(self.TODAY, now=0.0)
+        self.assertEqual(sorted(self.asked), [2025, 2026])
+        self.assertEqual((out["date"], out["year_ago"]["date"]), ("2026-12-14", "2025-12-12"))
+        yc.get_yield_curve(self.TODAY, now=60.0)
+        self.assertEqual(len(self.asked), 2)                          # within the interval: nothing asked
+        yc.get_yield_curve(self.TODAY, now=yc._REFRESH_S + 1)
+        self.assertEqual(self.asked[2:], [2026])                       # a past year is final
+        self.assertTrue(os.path.exists(paths.US_YIELD_CURVE_CACHE_FILE))
+
+    def test_a_failure_keeps_the_last_curve_and_waits_before_asking_again(self):
+        yc.get_yield_curve(self.TODAY, now=0.0)
+        self.fail = {2026}
+        out = yc.get_yield_curve(self.TODAY, now=yc._REFRESH_S + 1)
+        self.assertEqual(out["date"], "2026-12-14")
+        n = len(self.asked)
+        yc.get_yield_curve(self.TODAY, now=yc._REFRESH_S + 60)
+        self.assertEqual(len(self.asked), n)                           # within _RETRY_S
+        yc.get_yield_curve(self.TODAY, now=yc._REFRESH_S + yc._RETRY_S + 2)
+        self.assertEqual(len(self.asked), n + 1)
+
+    def test_the_disk_serves_a_new_process_whose_request_fails(self):
+        yc.get_yield_curve(self.TODAY, now=0.0)
+        yc.reset()                                                     # a new process
+        self.fail = {2025, 2026}
+        self.asked.clear()
+        out = yc.get_yield_curve(self.TODAY, now=0.0)
+        self.assertEqual(self.asked, [2026])                           # last year from the disk
+        self.assertEqual((out["date"], out["month_ago"]["date"]), ("2026-12-14", "2026-11-13"))
+
+
+class TestOnTheIndexRow(unittest.TestCase):
+
+    def test_attach_writes_the_curve_on_the_us_10y_row(self):
+        from data import market_pulse
+        curve = {"tenors": ["2Y", "10Y"], "date": "2026-12-14", "curve": [4.7, 4.9]}
+        rows = [{"ticker": "^TNX", "is_index": True}]
+        with patch.object(market_pulse, "get_yield_curve", return_value=curve):
+            market_pulse.attach_market_pulse(rows)
+        self.assertEqual(rows[0]["yield_curve"], curve)
+        with patch.object(market_pulse, "get_yield_curve", return_value=None):
+            market_pulse.attach_market_pulse(rows)
+        self.assertEqual(rows[0]["yield_curve"], curve)                # a failure keeps the last one
+
+    def test_the_universe_hands_it_to_the_dashboard(self):
+        from ui.universe_tab import UniverseTab
+        self.assertIn("yield_curve", UniverseTab._LW_FIELDS)
+        tab = UniverseTab.__new__(UniverseTab)
+        tab.all_data = [{"ticker": "^TNX", "is_index": True, "price": 4.1, "yield_curve": {"date": "x"}}]
+        self.assertEqual(tab.index_rows()[0]["yield_curve"], {"date": "x"})
+
+
+def _stored(month=True, year=True):
+    tenors = list(yc.LABELS)
+    out = {"tenors": tenors, "date": "2026-12-14", "curve": [4.29, 4.39, 4.58, 4.69, 4.72, 4.70, 4.70, 4.76, 4.86,
+                                                             5.28, 5.24]}
+    out["month_ago"] = {"date": "2026-11-13", "curve": [4.1] * 11} if month else None
+    out["year_ago"] = {"date": "2025-12-12", "curve": [3.6, None] + [3.8] * 9} if year else None
+    return out
+
+
+class TestDashboardCalc(unittest.TestCase):
+
+    def test_lines_and_spreads(self):
+        from portfolio.dashboard_calc import yield_curve
+        got = yield_curve([{"ticker": "^GSPC"}, {"ticker": "^TNX", "yield_curve": _stored()}])
+        self.assertEqual([k for k, _d, _v in got["lines"]], ["now", "month", "year"])
+        self.assertAlmostEqual(got["spreads"]["10Y-2Y"], 14.0)
+        self.assertAlmostEqual(got["spreads"]["10Y-3M"], 47.0)
+        self.assertIsNone(got["lines"][2][2][1])
+
+    def test_missing_comparisons_and_curve(self):
+        from portfolio.dashboard_calc import yield_curve
+        got = yield_curve([{"ticker": "^TNX", "yield_curve": _stored(month=False, year=False)}])
+        self.assertEqual([k for k, _d, _v in got["lines"]], ["now"])
+        self.assertIsNone(yield_curve([{"ticker": "^TNX"}]))
+        self.assertIsNone(yield_curve([]))
+        bad = _stored()
+        bad["curve"] = [float("nan")] * 11
+        self.assertEqual(yield_curve([{"ticker": "^TNX", "yield_curve": bad}])["spreads"],
+                         {"10Y-2Y": None, "10Y-3M": None})
+
+
+class TestChartOnTheDashboard(unittest.TestCase):
+
+    def test_rows_draw_the_curve_and_the_hover_reads_each_line(self):
+        import trade_db
+        trade_db.init_db()
+        from ui.dashboard_tab import DashboardTab
+        dash = DashboardTab()
+        self.addCleanup(dash.deleteLater)
+        dash.resize(1600, 1000)
+        dash.show()
+        app.processEvents()
+        chart = dash._curve_chart
+        before = chart.draw_count
+        rows = [{"ticker": "^TNX", "price": 4.86, "changes": {"1d": -2.0}, "change_mode": "bp",
+                 "yield_curve": _stored()}]
+        dash.set_index_rows(rows)
+        self.assertEqual(chart.draw_count, before + 1)
+        dash.set_index_rows(rows)                                      # the same curve: not drawn again
+        self.assertEqual(chart.draw_count, before + 1)
+        chart.show_hover(yc.LABELS.index("10Y"))
+        text = chart.hover_text(yc.LABELS.index("10Y"))
+        self.assertIn("4.86%", text)
+        self.assertIn("(+76bp)", text)                                 # against the month: 4.10%
+        self.assertFalse(chart._spreads.get_visible())
+        chart.show_hover(None)
+        self.assertTrue(chart._spreads.get_visible())
+        self.assertIn("10Y−2Y +14bp", chart._spreads.get_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

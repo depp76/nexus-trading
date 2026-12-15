@@ -1,4 +1,4 @@
-"""The Dashboard's three charts (docs/ui.md 8.76).
+"""The Dashboard's charts (docs/ui.md 8.76; the yield curve since 8.171).
 
 `CompositionChart`: the invested money on the last day as a donut -- stocks,
 cash and CMA, their total in the middle, each part's amount and share beside
@@ -13,6 +13,9 @@ had no close.
 `AssetChart` (8.88): the securities accounts and the withdrawn money as
 stacked areas in 100M won -- the upper panel of the Total Asset chart window,
 which was removed on 2026-12-06 with its 그래프 button.
+
+`YieldCurveChart` (8.171): the US Treasury par yields by maturity, the latest
+curve against a month and a year before, from the Universe's US 10Y row.
 
 Each chart redraws only when its own data changed: a market-only update
 leaves them alone. Drawing: FigureCanvasQTAgg and draw_idle().
@@ -453,3 +456,119 @@ class AssetChart(_WeeklyChart):
             tr("출금", "Withdrawn") + "  " + won(out),
             tr("주간 손익", "Week P/L") + "  " + won(s["week_pl"][i], signed=True),
         ])
+
+
+# The yield-curve chart's lines (8.171): key in dashboard_calc.yield_curve, label, colour, style, width.
+_CURVE_LINES = (
+    ("now", tr("최신", "Latest"), ACCENT, "-", 1.8),
+    ("month", tr("1개월 전", "1 month ago"), TEXT_MUTED, "--", 1.2),
+    ("year", tr("1년 전", "1 year ago"), TEXT_FAINT, ":", 1.4),
+)
+
+
+def _short_day(day) -> str:
+    """"2026-12-14" -> "26.12.14" for the legend; "" without a date."""
+    return f"{day[2:4]}.{day[5:7]}.{day[8:10]}" if isinstance(day, str) and len(day) >= 10 else ""
+
+
+class YieldCurveChart(_Chart):
+    """`data` is dashboard_calc.yield_curve()'s dict (or None before one came).
+    The US Treasury par yields by maturity (docs/ui.md 8.171): the latest
+    curve, and a month and a year before it, the maturities evenly spaced
+    (1M .. 30Y), the 10Y-2Y and 10Y-3M spreads in the corner. A marker follows
+    the mouse to the nearest maturity: each curve's yield there and the
+    latest's change against it in bp."""
+
+    def __init__(self, parent=None, height: int = 260):
+        super().__init__(parent, height)
+        self._data = None
+        self._ax = None
+        self._hover = None
+        self._spreads = None
+        self.hovered = None
+        self.canvas.mpl_connect("motion_notify_event", self._on_motion)
+        self.canvas.mpl_connect("axes_leave_event", self._on_leave)
+
+    def _paint(self, data) -> None:
+        self._data, self._ax, self._hover, self.hovered = data, None, None, None
+        if not data:
+            self._message(tr("금리 곡선 대기 중", "Waiting for the yield curve"))
+            return
+        ax = self.fig.add_subplot()
+        self._ax = ax
+        x = list(range(len(data["tenors"])))
+        style = {key: (label, color, ls, width) for key, label, color, ls, width in _CURVE_LINES}
+        dots = []
+        for key, day, values in reversed(data["lines"]):          # the latest drawn last, on top
+            label, color, ls, width = style[key]
+            ax.plot(x, _gaps(values), color=color, linestyle=ls, linewidth=width,
+                    marker="o" if key == "now" else None, markersize=3.5,
+                    label=f"{label} {_short_day(day)}".strip(), zorder=3 if key == "now" else 2)
+            dot, = ax.plot([], [], "o", color=color, markersize=5, visible=False, zorder=4)
+            dots.append((key, dot))
+        ax.set_xticks(x, data["tenors"])
+        ax.set_xlim(-0.4, len(x) - 0.6)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:.2f}%"))
+        ax.tick_params(labelsize=7.5)
+        ax.grid(alpha=0.2)
+        # The latest first in the legend, as in data["lines"] (it was drawn last).
+        handles, labels = ax.get_legend_handles_labels()
+        ax.legend(handles[::-1], labels[::-1], loc="upper left", fontsize=8.5, frameon=False)
+        spreads = data["spreads"]
+        parts = [f"{name.replace('-', '−')} {bp:+.0f}bp" for name, bp in spreads.items() if bp is not None]
+        # The hover box takes this corner, so the spreads step aside while it shows.
+        self._spreads = ax.text(0.99, 0.03, "  ·  ".join(parts), transform=ax.transAxes, ha="right",
+                                va="bottom", fontsize=8.5, color=TEXT_MUTED)
+        vline = ax.axvline(0, color=ACCENT, linewidth=0.8, alpha=0.8, visible=False)
+        # Low on the right, over the spreads line: the long end of a normal curve is high there.
+        box = ax.text(0.99, 0.03, "", transform=ax.transAxes, ha="right", va="bottom", fontsize=8.5, color=TEXT,
+                      multialignment="left",
+                      bbox={"boxstyle": "round,pad=0.4", "facecolor": SURFACE, "edgecolor": TEXT_FAINT, "alpha": 0.95},
+                      visible=False, zorder=5)
+        self._hover = (vline, dots, box)
+
+    def hover_text(self, i: int) -> str:
+        d = self._data
+        labels = {key: label for key, label, *_rest in _CURVE_LINES}
+        now = d["lines"][0][2][i]
+        lines = [d["tenors"][i]]
+        for key, _day, values in d["lines"]:
+            v = values[i]
+            text = "-" if v is None else f"{v:.2f}%"
+            if key != "now" and v is not None and now is not None:
+                text += f"  ({(now - v) * 100:+.0f}bp)"
+            lines.append(f"{labels[key]}  {text}")
+        return "\n".join(lines)
+
+    def show_hover(self, i: int | None) -> None:
+        """Put the marker on maturity `i` (None hides it)."""
+        if self._hover is None:
+            return
+        vline, dots, box = self._hover
+        artists = [vline, box] + [dot for _k, dot in dots]
+        self.hovered = i
+        self._spreads.set_visible(i is None)
+        if i is None:
+            for artist in artists:
+                artist.set_visible(False)
+        else:
+            vline.set_xdata([i, i])
+            values = {key: v for key, _day, v in self._data["lines"]}
+            for key, dot in dots:
+                v = values[key][i]
+                dot.set_data([i], [v if v is not None else math.nan])
+            box.set_text(self.hover_text(i))
+            for artist in artists:
+                artist.set_visible(True)
+        self.canvas.draw_idle()
+
+    def _on_motion(self, event):
+        if self._ax is None or event.inaxes is not self._ax or event.xdata is None:
+            return
+        i = min(max(round(event.xdata), 0), len(self._data["tenors"]) - 1)
+        if i != self.hovered:
+            self.show_hover(i)
+
+    def _on_leave(self, _event):
+        if self.hovered is not None:
+            self.show_hover(None)

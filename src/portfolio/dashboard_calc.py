@@ -209,6 +209,33 @@ def hy_oas_tip(rows: list[dict]) -> str:
               f"US high-yield spread (ICE BofA OAS) {hy['bp']:.0f}bp · 5 obs {chg_text} · as of {hy.get('date')}")
 
 
+def yield_curve(rows: list[dict]) -> dict | None:
+    """The US Treasury curves the Universe stored on the US 10Y row (8.171),
+    checked: {"tenors", "lines": [(key, date, [yield or None])] newest first
+    -- "now", "month", "year", a comparison only when the data reaches it --,
+    "spreads": {"10Y-2Y", "10Y-3M": bp or None}}; None without a curve."""
+    yc = next((r.get("yield_curve") for r in rows or [] if r.get("ticker") == "^TNX"), None)
+    if not isinstance(yc, dict) or not yc.get("tenors") or not yc.get("curve"):
+        return None
+    tenors = list(yc["tenors"])
+
+    def clean(curve):
+        values = [v if _finite(v) else None for v in (curve or [])][:len(tenors)]
+        return values + [None] * (len(tenors) - len(values))
+    lines = [("now", yc.get("date"), clean(yc["curve"]))]
+    for key, field in (("month", "month_ago"), ("year", "year_ago")):
+        past = yc.get(field)
+        if isinstance(past, dict) and past.get("curve"):
+            lines.append((key, past.get("date"), clean(past["curve"])))
+    now = dict(zip(tenors, lines[0][2]))
+
+    def spread(long, short):
+        a, b = now.get(long), now.get(short)
+        return (a - b) * 100 if a is not None and b is not None else None
+    return {"tenors": tenors, "lines": lines,
+            "spreads": {"10Y-2Y": spread("10Y", "2Y"), "10Y-3M": spread("10Y", "3M")}}
+
+
 def format_price(card: dict) -> str:
     """The level as the Universe shows it: 4.25% for the 10Y yield, $71.20
     for WTI, 2,612.35 for an index; "-" with no price."""

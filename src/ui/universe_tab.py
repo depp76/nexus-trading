@@ -1390,7 +1390,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
 
     # The fields a 60 s tick may change on a row (UniverseLightweightFetchThread,
     # data.cache.refresh_row_per); everything else on the row is left alone.
-    # "pulse" / "hy_oas": the index rows' market pulse the tick attaches
+    # "pulse" / "hy_oas" / "yield_curve": the index rows' market pulse the tick attaches
     # (data.market_pulse, docs/ui.md 8.108) -- copied too, or the Dashboard
     # kept the full refresh's figures all day. "as_of": a close-only index's
     # session (VKOSPI, data.market.refresh_close_only_rows, 8.122), "live" whether
@@ -1400,7 +1400,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
     # "cap_price": the price the market cap stands at (data.cache.refresh_row_cap);
     # "reversal_day": the settled session the reversal was brought up to (8.129).
     _LW_FIELDS = ("price", "usd_price", "changes", "trailing_per", "forward_per",
-                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas", "as_of", "live", "quote_day",
+                  "trailing_pbr", "forward_pbr", "pulse", "hy_oas", "yield_curve", "as_of", "live", "quote_day",
                   "market_cap", "usd_market_cap", "cap_price", "reversal_day")
 
     def _on_universe_lightweight_loaded(self, updated_data):
@@ -1472,6 +1472,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                  "change_mode": r.get("change_mode", "pct"), "currency": r.get("currency", ""),
                  "pulse": dict(r["pulse"]) if r.get("pulse") else None,
                  "hy_oas": dict(r["hy_oas"]) if r.get("hy_oas") else None,
+                 # The US Treasury curves on the US 10Y row (docs/ui.md 8.171).
+                 "yield_curve": r.get("yield_curve"),
                  # The KOSPI / KOSDAQ tPBR / fPBR (index_valuation, 8.36) for the
                  # Dashboard's tooltip (docs/ui.md 8.110).
                  "trailing_pbr": r.get("trailing_pbr"), "forward_pbr": r.get("forward_pbr"),

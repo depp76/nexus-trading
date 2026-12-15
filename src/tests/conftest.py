@@ -174,7 +174,11 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setattr(market_pulse, "fetch_market_pulse", lambda market, today=None: None)
     monkeypatch.setattr(market_pulse, "fetch_futures_flows", lambda today=None: None)
     monkeypatch.setattr(market_pulse, "get_hy_oas", lambda today=None, now=None: None)
+    # Nor the US Treasury (docs/ui.md 8.171); tests of data.yield_curve patch its _ask.
+    monkeypatch.setattr(market_pulse, "get_yield_curve", lambda today=None, now=None: None)
     market_pulse.reset()
+    from data import yield_curve
+    yield_curve.reset()
 
 
 # Close and delete the top-level widgets a test module leaves open (2026-11-20). Many UI tests
