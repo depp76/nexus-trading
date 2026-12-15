@@ -277,6 +277,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.table.ma_chart_requested.connect(self._on_ma_chart_requested)
         self.table.delete_requested.connect(self.delete_stock)
         self.table.user_sorted.connect(self._on_user_sorted)
+        self.table.sort_cleared.connect(self._on_sort_cleared)
         self.table.toggle_requested.connect(self.toggle_stock)
 
         universe_layout.addWidget(self.table, 1)
@@ -1274,6 +1275,18 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.filter_table()
         self._sync_signal_radios(None)
         self.status_text_changed.emit(tr("전략 신호 순서 해제 (열 정렬).", "Signals order cleared (column sort)."))
+
+    def _on_sort_cleared(self):
+        """A third header click cleared the column sort (docs/ui.md 8.168).
+        Qt leaves the rows in the last sorted order, so redraw the data order:
+        indices, then each market by cap (a pinned signal run was already
+        dropped by the first click of that cycle, _on_user_sorted)."""
+        self._sort_all_data()
+        self._reload_table()
+        self.filter_table()
+        self.table.scrollToTop()
+        self.status_text_changed.emit(tr("열 정렬 해제, 기본 순서로 복원.",
+                                         "Column sort cleared; default order restored."))
 
     def _clear_signals(self):
         self._signal_order = {}
