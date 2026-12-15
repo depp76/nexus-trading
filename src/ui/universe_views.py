@@ -46,11 +46,11 @@ RANGE_FIELDS = (
     RangeField("chg", tr("등락", "Chg"), "%", 1.0, True),
     RangeField("ma20div", "MA20 Div", tr("가격 / MA x100", "price / MA x100"), 1.0, False),
     RangeField("ma60div", "MA60 Div", tr("가격 / MA x100", "price / MA x100"), 1.0, False),
-    RangeField("d3", "3D", "%", 1.0, True),
-    RangeField("d10", "10D", "%", 1.0, True),
-    RangeField("d20", "20D", "%", 1.0, True),
-    RangeField("d60", "60D", "%", 1.0, True),
-    RangeField("d120", "120D", "%", 1.0, True),
+    RangeField("w1", tr("1주", "1W"), "%", 1.0, True),
+    RangeField("w2", tr("2주", "2W"), "%", 1.0, True),
+    RangeField("m1", tr("1개월", "1M"), "%", 1.0, True),
+    RangeField("m3", tr("3개월", "3M"), "%", 1.0, True),
+    RangeField("m6", tr("6개월", "6M"), "%", 1.0, True),
     # Livermore's one-day reversal on the latest settled session (data.indicators.reversal_pattern):
     # 1 = the pattern, 2 = with the close below the previous low. A pattern, not a sell
     # signal (code review/codex.md 2026-12-06: no lower return after it in 3 years).
@@ -62,7 +62,10 @@ FIELD_BY_KEY = {f.key: f for f in RANGE_FIELDS}
 # Range keys that were renamed: a filter with the old key is moved to the new one
 # when it is read. MA50 Div became MA60 Div on 2026-11-18 (spec v07: the strategy's trend line);
 # the bounds are kept as typed (both are price / MA x100 around 100).
-LEGACY_RANGE_KEYS = {"ma50div": "ma60div"}
+# The 3D .. 120D session changes became 1W .. 6M calendar periods on 2026-12-15
+# (docs/ui.md 8.170); a saved bound moves to the column that took its place.
+LEGACY_RANGE_KEYS = {"ma50div": "ma60div",
+                     "d3": "w1", "d10": "w2", "d20": "m1", "d60": "m3", "d120": "m6"}
 
 
 def migrate_ranges(ranges: dict) -> tuple[dict, bool]:

@@ -211,8 +211,13 @@ def is_us_market(market) -> bool:
     return str(market or "").strip().upper() in _US_MARKETS
 
 
-_TD_PERIODS = {"1d": 1, "3d": 3, "5d": 5, "10d": 10, "20d": 20, "60d": 60, "120d": 120}
-_CHANGE_KEYS = tuple(_TD_PERIODS.keys())
+# Period changes (docs/ui.md 8.170, user decision 2026-12-15): "1d" is against
+# the previous session; the others are calendar periods, (months, days) back from
+# the current session's date, against the last close on or before that day --
+# 3/5/10/20/60/120 sessions until then ("3d" .. "120d"), which a holiday week
+# stretched past the period the label names.
+_CAL_PERIODS = {"1w": (0, 7), "2w": (0, 14), "1m": (1, 0), "3m": (3, 0), "6m": (6, 0)}
+_CHANGE_KEYS = ("1d",) + tuple(_CAL_PERIODS)
 
 # Tickers that FDR resolves natively but yfinance cannot (needs ^ prefix, or is KR-only).
 # These are routed directly to fdr.DataReader, bypassing yfinance entirely to

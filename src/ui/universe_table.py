@@ -90,9 +90,9 @@ def _fmt_range_end(v: float, item, mode: str) -> str:
 
 
 def trend_path(readings: list, mode: str) -> list:
-    """The Trend cell's points: where the price stood 120 / 60 / 20 / 10 / 3
-    sessions ago and now, left to right, against the price now (docs/ui.md
-    8.129). `readings`: the changes in _MOMENTUM_COLS order (3D .. 120D). A %
+    """The Trend cell's points: where the price stood 6 / 3 / 1 months and 2 / 1
+    weeks ago (calendar, docs/ui.md 8.170; 120 .. 3 sessions until then) and now, left to right, against the price now (docs/ui.md
+    8.129). `readings`: the changes in _MOMENTUM_COLS order (1W .. 6M, 8.170). A %
     change r puts the old price at 1 / (1 + r/100) of the current one; a bp or
     level change is the difference itself. None where there is no reading; a
     row without any has no "now" either."""
@@ -952,11 +952,11 @@ class StockTable(QTableWidget):
         self.setItem(row, COL_PRICE, price_item)
 
         # COL_CHG: Chg -- day-over-day change (data/cache.py's _TD_PERIODS has
-        # a "1d" entry now, computed the same way as 3D/20D/60D/120D).
+        # a "1d" entry: against the previous session, the 1W .. 6M columns by calendar, 8.170).
         self._set_change_cell(row, COL_CHG, changes.get("1d"), mode)
 
     def _set_change_cell(self, row, col, val, mode):
-        """One change cell (Chg, 3D~120D); a muted "-" for a change that could
+        """One change cell (Chg, 1W~6M); a muted "-" for a change that could
         not be computed (None), which no range filter matches -- 0 is a price
         that did not move (docs/ui.md 8.128)."""
         if val is None:
@@ -1132,7 +1132,7 @@ class StockTable(QTableWidget):
         self.setItem(row, col, ma_item)
 
     def _set_momentum_cells(self, row, changes, mode) -> list:
-        """momentum: 3D / 10D / 20D / 60D / 120D (5D dropped). Returns the
+        """momentum: 1W / 2W / 1M / 3M / 6M (calendar, docs/ui.md 8.170). Returns the
         readings in column order for the Trend sparkline, None where missing."""
         trend_points = []
         for col, key in _MOMENTUM_COLS:
@@ -1144,7 +1144,7 @@ class StockTable(QTableWidget):
     def _set_trend_cell(self, row, trend_points, mode):
         """COL_TREND: Trend -- the price path the five momentum readings
         (_MOMENTUM_COLS) tell of, oldest to now (trend_path, TrendDelegate).
-        Sorts by the 120D reading, a row without one below every other; colored
+        Sorts by the 6M reading, a row without one below every other; colored
         by the longest reading it has."""
         known = [p for p in trend_points if p is not None]
         last = trend_points[-1] if trend_points else None

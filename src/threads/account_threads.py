@@ -249,9 +249,9 @@ class PositionPriceFetchThread(QThread):
                 fetch_code = code if code else name
                 changes = fetch_historical_changes(fetch_code, curr_price_for_hist)
                 # None (history shorter than the period) is this table's 0, shown "-".
-                wk1  = changes.get("5d") or 0.0
-                wk2  = changes.get("10d") or 0.0
-                mth1 = changes.get("20d") or 0.0
+                wk1  = changes.get("1w") or 0.0     # calendar periods (docs/ui.md 8.170)
+                wk2  = changes.get("2w") or 0.0
+                mth1 = changes.get("1m") or 0.0
             except Exception as exc:
                 # boundary: one position's trend failure must not drop the other rows.
                 logger.warning("Error fetching trend for %s: %s", name, exc, exc_info=True)

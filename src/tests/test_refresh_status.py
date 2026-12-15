@@ -100,7 +100,7 @@ class TestHeatLegend(unittest.TestCase):
         scale = {c.key: c.scale for c in COLUMNS}
         text = HeatLegend.scale_text()
         self.assertIn(f"등락 ±{scale['chg']:g}%", text)
-        self.assertIn(f"±{scale['d3']:g}%", text)
+        self.assertIn(f"±{scale['w1']:g}%", text)
         self.assertIn(f"MA Div 100 ±{scale['ma20div']:g}", text)
 
     def test_universe_footer_shows_legend(self):

@@ -36,9 +36,9 @@ class HeatLegend(QWidget):
     def scale_text() -> str:
         def scale(key):
             return next(c.scale for c in COLUMNS if c.key == key)
-        return tr(f"\ucd5c\ub300 \uc0c9  \ub4f1\ub77d \u00b1{scale('chg'):g}%  \u00b7  3D\u2013120D \u00b1{scale('d3'):g}%  "
+        return tr(f"\ucd5c\ub300 \uc0c9  \ub4f1\ub77d \u00b1{scale('chg'):g}%  \u00b7  1\uc8fc\u20136\uac1c\uc6d4 \u00b1{scale('w1'):g}%  "
                   f"\u00b7  MA Div 100 \u00b1{scale('ma20div'):g}",
-                  f"full at  Chg \u00b1{scale('chg'):g}%  \u00b7  3D\u2013120D \u00b1{scale('d3'):g}%  "
+                  f"full at  Chg \u00b1{scale('chg'):g}%  \u00b7  1W\u20136M \u00b1{scale('w1'):g}%  "
                   f"\u00b7  MA Div \u00b1{scale('ma20div'):g} from 100")
 
     def sizeHint(self):

@@ -244,8 +244,8 @@ class RangeBarDelegate(CellDelegate):
 
 
 class TrendDelegate(CellDelegate):
-    """Trend column: a small polyline of the price 120, 60, 20, 10 and 3
-    sessions ago and now, oldest on the left (universe_table.trend_path;
+    """Trend column: a small polyline of the price 6, 3 and 1 months and 2 and 1
+    weeks ago (calendar since 8.170; 120 .. 3 sessions until then) and now, oldest on the left (universe_table.trend_path;
     docs/ui.md 8.129 -- until then it drew the changes themselves, 3D first,
     so a recent fall could look like a rise). Six points worked back from the
     momentum readings, evenly spaced, not a chart of daily closes. A price that

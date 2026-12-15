@@ -186,9 +186,9 @@ class TestSignalScan(_TabCase):
     def test_the_dialog_edits_and_keeps_unticked_signals_off(self):
         tab = self._tab([_stock("A", per=8.0)])
         tab._on_ranges_applied({"cap": [100, None]}, {"tper": [0, 12]})
-        self._add(tab, {"cap": [100, None], "tper": [0, 12], "d20": [5, None]}).close()
+        self._add(tab, {"cap": [100, None], "tper": [0, 12], "m1": [5, None]}).close()
         self.assertEqual(_FakeConditionsDialog.seen, {"cap": [100.0, None], "tper": [0.0, 12.0]})
-        self.assertEqual(tab._ranges, {"cap": [100.0, None], "d20": [5.0, None]})
+        self.assertEqual(tab._ranges, {"cap": [100.0, None], "m1": [5.0, None]})
         self.assertEqual(tab._ranges_off, {"tper": [0.0, 12.0]})
         self._add(tab, {"tper": [0, 10]}).close()                   # edited: ticked; cap / d20 emptied: gone
         self.assertEqual((tab._ranges, tab._ranges_off), ({"tper": [0.0, 10.0]}, {}))
@@ -237,9 +237,9 @@ class TestSignalConditionsDialog(unittest.TestCase):
         from ui.dialogs import SignalConditionsDialog
         dlg = SignalConditionsDialog({"tper": [0, 12]})
         self.assertEqual(dlg._edits["tper"][1].text(), "12")
-        dlg._edits["d20"][0].setText("10")
-        dlg._edits["d20"][1].setText("-5")                          # swapped into lo <= hi
-        self.assertEqual(dlg.conditions(), {"tper": [0.0, 12.0], "d20": [-5.0, 10.0]})
+        dlg._edits["m1"][0].setText("10")
+        dlg._edits["m1"][1].setText("-5")                          # swapped into lo <= hi
+        self.assertEqual(dlg.conditions(), {"tper": [0.0, 12.0], "m1": [-5.0, 10.0]})
         dlg._edits["cap"][0].setText("abc")
         dlg._on_ok()
         self.assertEqual(dlg.result(), 0)                           # not accepted

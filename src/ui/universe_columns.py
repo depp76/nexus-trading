@@ -77,11 +77,13 @@ COLUMNS = [
     ColSpec("chg",       tr("등락", "Chg"),    _NARROW_W, _NARROW_WEIGHT, "price",    5),
     ColSpec("ma20div",   "MA20 Div",       _DIV_W, _DIV_WEIGHT, "momentum", 20),
     ColSpec("ma60div",   "MA60 Div",       _DIV_W, _DIV_WEIGHT, "momentum", 20),   # MA50 Div until 2026-11-18
-    ColSpec("d3",        "3D",             _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
-    ColSpec("d10",       "10D",            _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
-    ColSpec("d20",       "20D",            _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
-    ColSpec("d60",       "60D",            _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
-    ColSpec("d120",      "120D",           _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
+    # Calendar periods since 2026-12-15 (docs/ui.md 8.170; 3D / 10D / 20D / 60D / 120D
+    # sessions until then, keys d3 .. d120 -- LEGACY_RANGE_KEYS moves saved conditions).
+    ColSpec("w1",        tr("1주", "1W"),    _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
+    ColSpec("w2",        tr("2주", "2W"),    _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
+    ColSpec("m1",        tr("1개월", "1M"),  _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
+    ColSpec("m3",        tr("3개월", "3M"),  _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
+    ColSpec("m6",        tr("6개월", "6M"),  _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
     ColSpec("trend",     tr("추세", "Trend"),  80, 1.0,  "momentum", None),
 ]
 
@@ -90,10 +92,10 @@ COLUMNS = [
 # is meant makes future reordering a silent bug. Kept in sync with COLUMNS
 # by the assertion below (fails loudly at import time if they drift).
 COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_BETA, COL_ATR, COL_RANGE52W, COL_PRICE, \
-    COL_CHG, COL_MA20DIV, COL_MA60DIV, COL_D3, COL_D10, COL_D20, COL_D60, COL_D120, COL_TREND = range(len(COLUMNS))
+    COL_CHG, COL_MA20DIV, COL_MA60DIV, COL_W1, COL_W2, COL_M1, COL_M3, COL_M6, COL_TREND = range(len(COLUMNS))
 assert [c.key for c in COLUMNS] == [
     "identity", "cap", "tper", "fper", "tpbr", "fpbr", "beta", "atr", "range52w", "price", "chg", "ma20div", "ma60div",
-    "d3", "d10", "d20", "d60", "d120", "trend",
+    "w1", "w2", "m1", "m3", "m6", "trend",
 ]
 
 # Column groups (user direction 2026-10-02; the [Price, Chg] pair moved left
@@ -103,8 +105,8 @@ assert [c.key for c in COLUMNS] == [
 # (GROUP_LINE_W px, LINE_GROUP = the table's outer-frame gray) vertical
 # divider sits on the boundary on the left of each group's first column
 # (the previous column's last pixel, where the grid line is): that also
-# covers the left of Cap and the right of 120D (= the left of Trend).
-GROUP_START_COLS = (COL_CAP, COL_ATR, COL_PRICE, COL_MA20DIV, COL_D3, COL_TREND)
+# covers the left of Cap and the right of 6M (= the left of Trend).
+GROUP_START_COLS = (COL_CAP, COL_ATR, COL_PRICE, COL_MA20DIV, COL_W1, COL_TREND)
 GROUP_LINE_W = 1
 
 # Columns that take a range filter (ui.universe_views.RANGE_FIELDS) -> column index.
@@ -114,7 +116,7 @@ _RANGE_FILTER_COLS = {f.key: next(i for i, c in enumerate(COLUMNS) if c.key == f
                       if not f.choices}
 
 # Momentum columns paired with the changes{} dict key each one reads.
-_MOMENTUM_COLS = [(COL_D3, "3d"), (COL_D10, "10d"), (COL_D20, "20d"), (COL_D60, "60d"), (COL_D120, "120d")]
+_MOMENTUM_COLS = [(COL_W1, "1w"), (COL_W2, "2w"), (COL_M1, "1m"), (COL_M3, "3m"), (COL_M6, "6m")]
 
 # Index, yield and commodity rows sit in the same table as equities (user
 # direction 2026-09-19, superseding docs/ui.md 2.4's separate Market rail) so
