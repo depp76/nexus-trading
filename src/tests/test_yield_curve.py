@@ -214,7 +214,10 @@ class TestGetYieldCurveReview(unittest.TestCase):
                 yc.reset()
                 if os.path.exists(paths.US_YIELD_CURVE_CACHE_FILE):
                     os.remove(paths.US_YIELD_CURVE_CACHE_FILE)        # a fresh process without a cache
-                self.replies = {ok: _csv(_weekdays(dt.date(ok, 1, 2), dt.date(ok, 3, 2))), bad: self._down()}
+                # A past year is complete only to its end (8.175); its latest day then calls for 2024.
+                end = dt.date(ok, 12, 31) if ok < 2026 else dt.date(ok, 3, 2)
+                self.replies = {ok: _csv(_weekdays(dt.date(ok, 1, 2), end)), bad: self._down(),
+                                2024: _csv(_weekdays(dt.date(2024, 1, 2), dt.date(2024, 12, 31)))}
                 yc.get_yield_curve(dt.date(2026, 3, 3), now=0.0)
                 self.asked.clear()
                 yc.get_yield_curve(dt.date(2026, 3, 3), now=60.0)
@@ -237,6 +240,81 @@ class TestGetYieldCurveReview(unittest.TestCase):
         self.assertIsNone(yc._valid_year(2025, {"2026-01-02": [1.0] * len(yc.TENORS)}))
         self.assertIsNone(yc._valid_year(2025, {"2025-01-02": [1.0]}))
         self.assertIsNone(yc._valid_year(2025, {"2025-01-02": ["x"] * len(yc.TENORS)}))
+
+
+class TestGetYieldCurveReview2(unittest.TestCase):
+    """code review/codex.md, second pass (2026-12-15, docs/ui.md 8.175)."""
+
+    def setUp(self):
+        yc.reset()
+        self.asked = []
+        self.replies = {}
+        p = patch.object(yc, "_ask", side_effect=self._ask)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(yc.reset)
+
+    def _ask(self, year):
+        self.asked.append(year)
+        return yc.parse_csv(self.replies[year])
+
+    def _full(self, year, end=None):
+        return _csv(_weekdays(dt.date(year, 1, 2), end or dt.date(year, 12, 31)))
+
+    def test_a_hole_leaves_the_comparisons_out_until_it_is_filled(self):
+        # P1 1: last year whole, this year one row: no 1 / 3 / 6-month curve from 2025-12-31.
+        self.replies = {2025: self._full(2025), 2026: _csv([dt.date(2026, 12, 14)])}
+        out = yc.get_yield_curve(dt.date(2026, 12, 15), now=0.0)
+        self.assertEqual(out["date"], "2026-12-14")
+        for field in ("month_ago", "months3_ago", "months6_ago"):
+            self.assertIsNone(out[field], field)
+        self.assertEqual(out["year_ago"]["date"], "2025-12-12")
+        self.replies[2026] = self._full(2026, dt.date(2026, 12, 14))
+        self.asked.clear()
+        out = yc.get_yield_curve(dt.date(2026, 12, 15), now=yc._RETRY_S + 1)   # asked again, not after 3 h
+        self.assertEqual(self.asked, [2026])
+        self.assertEqual([out[f]["date"] for f in ("month_ago", "months3_ago", "months6_ago")],
+                         ["2026-11-13", "2026-09-14", "2026-06-12"])
+
+    def test_a_partial_reply_keeps_the_other_maturities(self):
+        # P1 2: the 14th with 11 maturities, then a reply of the 1M and 3M columns only.
+        self.replies = {2025: self._full(2025), 2026: self._full(2026, dt.date(2026, 12, 14))}
+        before = yc.get_yield_curve(dt.date(2026, 12, 15), now=0.0)["curve"]
+        self.replies[2026] = 'Date,"1 Mo","3 Mo"\n12/14/2026,9.99,9.98'
+        out = yc.get_yield_curve(dt.date(2026, 12, 15), now=yc._REFRESH_S + 1)
+        self.assertEqual(out["curve"][2:], before[2:])                 # 6M .. 30Y kept
+        self.assertEqual(out["curve"][:2], [9.99, 9.98])
+        self.replies[2026] = self._full(2026, dt.date(2026, 12, 14))
+        self.asked.clear()
+        yc.get_yield_curve(dt.date(2026, 12, 15), now=yc._REFRESH_S + yc._RETRY_S + 2)
+        self.assertEqual(self.asked, [2026])                           # the partial reply is asked again
+        self.assertTrue(yc._merge({"d": [1.0, 2.0] + [3.0] * 9}, {"d": [5.0, None] + [3.0] * 9})[1])
+
+    def test_last_year_of_one_row_is_not_final(self):
+        # P1 3: 2025 read as its 31 December alone is asked again, also after a restart.
+        self.replies = {2025: _csv([dt.date(2025, 12, 31)]), 2026: self._full(2026, dt.date(2026, 12, 14))}
+        out = yc.get_yield_curve(dt.date(2026, 12, 15), now=0.0)
+        self.assertIsNone(out["year_ago"])                             # 2025-12-31 is not "a year ago"
+        yc.reset()                                                     # restart: not final on the disk
+        self.replies[2025] = self._full(2025)
+        self.asked.clear()
+        out = yc.get_yield_curve(dt.date(2026, 12, 15), now=0.0)
+        self.assertIn(2025, self.asked)
+        self.assertEqual(out["year_ago"]["date"], "2025-12-12")
+        yc.reset()
+        self.asked.clear()
+        yc.get_yield_curve(dt.date(2026, 12, 15), now=0.0)
+        self.assertEqual(self.asked, [2026])                           # final now
+
+    def test_new_years_day_reads_the_year_before_last(self):
+        # P1 4: 2026-01-01, nothing published yet: the latest is 2025-12-31, a year before it 2024-12-31.
+        self.replies = {2024: self._full(2024), 2025: self._full(2025), 2026: _csv([])}
+        out = yc.get_yield_curve(dt.date(2026, 1, 1), now=0.0)
+        self.assertIn(2024, self.asked)
+        self.assertEqual((out["date"], out["year_ago"]["date"]), ("2025-12-31", "2024-12-31"))
+        from portfolio.dashboard_calc import yield_curve
+        lines = yield_curve([{"ticker": "^TNX", "yield_curve": out}])["lines"]
+        self.assertEqual(lines[-1][:2], ("y1", "2024-12-31"))          # the hover box's date
 
 
 class TestOnTheIndexRow(unittest.TestCase):
