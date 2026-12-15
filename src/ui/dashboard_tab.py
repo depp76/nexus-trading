@@ -453,8 +453,9 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         def part(bp) -> str:
             if bp is None:
                 return "-"
-            color = PROFIT if round(bp) > 0 else LOSS if round(bp) < 0 else None
-            text = f"{bp:+.0f}"
+            bp = round(bp)                    # an int: never "-0" (fable 2026-12-15 dashboard 3)
+            color = PROFIT if bp > 0 else LOSS if bp < 0 else None
+            text = f"{bp:+d}" if bp else "0"
             return f'<span style="color:{color}">{text}</span>' if color else text
         sep = f'<span style="color:{TEXT_FAINT}"> · </span>'
         value = part(spreads.get("10Y-2Y")) + sep + part(spreads.get("10Y-3M")) if data else "-"
@@ -467,6 +468,11 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._us.cell_widgets["curve"].setToolTip(tips[-1])
         if self._curve_dialog is not None and self._curve_dialog.isVisible():
             self._curve_dialog.set_data(data)
+
+    def close_curve_dialog(self) -> None:
+        """Close the yield-curve window (before a language switch, 8.176)."""
+        if self._curve_dialog is not None:
+            self._curve_dialog.close()
 
     def open_yield_curve(self) -> None:
         """The yield-curve window (8.172): one, raised if open, with the curve now."""
@@ -536,7 +542,8 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         # The weekly MWR cache too: without it the new tab solved every week's
         # XIRR again on the UI thread (~0.1 s for two years; perf review 2026-12-12).
         return {"rows": self._rows, "result": self._result, "market_error": self._market_error,
-                "asset_error": self._asset_error, "mwr_cache": self._mwr_cache}
+                "asset_error": self._asset_error, "mwr_cache": self._mwr_cache,
+                "curve_open": self._curve_dialog is not None and self._curve_dialog.isVisible()}
 
     def import_state(self, state: dict) -> None:
         state = state or {}
@@ -552,3 +559,5 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._asset_error = state.get("asset_error", "")
         if state.get("result") is not None or self._asset_error:
             self._render_assets()
+        if state.get("curve_open"):
+            self.open_yield_curve()                   # open before the switch (8.176)

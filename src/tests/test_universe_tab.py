@@ -600,6 +600,20 @@ class TestSignalButton(unittest.TestCase):
         tab._reload_table()                                           # a refresh keeps it
         self.assertEqual(shown(), default)
 
+    def test_clearing_the_sort_keeps_the_selection(self):
+        # code review fable 2026-12-15 UI 1: the reload dropped the selected row.
+        from PyQt6.QtCore import Qt
+        tab = self._score_tab()
+        tab._reload_table()
+        header = tab.table._filter_header
+        header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        tab.table.selectRow(2)
+        picked = tab.table.selected_tickers()
+        self.assertEqual(len(picked), 1)
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)       # the third click
+        self.assertEqual(tab.table.selected_tickers(), picked)
+        self.assertEqual(tab.table.item(tab.table.currentRow(), 0).data(0x0100)["ticker"], picked[0])
+
     def test_load_data_clearing_the_indicator_is_not_a_user_clear(self):
         tab = self._score_tab()
         cleared = []

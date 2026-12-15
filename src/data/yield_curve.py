@@ -187,6 +187,18 @@ def _complete(year: int, days: dict, today: _dt.date) -> bool:
     return all((b - a).days <= _GAP_DAYS for a, b in zip(marks, marks[1:]))
 
 
+def _year_closed(year: int, days: dict, today: _dt.date) -> bool:
+    """Whether a past year can be final: its last weekday's curve is held, or
+    the new year is a week old (a day still missing then is not coming). The
+    31 December curve is out in the US afternoon, 1 January morning in Korea:
+    a year read on New Year's morning ending the 30th was made final for good
+    (code review fable 2026-12-15 dashboard 1)."""
+    last = _dt.date(year, 12, 31)
+    while last.weekday() >= 5:
+        last -= _dt.timedelta(days=1)
+    return (bool(days) and max(days) >= last.isoformat()) or today >= _dt.date(year + 1, 1, 8)
+
+
 def _merge(old: dict, new: dict) -> tuple[dict, bool]:
     """`new` merged into `old` maturity by maturity -- a value the reply lacks
     keeps the one there (second codex pass P1 2) -- and whether the reply was
@@ -252,7 +264,8 @@ def get_yield_curve(today: _dt.date | None = None, now: float | None = None) -> 
     with _LOCK:
         if not _YEARS:
             for y, state in _load_disk().items():
-                final = state["final"] and _complete(y, state["days"], today)
+                final = (state["final"] and _complete(y, state["days"], today)
+                         and _year_closed(y, state["days"], today))
                 _YEARS[y] = {"days": state["days"], "final": final, "at": None}
     asked_any = False
     for _round in range(2):
@@ -289,7 +302,7 @@ def get_yield_curve(today: _dt.date | None = None, now: float | None = None) -> 
                     state["final"] = False
                     continue
                 state["at"] = now
-                state["final"] = y < today.year
+                state["final"] = y < today.year and _year_closed(y, state["days"], today)
                 state.pop("retry_at", None)
             asked_any = asked_any or bool(asked)
     with _LOCK:
