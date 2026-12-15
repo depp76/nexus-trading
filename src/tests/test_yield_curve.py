@@ -123,6 +123,120 @@ class TestGetYieldCurve(unittest.TestCase):
         self.assertEqual((out["date"], out["month_ago"]["date"]), ("2026-12-14", "2026-11-13"))
 
 
+class TestGetYieldCurveReview(unittest.TestCase):
+    """code review/codex.md 2026-12-15, the P1 findings on data.yield_curve."""
+
+    def setUp(self):
+        yc.reset()
+        self.asked = []
+        self.replies = {}            # year -> CSV text, or an exception to raise
+        p = patch.object(yc, "_ask", side_effect=self._ask)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(yc.reset)
+
+    def _ask(self, year):
+        self.asked.append(year)
+        reply = self.replies[year]
+        if isinstance(reply, Exception):
+            raise reply
+        return yc.parse_csv(reply)
+
+    def _down(self):
+        import requests
+        return requests.ConnectionError("down")
+
+    def test_last_year_read_before_it_ended_is_read_again_after(self):
+        # Cached up to 2025-10-31, restarted 2026-01-15: 2025 is asked again and its
+        # December fills the month-ago curve.
+        self.replies = {2025: _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 10, 31))),
+                        2026: _csv(_weekdays(dt.date(2026, 1, 2), dt.date(2026, 1, 14)))}
+        yc.get_yield_curve(dt.date(2025, 10, 31), now=0.0)
+        yc.reset()                                                     # restart
+        self.replies[2025] = _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 31)))
+        self.asked.clear()
+        out = yc.get_yield_curve(dt.date(2026, 1, 15), now=0.0)
+        self.assertEqual(sorted(self.asked), [2025, 2026])
+        self.assertEqual((out["date"], out["month_ago"]["date"]), ("2026-01-14", "2025-12-12"))
+        # Final now: a later call (or a restart) does not ask for 2025 again.
+        yc.reset()
+        self.asked.clear()
+        yc.get_yield_curve(dt.date(2026, 1, 15), now=0.0)
+        self.assertEqual(self.asked, [2026])
+
+    def test_the_year_turning_while_running_reads_last_year_once_more(self):
+        self.replies = {2025: _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 30))),
+                        2024: _csv(_weekdays(dt.date(2024, 1, 2), dt.date(2024, 12, 31)))}
+        yc.get_yield_curve(dt.date(2025, 12, 31), now=0.0)
+        self.replies[2025] = _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 31)))
+        self.replies[2026] = _csv([])                                  # no business day yet
+        self.asked.clear()
+        out = yc.get_yield_curve(dt.date(2026, 1, 1), now=60.0)
+        self.assertEqual(sorted(self.asked), [2025, 2026])
+        self.assertEqual(out["date"], "2025-12-31")
+
+    def test_an_empty_reply_keeps_what_there_is_and_is_asked_again(self):
+        days = _weekdays(dt.date(2026, 1, 2), dt.date(2026, 1, 12))
+        self.replies = {2025: _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 31))), 2026: _csv(days)}
+        yc.get_yield_curve(dt.date(2026, 1, 12), now=0.0)
+        self.replies[2026] = _csv([])                                  # 200 with a header only
+        out = yc.get_yield_curve(dt.date(2026, 1, 13), now=yc._REFRESH_S + 1)
+        self.assertEqual(out["date"], "2026-01-12")
+        yc.reset()                                                     # restart: the disk still has the 12th
+        self.replies[2026] = self._down()
+        self.assertEqual(yc.get_yield_curve(dt.date(2026, 1, 13), now=0.0)["date"], "2026-01-12")
+
+    def test_an_empty_last_year_is_not_final(self):
+        self.replies = {2025: _csv([]), 2026: _csv(_weekdays(dt.date(2026, 1, 2), dt.date(2026, 3, 2)))}
+        yc.get_yield_curve(dt.date(2026, 3, 3), now=0.0)
+        self.replies[2025] = _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 31)))
+        self.asked.clear()
+        yc.get_yield_curve(dt.date(2026, 3, 3), now=60.0)
+        self.assertEqual(self.asked, [])                               # within _RETRY_S
+        out = yc.get_yield_curve(dt.date(2026, 3, 3), now=yc._RETRY_S + 1)
+        self.assertEqual(self.asked, [2025])
+        self.assertEqual(out["year_ago"]["date"], "2025-02-28")        # 2025-03-02 is a Sunday
+
+    def test_a_short_reply_adds_days_and_a_nan_day_is_not_the_latest(self):
+        self.replies = {2025: _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 31))),
+                        2026: _csv(_weekdays(dt.date(2026, 1, 2), dt.date(2026, 12, 14)))}
+        yc.get_yield_curve(dt.date(2026, 12, 15), now=0.0)
+        nan_row = dt.date(2026, 12, 16).strftime("%m/%d/%Y") + "," + ",".join(["nan"] * 14)
+        self.replies[2026] = "\n".join([_HEAD, nan_row, _row(dt.date(2026, 12, 15), 4.0)])
+        out = yc.get_yield_curve(dt.date(2026, 12, 16), now=yc._REFRESH_S + 1)
+        self.assertEqual((out["date"], out["month_ago"]["date"]), ("2026-12-15", "2026-11-13"))
+
+    def test_each_year_keeps_its_own_retry(self):
+        for ok, bad in ((2025, 2026), (2026, 2025)):
+            with self.subTest(failed=bad):
+                yc.reset()
+                if os.path.exists(paths.US_YIELD_CURVE_CACHE_FILE):
+                    os.remove(paths.US_YIELD_CURVE_CACHE_FILE)        # a fresh process without a cache
+                self.replies = {ok: _csv(_weekdays(dt.date(ok, 1, 2), dt.date(ok, 3, 2))), bad: self._down()}
+                yc.get_yield_curve(dt.date(2026, 3, 3), now=0.0)
+                self.asked.clear()
+                yc.get_yield_curve(dt.date(2026, 3, 3), now=60.0)
+                self.assertEqual(self.asked, [])
+                yc.get_yield_curve(dt.date(2026, 3, 3), now=yc._RETRY_S + 1)
+                self.assertEqual(self.asked, [bad])
+
+    def test_a_damaged_disk_year_is_asked_again(self):
+        import json
+        os.makedirs(os.path.dirname(paths.US_YIELD_CURVE_CACHE_FILE), exist_ok=True)
+        good = {d.isoformat(): [4.0] * len(yc.TENORS) for d in _weekdays(dt.date(2026, 1, 2), dt.date(2026, 3, 2))}
+        with open(paths.US_YIELD_CURVE_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"years": {"2025": {"oops": [1.0] * len(yc.TENORS)}, "2026": good}, "final": [2025]}, f)
+        self.replies = {2025: _csv(_weekdays(dt.date(2025, 1, 2), dt.date(2025, 12, 31))),
+                        2026: _csv(_weekdays(dt.date(2026, 1, 2), dt.date(2026, 3, 2)))}
+        out = yc.get_yield_curve(dt.date(2026, 3, 3), now=0.0)
+        self.assertEqual(sorted(self.asked), [2025, 2026])
+        self.assertEqual((out["date"], out["year_ago"]["date"]), ("2026-03-02", "2025-02-28"))
+        # A key of another year or a curve of the wrong length is damage too.
+        self.assertIsNone(yc._valid_year(2025, {"2026-01-02": [1.0] * len(yc.TENORS)}))
+        self.assertIsNone(yc._valid_year(2025, {"2025-01-02": [1.0]}))
+        self.assertIsNone(yc._valid_year(2025, {"2025-01-02": ["x"] * len(yc.TENORS)}))
+
+
 class TestOnTheIndexRow(unittest.TestCase):
 
     def test_attach_writes_the_curve_on_the_us_10y_row(self):
@@ -171,11 +285,43 @@ class TestDashboardCalc(unittest.TestCase):
         self.assertIsNone(yield_curve([]))
         bad = _stored()
         bad["curve"] = [float("nan")] * 11
-        self.assertEqual(yield_curve([{"ticker": "^TNX", "yield_curve": bad}])["spreads"],
-                         {"10Y-2Y": None, "10Y-3M": None})
+        self.assertIsNone(yield_curve([{"ticker": "^TNX", "yield_curve": bad}]))    # no yield: no curve
+        partial = _stored()
+        partial["curve"][yc.LABELS.index("2Y")] = None
+        self.assertEqual(yield_curve([{"ticker": "^TNX", "yield_curve": partial}])["spreads"]["10Y-2Y"], None)
+
+    def test_a_damaged_cache_row_is_no_curve_or_no_line_never_an_error(self):
+        # code review/codex.md 2026-12-15 P0: the row comes from universe_cache.json at start-up.
+        from portfolio.dashboard_calc import yield_curve
+        for field, value in (("tenors", 5), ("tenors", [1, 2]), ("curve", 4.5), ("curve", [4.5]),
+                             ("curve", ["4.5"] * 11)):
+            with self.subTest(field=field, value=value):
+                bad = _stored()
+                bad[field] = value
+                self.assertIsNone(yield_curve([{"ticker": "^TNX", "yield_curve": bad}]))
+        for value in (4.1, {"curve": 4.1}, {"curve": [True] * 11}, "x"):
+            with self.subTest(month_ago=value):
+                bad = _stored()
+                bad["month_ago"] = value
+                got = yield_curve([{"ticker": "^TNX", "yield_curve": bad}])
+                self.assertEqual([k for k, _d, _v in got["lines"]], ["now", "year"])
+        self.assertIsNone(yield_curve([{"ticker": "^TNX", "yield_curve": [1, 2]}]))
 
 
 class TestChartOnTheDashboard(unittest.TestCase):
+
+    def test_set_index_rows_survives_a_damaged_curve(self):
+        import trade_db
+        trade_db.init_db()
+        from ui.dashboard_tab import DashboardTab
+        dash = DashboardTab()
+        self.addCleanup(dash.deleteLater)
+        bad = _stored()
+        bad["tenors"] = 7
+        dash.set_index_rows([{"ticker": "^TNX", "price": 4.86, "changes": {"1d": -2.0}, "change_mode": "bp",
+                              "yield_curve": bad},
+                             {"ticker": "^GSPC", "price": 6000.0, "changes": {"1d": 0.5}, "change_mode": "pct"}])
+        self.assertEqual(dash._us.cells["^TNX"][0].text(), "4.86%")
 
     def test_rows_draw_the_curve_and_the_hover_reads_each_line(self):
         import trade_db
