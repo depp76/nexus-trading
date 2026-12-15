@@ -209,25 +209,44 @@ def hy_oas_tip(rows: list[dict]) -> str:
               f"US high-yield spread (ICE BofA OAS) {hy['bp']:.0f}bp · 5 obs {chg_text} · as of {hy.get('date')}")
 
 
+def _curve_values(curve, n: int) -> list | None:
+    """A stored curve as n yields (None where missing), or None when it is not a
+    list of numbers / None of that length."""
+    if not isinstance(curve, list) or len(curve) != n:
+        return None
+    if any(v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))) for v in curve):
+        return None
+    return [v if _finite(v) else None for v in curve]
+
+
 def yield_curve(rows: list[dict]) -> dict | None:
     """The US Treasury curves the Universe stored on the US 10Y row (8.171),
     checked: {"tenors", "lines": [(key, date, [yield or None])] newest first
     -- "now", "month", "year", a comparison only when the data reaches it --,
-    "spreads": {"10Y-2Y", "10Y-3M": bp or None}}; None without a curve."""
-    yc = next((r.get("yield_curve") for r in rows or [] if r.get("ticker") == "^TNX"), None)
-    if not isinstance(yc, dict) or not yc.get("tenors") or not yc.get("curve"):
-        return None
-    tenors = list(yc["tenors"])
+    "spreads": {"10Y-2Y", "10Y-3M": bp or None}}; None without a curve.
 
-    def clean(curve):
-        values = [v if _finite(v) else None for v in (curve or [])][:len(tenors)]
-        return values + [None] * (len(tenors) - len(values))
-    lines = [("now", yc.get("date"), clean(yc["curve"]))]
+    The row may come from universe_cache.json, which MainWindow hands over
+    while it is being built (code review/codex.md 2026-12-15 P0): any shape
+    other than a list of maturity names and lists of numbers of that length is
+    no curve (the chart waits) or, for a comparison, no line -- never an
+    exception."""
+    yc = next((r.get("yield_curve") for r in rows or [] if isinstance(r, dict) and r.get("ticker") == "^TNX"),
+              None)
+    if not isinstance(yc, dict):
+        return None
+    tenors = yc.get("tenors")
+    if not isinstance(tenors, list) or not tenors or not all(isinstance(t, str) for t in tenors):
+        return None
+    now_values = _curve_values(yc.get("curve"), len(tenors))
+    if now_values is None or all(v is None for v in now_values):
+        return None
+    lines = [("now", yc.get("date"), now_values)]
     for key, field in (("month", "month_ago"), ("year", "year_ago")):
         past = yc.get(field)
-        if isinstance(past, dict) and past.get("curve"):
-            lines.append((key, past.get("date"), clean(past["curve"])))
-    now = dict(zip(tenors, lines[0][2]))
+        values = _curve_values(past.get("curve"), len(tenors)) if isinstance(past, dict) else None
+        if values is not None and any(v is not None for v in values):
+            lines.append((key, past.get("date"), values))
+    now = dict(zip(tenors, now_values))
 
     def spread(long, short):
         a, b = now.get(long), now.get(short)

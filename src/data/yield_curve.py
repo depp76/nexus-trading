@@ -9,9 +9,10 @@ the series FRED's DGS* copy, a session sooner and in one request (~20 KB, about
 ``get_yield_curve`` returns the latest curve with the curves a month and a year
 before it (the last day on or before that date, as the Universe's calendar
 periods, 8.170). The current year is asked again every _REFRESH_S (the day's
-curve is published in the US afternoon); a past year never changes, so it is
-read once and kept in paths.US_YIELD_CURVE_CACHE_FILE, with the current year
-too, which is served when the request fails.
+curve is published in the US afternoon); a past year, once read after it
+ended, never changes. Both are kept in paths.US_YIELD_CURVE_CACHE_FILE, which
+is served when the request fails. Each year keeps its own schedule and retry
+time, and a reply only adds days (code review/codex.md 2026-12-15).
 
 Sits at the collectors' level (imports only ``data.cache`` and ``paths``);
 ``data.market_pulse.attach_market_pulse`` writes the result onto the US 10Y
@@ -22,6 +23,7 @@ from __future__ import annotations
 import calendar
 import datetime as _dt
 import logging
+import math
 import threading
 import time
 
@@ -49,16 +51,17 @@ _REFRESH_S = 3 * 3600      # the current year again after this long
 _RETRY_S = 1800            # a failed ask again after 30 minutes
 
 _LOCK = threading.Lock()
-# year -> {"days": {YYYY-MM-DD: [yield or None per TENORS]}, "at": monotonic s of the ask}
+# year -> {"days": {YYYY-MM-DD: [yield or None per TENORS]}, "at": monotonic s of the
+# last good reply (None: not this process), "final": read after the year ended,
+# "retry_at": monotonic s before which a failed year is not asked again}
 _YEARS: dict[int, dict] = {}
-_STATE: dict[str, float] = {}       # {"retry_at": monotonic s}
 
 
 def parse_csv(text: str) -> dict[str, list]:
     """The Treasury CSV ('Date,"1 Mo",...' then "12/14/2026,4.29,...") ->
     {YYYY-MM-DD: [yield in % or None per TENORS]}. A column the file lacks
-    (the 1.5-month bill began in 2025) or an empty cell is None; a row without
-    any of TENORS is left out."""
+    (the 1.5-month bill began in 2025), an empty cell or a value that is not a
+    finite number is None; a row without any of TENORS is left out."""
     lines = (text or "").splitlines()
     if not lines:
         return {}
@@ -74,9 +77,11 @@ def parse_csv(text: str) -> dict[str, list]:
         values = []
         for i in at:
             try:
-                values.append(float(cells[i]) if i is not None and i < len(cells) else None)
+                v = float(cells[i]) if i is not None and i < len(cells) else None
             except ValueError:
-                values.append(None)
+                v = None
+            # "nan" / "inf" read as floats: no yield (code review/codex.md 2026-12-15 P1 4).
+            values.append(v if v is not None and math.isfinite(v) else None)
         if any(v is not None for v in values):
             out[day] = values
     return out
@@ -109,10 +114,46 @@ def build(days: dict) -> dict | None:
             "year_ago": _on_or_before(days, _months_before(last, 12))}
 
 
+def _valid_year(year: int, days) -> dict[str, list] | None:
+    """`days` of `year` from the disk as {YYYY-MM-DD: curve}, or None when any
+    key is not an ISO date of that year or any curve is not len(TENORS) finite
+    numbers / None (code review/codex.md 2026-12-15 P1 6): such a year is asked
+    again rather than failing build() on every call."""
+    if not isinstance(days, dict):
+        return None
+    out = {}
+    for day, curve in days.items():
+        try:
+            if _dt.date.fromisoformat(day).year != year or day != _dt.date.fromisoformat(day).isoformat():
+                return None
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(curve, list) or len(curve) != len(TENORS):
+            return None
+        values = []
+        for v in curve:
+            if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
+                return None
+            values.append(None if v is None else float(v))
+        out[day] = values
+    return out
+
+
 def _load_disk() -> dict[int, dict]:
+    """{year: {"days", "final"}} from the disk cache; a damaged year is left out
+    (asked again), the others kept. A file of the first format (no "final",
+    2026-12-15 only) has no year final: each is asked once more."""
     def parse(raw):
-        return {int(y): {str(d): [None if v is None else float(v) for v in c] for d, c in days.items()}
-                for y, days in raw["years"].items()}
+        final = {int(y) for y in raw.get("final") or []}
+        out = {}
+        for y, days in raw["years"].items():
+            year = int(y)
+            valid = _valid_year(year, days)
+            if valid is None:
+                logger.info("[yield_curve] disk cache year %s damaged: asked again", y)
+                continue
+            out[year] = {"days": valid, "final": year in final}
+        return out
     return load_json_cache(paths.US_YIELD_CURVE_CACHE_FILE, parse, log=logger, what="US yield curve")
 
 
@@ -122,26 +163,40 @@ def _ask(year: int) -> dict[str, list]:
     return parse_csv(r.text)
 
 
+def _due(year: int, state: dict, today: _dt.date, now: float) -> bool:
+    """Whether `year` is asked now: never before its own retry time; a past
+    year until it has been read after it ended (final); the current year when
+    never read in this process or older than _REFRESH_S."""
+    if now < state.get("retry_at", 0.0):
+        return False
+    if year < today.year:
+        return not state.get("final")
+    at = state.get("at")
+    return at is None or now - at >= _REFRESH_S
+
+
 def get_yield_curve(today: _dt.date | None = None, now: float | None = None) -> dict | None:
-    """build() over this year and last year. The current year is asked when it
-    is older than _REFRESH_S (from the disk cache at the first call, which is
-    always asked); last year once, then from the disk. A failure keeps what
-    there is and is asked again after _RETRY_S; None when there is nothing."""
+    """build() over this year and last year; None when there is nothing.
+
+    Each year has its own state (code review/codex.md 2026-12-15): the days
+    read, when they were read, whether they are final and when a failed ask
+    may be tried again. A past year is final only once read after its end --
+    what was read during that year lacks its last days. A reply is merged into
+    the days already there, day by day, never replacing them: a reply without
+    a day of that year (empty, cut short, the new year before its first
+    business day) counts as a failure, asked again after _RETRY_S, as a
+    request error is; the other year keeps its own schedule."""
     today = today or _dt.date.today()
     now = time.monotonic() if now is None else now
     years = (today.year - 1, today.year)
     with _LOCK:
         if not _YEARS:
-            for y, days in _load_disk().items():
-                # From the disk: a past year is final, the current one is asked again.
-                _YEARS[y] = {"days": days, "at": None if y >= today.year else now}
-        due = [y for y in years
-               if _YEARS.get(y, {}).get("at") is None
-               or (y == today.year and now - _YEARS[y]["at"] >= _REFRESH_S)]
-        if due and now < _STATE.get("retry_at", 0.0):
-            due = []
-        if due:
-            _STATE["retry_at"] = now + _RETRY_S
+            for y, state in _load_disk().items():
+                _YEARS[y] = {"days": state["days"], "final": state["final"], "at": None}
+        due = [y for y in years if _due(y, _YEARS.get(y, {}), today, now)]
+        for y in due:
+            # Claimed before asking, so a call meanwhile does not ask again.
+            _YEARS.setdefault(y, {"days": {}, "final": False, "at": None})["retry_at"] = now + _RETRY_S
     asked = {}
     for y in due:
         try:
@@ -149,17 +204,22 @@ def get_yield_curve(today: _dt.date | None = None, now: float | None = None) -> 
         except PAYLOAD_ERRORS as e:
             logger.info("[yield_curve] Treasury %d failed: %s", y, e)
             continue
-        if days or y < today.year:
+        days = {d: c for d, c in days.items() if d.startswith(f"{y}-")}
+        if days:
             asked[y] = days
-        elif today.month == 1:
-            asked[y] = days           # no business day of the new year yet
+        else:
+            logger.info("[yield_curve] Treasury %d: no day in the reply", y)
     with _LOCK:
         for y, days in asked.items():
-            _YEARS[y] = {"days": days, "at": now}
+            state = _YEARS[y]
+            state["days"] = {**state.get("days", {}), **days}
+            state["at"] = now
+            state["final"] = y < today.year
+            state.pop("retry_at", None)
         if asked:
-            _STATE.pop("retry_at", None)
             save_json_cache(paths.US_YIELD_CURVE_CACHE_FILE,
-                            {"years": {str(y): v["days"] for y, v in _YEARS.items() if y in years}},
+                            {"years": {str(y): _YEARS[y]["days"] for y in years if _YEARS.get(y, {}).get("days")},
+                             "final": [y for y in years if _YEARS.get(y, {}).get("final")]},
                             log=logger, what="US yield curve")
         merged = {}
         for y in years:
@@ -171,4 +231,3 @@ def reset() -> None:
     """Forget the years read (tests)."""
     with _LOCK:
         _YEARS.clear()
-        _STATE.clear()
