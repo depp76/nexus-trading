@@ -400,6 +400,55 @@ def market_beta(stock_df, bench_df, ticker: str, now: datetime | None = None) ->
     return (beta, n) if math.isfinite(beta) else None
 
 
+# Trading Universe's ATR% column (docs/ui.md 8.167): Wilder's ATR over ATR_PERIOD
+# sessions as a share of the close, and where the latest settled session's
+# figure ranks among the last ATR_SESSIONS figures; fewer than ATR_MIN_SESSIONS
+# figures is no rank.
+ATR_PERIOD = 14
+ATR_SESSIONS = 252
+ATR_MIN_SESSIONS = 120
+
+
+def atr_percentile(df, ticker: str, now: datetime | None = None) -> dict | None:
+    """{"pct", "rank", "low", "high", "n", "date"} of `df` (daily OHLC of `ticker`), or None.
+
+    True range = max(high - low, |high - prev close|, |low - prev close|); the ATR
+    starts at the mean of the first ATR_PERIOD ranges and is Wilder-smoothed after
+    it. `pct` is the ATR / close x100 of the latest session settled on the
+    ticker's clock (session_settled: a partial bar's range is still filling in),
+    `rank` its place among the last `n` (<= ATR_SESSIONS) figures, 0 = the
+    lowest and 1 = the highest, `low` / `high` the lowest and highest of them and
+    `date` that session's ISO date. Bars without a finite positive high, low and
+    close are left out."""
+    df = _to_polars(df)
+    if df.is_empty() or not {"Date", "High", "Low", "Close"} <= set(df.columns):
+        return None
+    cols = [pl.col(c).cast(pl.Float64) for c in ("High", "Low", "Close")]
+    ok = pl.all_horizontal([c.is_not_null() & c.is_finite() & (c > 0) for c in cols])
+    bars = (df.select(pl.col("Date").cast(pl.Date), *cols).filter(ok)
+              .unique(subset="Date", keep="last").sort("Date"))
+    if bars.height and not session_settled(ticker, bars.get_column("Date")[-1], now):
+        bars = bars.head(bars.height - 1)
+    high, low, close = (bars.get_column(c).to_numpy() for c in ("High", "Low", "Close"))
+    if len(close) < ATR_PERIOD + ATR_MIN_SESSIONS:
+        return None
+    prev = close[:-1]
+    tr = np.maximum(high[1:] - low[1:], np.maximum(np.abs(high[1:] - prev), np.abs(low[1:] - prev)))
+    atr = np.empty(len(tr) - ATR_PERIOD + 1)
+    atr[0] = tr[:ATR_PERIOD].mean()
+    for i, r in enumerate(tr[ATR_PERIOD:], start=1):
+        atr[i] = (atr[i - 1] * (ATR_PERIOD - 1) + r) / ATR_PERIOD
+    pct = atr / close[ATR_PERIOD:] * 100.0
+    window = pct[-ATR_SESSIONS:]
+    n = len(window)
+    if n < ATR_MIN_SESSIONS or not np.isfinite(window).all():
+        return None
+    now_pct = float(window[-1])
+    rank = float((window < now_pct).sum()) / (n - 1)
+    return {"pct": now_pct, "rank": rank, "low": float(window.min()), "high": float(window.max()),
+            "n": n, "date": bars.get_column("Date")[-1].isoformat()}
+
+
 def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quote_date=None):
     """Calculates historical changes (single-pass numpy, no redundant I/O).
 
@@ -437,6 +486,7 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
         _fill_52w(changes, df, current_price, mode, _session_clock(ticker))
         if mode == 'pct':
             changes["reversal"] = reversal_pattern(df, ticker)
+            changes["atr"] = atr_percentile(df, ticker)          # the ATR% Rank column (8.167)
 
         # Period changes (single numpy array pass)
         # NaN closes too: one NaN in the last 20/60 made the MA ratios NaN, then 0 (M5).

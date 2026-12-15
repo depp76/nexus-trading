@@ -19,11 +19,11 @@ from ui.common import create_font, FONT_BODY, _EmptyHint
 from ui.delegates import IdentityDelegate, NoFocusDelegate, RangeBarDelegate, TrendDelegate
 from ui.universe_views import MARKETS, matches as view_matches
 from ui.colors import fg_for, heatmap_bg, PROFIT, LOSS, FLAT, OK, WARN
-from ui.theme import TEXT, TEXT_EMPTY, LINE_GROUP
+from ui.theme import TEXT, TEXT_EMPTY, TEXT_FAINT, LINE_GROUP
 from ui.table_items import NumericItem
 from ui.table_headers import FilterableHeader
 from ui.universe_columns import (
-    COLUMNS, COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_BETA, COL_PRICE, COL_CHG, COL_RANGE52W,
+    COLUMNS, COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_BETA, COL_ATR, COL_PRICE, COL_CHG, COL_RANGE52W,
     COL_MA20DIV, COL_MA60DIV, COL_TREND, GROUP_START_COLS, GROUP_LINE_W,
     _RANGE_FILTER_COLS, _MOMENTUM_COLS, _market_label, _fmt_change, _change_bg,
 )
@@ -247,6 +247,7 @@ class StockTable(QTableWidget):
         self._trend_delegate = TrendDelegate(self)
         self.setItemDelegateForColumn(COL_IDENTITY, self._identity_delegate)
         self.setItemDelegateForColumn(COL_RANGE52W, self._range_delegate)
+        self.setItemDelegateForColumn(COL_ATR, self._range_delegate)        # the same bar (8.167)
         self.setItemDelegateForColumn(COL_TREND, self._trend_delegate)
         # Use filterable header
         self._filter_header = FilterableHeader(Qt.Orientation.Horizontal, self)
@@ -681,16 +682,28 @@ class StockTable(QTableWidget):
             else:
                 flex_specs.append((col, spec))
 
-        flex_w = vp_w - fixed_total
-        total_weight = sum(spec.weight for _, spec in flex_specs) or 1.0
-        unit = flex_w / total_weight if flex_specs else 0.0
+        # A flexible column whose share falls below its min_width is held at the
+        # floor and the rest is shared again among the others: flooring alone
+        # overran the viewport by what the floors added (6 px at 1400 px once the
+        # ATR% Rank column came, docs/ui.md 8.167) and showed a scrollbar while
+        # every min_width still fitted.
+        floored = set()
+        while True:
+            free = [(col, spec) for col, spec in flex_specs if col not in floored]
+            flex_w = vp_w - fixed_total - sum(spec.min_width for col, spec in flex_specs if col in floored)
+            total_weight = sum(spec.weight for _, spec in free) or 1.0
+            unit = flex_w / total_weight if free else 0.0
+            below = {col for col, spec in free if spec.weight * unit < spec.min_width}
+            if not below:
+                break
+            floored |= below
 
         new_widths = {}
         for col, spec in enumerate(COLUMNS):
             if spec.weight is None:
                 new_widths[col] = spec.min_width
         for col, spec in flex_specs:
-            new_widths[col] = max(spec.min_width, int(spec.weight * unit))
+            new_widths[col] = spec.min_width if col in floored else max(spec.min_width, int(spec.weight * unit))
 
         # Rounding residual - absorb into the identity column (index 0),
         # when visible, using exact arithmetic to prevent per-frame pixel
@@ -866,7 +879,7 @@ class StockTable(QTableWidget):
             self.setUpdatesEnabled(True)
 
     def _populate_row(self, row, item, highlights):
-        """Renders every cell of one row from the 18-column spec
+        """Renders every cell of one row from the 19-column spec
         (docs/ui.md 2.2). Index/yield/commodity rows share the table with
         equities; change_mode picks the price/change formatting and the
         cap/PER/PBR cells show "-" where the concept does not apply (an equity
@@ -882,6 +895,7 @@ class StockTable(QTableWidget):
         self._set_per_cells(row, item)
         self._set_pbr_cells(row, item)
         self._set_beta_cell(row, item)
+        self._set_atr_cell(row, item, changes)
         self._set_ma_div_cell(row, COL_MA20DIV, changes.get("ma20_div"))
         # COL_MA60DIV: MA60 Div (MA50 Div re-added 2026-09-22, moved to MA60 on 2026-11-18 with the
         # strategy's trend line; price/MA60*100, mirrors the MA20 Div cell). A cached row from before
@@ -997,6 +1011,31 @@ class StockTable(QTableWidget):
         else:
             range_item = NumericItem("", -1.0)
         self.setItem(row, COL_RANGE52W, range_item)
+
+    def _set_atr_cell(self, row, item, changes):
+        """COL_ATR: where the ATR(14) / close of the latest settled session ranks in
+        the last year (data.indicators.atr_percentile, docs/ui.md 8.167), drawn as
+        the 52W Range bar: the year's lowest and highest ATR% at the ends, the
+        marker and the middle label at the rank. A high rank is volatility, not a
+        direction, so it is WARN, not PROFIT/LOSS; a low one faint. Sorts and
+        filters by the rank; no bar for index rows or without a year of bars."""
+        atr = None if item.get('is_index') else changes.get("atr")
+        if not atr:
+            self.setItem(row, COL_ATR, NumericItem("", -1.0))
+            return
+        rank = max(0.0, min(1.0, float(atr["rank"])))
+        color = WARN if rank >= 0.8 else TEXT_FAINT if rank <= 0.2 else TEXT
+        cell = NumericItem("", rank)
+        cell.setData(Qt.ItemDataRole.UserRole, {
+            "low": f"{atr['low']:.1f}%", "high": f"{atr['high']:.1f}%",
+            "pos": rank, "pos_label": f"{rank * 100:.0f}%", "color": color,
+        })
+        n, pct, day = atr.get("n", 0), atr["pct"], atr.get("date", "")
+        cell.setToolTip(tr(f"ATR(14) {pct:.2f}% ({day} 기준) · 최근 {n}거래일 중 {rank * 100:.0f}% 위치\n"
+                           f"1년 범위 {atr['low']:.2f}% ~ {atr['high']:.2f}%",
+                           f"ATR(14) {pct:.2f}% (as of {day}) · {rank * 100:.0f}% rank in the last {n} sessions\n"
+                           f"Year's range {atr['low']:.2f}% to {atr['high']:.2f}%"))
+        self.setItem(row, COL_ATR, cell)
 
     def _set_per_cells(self, row, item):
         """COL_TPER / COL_FPER: tPER / fPER. tPER's color is a cheap/expensive value
@@ -1122,7 +1161,7 @@ class StockTable(QTableWidget):
             item = self.item(row, col)
             # _filter_value when a cell sorts on something else (US caps sort in USD, filter in KRW 억).
             v = getattr(item, "_filter_value", getattr(item, "_sort_key", None)) if item is not None else None
-            if v is None or v == float('-inf') or (col == COL_RANGE52W and v < 0):
+            if v is None or v == float('-inf') or (col in (COL_RANGE52W, COL_ATR) and v < 0):
                 v = None
             values[key] = v
         values["reversal"] = data.get("reversal")      # no column: carried in the identity payload
