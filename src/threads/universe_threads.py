@@ -326,13 +326,19 @@ def _reversal_due(item: dict, settled) -> bool:
     """True when the session the row's quote traded in (`quote_day`) has settled
     (`settled`: data.indicators.session_settled) and the row's reversal pattern
     is still an older session's -- the price no longer moves after the close, so
-    nothing else would recompute it (docs/ui.md 8.129). `reversal_day` marks a
-    session already done, whatever it gave: once per session."""
+    nothing else would recompute it (docs/ui.md 8.129). The same for the ATR%
+    rank (8.167): it waits for `settled`, the reversal only for the close, so a
+    refresh in between left it on the session before until the price moved
+    again (code review/codex.md 2026-12-15). `reversal_day` marks a session
+    already done, whatever it gave: once per session."""
     day = item.get("quote_day")
     if not day or item.get("is_index") or item.get("change_mode", "pct") != "pct" or item.get("reversal_day") == day:
         return False
-    found = (item.get("changes") or {}).get("reversal")
-    if isinstance(found, dict) and str(found.get("date") or "") >= day:
+    changes = item.get("changes") or {}
+    found, atr = changes.get("reversal"), changes.get("atr")
+    reversal_current = isinstance(found, dict) and str(found.get("date") or "") >= day
+    atr_behind = isinstance(atr, dict) and str(atr.get("date") or "") < day
+    if reversal_current and not atr_behind:
         return False
     try:
         return settled(item.get("ticker", ""), _date.fromisoformat(day))

@@ -173,11 +173,18 @@ def matches(row: dict, state: dict) -> bool:
         value = (row.get("values") or {}).get(key)
         if value is None:
             return False
-        if lo is not None and value < lo * field.scale:
+        if lo is not None and value < _stored(lo, field.scale):
             return False
-        if hi is not None and value > hi * field.scale:
+        if hi is not None and value > _stored(hi, field.scale):
             return False
     return True
+
+
+def _stored(typed: float, scale: float) -> float:
+    """A typed bound in the cell's stored units. A scale below 1 divides
+    (70 / 100), not multiplies (70 * 0.01 = 0.7000000000000001): the 52W position
+    or ATR% rank of exactly 0.7 failed "70 and up" (code review/codex.md 2026-12-15)."""
+    return typed * scale if scale >= 1 else typed / (1.0 / scale)
 
 
 def count_matches(rows: list, state: dict) -> int:
