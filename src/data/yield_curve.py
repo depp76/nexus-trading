@@ -6,8 +6,8 @@ year (``daily-treasury-rates.csv/<year>/all``), newest day first, no key. It is
 the series FRED's DGS* copy, a session sooner and in one request (~20 KB, about
 1 s against FRED's 8-11 s for the same columns on 2026-12-15).
 
-``get_yield_curve`` returns the latest curve with the curves a month and a year
-before it (the last day on or before that date, as the Universe's calendar
+``get_yield_curve`` returns the latest curve with the curves 1, 3, 6 and 12
+months before it (the last day on or before that date, as the Universe's calendar
 periods, 8.170). The current year is asked again every _REFRESH_S (the day's
 curve is published in the US afternoon); a past year, once read after it
 ended, never changes. Both are kept in paths.US_YIELD_CURVE_CACHE_FILE, which
@@ -104,13 +104,16 @@ def _on_or_before(days: dict, day: _dt.date):
 
 def build(days: dict) -> dict | None:
     """The Dashboard's curves from {YYYY-MM-DD: curve}: the latest day and the
-    days a month and a year before it (None where the data does not reach)."""
+    days 1, 3, 6 and 12 months before it (None where the data does not reach;
+    3 and 6 months since docs/ui.md 8.173)."""
     if not days:
         return None
     latest = max(days)
     last = _dt.date.fromisoformat(latest)
     return {"tenors": list(LABELS), "date": latest, "curve": days[latest],
             "month_ago": _on_or_before(days, _months_before(last, 1)),
+            "months3_ago": _on_or_before(days, _months_before(last, 3)),
+            "months6_ago": _on_or_before(days, _months_before(last, 6)),
             "year_ago": _on_or_before(days, _months_before(last, 12))}
 
 

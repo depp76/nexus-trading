@@ -458,11 +458,15 @@ class AssetChart(_WeeklyChart):
         ])
 
 
-# The yield-curve chart's lines (8.171): key in dashboard_calc.yield_curve, label, colour, style, width.
+# The yield-curve chart's lines (8.171; 3 and 6 months since 8.173): key in
+# dashboard_calc.yield_curve, label, colour, style, width. The latest solid in the
+# accent colour, the past ones dashed in series colours, a year ago dotted and faint.
 _CURVE_LINES = (
-    ("now", tr("최신", "Latest"), ACCENT, "-", 1.8),
-    ("month", tr("1개월 전", "1 month ago"), TEXT_MUTED, "--", 1.2),
-    ("year", tr("1년 전", "1 year ago"), TEXT_FAINT, ":", 1.4),
+    ("now", tr("현재", "Now"), ACCENT, "-", 2.0),
+    ("m1", tr("1개월 전", "1 month ago"), SERIES_PALETTE[1], "--", 1.3),
+    ("m3", tr("3개월 전", "3 months ago"), SERIES_PALETTE[2], "--", 1.3),
+    ("m6", tr("6개월 전", "6 months ago"), SERIES_PALETTE[4], "--", 1.3),
+    ("y1", tr("1년 전", "1 year ago"), TEXT_FAINT, ":", 1.5),
 )
 
 
@@ -474,7 +478,7 @@ def _short_day(day) -> str:
 class YieldCurveChart(_Chart):
     """`data` is dashboard_calc.yield_curve()'s dict (or None before one came).
     The US Treasury par yields by maturity (docs/ui.md 8.171): the latest
-    curve, and a month and a year before it, the maturities evenly spaced
+    curve, and 1, 3, 6 and 12 months before it (8.173), the maturities evenly spaced
     (1M .. 30Y), the 10Y-2Y and 10Y-3M spreads in the corner. A marker follows
     the mouse to the nearest maturity: each curve's yield there and the
     latest's change against it in bp."""
