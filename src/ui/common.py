@@ -90,7 +90,6 @@ def apply_matplotlib_font() -> None:
 # ---------------------------------------------------------------------------
 # Styling constants
 # ---------------------------------------------------------------------------
-_HIST_KEYS = ["3d", "5d", "10d", "20d", "60d", "120d"]
 _MARKET_ORDER = {"KOSPI": 0, "KOSDAQ": 1, "NASDAQ 100": 2, "S&P500": 3}
 
 # Shared font-family declaration for inline stylesheets (roadmap 6-2e); the

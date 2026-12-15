@@ -34,12 +34,12 @@ def _universe(n=40):
     # change_mode picks the price/change unit).
     rows = [
         {"ticker": "KS11", "name": "KOSPI", "market": "Index", "is_index": True, "price": 2500.12,
-         "market_cap": float("inf"), "changes": {"1d": 1.2, "3d": 0.5, "20d": -2.0, "60d": 4.0, "120d": 6.0},
+         "market_cap": float("inf"), "changes": {"1d": 1.2, "1w": 0.5, "1m": -2.0, "3m": 4.0, "6m": 6.0},
          "change_mode": "pct", "index_order": 1},
         {"ticker": "KR3YT", "name": "KR 3Y", "market": "Index", "is_index": True, "is_bond": True, "price": 3.12,
-         "currency": "%", "market_cap": float("inf"), "changes": {"1d": -2.0, "3d": 1.0}, "change_mode": "bp", "index_order": 5},
+         "currency": "%", "market_cap": float("inf"), "changes": {"1d": -2.0, "1w": 1.0}, "change_mode": "bp", "index_order": 5},
         {"ticker": "^VIX", "name": "VIX", "market": "Index", "is_index": True, "price": 18.4,
-         "market_cap": float("inf"), "changes": {"1d": 0.8, "3d": -1.1}, "change_mode": "abs", "index_order": 6},
+         "market_cap": float("inf"), "changes": {"1d": 0.8, "1w": -1.1}, "change_mode": "abs", "index_order": 6},
         {"ticker": "CL=F", "name": "WTI", "market": "Index", "is_index": True, "price": 88.5, "usd_price": 88.5,
          "currency": "$", "market_cap": float("inf"), "changes": {"1d": -0.7}, "change_mode": "abs", "index_order": 7},
     ]
@@ -49,8 +49,8 @@ def _universe(n=40):
             "market_cap": 1_000_000_000_000 - i * 1_000_000_000, "is_index": False,
             "trailing_per": 10.0 + i, "price": 50000 + i * 100,
             "changes": {
-                "1d": (i % 7) - 3.0, "3d": (i % 9) - 4.0, "20d": (i % 15) - 7.0, "60d": (i % 25) - 12.0,
-                "120d": (i % 30) - 15.0, "ma20_div": 100.0 + (i % 10) - 5, "ma60_div": 100.0 + (i % 8) - 4,
+                "1d": (i % 7) - 3.0, "1w": (i % 9) - 4.0, "1m": (i % 15) - 7.0, "3m": (i % 25) - 12.0,
+                "6m": (i % 30) - 15.0, "ma20_div": 100.0 + (i % 10) - 5, "ma60_div": 100.0 + (i % 8) - 4,
                 "ma20_roc_1w": (i % 5) - 2.0, "52w_high_diff": -float(i % 40),
                 "52w_low": 40000.0, "52w_high": 70000.0,
             },

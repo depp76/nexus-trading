@@ -57,7 +57,7 @@ class TestUniverseColumnAndFilter(unittest.TestCase):
         self.assertEqual((COLUMNS[COL_MA60DIV].key, COLUMNS[COL_MA60DIV].label), ("ma60div", "MA60 Div"))
         self.assertIn("ma60div", FIELD_BY_KEY)
         self.assertNotIn("ma50div", FIELD_BY_KEY)
-        self.assertEqual(LEGACY_RANGE_KEYS, {"ma50div": "ma60div"})
+        self.assertEqual(LEGACY_RANGE_KEYS["ma50div"], "ma60div")
 
     def test_legacy_key_is_moved_with_its_bounds(self):
         self.assertEqual(normalize({"ranges": {"ma50div": [95, 110]}})["ranges"], {"ma60div": [95.0, 110.0]})

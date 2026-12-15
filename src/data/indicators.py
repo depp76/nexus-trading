@@ -1,5 +1,6 @@
 """data/indicators.py — Technical indicator calculations using Polars & NumPy
 (_compute_indicators, fetch_historical_changes)."""
+import calendar
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 import math
@@ -7,7 +8,7 @@ import polars as pl
 import numpy as np
 import logging
 
-from data.cache import start_date, is_kr_code, _CHANGE_KEYS, _HIST_CACHE_STALE_TTL, _TD_PERIODS
+from data.cache import start_date, is_kr_code, _CHANGE_KEYS, _HIST_CACHE_STALE_TTL, _CAL_PERIODS
 from data.frames import _to_polars
 from data.history import get_historical_data
 
@@ -203,15 +204,38 @@ def _fill_52w(changes, df, current_price, mode, today):
         changes["52w_low_diff"] = _change_vs(current_price, low_52w, mode)
 
 
-def _fill_period_changes(changes, closes, current_i, current_price, mode):
-    """The _TD_PERIODS changes against the close N sessions before `current_i`."""
+def _months_before(day: date, months: int) -> date:
+    """`day` moved back `months` calendar months, the day clamped to the month's
+    length (05-31 one month back is 04-30)."""
+    y, m = divmod(day.year * 12 + day.month - 1 - months, 12)
+    return date(y, m + 1, min(day.day, calendar.monthrange(y, m + 1)[1]))
+
+
+def period_start(session_day: date, key: str) -> date:
+    """The day a calendar period (_CAL_PERIODS key) starts from: the session's
+    date moved back by its months, then its days (docs/ui.md 8.170)."""
+    months, days = _CAL_PERIODS[key]
+    return _months_before(session_day, months) - timedelta(days=days)
+
+
+def _fill_period_changes(changes, closes, dates, current_i, current_price, mode, session_day):
+    """"1d" against the session before `current_i`; each _CAL_PERIODS change
+    against the last close on or before period_start(session_day) -- the close
+    a period of that length ago (docs/ui.md 8.170). `dates`: the bars' days,
+    ascending, as datetime64[D]. None (left as is) when the history starts
+    after that day: a listing younger than the period."""
     n = len(closes)
-    for label, td in _TD_PERIODS.items():
-        idx = current_i - td
-        if 0 <= idx < n:
+
+    def put(label, idx):
+        if 0 <= idx < min(current_i, n):
             old_price = float(closes[idx])
             if old_price > 0:
                 changes[label] = _change_vs(current_price, old_price, mode)
+
+    put("1d", current_i - 1)
+    for label in _CAL_PERIODS:
+        ref = np.datetime64(period_start(session_day, label), "D")
+        put(label, int(np.searchsorted(dates, ref, side="right")) - 1)
 
 
 def _fill_ma_ratios(changes, closes, current_price, current_i=None):
@@ -501,11 +525,17 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
         if n == 0:
             return changes
 
-        last_date = hist.get_column("Date").cast(pl.Date)[-1]
-        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, _session_clock(ticker),
+        bar_dates = hist.get_column("Date").cast(pl.Date)
+        last_date = bar_dates[-1]
+        now = _session_clock(ticker)
+        current_i = _current_session_index(last_date, float(closes[-1]), current_price, n, now,
                                            quote_date,
                                            kr=is_kr_code(ticker), round_clock=_round_clock(ticker))
-        _fill_period_changes(changes, closes, current_i, current_price, mode)
+        # The current session's day: its bar's, or for a session past the bars the
+        # quote's trade day (else today) -- what the calendar periods count back from.
+        session_day = last_date if current_i < n else (quote_date or now.date())
+        _fill_period_changes(changes, closes, bar_dates.to_numpy().astype("datetime64[D]"),
+                             current_i, current_price, mode, session_day)
 
         if mode == 'pct':
             _fill_ma_ratios(changes, closes, current_price, current_i)

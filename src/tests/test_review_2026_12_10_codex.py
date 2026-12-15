@@ -207,31 +207,31 @@ class TestMissingChanges(_Clock):
     def test_two_equal_closes_are_flat_for_one_day_only(self):
         ch = indicators.fetch_historical_changes("005930", 100.0, _frame([100, 100], end=THU))
         self.assertEqual(ch["1d"], 0.0)
-        for key in ("3d", "5d", "10d", "20d", "60d", "120d"):
+        for key in ("1w", "2w", "1m", "3m", "6m"):
             self.assertIsNone(ch[key], key)
 
     def test_table_and_filter_tell_missing_from_flat(self):
-        from ui.universe_columns import COL_CHG, COL_D120, COL_TREND
-        periods = ("1d", "3d", "10d", "20d", "60d", "120d")
+        from ui.universe_columns import COL_CHG, COL_M6, COL_TREND
+        periods = ("1d", "1w", "2w", "1m", "3m", "6m")
         table, at = self._table(
-            {"ticker": "NEW", "changes": {"1d": 0.0, "3d": 2.0}},
+            {"ticker": "NEW", "changes": {"1d": 0.0, "1w": 2.0}},
             {"ticker": "HALT", "changes": dict.fromkeys(periods, 0.0)},
             {"ticker": "FAIL", "changes": dict.fromkeys(periods)})
         def text(t, col):
             return table.item(at[t], col).text()
-        self.assertEqual((text("NEW", COL_CHG), text("NEW", COL_D120)), ("+0.0%", "-"))
-        self.assertEqual((text("HALT", COL_CHG), text("HALT", COL_D120)), ("+0.0%", "+0.0%"))
-        self.assertEqual((text("FAIL", COL_CHG), text("FAIL", COL_D120)), ("-", "-"))
-        # Oldest to now (docs/ui.md 8.129): only the price 3 sessions ago and now are known.
+        self.assertEqual((text("NEW", COL_CHG), text("NEW", COL_M6)), ("+0.0%", "-"))
+        self.assertEqual((text("HALT", COL_CHG), text("HALT", COL_M6)), ("+0.0%", "+0.0%"))
+        self.assertEqual((text("FAIL", COL_CHG), text("FAIL", COL_M6)), ("-", "-"))
+        # Oldest to now (docs/ui.md 8.129): only the price a week ago and now are known.
         self.assertEqual(table.item(at["NEW"], COL_TREND).data(Qt.ItemDataRole.UserRole)["points"],
                          [None, None, None, None, 1 / 1.02, 1.0])
-        flat = {"market": "ALL", "ranges": {"d120": [-1, 1]}}
+        flat = {"market": "ALL", "ranges": {"m6": [-1, 1]}}
         self.assertEqual([t for t in at if matches(table.row_values(at[t]), flat)], ["HALT"])
 
     def test_trend_cells_with_gaps_paint(self):
         from ui.universe_columns import COL_TREND
-        table, _ = self._table({"ticker": "A", "changes": {"3d": 2.0, "10d": -1.0}},
-                               {"ticker": "B", "changes": {"3d": 2.0}}, {"ticker": "C", "changes": {}})
+        table, _ = self._table({"ticker": "A", "changes": {"1w": 2.0, "2w": -1.0}},
+                               {"ticker": "B", "changes": {"1w": 2.0}}, {"ticker": "C", "changes": {}})
         table.resize(2400, 300)
         for i in range(table.rowCount()):
             self.assertFalse(table.visualItemRect(table.item(i, COL_TREND)).isEmpty())
@@ -240,7 +240,7 @@ class TestMissingChanges(_Clock):
     def test_history_position_row_keeps_zero(self):
         from threads.account_threads import PositionPriceFetchThread
         thread = type("T", (), {"_skip_fetch": [False]})()
-        with patch("data_fetcher.fetch_historical_changes", return_value={"5d": 1.0, "10d": None, "20d": None}):
+        with patch("data_fetcher.fetch_historical_changes", return_value={"1w": 1.0, "2w": None, "1m": None}):
             self.assertEqual(PositionPriceFetchThread._trend_changes(thread, 0, "A", "005930", 100.0), (1.0, 0.0, 0.0))
 
 

@@ -62,9 +62,10 @@ COLUMNS = [
     ColSpec("pos_price",  tr("가격", "Price"),    78, None, _G_POSITION, None),
     ColSpec("pos_pl",     tr("손익", "P/L"),      85, None, _G_POSITION, None),
     ColSpec("pos_pl_pct", tr("손익(%)", "P/L(%)"), 70, None, _G_POSITION, None),
-    ColSpec("p5",         "5D",       70, None, _G_PAST,     None),
-    ColSpec("p10",        "10D",      70, None, _G_PAST,     None),
-    ColSpec("p20",        "20D",      70, None, _G_PAST,     None),
+    # Calendar periods since 2026-12-15 (docs/ui.md 8.170; 5 / 10 / 20 sessions until then).
+    ColSpec("p5",         tr("1주", "1W"),   70, None, _G_PAST,     None),
+    ColSpec("p10",        tr("2주", "2W"),   70, None, _G_PAST,     None),
+    ColSpec("p20",        tr("1개월", "1M"), 70, None, _G_PAST,     None),
 ]
 
 
@@ -348,7 +349,7 @@ def _closed_position_pl_items(rec: dict) -> tuple:
 
 
 def _fill_past_cells(tbl, r: int, rec: dict, hide_past_info: bool) -> None:
-    """Col 18-20: Past section (5D / 10D / 20D returns)."""
+    """Col 18-20: Past section (1W / 2W / 1M returns, docs/ui.md 8.170)."""
     if hide_past_info:
         tbl.setItem(r, 18, dash())
         tbl.setItem(r, 19, dash())

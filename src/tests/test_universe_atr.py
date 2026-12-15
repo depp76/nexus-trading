@@ -115,7 +115,7 @@ class TestAtrReviewCodex(unittest.TestCase):
         self.assertAlmostEqual(atr_percentile(text, "005930")["pct"], want[0], places=10)
         last = float(df["Close"][-1]) * 1.01
         clean, broken = fetch_historical_changes("005930", last, df), fetch_historical_changes("005930", last, text)
-        for key in ("1d", "20d", "ma20_div", "ma60_div"):
+        for key in ("1d", "1m", "ma20_div", "ma60_div"):
             self.assertAlmostEqual(broken[key], clean[key], places=10, msg=key)
 
     def test_a_bar_whose_close_is_outside_its_range_is_left_out(self):

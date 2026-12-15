@@ -24,7 +24,7 @@ def _row(i, rnd):
     loss-making PER, bp-mode yields, duplicated prices (sort ties)."""
     price = rnd.choice([100.0, 200.0, 300.0, rnd.uniform(50, 500)])
     changes = {k: (None if rnd.random() < 0.15 else rnd.uniform(-20, 20))
-               for k in ("1d", "3d", "10d", "20d", "60d", "120d")}
+               for k in ("1d", "1w", "2w", "1m", "3m", "6m")}
     if rnd.random() < 0.8:
         changes["52w_low"], changes["52w_high"] = price * 0.7, price * 1.2
     if rnd.random() < 0.2:
@@ -67,11 +67,11 @@ STATES = [
     {"search": "n1"},
     {"search": "00004", "status": "On"},
     {"market": ["KOSPI"], "ranges": {"tper": [0, 12]}},
-    {"ranges": {"cap": [100, None], "d3": [None, 5]}},
+    {"ranges": {"cap": [100, None], "w1": [None, 5]}},
     {"ranges": {"chg": [-2, 2], "range52w": [50, None]}},
     {"ranges": {"reversal": [1, None]}},
     {"ranges": {"tper": [None, None], "ma20div": [100, None]}},
-    {"market": ["KOSDAQ", "NASDAQ 100"], "search": "N0", "ranges": {"d120": [0, None], "fper": [None, 20]}},
+    {"market": ["KOSDAQ", "NASDAQ 100"], "search": "N0", "ranges": {"m6": [0, None], "fper": [None, 20]}},
 ]
 
 
