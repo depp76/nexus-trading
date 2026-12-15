@@ -102,6 +102,73 @@ class TestAtrPercentile(unittest.TestCase):
         self.assertNotIn("atr", fetch_historical_changes("^TNX", last, df, mode="bp"))
 
 
+class TestAtrReviewCodex(unittest.TestCase):
+    """code review/codex.md 2026-12-15 (ATR% rank), checked with Fable 5.2."""
+
+    def test_a_text_cell_drops_its_bar_not_the_rows_changes(self):
+        from data.indicators import atr_percentile, fetch_historical_changes
+        df = _ohlc(end=date.today() - timedelta(days=7))
+        text = df.with_columns(pl.col("High").cast(pl.Utf8))
+        text = text.with_columns(pl.when(pl.int_range(pl.len()) == 100).then(pl.lit("bad"))
+                                 .otherwise(pl.col("High")).alias("High"))
+        want = _reference(df.with_row_index().filter(pl.col("index") != 100).drop("index"))
+        self.assertAlmostEqual(atr_percentile(text, "005930")["pct"], want[0], places=10)
+        last = float(df["Close"][-1]) * 1.01
+        clean, broken = fetch_historical_changes("005930", last, df), fetch_historical_changes("005930", last, text)
+        for key in ("1d", "20d", "ma20_div", "ma60_div"):
+            self.assertAlmostEqual(broken[key], clean[key], places=10, msg=key)
+
+    def test_a_bar_whose_close_is_outside_its_range_is_left_out(self):
+        from data.indicators import atr_percentile
+        df = _ohlc()
+        last = df.height - 1
+        bad = df.with_columns(pl.when(pl.int_range(pl.len()) == last).then(1.0)
+                              .otherwise(pl.col("High")).alias("High"))
+        got = atr_percentile(bad, "005930")
+        want = _reference(df.head(last))
+        self.assertEqual(got["date"], df["Date"][last - 1].isoformat())
+        self.assertAlmostEqual(got["pct"], want[0], places=10)
+        self.assertAlmostEqual(got["rank"], want[1], places=10)
+
+    def test_exactly_seventy_percent_passes_seventy_and_up(self):
+        from data.indicators import atr_percentile
+        from ui.universe_views import matches
+        got = atr_percentile(_ohlc(n=215, seed=114), "005930")
+        self.assertEqual((got["n"], got["rank"]), (201, 0.7))
+        state = lambda key, lo, hi=None: {"market": "ALL", "status": "", "search": "",  # noqa: E731
+                                           "ranges": {key: [lo, hi]}}
+        row = lambda key, v: {"market": "KOSPI", "status": "", "name": "A", "ticker": "A",  # noqa: E731
+                              "mode": "pct", "values": {key: v}}
+        for key in ("atr", "range52w"):
+            with self.subTest(key=key):
+                self.assertTrue(matches(row(key, got["rank"]), state(key, 70)))
+                self.assertTrue(matches(row(key, (170 - 100) / (200 - 100)), state(key, 70)))
+                self.assertFalse(matches(row(key, 0.695), state(key, 70)))
+                self.assertTrue(matches(row(key, 0.7), state(key, None, 70)))
+                self.assertFalse(matches(row(key, 0.705), state(key, None, 70)))
+
+    def test_settled_session_recomputes_an_atr_one_day_behind(self):
+        from data.indicators import session_settled
+        from threads.universe_threads import _reversal_due
+        for ticker, day, before, after in (("005930", "2026-12-15", datetime(2026, 12, 15, 20, 20),
+                                            datetime(2026, 12, 15, 20, 45)),
+                                           ("AAPL", "2026-12-14", datetime(2026, 12, 14, 16, 25),
+                                            datetime(2026, 12, 14, 16, 50))):
+            with self.subTest(ticker=ticker):
+                prev = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+                item = {"ticker": ticker, "quote_day": day,
+                        "changes": {"reversal": {"date": day}, "atr": {"date": prev}}}
+                at = lambda now: (lambda t, d: session_settled(t, d, now=now))  # noqa: E731
+                self.assertFalse(_reversal_due(item, at(before)))      # not final yet
+                self.assertTrue(_reversal_due(item, at(after)))
+                item["reversal_day"] = day                              # done once this session
+                self.assertFalse(_reversal_due(item, at(after)))
+                current = {**item, "reversal_day": None, "changes": {"reversal": {"date": day}, "atr": {"date": day}}}
+                self.assertFalse(_reversal_due(current, at(after)))
+                no_atr = {**current, "changes": {"reversal": {"date": day}, "atr": None}}
+                self.assertFalse(_reversal_due(no_atr, at(after)))
+
+
 class TestAtrColumn(unittest.TestCase):
     def test_order_groups_and_bar_delegate(self):
         from ui.universe_columns import (COLUMNS, COL_ATR, COL_BETA, COL_MA20DIV, COL_PRICE, COL_RANGE52W,

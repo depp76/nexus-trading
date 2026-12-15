@@ -419,12 +419,16 @@ def atr_percentile(df, ticker: str, now: datetime | None = None) -> dict | None:
     `rank` its place among the last `n` (<= ATR_SESSIONS) figures, 0 = the
     lowest and 1 = the highest, `low` / `high` the lowest and highest of them and
     `date` that session's ISO date. Bars without a finite positive high, low and
-    close are left out."""
+    close, or whose close is outside its high-low range (Low <= Close <= High, as
+    reversal_pattern asks), are left out: one bad bar skewed the rank for two weeks
+    (code review/codex.md 2026-12-15). A value that is no number is such a bar,
+    not an error that would take the row's other changes down with it."""
     df = _to_polars(df)
     if df.is_empty() or not {"Date", "High", "Low", "Close"} <= set(df.columns):
         return None
-    cols = [pl.col(c).cast(pl.Float64) for c in ("High", "Low", "Close")]
-    ok = pl.all_horizontal([c.is_not_null() & c.is_finite() & (c > 0) for c in cols])
+    cols = [pl.col(c).cast(pl.Float64, strict=False) for c in ("High", "Low", "Close")]
+    ok = pl.all_horizontal([c.is_not_null() & c.is_finite() & (c > 0) for c in cols]) \
+        & (pl.col("Low") <= pl.col("Close")) & (pl.col("Close") <= pl.col("High"))
     bars = (df.select(pl.col("Date").cast(pl.Date), *cols).filter(ok)
               .unique(subset="Date", keep="last").sort("Date"))
     if bars.height and not session_settled(ticker, bars.get_column("Date")[-1], now):
