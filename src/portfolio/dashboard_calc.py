@@ -222,7 +222,8 @@ def _curve_values(curve, n: int) -> list | None:
 def yield_curve(rows: list[dict]) -> dict | None:
     """The US Treasury curves the Universe stored on the US 10Y row (8.171),
     checked: {"tenors", "lines": [(key, date, [yield or None])] newest first
-    -- "now", "month", "year", a comparison only when the data reaches it --,
+    -- "now", "m1", "m3", "m6", "y1" (3 and 6 months since 8.173), a comparison
+    only when the data reaches it --,
     "spreads": {"10Y-2Y", "10Y-3M": bp or None}}; None without a curve.
 
     The row may come from universe_cache.json, which MainWindow hands over
@@ -241,7 +242,7 @@ def yield_curve(rows: list[dict]) -> dict | None:
     if now_values is None or all(v is None for v in now_values):
         return None
     lines = [("now", yc.get("date"), now_values)]
-    for key, field in (("month", "month_ago"), ("year", "year_ago")):
+    for key, field in (("m1", "month_ago"), ("m3", "months3_ago"), ("m6", "months6_ago"), ("y1", "year_ago")):
         past = yc.get(field)
         values = _curve_values(past.get("curve"), len(tenors)) if isinstance(past, dict) else None
         if values is not None and any(v is not None for v in values):

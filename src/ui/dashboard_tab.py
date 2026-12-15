@@ -69,7 +69,8 @@ _PULSE_LABELS = {"breadth": tr("상승 비율 KS · KQ", "Advancers KS · KQ"),
                  "futures": tr("K200 선물 억 외 · 기", "K200 futures F · I"),
                  "program": tr("프로그램 억 KS · KQ", "Program KS · KQ"),
                  # The US Treasury curve's spreads, bp (8.172): a click opens the curve.
-                 "curve": tr("금리차 bp 10Y−2Y · 3M", "UST 10Y−2Y · 3M")}
+                 # Captioned "Yield Curve" since 8.173 (금리차 bp 10Y−2Y · 3M in 8.172).
+                 "curve": "Yield Curve"}
 
 
 def _equal_cells(*strips: KpiStrip, width: int | None = None) -> int:

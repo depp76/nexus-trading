@@ -61,13 +61,15 @@ class TestBuild(unittest.TestCase):
         out = yc.build(days)
         self.assertEqual(out["date"], "2026-12-14")
         self.assertEqual(out["month_ago"]["date"], "2026-11-13")     # 11-14 is a Saturday
+        self.assertEqual(out["months3_ago"]["date"], "2026-09-14")   # 8.173
+        self.assertEqual(out["months6_ago"]["date"], "2026-06-12")   # 06-14 is a Sunday
         self.assertEqual(out["year_ago"]["date"], "2025-12-12")      # 2025-12-14 is a Sunday
         self.assertEqual(out["tenors"], list(yc.LABELS))
 
     def test_a_short_history_has_no_comparison(self):
         out = yc.build({"2026-12-14": [1.0] * len(yc.TENORS)})
-        self.assertIsNone(out["month_ago"])
-        self.assertIsNone(out["year_ago"])
+        for field in ("month_ago", "months3_ago", "months6_ago", "year_ago"):
+            self.assertIsNone(out[field])
         self.assertIsNone(yc.build({}))
 
 
@@ -258,12 +260,14 @@ class TestOnTheIndexRow(unittest.TestCase):
         self.assertEqual(tab.index_rows()[0]["yield_curve"], {"date": "x"})
 
 
-def _stored(month=True, year=True):
+def _stored(month=True, year=True, quarters=True):
     tenors = list(yc.LABELS)
     out = {"tenors": tenors, "date": "2026-12-14", "curve": [4.29, 4.39, 4.58, 4.69, 4.72, 4.70, 4.70, 4.76, 4.86,
                                                              5.28, 5.24]}
     out["month_ago"] = {"date": "2026-11-13", "curve": [4.1] * 11} if month else None
     out["year_ago"] = {"date": "2025-12-12", "curve": [3.6, None] + [3.8] * 9} if year else None
+    out["months3_ago"] = {"date": "2026-09-14", "curve": [4.3] * 11} if quarters else None
+    out["months6_ago"] = {"date": "2026-06-12", "curve": [4.5] * 11} if quarters else None
     return out
 
 
@@ -272,14 +276,14 @@ class TestDashboardCalc(unittest.TestCase):
     def test_lines_and_spreads(self):
         from portfolio.dashboard_calc import yield_curve
         got = yield_curve([{"ticker": "^GSPC"}, {"ticker": "^TNX", "yield_curve": _stored()}])
-        self.assertEqual([k for k, _d, _v in got["lines"]], ["now", "month", "year"])
+        self.assertEqual([k for k, _d, _v in got["lines"]], ["now", "m1", "m3", "m6", "y1"])
         self.assertAlmostEqual(got["spreads"]["10Y-2Y"], 14.0)
         self.assertAlmostEqual(got["spreads"]["10Y-3M"], 47.0)
-        self.assertIsNone(got["lines"][2][2][1])
+        self.assertIsNone(got["lines"][4][2][1])                       # a year ago: no 3M quote
 
     def test_missing_comparisons_and_curve(self):
         from portfolio.dashboard_calc import yield_curve
-        got = yield_curve([{"ticker": "^TNX", "yield_curve": _stored(month=False, year=False)}])
+        got = yield_curve([{"ticker": "^TNX", "yield_curve": _stored(month=False, year=False, quarters=False)}])
         self.assertEqual([k for k, _d, _v in got["lines"]], ["now"])
         self.assertIsNone(yield_curve([{"ticker": "^TNX"}]))
         self.assertIsNone(yield_curve([]))
@@ -304,7 +308,7 @@ class TestDashboardCalc(unittest.TestCase):
                 bad = _stored()
                 bad["month_ago"] = value
                 got = yield_curve([{"ticker": "^TNX", "yield_curve": bad}])
-                self.assertEqual([k for k, _d, _v in got["lines"]], ["now", "year"])
+                self.assertEqual([k for k, _d, _v in got["lines"]], ["now", "m3", "m6", "y1"])
         self.assertIsNone(yield_curve([{"ticker": "^TNX", "yield_curve": [1, 2]}]))
 
 
@@ -329,7 +333,8 @@ class TestChartOnTheDashboard(unittest.TestCase):
         from PyQt6.QtTest import QTest
         import trade_db
         trade_db.init_db()
-        from ui.dashboard_tab import DashboardTab, _MARKET_ROWS
+        from ui.dashboard_tab import DashboardTab, _MARKET_ROWS, _PULSE_LABELS
+        self.assertEqual(_PULSE_LABELS["curve"], "Yield Curve")      # 8.173
         self.assertEqual(_MARKET_ROWS[1][2][:2], ("curve", "^SOX"))
         dash = DashboardTab()
         self.addCleanup(dash.deleteLater)
@@ -361,6 +366,7 @@ class TestChartOnTheDashboard(unittest.TestCase):
         self.assertIn("-22", dash._us.cells["curve"][0].text())        # 4.50 - 4.72: inverted
         dash.open_yield_curve()
         self.assertIs(dash._curve_dialog, dialog)                      # one window
+        self.assertEqual(dialog.chart.canvas.minimumHeight(), 630)    # 150 % of the first window (8.173)
 
     def test_the_hover_reads_each_line(self):
         from portfolio.dashboard_calc import yield_curve
@@ -373,6 +379,9 @@ class TestChartOnTheDashboard(unittest.TestCase):
         text = chart.hover_text(yc.LABELS.index("10Y"))
         self.assertIn("4.86%", text)
         self.assertIn("(+76bp)", text)                                 # against the month: 4.10%
+        for label, diff in (("3개월 전", "(+56bp)"), ("6개월 전", "(+36bp)"), ("1년 전", "(+106bp)")):
+            self.assertIn(label, text)                                 # five curves (8.173)
+            self.assertIn(diff, text)
         self.assertFalse(chart._spreads.get_visible())
         chart.show_hover(None)
         self.assertTrue(chart._spreads.get_visible())
