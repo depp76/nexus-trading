@@ -26,7 +26,7 @@ from ui.universe_views import RANGE_FIELDS
 # carry it; MA50 Div re-added as its own column on 2026-09-22 by user (MA60 Div since 2026-11-18, spec v07)
 # direction, so the table is 15 columns again), momentum as 3D/10D/20D/60D/120D
 # (5D dropped; 10D re-added on 2026-09-19 by user direction), a new
-# "Chg" day-over-day column (data/cache.py's _TD_PERIODS now has a "1d"
+# "Chg" day-over-day column (data/cache.py's _CHANGE_KEYS has a "1d"
 # entry for this), and a "Trend" mini chart. The MA-chart and Delete action
 # buttons are gone too -- see StockTable's docstring for what replaced them.
 #

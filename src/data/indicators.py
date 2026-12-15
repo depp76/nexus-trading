@@ -296,6 +296,16 @@ _ASIAN_DAY_TICKERS = frozenset({"^KS11", "^KQ11", "KS11", "KQ11", "KOSPI", "KOSD
                                 "KR3YT", "JP10YT", "^N225"})
 
 
+def _clock_session_day(ticker: str, now: datetime):
+    """The session day of `now` when the quote carries none: today, except a
+    round-the-clock instrument's Sunday evening (from _ROUND_CLOCK_OPEN, New
+    York time), which is Monday's session (code review fable 2026-12-15 data 1:
+    1W .. 6M of USD/KRW, WTI and DXY counted back from Sunday for six hours)."""
+    if _round_clock(ticker) and now.weekday() == 6 and now.time() >= _ROUND_CLOCK_OPEN:
+        return now.date() + timedelta(days=1)
+    return now.date()
+
+
 def _session_clock(ticker: str) -> datetime:
     """`now` on the clock the ticker's daily bars are dated by (naive): KST for
     KR codes and _ASIAN_DAY_TICKERS, New York time otherwise. Between 00:00 and
@@ -400,7 +410,9 @@ def market_beta(stock_df, bench_df, ticker: str, now: datetime | None = None) ->
     common bars. A KR step larger than the daily limit (_KR_LIMIT) is an
     adjustment the two series do not share and is dropped. Beta is
     cov(stock, index) / var(index) on the last BETA_SESSIONS returns."""
-    joined = _beta_closes(stock_df).join(_beta_closes(bench_df), on="Date", suffix="_i")
+    # Sorted after the join: polars does not promise an inner join's row order
+    # (code review fable 2026-12-15 data 2), and the returns below are by position.
+    joined = _beta_closes(stock_df).join(_beta_closes(bench_df), on="Date", suffix="_i").sort("Date")
     if joined.height and not session_settled(ticker, joined.get_column("Date")[-1], now):
         joined = joined.head(joined.height - 1)
     if joined.height < 2:
@@ -533,7 +545,7 @@ def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quot
                                            kr=is_kr_code(ticker), round_clock=_round_clock(ticker))
         # The current session's day: its bar's, or for a session past the bars the
         # quote's trade day (else today) -- what the calendar periods count back from.
-        session_day = last_date if current_i < n else (quote_date or now.date())
+        session_day = last_date if current_i < n else (quote_date or _clock_session_day(ticker, now))
         _fill_period_changes(changes, closes, bar_dates.to_numpy().astype("datetime64[D]"),
                              current_i, current_price, mode, session_day)
 

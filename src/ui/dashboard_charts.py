@@ -475,6 +475,12 @@ def _short_day(day) -> str:
     return f"{day[2:4]}.{day[5:7]}.{day[8:10]}" if isinstance(day, str) and len(day) >= 10 else ""
 
 
+def _signed_bp(bp: float) -> str:
+    """A spread in whole bp with its sign, "0" for less than half a bp (never "-0")."""
+    r = round(bp)
+    return f"{r:+d}" if r else "0"
+
+
 class YieldCurveChart(_Chart):
     """`data` is dashboard_calc.yield_curve()'s dict (or None before one came).
     The US Treasury par yields by maturity (docs/ui.md 8.171): the latest
@@ -492,6 +498,9 @@ class YieldCurveChart(_Chart):
         self._spreads = None
         self.end_labels = {}             # key -> the curve's name above its 30Y point (8.174)
         self._ends = []                  # (key, maturity index, yield) of each named point
+        self._base_ylim = None           # the autoscaled y limits of the curves drawn
+        self._settles = 0                # _on_draw's redraws since the last paint / resize
+        self.canvas.mpl_connect("resize_event", self._on_resize)
         self.hovered = None
         self.canvas.mpl_connect("draw_event", self._on_draw)
         self.canvas.mpl_connect("motion_notify_event", self._on_motion)
@@ -519,8 +528,14 @@ class YieldCurveChart(_Chart):
         ax.tick_params(labelsize=7.5)
         ax.grid(alpha=0.2)
         self._end_labels(ax, data["lines"], style)
+        # The autoscaled limits: _on_draw grows the top from these at every
+        # draw, so a window made small once does not keep a stretched axis
+        # (fable 2026-12-15 dashboard 4).
+        ax.autoscale_view()
+        self._base_ylim = ax.get_ylim()
+        self._settles = 0
         spreads = data["spreads"]
-        parts = [f"{name.replace('-', '−')} {bp:+.0f}bp" for name, bp in spreads.items() if bp is not None]
+        parts = [f"{name.replace('-', '−')} {_signed_bp(bp)}bp" for name, bp in spreads.items() if bp is not None]
         # The hover box takes this corner, so the spreads step aside while it shows.
         self._spreads = ax.text(0.99, 0.03, "  ·  ".join(parts), transform=ax.transAxes, ha="right",
                                 va="bottom", fontsize=8.5, color=TEXT_MUTED)
@@ -557,6 +572,9 @@ class YieldCurveChart(_Chart):
             prev = values[last - 1] if last > 0 else None
             self._ends.append((key, last, values[last], prev))
 
+    def _on_resize(self, _event) -> None:
+        self._settles = 0
+
     def _on_draw(self, event) -> None:
         """Lift the end labels apart (_LABEL_GAP_PT at least, lowest curve
         first) and grow the y axis so the top one stays inside; redraws once
@@ -589,13 +607,22 @@ class YieldCurveChart(_Chart):
             if abs(ann.xyann[1] - offset) > 0.5:
                 ann.xyann = (0, offset)
                 moved = True
-        top = ax.get_window_extent().y1
-        if floor > top + 1:
-            lo, hi = ax.get_ylim()
-            per_px = (hi - lo) / max(ax.get_window_extent().height, 1)
-            ax.set_ylim(lo, hi + (floor - top) * per_px)
+        # The top the labels need, from the autoscaled limits (_base_ylim): it
+        # shrinks back too when the window grows again.
+        lo, hi = ax.get_ylim()
+        base_lo, base_hi = self._base_ylim or (lo, hi)
+        box = ax.get_window_extent()
+        per_px = (hi - lo) / max(box.height, 1)
+        # At most the curves' own span again on top: in a window too small for
+        # the names stacked, growing the axis only pushed them up with it.
+        need = min(max(base_hi, hi + (floor - box.y1) * per_px), base_hi + (base_hi - base_lo))
+        if abs(need - hi) > per_px:
+            ax.set_ylim(base_lo, need)
             moved = True
-        if moved:
+        # A bounded number of settling redraws per paint or resize: a pair of
+        # limits the labels keep trading would otherwise redraw for ever.
+        if moved and self._settles < 8:
+            self._settles += 1
             self.canvas.draw_idle()
 
     def hover_text(self, i: int) -> str:
@@ -607,7 +634,7 @@ class YieldCurveChart(_Chart):
             v = values[i]
             text = "-" if v is None else f"{v:.2f}%"
             if key != "now" and v is not None and now is not None:
-                text += f"  ({(now - v) * 100:+.0f}bp)"
+                text += f"  ({_signed_bp((now - v) * 100)}bp)"
             when = _short_day(day)
             lines.append(f"{labels[key]}{f' ({when})' if when else ''}  {text}")
         return "\n".join(lines)

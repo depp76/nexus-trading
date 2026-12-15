@@ -187,6 +187,10 @@ def switch_language(old: "MainWindow", lang: str) -> "MainWindow":
     # The old tab's MA charts go first, so their workers are cancelled and
     # counted among the old window's pending threads (review_agy H9).
     old.universe_tab.close_chart_dialogs()
+    # The yield-curve window too: a child window outlives its hidden parent and
+    # would stay in the old language, fed by nothing (fable 2026-12-15 dashboard 2);
+    # the new Dashboard reopens it (export_state's "curve_open").
+    old.dashboard_tab.close_curve_dialog()
     pending = old.request_stop_background_work()
     i18n.save_language(lang)
     i18n.set_language(lang)

@@ -522,8 +522,11 @@ class StockFinancialsTab(QWidget):
             grid.addWidget(c, 0, len(self.kpi_cards) - 1)
 
         if last["revenue"] is None:
+            # An emptied Q4 (annual restated, Q3 put aside) says why; only a quarter
+            # with no reason is a financial filer's (code review fable 2026-12-15 DART 2).
+            issue = fm.derived_issue(last)
             card(tr(f"매출 · {q_label}", f"Revenue · {q_label}"), "—", TEXT_EMPTY,
-                 tr("금융업: 매출 해당 없음", "Financial filer: no revenue line"))
+                 issue or tr("금융업: 매출 해당 없음", "Financial filer: no revenue line"))
         else:
             card(tr(f"매출 · {q_label}", f"Revenue · {q_label}"), amount(last["revenue"]), TEXT,
                  f"YoY {_pct(last['revenue_yoy'])} · QoQ {_pct(last['revenue_qoq'])}")
@@ -588,6 +591,7 @@ class StockFinancialsTab(QWidget):
                 # No revenue: the annual report restated the year (docs/ui.md 8.145),
                 # or the report's amounts looked unit-shifted and were not stored (8.161).
                 mark = (tr("단위 오류", "Unit error") if r.get("unit_suspect")
+                        else tr("계산 불가", "No Q4") if self._mode == "q" and r.get("q3_unit_suspect")
                         else tr("연간 재작성", "Annual restated") if self._mode == "q" and r.get("annual_restated")
                         else None)
                 if mark:

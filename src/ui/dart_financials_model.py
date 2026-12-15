@@ -112,6 +112,12 @@ def _with_unit_suspects(quarters: list[dict], suspects) -> list[dict]:
     around it are not read as a change of basis."""
     if not quarters or not suspects:
         return quarters
+    # A computed Q4 left empty because its Q3 was put aside: say so (code review
+    # fable 2026-12-15 DART 1; it was a blank quarter with no reason).
+    for q in quarters:
+        if (q["fiscal_q"] == 4 and q["derived"] and q["revenue"] is None
+                and (q["fiscal_year"], 3) in set(map(tuple, suspects))):
+            q["q3_unit_suspect"] = True
     first = (quarters[0]["fiscal_year"], quarters[0]["fiscal_q"])
     last = (quarters[-1]["fiscal_year"], quarters[-1]["fiscal_q"])
     have = {(q["fiscal_year"], q["fiscal_q"]) for q in quarters}
@@ -163,8 +169,13 @@ def _quarter_before(key: tuple[int, int], n: int) -> tuple[int, int]:
     return idx // 4, idx % 4 + 1
 
 
-UNIT_SUSPECT_TIP = tr("단위 오류 의심: 보고서 금액이 앞뒤 분기의 100배 이상이라 저장하지 않음",
-                      "unit error suspected: the report's amounts are 100+ times the quarters around it, not stored")
+# Neutral on the rule: a period is put aside by the bracket, the ceiling or the
+# median rule (data.dart.financials; code review fable 2026-12-15 DART 5).
+UNIT_SUSPECT_TIP = tr("단위 오류 의심: 보고서 금액이 앞뒤 분기 · 회사의 평소 규모와 크게 달라 저장하지 않음",
+                      "unit error suspected: the report's amounts are far off the quarters around it and the "
+                      "company's usual size, not stored")
+Q3_UNIT_SUSPECT_TIP = tr("3분기 보고서가 단위 오류 의심으로 저장되지 않아 4분기를 계산할 수 없음",
+                         "the Q3 report was not stored (unit error suspected), so there is no Q4")
 
 
 def derived_issue(r: dict) -> str | None:
@@ -179,6 +190,8 @@ def derived_issue(r: dict) -> str | None:
     the two filings do not fit together)."""
     if r.get("unit_suspect"):
         return UNIT_SUSPECT_TIP
+    if r.get("q3_unit_suspect"):
+        return Q3_UNIT_SUSPECT_TIP
     if not r.get("derived"):
         return None
     if r.get("lookahead"):

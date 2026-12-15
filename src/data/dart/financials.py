@@ -303,10 +303,24 @@ def store_period(conn, corp_code: str, fiscal_year: int, reprt_code: str, fs_div
     conn.executemany("INSERT OR IGNORE INTO fin_unmapped(rcept_no, corp_code, metric) VALUES (?, ?, ?)",
                      [(src, corp_code, m) for m in missing])
     if scale and not suspect:
-        # A stored receipt next to this one may now sit between two far smaller ones.
+        # A stored receipt next to this one may now sit between two far smaller
+        # ones -- and so may every other receipt of that neighbour's period: an
+        # erroneous original followed by its correction is never adjacent to the
+        # next period's receipt, the correction sits between them, and stayed
+        # stored where the schema 24 fix would drop it (code review fable
+        # 2026-12-15 DART 4).
+        rechecked = set()
         for r, _s, stored in near:
-            if stored:
-                drop_bracket_suspect(conn, corp_code, r)
+            if not stored:
+                continue
+            for (other,) in conn.execute(
+                    "SELECT DISTINCT b.rcept_no FROM fin_std a JOIN fin_std b ON b.corp_code = a.corp_code "
+                    "AND b.fiscal_year = a.fiscal_year AND b.fiscal_q = a.fiscal_q "
+                    "AND COALESCE(b.derived, 0) <> 2 WHERE a.corp_code = ? AND a.rcept_no = ? "
+                    "AND COALESCE(a.derived, 0) <> 2", (corp_code, r)).fetchall():
+                if other not in rechecked:
+                    rechecked.add(other)
+                    drop_bracket_suspect(conn, corp_code, other)
     return src, missing
 
 

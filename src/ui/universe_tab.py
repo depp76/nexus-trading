@@ -27,6 +27,7 @@ Cross-tab communication (mirrors the TradingHistoryTab pattern from Phase 4):
     History tab's realtime price update (mirrors the original call to
     trading_history_tab._start_realtime_price_update()).
 """
+import copy
 import json
 import logging
 import os
@@ -1270,9 +1271,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             return
         self._signal_order = {}
         self._update_signal_button()
+        selected = self.table.selected_tickers()
         self._sort_all_data()      # strips the signal_tag tags, default data order
         self._reload_table()       # re-applies the user's sort
         self.filter_table()
+        self.table.reselect(selected)   # the reload cleared it (fable 2026-12-15 UI 1)
         self._sync_signal_radios(None)
         self.status_text_changed.emit(tr("전략 신호 순서 해제 (열 정렬).", "Signals order cleared (column sort)."))
 
@@ -1281,9 +1284,11 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         Qt leaves the rows in the last sorted order, so redraw the data order:
         indices, then each market by cap (a pinned signal run was already
         dropped by the first click of that cycle, _on_user_sorted)."""
+        selected = self.table.selected_tickers()
         self._sort_all_data()
         self._reload_table()
         self.filter_table()
+        self.table.reselect(selected)   # the reload cleared it (fable 2026-12-15 UI 1)
         self.table.scrollToTop()
         self.status_text_changed.emit(tr("열 정렬 해제, 기본 순서로 복원.",
                                          "Column sort cleared; default order restored."))
@@ -1473,7 +1478,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                  "pulse": dict(r["pulse"]) if r.get("pulse") else None,
                  "hy_oas": dict(r["hy_oas"]) if r.get("hy_oas") else None,
                  # The US Treasury curves on the US 10Y row (docs/ui.md 8.171).
-                 "yield_curve": r.get("yield_curve"),
+                 "yield_curve": copy.deepcopy(r["yield_curve"]) if r.get("yield_curve") else None,
                  # The KOSPI / KOSDAQ tPBR / fPBR (index_valuation, 8.36) for the
                  # Dashboard's tooltip (docs/ui.md 8.110).
                  "trailing_pbr": r.get("trailing_pbr"), "forward_pbr": r.get("forward_pbr"),

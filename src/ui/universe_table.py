@@ -652,7 +652,13 @@ class StockTable(QTableWidget):
                 if self.isColumnHidden(col):
                     continue
                 item = self.item(row, col)
-                cells.append(item.text() if item else "")
+                text = item.text() if item else ""
+                bar = item.data(Qt.ItemDataRole.UserRole) if item is not None and not text else None
+                if isinstance(bar, dict) and "pos_label" in bar:
+                    # A bar cell (52W Range, ATR%(20)) has no text: its low / rank / high
+                    # (code review fable 2026-12-15 UI 2).
+                    text = f"{bar['low']} / {bar['pos_label']} / {bar['high']}"
+                cells.append(text)
             lines.append("\t".join(cells))
         QApplication.clipboard().setText("\n".join(lines))
 
@@ -795,6 +801,34 @@ class StockTable(QTableWidget):
         finally:
             self._loading = False
             self.setUpdatesEnabled(True)
+
+    def selected_tickers(self) -> list:
+        """The tickers of the selected rows, current row first."""
+        rows = sorted({i.row() for i in self.selectedIndexes()})
+        cur = self.currentRow()
+        if cur in rows:
+            rows.remove(cur)
+            rows.insert(0, cur)
+        out = []
+        for row in rows:
+            data = self._row_identity(row)
+            if data is not None:
+                out.append(data["ticker"])
+        return out
+
+    def reselect(self, tickers: list) -> None:
+        """Select `tickers`' rows again after a reload (the first one current),
+        without scrolling (code review fable 2026-12-15 UI 1)."""
+        rows = self._ticker_to_row()
+        found = [rows[t] for t in tickers if t in rows]
+        if not found:
+            return
+        sel = self.selectionModel()
+        sel.clearSelection()
+        flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+        for row in found:
+            sel.select(self.model().index(row, 0), flags)
+        sel.setCurrentIndex(self.model().index(found[0], 0), QItemSelectionModel.SelectionFlag.NoUpdate)
 
     def _ticker_to_row(self) -> dict:
         """Ticker -> current view row, read fresh off the identity column's
@@ -951,7 +985,7 @@ class StockTable(QTableWidget):
         price_item.setFont(self._numeric_font)
         self.setItem(row, COL_PRICE, price_item)
 
-        # COL_CHG: Chg -- day-over-day change (data/cache.py's _TD_PERIODS has
+        # COL_CHG: Chg -- day-over-day change (data/cache.py's _CHANGE_KEYS has
         # a "1d" entry: against the previous session, the 1W .. 6M columns by calendar, 8.170).
         self._set_change_cell(row, COL_CHG, changes.get("1d"), mode)
 
