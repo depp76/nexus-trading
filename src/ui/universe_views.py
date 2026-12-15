@@ -40,6 +40,7 @@ RANGE_FIELDS = (
     RangeField("fper", "fPER", "x", 1.0, False),
     RangeField("tpbr", "tPBR", "x", 1.0, False),
     RangeField("fpbr", "fPBR", "x", 1.0, False),
+    RangeField("beta", "Beta", tr("지수 대비", "vs index"), 1.0, False),
     RangeField("chg", tr("등락", "Chg"), "%", 1.0, True),
     RangeField("range52w", tr("52주 위치", "52W position"), tr("범위 대비 %", "% of range"), 0.01, False),
     RangeField("ma20div", "MA20 Div", tr("가격 / MA x100", "price / MA x100"), 1.0, False),

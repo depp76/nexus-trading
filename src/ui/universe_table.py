@@ -17,13 +17,13 @@ from PyQt6 import sip
 from i18n import tr
 from ui.common import create_font, FONT_BODY, _EmptyHint
 from ui.delegates import IdentityDelegate, NoFocusDelegate, RangeBarDelegate, TrendDelegate
-from ui.universe_views import matches as view_matches
+from ui.universe_views import MARKETS, matches as view_matches
 from ui.colors import fg_for, heatmap_bg, PROFIT, LOSS, FLAT, OK, WARN
 from ui.theme import TEXT, TEXT_EMPTY, LINE_GROUP
 from ui.table_items import NumericItem
 from ui.table_headers import FilterableHeader
 from ui.universe_columns import (
-    COLUMNS, COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_PRICE, COL_CHG, COL_RANGE52W,
+    COLUMNS, COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_BETA, COL_PRICE, COL_CHG, COL_RANGE52W,
     COL_MA20DIV, COL_MA60DIV, COL_TREND, GROUP_START_COLS, GROUP_LINE_W,
     _RANGE_FILTER_COLS, _MOMENTUM_COLS, _market_label, _fmt_change, _change_bg,
 )
@@ -866,7 +866,7 @@ class StockTable(QTableWidget):
             self.setUpdatesEnabled(True)
 
     def _populate_row(self, row, item, highlights):
-        """Renders every cell of one row from the 17-column spec
+        """Renders every cell of one row from the 18-column spec
         (docs/ui.md 2.2). Index/yield/commodity rows share the table with
         equities; change_mode picks the price/change formatting and the
         cap/PER/PBR cells show "-" where the concept does not apply (an equity
@@ -881,6 +881,7 @@ class StockTable(QTableWidget):
         self._set_range_cell(row, item, price_raw, changes, mode)
         self._set_per_cells(row, item)
         self._set_pbr_cells(row, item)
+        self._set_beta_cell(row, item)
         self._set_ma_div_cell(row, COL_MA20DIV, changes.get("ma20_div"))
         # COL_MA60DIV: MA60 Div (MA50 Div re-added 2026-09-22, moved to MA60 on 2026-11-18 with the
         # strategy's trend line; price/MA60*100, mirrors the MA20 Div cell). A cached row from before
@@ -1048,6 +1049,23 @@ class StockTable(QTableWidget):
                     cell.setToolTip(tr("미국 종목은 추정 BPS를 주는 곳이 없어 계산하지 않습니다",
                                        "Not calculated: no source gives a book value estimate for US stocks"))
             self.setItem(row, col, cell)
+
+    def _set_beta_cell(self, row, item):
+        """COL_BETA: the stock's beta to its market's index (data.market.attach_betas,
+        docs/ui.md 8.166); the tooltip names the index and the sessions. A "-" for
+        index rows, a listing too young and a cached row from before the column."""
+        val = None if item.get('is_index') else item.get('beta')
+        if val is None:
+            cell = _empty_numeric_item()
+        else:
+            cell = NumericItem(f"{val:.2f}", float(val))
+            cell.setTextAlignment(_RIGHT)
+            cell.setFont(self._numeric_font)
+            index = MARKETS.get(item.get('market', ''), item.get('market', ''))
+            n = item.get('beta_n') or 0
+            cell.setToolTip(tr(f"{index} 지수 대비 베타 · 최근 {n}거래일 일간 수익률",
+                               f"Beta to the {index} index · daily returns of the last {n} sessions"))
+        self.setItem(row, COL_BETA, cell)
 
     def _set_ma_div_cell(self, row, col, raw):
         """COL_MA20DIV / COL_MA60DIV: the price/MA*100 divergence ratio,

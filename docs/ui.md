@@ -200,13 +200,14 @@ def update_changed_rows(self, data, changed_rows, highlights=None):
 | 4 | fPER | 배 | 54 | .55 | 올해(현 회계연도) 컨센서스 EPS 기준: 국내 Naver 추정EPS, 해외 Yahoo `epsCurrentYear`(`forwardPE`는 다음 회계연도라 쓰지 않음, ADR은 USD로 환산; 2026-11-30) |
 | 5 | tPBR | 배 | 54 | .55 | <1 초록 / >5·음수(자본잠식) 빨강 (2026-11-30, 8.36) |
 | 6 | fPBR | 배 | 54 | .55 | 국내 종목만 (8.36) |
-| 7 | Price | 원 | 80 | 고정 | |
-| 8 | Chg | 전일 % | 58 | .62 | PROFIT/LOSS |
-| 9 | 52W Range | 저·현재·고 | 112 | 1.5 | **레인지 바 1칸** |
-| 10 | MA20 Div | 기준 100 | 58 | .62 | 미니 바 + 수치 |
-| 11 | MA60 Div | 기준 100 | 58 | .62 | MA20 Div와 같은 산식(2026-09-22 MA50으로 재추가, 2026-11-18 MA60) |
-| 12–16 | 3D / 10D / 20D / 60D / 120D | % | 58 | .62 | 공통 ±10% 히트 |
-| 17 | Trend | 추세 | 80 | 1.0 | 스파크라인 |
+| 7 | Beta | 지수 대비 | 54 | .55 | 시장 지수 대비 252거래일 일간 베타, 색 없음 (2026-12-15, 8.166) |
+| 8 | Price | 원 | 80 | 고정 | |
+| 9 | Chg | 전일 % | 58 | .62 | PROFIT/LOSS |
+| 10 | 52W Range | 저·현재·고 | 112 | 1.5 | **레인지 바 1칸** |
+| 11 | MA20 Div | 기준 100 | 58 | .62 | 미니 바 + 수치 |
+| 12 | MA60 Div | 기준 100 | 58 | .62 | MA20 Div와 같은 산식(2026-09-22 MA50으로 재추가, 2026-11-18 MA60) |
+| 13–17 | 3D / 10D / 20D / 60D / 120D | % | 58 | .62 | 공통 ±10% 히트 |
+| 18 | Trend | 추세 | 80 | 1.0 | 스파크라인 |
 
 - 헤더는 2단: 라벨 + 단위(소문자, 9px).
 - `tPER`/`fPER`/`tPBR`/`fPBR`는 대문자 변환하지 않는다.
@@ -214,7 +215,7 @@ def update_changed_rows(self, data, changed_rows, highlights=None):
   (Price/Chg를 모멘텀 블록 앞으로 이동). 2026-10-20 사용자 지시로 Price·Chg를 52W Range 왼쪽으로 다시 이동:
   Cap → tPER → fPER → Price → Chg → 52W Range → MA20 Div → MA50 Div → 3D…
   `ui/universe_columns.py::COLUMNS`가 단일 기준이고 셀은 `COL_*` 상수로만 접근.
-- 열 그룹 구분선(2026-10-02, 사용자 지시; 2026-10-20 순서 변경 반영; 2026-11-30 PBR 두 열 추가): [Cap·tPER·fPER·tPBR·fPBR] / [Price·Chg] / [52W Range·MA20 Div·MA50 Div] / [3D~120D·Trend] 사이에
+- 열 그룹 구분선(2026-10-02, 사용자 지시; 2026-10-20 순서 변경 반영; 2026-11-30 PBR 두 열 추가; 2026-12-15 Beta 추가): [Cap·tPER·fPER·tPBR·fPBR·Beta] / [Price·Chg] / [52W Range·MA20 Div·MA50 Div] / [3D~120D·Trend] 사이에
   외곽선과 같은 얇은 회색 세로선(`theme.LINE_GROUP` `#d0d0d0`, `GROUP_LINE_W`=1px, Cap 왼쪽·Trend 왼쪽(=120D 오른쪽) 포함, 격자선 위치에 그림)을 `StockTable.paintEvent`가 그룹 첫 열(`GROUP_START_COLS`) 왼쪽 가장자리에 그리고,
   헤더(`FilterableHeader.divider_cols`)도 같은 열의 `paintSection`에서 같은 선을 그려 제목 행까지 이어진다.
 - 표 외곽선은 1px 얇은 회색(`#d0d0d0`, 격자선과 동일)·직각 모서리로 통일(2026-10-02, 임시 — 이후 디자인 통일 시 재검토). 오른쪽 가장자리는 마지막 열 격자선과 외곽 틀이 겹쳐 2px이 되던 것을 틀의 오른쪽 테두리를 없애고 `paintEvent`가 뷰포트 마지막 픽셀에 1px로 그리도록 정리. 고정 이름 열 오버레이의 오른쪽 선(`#b7bac7`)과 헤더의 아래·오른쪽 선(`#cfd3e5`/`#e4e7f5`)도 같은 회색으로 맞춤.
@@ -3332,3 +3333,22 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
   - `naver.fetch_naver_realtime_quotes`의 "n of m chunks failed" 줄에 첫 실패의 예외 이름과 내용(160자까지)을 붙인다:
     `(first: ConnectionError: ...)`.
 - 테스트: `test_naver_retry.py` `TestRetryLogs` 3개
+
+### 8.166 Universe Beta 열 (2026-12-15, 사용자 지시)
+
+- **값**: 종목이 속한 시장 지수 대비 베타. 최근 252개 공통 거래일의 일간 로그 수익률로 `cov(종목, 지수) / var(지수)`
+  (`data.indicators.market_beta`). 지수는 KOSPI `^KS11`, KOSDAQ `^KQ11`, S&P500 `^GSPC`, NASDAQ 100 `^NDX`
+  (`data.market.BETA_BENCHMARKS`).
+  - 두 일봉은 날짜가 같은 봉만 쓴다(거래정지일은 양쪽에서 빠진다). 오늘 봉은 마감 전이면 뺀다(`session_settled`, 국내는 20:10 KST).
+    그래서 장중에 값이 움직이지 않는다.
+  - 국내 종목의 하루 30% 넘는 움직임은 두 계열이 함께 반영하지 않은 수정(분할 · 증자)으로 보고 뺀다.
+  - 공통 수익률이 120개 미만(상장 6개월 남짓 미만)이면 계산하지 않고 "-".
+  - 종목 일봉은 등락 계산에 쓴 그대로다(국내 Naver, 미국은 배당 미반영 Yahoo 종가, 8.154). 따라서 캐시에 있어 추가 요청이 없고,
+    시장마다 지수 일봉 하나만 더 읽는다.
+- **계산 시점**: 전체 갱신(`fetch_market_data`)과 종목 추가(`fetch_single_stock`)에서 행의 `beta`, `beta_n`으로 붙인다(`attach_betas`).
+  60초 갱신은 `changes`만 바꾸므로 값을 건드리지 않는다. 열 추가 전에 저장된 `universe_cache.json`의 행은 다음 전체 갱신까지 "-".
+- **화면**: fPBR 오른쪽, 같은 열 그룹에 `Beta`(54px, 소수 둘째 자리, 색 없음). 툴팁은 "KOSPI 지수 대비 베타 · 최근 252거래일 일간 수익률".
+  지수 행은 "-". 전략 신호 패널의 범위 조건에도 `Beta`가 있다(`RANGE_FIELDS`).
+- **결정**: 주간 52주 대신 일간 252일. 2026-09-14부터 국내 일봉은 KRX + NXT 통합 종가(≈ 20:00)라 지수(15:30)와 시점이 다르지만,
+  9종목 시험에서 09-14 전후 일간 베타에 한쪽으로 치우친 차이는 없었다. 주간은 표본이 52개뿐이라 KB금융 0.30 → 0.11, 알테오젠 0.93 → 0.36처럼 흔들렸다.
+- 테스트: `test_universe_beta.py`
