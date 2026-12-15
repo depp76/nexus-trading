@@ -28,6 +28,7 @@ from data.indicators import (
     add_chart_mas,
     chart_ma_column,
     fetch_historical_changes,
+    market_beta,
 )
 from data.listing import (
     get_stock_listing,
@@ -316,6 +317,49 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code, annual_by
     return results
 
 
+# Each Universe market's index for the Beta column (docs/ui.md 8.166).
+BETA_BENCHMARKS = {"KOSPI": "^KS11", "KOSDAQ": "^KQ11", "S&P500": "^GSPC", "NASDAQ 100": "^NDX"}
+
+
+def _beta_history(ticker):
+    """The daily history a row's changes were computed from (a cache hit after the
+    build): Naver's for a KR code, Yahoo's closes without dividends for a US one (8.154)."""
+    if is_kr_code(ticker):
+        return get_historical_data(ticker, start_date())
+    return get_valuation_history(ticker, start_date())
+
+
+def attach_betas(rows: list, market: str) -> list:
+    """`rows` with "beta" and "beta_n" (the returns it took) on every stock row,
+    against BETA_BENCHMARKS[market] (data.indicators.market_beta; None when it
+    cannot be computed). The index is read once for the whole list. Returned
+    unchanged for a market without an index or when the index has no history."""
+    bench_ticker = BETA_BENCHMARKS.get(market)
+    if not bench_ticker or not rows:
+        return rows
+    try:
+        bench = get_historical_data(bench_ticker, start_date())
+    except Exception:
+        # kept broad: the history router spans several third-party libraries; the rows stand without a beta.
+        logger.warning("attach_betas: no history for %s", bench_ticker, exc_info=True)
+        return rows
+    if bench.is_empty():
+        logger.info("attach_betas: %s has no daily history; %s rows get no beta", bench_ticker, market)
+        return rows
+    for row in rows:
+        ticker = row.get("ticker")
+        if not ticker or row.get("is_index"):
+            continue
+        try:
+            got = market_beta(_beta_history(ticker), bench, ticker)
+        except Exception:
+            # boundary: one row's history must not drop the others' beta.
+            logger.warning("attach_betas failed for ticker=%s", ticker, exc_info=True)
+            got = None
+        row["beta"], row["beta_n"] = got if got else (None, None)
+    return rows
+
+
 def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
     try:
         results_list = _kr_listing(market, top_n)
@@ -344,9 +388,12 @@ def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
 
 
 def fetch_market_data(market, top_n, progress_callback=None):
+    """A Universe market's rows, each stock with its beta to the market's index (8.166)."""
     if market in ("KOSPI", "KOSDAQ"):
-        return fetch_kr_market_data(market, top_n, progress_callback)
-    return fetch_us_market_data(market, top_n, progress_callback)
+        rows = fetch_kr_market_data(market, top_n, progress_callback)
+    else:
+        rows = fetch_us_market_data(market, top_n, progress_callback)
+    return attach_betas(rows, market)
 
 
 def fetch_index_members(market: str, top_n: int) -> list:
@@ -621,11 +668,16 @@ def _fetch_single_us(market, ticker):
 
 
 def fetch_single_stock(market, ticker):
-    """Fetches data for a single stock by market and ticker symbol."""
+    """Fetches data for a single stock by market and ticker symbol; the row has
+    its beta to the index of the market it is listed in (8.166)."""
     try:
         if market in ("KOSPI", "KOSDAQ"):
-            return _fetch_single_kr(market, ticker)
-        return _fetch_single_us(market, ticker)
+            row, error = _fetch_single_kr(market, ticker)
+        else:
+            row, error = _fetch_single_us(market, ticker)
+        if row is not None:
+            attach_betas([row], row.get("market") or market)
+        return row, error
     except Exception as e:
         # boundary: contract is (None, message) on any failure; the caller shows the message.
         logger.warning("fetch_single_stock failed for market=%s ticker=%s", market, ticker, exc_info=True)

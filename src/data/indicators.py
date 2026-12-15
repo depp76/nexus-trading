@@ -346,6 +346,53 @@ def reversal_pattern(df, ticker: str, now: datetime | None = None) -> dict | Non
             "high": h, "close": c, "volume": v, "prev_high": hp, "prev_low": lp, "prev_close": cp, "prev_volume": vp}
 
 
+# Trading Universe's Beta column (docs/ui.md 8.166): the slope of the stock's daily
+# log returns on its market index's over the last BETA_SESSIONS common sessions;
+# fewer than BETA_MIN_SESSIONS (a recent listing, a long halt) is no beta.
+BETA_SESSIONS = 252
+BETA_MIN_SESSIONS = 120
+
+
+def _beta_closes(df) -> pl.DataFrame:
+    """(Date, Close) of a daily frame: positive closes only, one bar a day, in date order."""
+    df = _to_polars(df)
+    if df.is_empty() or "Close" not in df.columns or "Date" not in df.columns:
+        return pl.DataFrame(schema={"Date": pl.Date, "Close": pl.Float64})
+    close_f = pl.col("Close").cast(pl.Float64)
+    return (df.select(pl.col("Date").cast(pl.Date), close_f.alias("Close"))
+              .filter(pl.col("Close").is_not_null() & pl.col("Close").is_not_nan() & (pl.col("Close") > 0))
+              .unique(subset="Date", keep="last").sort("Date"))
+
+
+def market_beta(stock_df, bench_df, ticker: str, now: datetime | None = None) -> tuple[float, int] | None:
+    """(beta, returns used) of `ticker` against its market index, or None.
+
+    Both frames are joined on their common dates; a session not settled yet
+    (session_settled on the stock's clock) is left out, so the figure does not
+    move with today's partial bar. Returns are log returns between consecutive
+    common bars. A KR step larger than the daily limit (_KR_LIMIT) is an
+    adjustment the two series do not share and is dropped. Beta is
+    cov(stock, index) / var(index) on the last BETA_SESSIONS returns."""
+    joined = _beta_closes(stock_df).join(_beta_closes(bench_df), on="Date", suffix="_i")
+    if joined.height and not session_settled(ticker, joined.get_column("Date")[-1], now):
+        joined = joined.head(joined.height - 1)
+    if joined.height < 2:
+        return None
+    s = np.diff(np.log(joined.get_column("Close").to_numpy()))
+    b = np.diff(np.log(joined.get_column("Close_i").to_numpy()))
+    if is_kr_code(ticker):
+        keep = np.abs(np.expm1(s)) <= _KR_LIMIT
+        s, b = s[keep], b[keep]
+    s, b = s[-BETA_SESSIONS:], b[-BETA_SESSIONS:]
+    n = len(s)
+    if n < BETA_MIN_SESSIONS:
+        return None
+    var = float(np.var(b, ddof=1))
+    if not var > 0:
+        return None
+    return float(np.cov(s, b, ddof=1)[0, 1] / var), n
+
+
 def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quote_date=None):
     """Calculates historical changes (single-pass numpy, no redundant I/O).
 
