@@ -351,16 +351,19 @@ def reversal_pattern(df, ticker: str, now: datetime | None = None) -> dict | Non
 # fewer than BETA_MIN_SESSIONS (a recent listing, a long halt) is no beta.
 BETA_SESSIONS = 252
 BETA_MIN_SESSIONS = 120
+# Float slack on the daily-limit test: a step of exactly _KR_LIMIT is a real move.
+_BETA_LIMIT_EPS = 1e-9
 
 
 def _beta_closes(df) -> pl.DataFrame:
-    """(Date, Close) of a daily frame: positive closes only, one bar a day, in date order."""
+    """(Date, Close) of a daily frame: finite positive closes only (an inf close made
+    the beta NaN, which every range filter let through), one bar a day, in date order."""
     df = _to_polars(df)
     if df.is_empty() or "Close" not in df.columns or "Date" not in df.columns:
         return pl.DataFrame(schema={"Date": pl.Date, "Close": pl.Float64})
     close_f = pl.col("Close").cast(pl.Float64)
     return (df.select(pl.col("Date").cast(pl.Date), close_f.alias("Close"))
-              .filter(pl.col("Close").is_not_null() & pl.col("Close").is_not_nan() & (pl.col("Close") > 0))
+              .filter(pl.col("Close").is_not_null() & pl.col("Close").is_finite() & (pl.col("Close") > 0))
               .unique(subset="Date", keep="last").sort("Date"))
 
 
@@ -378,10 +381,13 @@ def market_beta(stock_df, bench_df, ticker: str, now: datetime | None = None) ->
         joined = joined.head(joined.height - 1)
     if joined.height < 2:
         return None
-    s = np.diff(np.log(joined.get_column("Close").to_numpy()))
+    closes = joined.get_column("Close").to_numpy()
+    s = np.diff(np.log(closes))
     b = np.diff(np.log(joined.get_column("Close_i").to_numpy()))
     if is_kr_code(ticker):
-        keep = np.abs(np.expm1(s)) <= _KR_LIMIT
+        # On the closes' own ratio with a float margin: a limit day (1,000 -> 1,300)
+        # came out as 0.30000000000000004 and was dropped as an adjustment.
+        keep = np.abs(closes[1:] / closes[:-1] - 1.0) <= _KR_LIMIT + _BETA_LIMIT_EPS
         s, b = s[keep], b[keep]
     s, b = s[-BETA_SESSIONS:], b[-BETA_SESSIONS:]
     n = len(s)
@@ -390,7 +396,8 @@ def market_beta(stock_df, bench_df, ticker: str, now: datetime | None = None) ->
     var = float(np.var(b, ddof=1))
     if not var > 0:
         return None
-    return float(np.cov(s, b, ddof=1)[0, 1] / var), n
+    beta = float(np.cov(s, b, ddof=1)[0, 1] / var)
+    return (beta, n) if math.isfinite(beta) else None
 
 
 def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quote_date=None):

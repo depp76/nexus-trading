@@ -6,6 +6,9 @@ from unittest.mock import patch
 
 import numpy as np
 import polars as pl
+from PyQt6.QtWidgets import QApplication
+
+app = QApplication.instance() or QApplication([])
 
 
 def _weekdays(n: int, end: date = date(2025, 12, 31)) -> list:
@@ -93,6 +96,41 @@ class TestMarketBeta(unittest.TestCase):
         self.assertEqual(market_beta(jumped, bench, "AAPL")[1], 199)
 
 
+class TestBetaEdgesCodexReview(unittest.TestCase):
+    """code review/codex.md 2026-12-15: a limit day is a real move, an inf close is no data."""
+
+    def _kr_with_step(self, step):
+        rng = np.random.default_rng(11)
+        b = rng.normal(0, 0.01, 120)
+        days = _weekdays(121)
+        bench = _frame(days, b)
+        closes = [1000.0]
+        for i, r in enumerate(1.2 * b):
+            closes.append(closes[-1] * (1 + step) if i == 60 else round(closes[-1] * np.exp(r), 4))
+        # The step day priced exactly as KRX would: 1,000 -> 1,300 / 700 (or 1,310 / 690).
+        closes[60], closes[61] = 1000.0, 1000.0 * (1 + step)
+        for k in range(62, 121):
+            closes[k] = closes[k - 1] * np.exp(1.2 * b[k - 1])
+        return pl.DataFrame({"Date": days, "Close": closes}), bench
+
+    def test_an_exact_limit_day_stays_and_a_larger_step_goes(self):
+        from data.indicators import market_beta
+        for step, expected in ((0.30, 120), (-0.30, 120), (0.31, None), (-0.31, None)):
+            with self.subTest(step=step):
+                stock, bench = self._kr_with_step(step)
+                got = market_beta(stock, bench, "005930")
+                self.assertEqual(got[1] if got else None, expected)
+
+    def test_an_infinite_close_is_left_out(self):
+        from data.indicators import market_beta
+        stock, bench = _pair(n=121)
+        closes = stock["Close"].to_numpy().copy()
+        closes[50] = np.inf
+        broken = stock.with_columns(pl.Series("Close", closes))
+        self.assertIsNone(market_beta(broken, bench, "AAPL"))      # 119 returns left: too few
+        self.assertEqual(market_beta(stock, bench, "AAPL")[1], 120)
+
+
 class TestAttachBetas(unittest.TestCase):
     def test_each_stock_row_against_its_market_index(self):
         from data import market
@@ -151,6 +189,72 @@ class TestAttachBetas(unittest.TestCase):
                 patch.object(market, "attach_betas") as attach:
             self.assertEqual(market.fetch_single_stock("S&P500", "AAPL"), (row, None))
         attach.assert_called_once_with([row], "S&P500")
+
+
+class TestBetaPerMarket(unittest.TestCase):
+    """A name in NASDAQ 100 and S&P500 is one row: switching its market switches
+    the beta to that market's index (code review/codex.md 2026-12-15 #1)."""
+
+    @staticmethod
+    def _rows():
+        nasdaq = {"ticker": "AAPL", "name": "Apple", "market": "NASDAQ 100", "price": 1.0, "changes": {},
+                  "beta": 0.8, "beta_n": 252, "betas": {"NASDAQ 100": [0.8, 252]}}
+        sp = {"ticker": "AAPL", "name": "Apple", "market": "S&P500", "price": 1.0, "changes": {},
+              "beta": 1.4, "beta_n": 223, "betas": {"S&P500": [1.4, 223]}}
+        return nasdaq, sp
+
+    def test_attach_records_the_pair_under_its_market(self):
+        from data import market
+        stock, bench = _pair()
+        with patch.object(market, "get_historical_data", return_value=bench), \
+                patch.object(market, "get_valuation_history", return_value=stock):
+            row = market.attach_betas([{"ticker": "AAPL"}], "S&P500")[0]
+        self.assertEqual(row["betas"], {"S&P500": [row["beta"], row["beta_n"]]})
+
+    def test_switching_off_nasdaq_shows_the_sp500_beta(self):
+        from types import SimpleNamespace
+        from threads.universe_threads import _merge_market_rows
+        from ui.universe_columns import COL_BETA
+        from ui.universe_tab import UniverseTab
+        from ui.universe_table import StockTable
+        from ui.universe_views import matches
+        nasdaq, sp = self._rows()
+        all_data = []
+        _merge_market_rows(all_data, {"NASDAQ 100": [nasdaq], "S&P500": [sp]}, ["NASDAQ 100", "S&P500"])
+        self.assertEqual(len(all_data), 1)
+        self.assertEqual((all_data[0]["beta"], all_data[0]["betas"]["S&P500"]), (0.8, [1.4, 223]))
+        tab = SimpleNamespace(_markets={"S&P500"}, _added_tickers=lambda: set())
+        rows = UniverseTab._rows_for_markets(tab, all_data)
+        self.assertEqual((rows[0]["market"], rows[0]["beta"], rows[0]["beta_n"]), ("S&P500", 1.4, 223))
+        table = StockTable()
+        table.load_data(rows)
+        cell = table.item(0, COL_BETA)
+        self.assertEqual(cell.text(), "1.40")
+        self.assertIn("S&P 500", cell.toolTip())
+        self.assertIn("223", cell.toolTip())
+        state = {"market": "ALL", "status": "", "search": "", "ranges": {"beta": [1.0, None]}}
+        self.assertTrue(matches(table.row_values(0), state))
+        # And back: NASDAQ 100 on, S&P500 off.
+        tab._markets = {"NASDAQ 100"}
+        rows = UniverseTab._rows_for_markets(tab, rows)
+        self.assertEqual((rows[0]["beta"], rows[0]["beta_n"]), (0.8, 252))
+
+    def test_a_market_without_a_pair_shows_none(self):
+        from data.market import use_market_beta
+        row = {"beta": 0.8, "beta_n": 252, "betas": {"NASDAQ 100": [0.8, 252]}}
+        use_market_beta(row, "S&P500")
+        self.assertEqual((row["beta"], row["beta_n"]), (None, None))
+        cached = {"beta": 0.8, "beta_n": 252}          # a row saved before "betas"
+        use_market_beta(cached, "S&P500")
+        self.assertEqual((cached["beta"], cached["beta_n"]), (None, None))
+
+    def test_merge_keeps_the_rows_own_pair(self):
+        from data.market import merge_market_betas
+        nasdaq, sp = self._rows()
+        merge_market_betas(nasdaq, sp)
+        merge_market_betas(nasdaq, {"betas": {"NASDAQ 100": [9.9, 9]}})
+        self.assertEqual(nasdaq["betas"], {"NASDAQ 100": [0.8, 252], "S&P500": [1.4, 223]})
+        self.assertEqual(nasdaq["beta"], 0.8)
 
 
 class TestBetaCell(unittest.TestCase):

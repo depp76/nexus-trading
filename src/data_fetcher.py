@@ -75,6 +75,8 @@ from data.market import (
     fetch_market_data,
     fetch_single_stock,
     fetch_stock_ma_multi,
+    merge_market_betas,
+    use_market_beta,
     fetch_major_indices_as_stocks,
     refresh_close_only_rows,
     yahoo_company_name,
