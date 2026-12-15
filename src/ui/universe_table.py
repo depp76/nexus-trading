@@ -1013,7 +1013,7 @@ class StockTable(QTableWidget):
         self.setItem(row, COL_RANGE52W, range_item)
 
     def _set_atr_cell(self, row, item, changes):
-        """COL_ATR: where the ATR(14) / close of the latest settled session ranks in
+        """COL_ATR: where the ATR(20) / close of the latest settled session ranks in
         the last year (data.indicators.atr_percentile, docs/ui.md 8.167), drawn as
         the 52W Range bar: the year's lowest and highest ATR% at the ends, the
         marker and the middle label at the rank. A high rank is volatility, not a
@@ -1031,9 +1031,9 @@ class StockTable(QTableWidget):
             "pos": rank, "pos_label": f"{rank * 100:.0f}%", "color": color,
         })
         n, pct, day = atr.get("n", 0), atr["pct"], atr.get("date", "")
-        cell.setToolTip(tr(f"ATR(14) {pct:.2f}% ({day} 기준) · 최근 {n}거래일 중 {rank * 100:.0f}% 위치\n"
+        cell.setToolTip(tr(f"ATR(20) {pct:.2f}% ({day} 기준) · 최근 {n}거래일 중 {rank * 100:.0f}% 위치\n"
                            f"1년 범위 {atr['low']:.2f}% ~ {atr['high']:.2f}%",
-                           f"ATR(14) {pct:.2f}% (as of {day}) · {rank * 100:.0f}% rank in the last {n} sessions\n"
+                           f"ATR(20) {pct:.2f}% (as of {day}) · {rank * 100:.0f}% rank in the last {n} sessions\n"
                            f"Year's range {atr['low']:.2f}% to {atr['high']:.2f}%"))
         self.setItem(row, COL_ATR, cell)
 

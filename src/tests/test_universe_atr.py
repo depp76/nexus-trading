@@ -30,7 +30,7 @@ def _ohlc(n=300, seed=5, end=date(2025, 12, 31)) -> pl.DataFrame:
                          "Close": close, "Volume": [1000.0] * n})
 
 
-def _reference(df: pl.DataFrame, period=14, window=252):
+def _reference(df: pl.DataFrame, period=20, window=252):
     """The same ATR% written out plainly: Wilder's average seeded with the first `period` ranges."""
     h, lo, c = (df[k].to_list() for k in ("High", "Low", "Close"))
     tr = [max(h[i] - lo[i], abs(h[i] - c[i - 1]), abs(lo[i] - c[i - 1])) for i in range(1, len(c))]
@@ -133,7 +133,7 @@ class TestAtrReviewCodex(unittest.TestCase):
     def test_exactly_seventy_percent_passes_seventy_and_up(self):
         from data.indicators import atr_percentile
         from ui.universe_views import matches
-        got = atr_percentile(_ohlc(n=215, seed=114), "005930")
+        got = atr_percentile(_ohlc(n=221, seed=125), "005930")
         self.assertEqual((got["n"], got["rank"]), (201, 0.7))
         state = lambda key, lo, hi=None: {"market": "ALL", "status": "", "search": "",  # noqa: E731
                                            "ranges": {key: [lo, hi]}}
