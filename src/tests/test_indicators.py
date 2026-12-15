@@ -8,7 +8,7 @@ import polars as pl
 
 from unittest.mock import patch
 
-from data.indicators import fetch_historical_changes, _current_session_index
+from data.indicators import fetch_historical_changes, _current_session_index, _session_clock
 from data.cache import is_kr_code, is_us_market, start_date
 from data.collectors.naver import _parse_marcap_krw
 
@@ -160,8 +160,10 @@ class TestFetchHistoricalChanges(unittest.TestCase):
         below = fetch_historical_changes("T", self.closes[-1] - 10.0, self.df, mode="pct")
         # A bar dated today is the current session and left out of the range (docs/ui.md
         # 8.144); _history ends today, so on a weekday the last close is not in it.
+        # "Today" is on the ticker's clock (New York for "T"): before 14:00 KST it is still
+        # the day before there, and that day's bar is left out too.
         dates = self.df.get_column("Date").to_list()
-        high = max(c for d, c in zip(dates, self.closes) if d < date.today())
+        high = max(c for d, c in zip(dates, self.closes) if d < _session_clock("T").date())
         self.assertAlmostEqual(below["52w_high"], high)
         self.assertAlmostEqual(below["52w_high_diff"], (self.closes[-1] - 10.0 - high) / high * 100)
         # The last bar is the current session: its close in the MA windows is cp, not the
