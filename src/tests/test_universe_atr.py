@@ -221,6 +221,26 @@ class TestAtrColumn(unittest.TestCase):
                 self.assertEqual(sum(widths), table.viewport().width())
                 self.assertTrue(all(w >= c.min_width for w, c in zip(widths, COLUMNS)))
 
+    def test_header_and_the_ma_div_floor(self):
+        # docs/ui.md 8.169: the header is "ATR%(20)", and MA20 / MA60 Div keep 76 px
+        # (53 px of bold text + 8 px padding each side + the sort arrow; measured on
+        # Windows -- the offscreen test platform has no real font metrics) even at
+        # the narrowest layout, where they had 58 px and read "MA2...".
+        from ui.universe_columns import COLUMNS, COL_ATR, COL_MA20DIV, COL_MA60DIV
+        from ui.universe_table import StockTable
+        self.assertEqual(COLUMNS[COL_ATR].label, "ATR%(20)")
+        floor = sum(c.min_width for c in COLUMNS)
+        for width in (floor + 4, floor + 400):
+            with self.subTest(width=width):
+                table = StockTable()
+                table.resize(width, 600)
+                table.show()
+                table.load_data([{"ticker": "000001", "name": "A", "market": "KOSPI", "price": 1.0, "changes": {}}])
+                app.processEvents()
+                for col in (COL_MA20DIV, COL_MA60DIV):
+                    self.assertGreaterEqual(table.columnWidth(col), 76)
+                self.assertGreater(table.columnWidth(COL_MA20DIV), table.columnWidth(COL_MA20DIV + 2))
+
     def test_range_filter_reads_the_rank(self):
         from ui.universe_table import StockTable
         from ui.universe_views import matches

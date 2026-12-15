@@ -52,6 +52,10 @@ from ui.universe_views import RANGE_FIELDS
 # addresses them by the COL_* constants, so only this list and the
 # constants below changed.
 _NARROW_W, _NARROW_WEIGHT = 58, 0.62
+# MA20 Div / MA60 Div: their header (53 px of bold text + the section's 8 px
+# padding each side) did not fit the narrow 58 px floor, so below a ~1,750 px
+# viewport it read "MA2..." (docs/ui.md 8.169). 76 px floor (room for the sort arrow too), a larger share above it.
+_DIV_W, _DIV_WEIGHT = 76, 0.75
 
 COLUMNS = [
     ColSpec("identity",  tr("종목 / 코드", "Name / Ticker"), 150, 2.4,  None,       None),
@@ -64,13 +68,15 @@ COLUMNS = [
     # Beta to the market's index after the valuation pair (user direction 2026-12-15, docs/ui.md 8.166).
     ColSpec("beta",      "Beta",           54, 0.55, "value",    None),
     # The ATR% rank bar, then 52W Range moved next to it: the two range bars side by side
-    # left of Price (user direction 2026-12-15, docs/ui.md 8.167).
-    ColSpec("atr",       tr("ATR% 분위", "ATR% Rank"), 112, 1.5, "price",    None),
-    ColSpec("range52w",  tr("52주 범위", "52W Range"), 112, 1.5,  "price",    None),
+    # left of Price (user direction 2026-12-15, docs/ui.md 8.167). Header "ATR%(20)" and
+    # narrower (92 px: room for "10.5%  100%  25.3%") since 8.169; 52W Range keeps
+    # 112 px for seven-digit won ends but a smaller share, both handing width to MA Div.
+    ColSpec("atr",       "ATR%(20)",       92, 1.1,  "price",    None),
+    ColSpec("range52w",  tr("52주 범위", "52W Range"), 112, 1.4,  "price",    None),
     ColSpec("price",     tr("가격", "Price"),  80, None, "price",    None),
     ColSpec("chg",       tr("등락", "Chg"),    _NARROW_W, _NARROW_WEIGHT, "price",    5),
-    ColSpec("ma20div",   "MA20 Div",       _NARROW_W, _NARROW_WEIGHT, "momentum", 20),
-    ColSpec("ma60div",   "MA60 Div",       _NARROW_W, _NARROW_WEIGHT, "momentum", 20),   # MA50 Div until 2026-11-18
+    ColSpec("ma20div",   "MA20 Div",       _DIV_W, _DIV_WEIGHT, "momentum", 20),
+    ColSpec("ma60div",   "MA60 Div",       _DIV_W, _DIV_WEIGHT, "momentum", 20),   # MA50 Div until 2026-11-18
     ColSpec("d3",        "3D",             _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
     ColSpec("d10",       "10D",            _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
     ColSpec("d20",       "20D",            _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
