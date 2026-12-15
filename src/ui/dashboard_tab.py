@@ -11,7 +11,9 @@ tabs never reference each other):
 - the market cards from Trading Universe's index rows (index_rows_changed /
   refresh_failed), matched by ticker in dashboard_calc.MARKET_INDICES;
 - the US Treasury yield curve from the same index rows (the US 10Y row's
-  "yield_curve", data.yield_curve via the Universe's refresh, 8.171);
+  "yield_curve", data.yield_curve via the Universe's refresh, 8.171): its
+  spreads in the US strip's cell left of SOX, which opens the curve window
+  (8.172; a chart card for a day);
 - the rest from Total Asset's result (result_ready / result_failed). Shown
   first, the Dashboard asks for that result (assets_needed ->
   TradingRecordTab.ensure_loaded), so its figures do not wait for a visit to
@@ -43,7 +45,7 @@ from portfolio.dashboard_calc import (
     equal_weight_tip, foreign_tip, format_breadth, format_change, format_eok, format_price, futures,
     futures_tip, hy_oas_tip, market_cards, mwr_series, pbr_tip, perf_series, program_tip, pulse, yield_curve,
 )
-from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfChart, YieldCurveChart
+from ui.dashboard_charts import AXIS_START, AssetChart, CompositionChart, PerfChart
 
 _KPI_PRICE = "00,000.00"
 _KPI_CHANGE = "-$00.00"           # the widest change a market cell reserves (8.79)
@@ -58,14 +60,16 @@ _KPI_PAIR = "-00,000 · -00,000"   # a pair cell: KOSPI · KOSDAQ, foreign · in
 # width (8.110), so the columns and both dividers line up.
 _MARKET_ROWS = ((("^KS11", "^KQ11", None), ("VKOSPI", "KRW=X", "KR3YT"),
                  ("breadth", "foreign", "institutional", "futures", "program")),
-                (("^GSPC", "^IXIC", "^DJI"), ("^VIX", "DX-Y.NYB", "^TNX"), ("^SOX", "CL=F")))
+                (("^GSPC", "^IXIC", "^DJI"), ("^VIX", "DX-Y.NYB", "^TNX"), ("curve", "^SOX", "CL=F")))
 # The pulse cells (8.108, 8.114): key, caption. The English ones leave the unit
 # to the tooltip: with it they set every cell's width (8.140).
 _PULSE_LABELS = {"breadth": tr("상승 비율 KS · KQ", "Advancers KS · KQ"),
                  "foreign": tr("외국인 억 KS · KQ", "Foreign KS · KQ"),
                  "institutional": tr("기관 억 KS · KQ", "Institutions KS · KQ"),
                  "futures": tr("K200 선물 억 외 · 기", "K200 futures F · I"),
-                 "program": tr("프로그램 억 KS · KQ", "Program KS · KQ")}
+                 "program": tr("프로그램 억 KS · KQ", "Program KS · KQ"),
+                 # The US Treasury curve's spreads, bp (8.172): a click opens the curve.
+                 "curve": tr("금리차 bp 10Y−2Y · 3M", "UST 10Y−2Y · 3M")}
 
 
 def _equal_cells(*strips: KpiStrip, width: int | None = None) -> int:
@@ -120,7 +124,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         self._market_error = ""
         self._result: dict | None = None          # the last Total Asset result
         self._charts_stale = False                # a result came while another tab was in front
-        self._curve_stale = False                 # index rows came while another tab was in front
+        self._curve_dialog = None                 # the yield-curve window, once opened (8.172)
         self._asset_error = ""
         self._build_ui()
         self._render_market()
@@ -197,6 +201,11 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
                     w.installEventFilter(self)
                     self._chart_widgets[w] = key
         self._market_cells = {k: v for s in self._market_strips for k, v in s.cells.items()}
+        # The curve cell opens the yield-curve window (8.172), its caption and figure too.
+        curve_cell = self._us.cell_widgets["curve"]
+        self._curve_widgets = {curve_cell, *curve_cell.findChildren(QLabel)}
+        for w in self._curve_widgets:
+            w.installEventFilter(self)
 
         # The asset KPIs, Total Asset's strip until 8.77: the wealth and each
         # account, then the rates -- two strips at their own width.
@@ -251,15 +260,10 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         # Both weekly charts show the same months while scrolling (8.89).
         self._asset_chart.view_changed.connect(self._perf_chart.scroll_to)
         self._perf_chart.view_changed.connect(self._asset_chart.scroll_to)
-        # The US Treasury curve (8.171): a market chart, so after the asset ones it
-        # stands apart at the right end; fed by the index rows, not the result.
-        self._curve_chart = YieldCurveChart()
         for title, chart, stretch in ((tr("운용자산 구성", "Invested Money"), self._comp_chart, 2),
                                       (tr("자산 추이", "Wealth"), self._asset_chart, 3),
                                       (tr("누적 수익률", "Cumulative return"),
-                                       self._perf_chart, 3),
-                                      (tr("미국 국채 금리 곡선", "US Treasury yield curve"),
-                                       self._curve_chart, 3)):
+                                       self._perf_chart, 3)):
             box = QFrame()
             box.setObjectName("DashboardCard")
             lay = QVBoxLayout(box)
@@ -298,8 +302,6 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         super().showEvent(event)
         if self._charts_stale:
             self._show_charts()
-        if self._curve_stale:
-            self._show_curve()
         if self._result is None:
             self.assets_needed.emit()
 
@@ -307,6 +309,9 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
         if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
             if obj in self._ledger_widgets:
                 self.ledger_requested.emit()
+                return True
+            if obj in self._curve_widgets:
+                self.open_yield_curve()
                 return True
             if obj in self._chart_widgets:
                 self.ma_chart_requested.emit(self._chart_widgets[obj])
@@ -377,7 +382,7 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             strip.cells[key][0].setToolTip(close_tip)
             sub.setToolTip("\n".join(t for t in (change_tip, close_tip) if t))
         self._render_pulse(rows)
-        self._show_curve()
+        self._render_curve(rows)
         # When they came in is the header's 최근 갱신 (8.100); this row says only what is wrong.
         if self._market_error:
             text = tr("갱신 실패 · 이전 값", "Update failed · last values")
@@ -437,15 +442,40 @@ class DashboardTab(ThreadOwnerMixin, QWidget):
             self._market.cells[ticker][0].setToolTip(pbr_tip(rows, ticker))
         self._us.cells["^GSPC"][0].setToolTip(equal_weight_tip(rows))
 
-    def _show_curve(self) -> None:
-        """The yield curve from the index rows (8.171); like _show_charts not
-        drawn while another tab is in front (8.160), caught up in showEvent.
-        show_data leaves an unchanged curve alone: it changes a few times a day."""
-        if self.window().isVisible() and not self.isVisible():
-            self._curve_stale = True
-            return
-        self._curve_stale = False
-        self._curve_chart.show_data(yield_curve(self._rows) if self._rows is not None else None)
+    def _render_curve(self, rows: list) -> None:
+        """The curve cell (8.172): the 10Y-2Y and 10Y-3M spreads in bp, each in
+        its sign's color (an inverted curve red), the curve's date and the two
+        spreads spelled out in the tooltip; the open curve window gets the curve."""
+        data = yield_curve(rows)
+        spreads = (data or {}).get("spreads") or {}
+
+        def part(bp) -> str:
+            if bp is None:
+                return "-"
+            color = PROFIT if round(bp) > 0 else LOSS if round(bp) < 0 else None
+            text = f"{bp:+.0f}"
+            return f'<span style="color:{color}">{text}</span>' if color else text
+        sep = f'<span style="color:{TEXT_FAINT}"> · </span>'
+        value = part(spreads.get("10Y-2Y")) + sep + part(spreads.get("10Y-3M")) if data else "-"
+        tips = [tr("미국 국채 장단기 금리차 (bp): 10년 − 2년 · 10년 − 3개월. 음수면 역전",
+                   "US Treasury spreads (bp): 10Y − 2Y · 10Y − 3M. Negative: inverted")]
+        if data:
+            tips.append(tr(f"{data['lines'][0][1]} 기준 (미 재무부)", f"As of {data['lines'][0][1]} (US Treasury)"))
+        tips.append(tr("클릭하면 금리 곡선", "Click for the yield curve"))
+        self._us.set_value("curve", value, tooltip="\n".join(tips))
+        self._us.cell_widgets["curve"].setToolTip(tips[-1])
+        if self._curve_dialog is not None and self._curve_dialog.isVisible():
+            self._curve_dialog.set_data(data)
+
+    def open_yield_curve(self) -> None:
+        """The yield-curve window (8.172): one, raised if open, with the curve now."""
+        from ui.dialogs import YieldCurveDialog
+        if self._curve_dialog is None:
+            self._curve_dialog = YieldCurveDialog(self)
+        self._curve_dialog.set_data(yield_curve(self._rows) if self._rows is not None else None)
+        self._curve_dialog.show()
+        self._curve_dialog.raise_()
+        self._curve_dialog.activateWindow()
 
     def _perf_series(self) -> dict:
         """perf_series for the current result. The weekly MWR is an XIRR per

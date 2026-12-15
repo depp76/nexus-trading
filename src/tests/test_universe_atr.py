@@ -175,7 +175,7 @@ class TestAtrColumn(unittest.TestCase):
                                          GROUP_START_COLS)
         from ui.universe_table import StockTable
         self.assertEqual([c.key for c in COLUMNS[COL_BETA:COL_PRICE + 2]],
-                         ["beta", "atr", "range52w", "price", "chg"])
+                         ["beta", "atr", "range52w", "ma20div", "ma60div", "price", "chg"])   # 8.172
         self.assertEqual((COL_ATR, COL_RANGE52W), (COL_BETA + 1, COL_BETA + 2))
         self.assertIn(COL_ATR, GROUP_START_COLS)
         self.assertIn(COL_MA20DIV, GROUP_START_COLS)
@@ -239,7 +239,8 @@ class TestAtrColumn(unittest.TestCase):
                 app.processEvents()
                 for col in (COL_MA20DIV, COL_MA60DIV):
                     self.assertGreaterEqual(table.columnWidth(col), 76)
-                self.assertGreater(table.columnWidth(COL_MA20DIV), table.columnWidth(COL_MA20DIV + 2))
+                from ui.universe_columns import COL_W1
+                self.assertGreater(table.columnWidth(COL_MA20DIV), table.columnWidth(COL_W1))
 
     def test_range_filter_reads_the_rank(self):
         from ui.universe_table import StockTable

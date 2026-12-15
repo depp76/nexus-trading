@@ -323,23 +323,52 @@ class TestChartOnTheDashboard(unittest.TestCase):
                              {"ticker": "^GSPC", "price": 6000.0, "changes": {"1d": 0.5}, "change_mode": "pct"}])
         self.assertEqual(dash._us.cells["^TNX"][0].text(), "4.86%")
 
-    def test_rows_draw_the_curve_and_the_hover_reads_each_line(self):
+    def test_the_cell_shows_the_spreads_and_a_click_opens_the_curve(self):
+        # docs/ui.md 8.172: the curve cell left of SOX; the curve itself in a window.
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
         import trade_db
         trade_db.init_db()
-        from ui.dashboard_tab import DashboardTab
+        from ui.dashboard_tab import DashboardTab, _MARKET_ROWS
+        self.assertEqual(_MARKET_ROWS[1][2][:2], ("curve", "^SOX"))
         dash = DashboardTab()
         self.addCleanup(dash.deleteLater)
         dash.resize(1600, 1000)
         dash.show()
         app.processEvents()
-        chart = dash._curve_chart
-        before = chart.draw_count
+        self.assertEqual(dash._us.cells["curve"][0].text(), "-")
         rows = [{"ticker": "^TNX", "price": 4.86, "changes": {"1d": -2.0}, "change_mode": "bp",
                  "yield_curve": _stored()}]
         dash.set_index_rows(rows)
-        self.assertEqual(chart.draw_count, before + 1)
+        value = dash._us.cells["curve"][0]
+        self.assertIn("+14", value.text())
+        self.assertIn("+47", value.text())
+        self.assertIn("2026-12-14", value.toolTip())
+        self.assertIsNone(dash._curve_dialog)
+        QTest.mouseClick(value, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+        dialog = dash._curve_dialog
+        self.assertIsNotNone(dialog)
+        self.addCleanup(dialog.close)
+        self.assertTrue(dialog.isVisible())
+        chart = dialog.chart
+        drawn = chart.draw_count
         dash.set_index_rows(rows)                                      # the same curve: not drawn again
-        self.assertEqual(chart.draw_count, before + 1)
+        self.assertEqual(chart.draw_count, drawn)
+        inverted = _stored()
+        inverted["curve"][yc.LABELS.index("10Y")] = 4.5
+        dash.set_index_rows([dict(rows[0], yield_curve=inverted)])     # a new curve reaches the open window
+        self.assertEqual(chart.draw_count, drawn + 1)
+        self.assertIn("-22", dash._us.cells["curve"][0].text())        # 4.50 - 4.72: inverted
+        dash.open_yield_curve()
+        self.assertIs(dash._curve_dialog, dialog)                      # one window
+
+    def test_the_hover_reads_each_line(self):
+        from portfolio.dashboard_calc import yield_curve
+        from ui.dialogs import YieldCurveDialog
+        dialog = YieldCurveDialog()
+        self.addCleanup(dialog.deleteLater)
+        dialog.set_data(yield_curve([{"ticker": "^TNX", "yield_curve": _stored()}]))
+        chart = dialog.chart
         chart.show_hover(yc.LABELS.index("10Y"))
         text = chart.hover_text(yc.LABELS.index("10Y"))
         self.assertIn("4.86%", text)
@@ -348,6 +377,8 @@ class TestChartOnTheDashboard(unittest.TestCase):
         chart.show_hover(None)
         self.assertTrue(chart._spreads.get_visible())
         self.assertIn("10Y−2Y +14bp", chart._spreads.get_text())
+        dialog.set_data(None)
+        self.assertIsNone(chart._ax)                                   # waiting message
 
 
 if __name__ == "__main__":

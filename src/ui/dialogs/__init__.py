@@ -13,6 +13,7 @@ from ui.dialogs.signal_conditions import SignalConditionsDialog
 from ui.dialogs.cash_flow import CashFlowDialog
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
+from ui.dialogs.yield_curve import YieldCurveDialog
 
 __all__ = [
     "StockMaDialog",
@@ -21,4 +22,5 @@ __all__ = [
     "VariantPickerDialog", "TrendConditions", "TrendConditionsDialog", "StrategyTradesDialog",
     "AddTickerDialog",
     "KisSyncDialog", "SignalConditionsDialog", "CashFlowDialog", "CashCheckDialog", "CashLedgerDialog",
+    "YieldCurveDialog",
 ]

@@ -73,10 +73,11 @@ COLUMNS = [
     # 112 px for seven-digit won ends but a smaller share, both handing width to MA Div.
     ColSpec("atr",       "ATR%(20)",       92, 1.1,  "price",    None),
     ColSpec("range52w",  tr("52주 범위", "52W Range"), 112, 1.4,  "price",    None),
-    ColSpec("price",     tr("가격", "Price"),  80, None, "price",    None),
-    ColSpec("chg",       tr("등락", "Chg"),    _NARROW_W, _NARROW_WEIGHT, "price",    5),
+    # MA20 / MA60 Div right of 52W Range, left of Price (user direction 2026-12-15, docs/ui.md 8.172).
     ColSpec("ma20div",   "MA20 Div",       _DIV_W, _DIV_WEIGHT, "momentum", 20),
     ColSpec("ma60div",   "MA60 Div",       _DIV_W, _DIV_WEIGHT, "momentum", 20),   # MA50 Div until 2026-11-18
+    ColSpec("price",     tr("가격", "Price"),  80, None, "price",    None),
+    ColSpec("chg",       tr("등락", "Chg"),    _NARROW_W, _NARROW_WEIGHT, "price",    5),
     # Calendar periods since 2026-12-15 (docs/ui.md 8.170; 3D / 10D / 20D / 60D / 120D
     # sessions until then, keys d3 .. d120 -- LEGACY_RANGE_KEYS moves saved conditions).
     ColSpec("w1",        tr("1주", "1W"),    _NARROW_W, _NARROW_WEIGHT, "momentum", 10),
@@ -91,22 +92,23 @@ COLUMNS = [
 # truth, but spelling out "self.item(row, 1)" everywhere a specific column
 # is meant makes future reordering a silent bug. Kept in sync with COLUMNS
 # by the assertion below (fails loudly at import time if they drift).
-COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_BETA, COL_ATR, COL_RANGE52W, COL_PRICE, \
-    COL_CHG, COL_MA20DIV, COL_MA60DIV, COL_W1, COL_W2, COL_M1, COL_M3, COL_M6, COL_TREND = range(len(COLUMNS))
+COL_IDENTITY, COL_CAP, COL_TPER, COL_FPER, COL_TPBR, COL_FPBR, COL_BETA, COL_ATR, COL_RANGE52W, COL_MA20DIV, \
+    COL_MA60DIV, COL_PRICE, COL_CHG, COL_W1, COL_W2, COL_M1, COL_M3, COL_M6, COL_TREND = range(len(COLUMNS))
 assert [c.key for c in COLUMNS] == [
-    "identity", "cap", "tper", "fper", "tpbr", "fpbr", "beta", "atr", "range52w", "price", "chg", "ma20div", "ma60div",
+    "identity", "cap", "tper", "fper", "tpbr", "fpbr", "beta", "atr", "range52w", "ma20div", "ma60div", "price", "chg",
     "w1", "w2", "m1", "m3", "m6", "trend",
 ]
 
 # Column groups (user direction 2026-10-02; the [Price, Chg] pair moved left
-# of 52W Range on 2026-10-20; ATR% Rank and 52W Range left of Price on 2026-12-15):
-# [Cap, tPER, fPER, tPBR, fPBR, Beta], [ATR% Rank, 52W Range], [Price, Chg],
-# [MA20 Div, MA60 Div], [3D..120D], [Trend]. A thin gray
+# of 52W Range on 2026-10-20; ATR% Rank and 52W Range left of Price on 2026-12-15,
+# then MA20 / MA60 Div between them and Price the same day, 8.172):
+# [Cap, tPER, fPER, tPBR, fPBR, Beta], [ATR%(20), 52W Range], [MA20 Div, MA60 Div],
+# [Price, Chg], [1W..6M], [Trend]. A thin gray
 # (GROUP_LINE_W px, LINE_GROUP = the table's outer-frame gray) vertical
 # divider sits on the boundary on the left of each group's first column
 # (the previous column's last pixel, where the grid line is): that also
 # covers the left of Cap and the right of 6M (= the left of Trend).
-GROUP_START_COLS = (COL_CAP, COL_ATR, COL_PRICE, COL_MA20DIV, COL_W1, COL_TREND)
+GROUP_START_COLS = (COL_CAP, COL_ATR, COL_MA20DIV, COL_PRICE, COL_W1, COL_TREND)
 GROUP_LINE_W = 1
 
 # Columns that take a range filter (ui.universe_views.RANGE_FIELDS) -> column index.
