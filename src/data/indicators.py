@@ -404,7 +404,7 @@ def market_beta(stock_df, bench_df, ticker: str, now: datetime | None = None) ->
 # sessions as a share of the close, and where the latest settled session's
 # figure ranks among the last ATR_SESSIONS figures; fewer than ATR_MIN_SESSIONS
 # figures is no rank.
-ATR_PERIOD = 14
+ATR_PERIOD = 20
 ATR_SESSIONS = 252
 ATR_MIN_SESSIONS = 120
 
