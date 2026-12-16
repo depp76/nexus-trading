@@ -31,6 +31,7 @@ from ui.common import (
     cancel_thread,
     retire_when_idle,
     refresh_state,
+    ms_to_next_minute,
     fallback_text,
     RefreshFailures,
     ProgressLabel,
@@ -123,7 +124,7 @@ from ui.strategy_tab import StrategyTab
 # MainWindow built next uses the fresh modules (docs/ui.md 8.20).
 _UI_NAMES = {
     "ui.common": ("create_font", "apply_matplotlib_font", "FONT_FAMILY_CSS", "FONT_TITLE", "FONT_HEADING",
-                  "FONT_BODY", "cancel_thread", "retire_when_idle", "refresh_state", "fallback_text", "RefreshFailures",
+                  "FONT_BODY", "cancel_thread", "retire_when_idle", "refresh_state", "ms_to_next_minute", "fallback_text", "RefreshFailures",
                   "ProgressLabel", "EqualWidthTabBar"),
     "ui.language_switch": ("LanguageSwitch",),
     "ui.theme": ("app_qss", "app_palette", "apply_matplotlib_theme", "TEXT_EMPTY"),
@@ -261,11 +262,15 @@ class MainWindow(QMainWindow):
         header_layout.addStretch()
 
         # Global Auto Timer: always on (docs/ui.md 8.162; the "자동 갱신" check box
-        # that could stop it was removed). The first tick comes one interval
-        # after the start, which runs its own full refresh.
+        # that could stop it was removed). It ticks on the minute, at xx:00
+        # (8.178): single-shot, re-armed at each tick for the next minute's
+        # turn, so the ticks do not drift with the time the tick itself takes.
+        # The first tick is the first turn at least a second after the start,
+        # which runs its own full refresh.
         self.global_auto_timer = QTimer(self)
-        self.global_auto_timer.setInterval(self.AUTO_REFRESH_MS)
-        self.global_auto_timer.timeout.connect(self._on_global_auto_timer)
+        self.global_auto_timer.setSingleShot(True)
+        self.global_auto_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.global_auto_timer.timeout.connect(self._on_auto_timer_fired)
 
         # Refresh status + language flags: one widget, the tab bar's
         # top-right corner (same height as the Trading Universe tab).
@@ -284,7 +289,7 @@ class MainWindow(QMainWindow):
         self._indicator_timer.timeout.connect(self._update_refresh_indicator)
         self._indicator_timer.start()
 
-        self.global_auto_timer.start()
+        self._arm_auto_timer()
         self._update_refresh_indicator()
         return header_layout
 
@@ -496,8 +501,7 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(state["tab"])
         if state["last_sync_at"] is not None:
             self._last_sync_at = state["last_sync_at"]
-            self.update_time_label.setText(tr(f"최근 갱신 {self._last_sync_at:%H:%M:%S}",
-                                              f"last {self._last_sync_at:%H:%M:%S}"))
+            self._show_last_sync()
         for source, (at, reason) in (state.get("failures") or {}).items():
             self._failures.fail(source, reason, at)      # the header dot stays red (review_agy L4)
         self._update_refresh_indicator()
@@ -592,9 +596,14 @@ class MainWindow(QMainWindow):
     def _on_sync_time(self, _text: str):
         self._last_sync_at = datetime.now()
         self._failures.clear("Trading Universe")
-        self.update_time_label.setText(tr(f"최근 갱신 {self._last_sync_at:%H:%M:%S}",
-                                             f"last {self._last_sync_at:%H:%M:%S}"))
+        self._show_last_sync()
         self._update_refresh_indicator()
+
+    def _show_last_sync(self):
+        """The header's last-update time to the minute (docs/ui.md 8.179): the
+        updates run on the minute (8.178), so the seconds told nothing."""
+        self.update_time_label.setText(tr(f"최근 갱신 {self._last_sync_at:%H:%M}",
+                                          f"last {self._last_sync_at:%H:%M}"))
 
     def _set_failure(self, source: str, reason: str | None):
         if reason is None:
@@ -623,6 +632,15 @@ class MainWindow(QMainWindow):
                                   datetime.now(), self.AUTO_REFRESH_MS, fallback_text(provider_status()))
         self._refresh_dot.setStyleSheet(f"color: {self._REFRESH_DOT_COLOR[kind]};")
         self._refresh_dot.setToolTip(tip)
+
+    def _arm_auto_timer(self):
+        """Start the auto timer for the next minute's xx:00 (docs/ui.md 8.178)."""
+        self.global_auto_timer.start(ms_to_next_minute(datetime.now()))
+
+    def _on_auto_timer_fired(self):
+        # Re-armed first: a tick that raises must not stop the updates.
+        self._arm_auto_timer()
+        self._on_global_auto_timer()
 
     def _on_global_auto_timer(self):
         self.universe_tab.auto_update_tick()

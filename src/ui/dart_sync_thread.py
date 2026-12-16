@@ -147,6 +147,24 @@ def _short_time(iso: str | None) -> str:
     return f"{t:%m-%d %H:%M}"
 
 
+def label_samples() -> tuple:
+    """Every kind of text the header label shows, at its widest, in the UI
+    language: the label is as wide as the widest of them, so the refresh time
+    and progress line left of it stay put whatever DART is doing (docs/ui.md
+    8.180; the label's width went from 0 to 121 px with its state)."""
+    return (
+        tr("DART 수집 중 999,999건", "DART collecting 999,999"),
+        tr("DART 초기 수집 99%", "DART initial load 99%"),
+        "DART 12-31 23:59",
+        tr("DART 한도 소진", "DART limit reached"),
+        tr("DART 일부 수집", "DART partial"),
+        tr("DART 키 없음", "DART no key"),
+        tr("DART 실패", "DART failed"),
+        tr("DART 대기", "DART waiting"),
+        tr("DART 수집 중", "DART collecting"),
+    )
+
+
 class DartAutoSync(QObject):
     """Scheduling + the header label for DART auto collection (see module doc)."""
 
@@ -170,6 +188,8 @@ class DartAutoSync(QObject):
         self.label = QLabel("")
         self.label.setObjectName("faint")
         self.label.setFont(create_font(FONT_BODY, style_name="Semilight"))
+        fm = self.label.fontMetrics()
+        self.label.setFixedWidth(max(fm.horizontalAdvance(t) for t in label_samples()) + 8)
         self.label.setVisible(enabled)
         # The status-bar line shown while today's API limit is spent (the main
         # window adds it as a permanent widget, so other messages do not hide it).

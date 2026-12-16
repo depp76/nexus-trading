@@ -245,6 +245,21 @@ def remember_splitter(splitter, key: str, default_sizes: list[int]) -> None:
 # ---------------------------------------------------------------------------
 # Header refresh status (docs/ui.md 1.10 / 8.4 / 8.7)
 # ---------------------------------------------------------------------------
+# The auto refresh fires this long after the minute turns, so a timer a few
+# ms early still lands on xx:00 and not on the minute before (docs/ui.md 8.178).
+MINUTE_TICK_SLACK_MS = 20
+
+
+def ms_to_next_minute(now, min_ms: int = 1000) -> int:
+    """Milliseconds from `now` (a datetime) to the next minute's :00 second,
+    plus MINUTE_TICK_SLACK_MS (docs/ui.md 8.178). A turn closer than `min_ms`
+    is skipped for the one after, so a timer that fired a little early, or a
+    start a moment before :00, never runs two ticks back to back."""
+    into = now.second * 1000 + now.microsecond // 1000
+    wait = 60000 - into + MINUTE_TICK_SLACK_MS
+    return wait if wait >= min_ms else wait + 60000
+
+
 def refresh_state(last_sync, last_failure, now, interval_ms: int, fallback: str = "") -> tuple:
     """State of the header's auto-refresh dot: (kind, tooltip), kind one of
     "waiting", "failed", "late", "fallback", "ok" (no "off" since 8.162: the
