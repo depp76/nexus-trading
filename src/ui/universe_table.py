@@ -206,6 +206,7 @@ class StockTable(QTableWidget):
         (toggle_requested, user direction 2026-09-29), as does the context
         menu entry
       - MA chart: double-click or Enter/Return on a row (ma_chart_requested)
+      - ATR%(20) chart: double-click on a stock's ATR%(20) cell (atr_chart_requested, docs/ui.md 8.177)
       - Delete: context menu, still confirmed by the caller (delete_requested)
       - AI Stock Report: context menu (ai_report_requested, unchanged)
       - Ctrl+C: copies the selected rows as TSV
@@ -214,6 +215,7 @@ class StockTable(QTableWidget):
     sort_cleared = pyqtSignal()        # a third click on the sorted column cleared the sort (docs/ui.md 8.168)
     ai_report_requested = pyqtSignal(str)  # emitted with the row's ticker (roadmap 2-1)
     ma_chart_requested = pyqtSignal(str)   # emitted with the row's ticker
+    atr_chart_requested = pyqtSignal(str)  # the row's ticker; a double-click on its ATR%(20) cell (8.177)
     delete_requested = pyqtSignal(str)     # emitted with the row's ticker
     toggle_requested = pyqtSignal(str)     # emitted with the row's ticker
 
@@ -599,10 +601,16 @@ class StockTable(QTableWidget):
 
     def _on_row_activated(self, index):
         """Double-click opens the MA chart (docs/ui.md 1.8), replacing the
-        old per-row 📈 button."""
+        old per-row 📈 button; on a stock's ATR%(20) cell it opens that
+        figure's one-year chart instead (8.177). A cell without the figure
+        (an index row, under a year of bars) still opens the MA chart."""
         data = self._row_identity(index.row())
         if data is not None:
-            self.ma_chart_requested.emit(data["ticker"])
+            cell = self.item(index.row(), COL_ATR) if index.column() == COL_ATR else None
+            if cell is not None and cell.data(Qt.ItemDataRole.UserRole):
+                self.atr_chart_requested.emit(data["ticker"])
+            else:
+                self.ma_chart_requested.emit(data["ticker"])
         # No selection / current cell / focus left behind by the double-click
         # (user direction 2026-11-17). Deferred so the double-click's own
         # release cannot reselect the row. Enter keeps them (keyboard use).

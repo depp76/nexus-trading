@@ -14,6 +14,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from i18n import tr
 from data_fetcher import (
+    atr_history,
     fetch_index_members,
     fetch_market_data,
     fetch_single_stock,
@@ -49,6 +50,41 @@ class SingleStockFetchThread(QThread):
             logger.error("SingleStockFetchThread failed for %s", self.ticker, exc_info=True)
             result, error = None, str(e) or type(e).__name__
         self.finished.emit(result, error or "", self.ticker)
+
+
+# ---------------------------------------------------------------------------
+# ATR%(20) chart (docs/ui.md 8.177)
+# ---------------------------------------------------------------------------
+class AtrHistoryThread(QThread):
+    """The last year of a row's ATR%(20) for its chart window.
+
+    Reads the daily bars the row's own figure was computed from -- a KR code's
+    from get_historical_data, a US stock's dividend-unadjusted closes from
+    get_valuation_history (as UniverseLightweightFetchThread does, 8.154) --
+    mostly from the history cache, so it is no new request after a refresh.
+    finished(data | None, error, ticker, serial): data is data.indicators.atr_history's
+    dict; the ticker and the request's serial are echoed so the slot needs no
+    closure and can tell this answer from an earlier request's."""
+    finished = pyqtSignal(object, str, str, int)
+
+    def __init__(self, ticker, serial=0):
+        super().__init__()
+        self.ticker = ticker
+        self.serial = serial
+
+    def run(self):
+        from data_fetcher import get_historical_data, get_valuation_history, is_kr_code, start_date
+        data, error = None, ""
+        try:
+            read = get_historical_data if is_kr_code(self.ticker) else get_valuation_history
+            data = atr_history(read(self.ticker, start_date()), self.ticker)
+            if data is None:
+                error = tr("ATR%(20)을 계산할 일봉이 부족합니다.", "Not enough daily bars for ATR%(20).")
+        except Exception as e:
+            # boundary: QThread.run; always emit so the waiting window gets an answer.
+            logger.error("AtrHistoryThread failed for %s", self.ticker, exc_info=True)
+            error = str(e) or type(e).__name__
+        self.finished.emit(data, error, self.ticker, self.serial)
 
 
 # ---------------------------------------------------------------------------

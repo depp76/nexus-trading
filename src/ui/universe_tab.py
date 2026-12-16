@@ -46,6 +46,7 @@ from threads.fetch_threads import GeminiStockReportThread
 from threads.universe_threads import (
     SingleStockFetchThread,
     AllDataFetchThread,
+    AtrHistoryThread,
     IndexMembersThread,
     DEFAULT_UNIVERSE_MARKETS,
     UNIVERSE_MARKET_SIZES,
@@ -276,6 +277,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.table = StockTable()
         self.table.ai_report_requested.connect(self._on_ai_report_requested)
         self.table.ma_chart_requested.connect(self._on_ma_chart_requested)
+        self.table.atr_chart_requested.connect(self._on_atr_chart_requested)
         self.table.delete_requested.connect(self.delete_stock)
         self.table.user_sorted.connect(self._on_user_sorted)
         self.table.sort_cleared.connect(self._on_sort_cleared)
@@ -1073,6 +1075,59 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         if item is None:
             return
         self._show_stock_ma(ticker, item.get('name', ticker), item.get('market', ''), item.get('change_mode', 'pct'))
+
+    # ---ATR%(20) chart (docs/ui.md 8.177) ---
+    def _on_atr_chart_requested(self, ticker: str):
+        """StockTable.atr_chart_requested: the row's ATR%(20) over the last
+        year in a window of its own, one per ticker. The window opens at once
+        with a loading line; AtrHistoryThread fills it. An open window is
+        brought forward, and asked again when the table's figure has moved to
+        another session since it was filled (code review/codex.md 2026-12-16 #2)."""
+        from PyQt6 import sip
+        from ui.dialogs import AtrChartDialog
+        item = next((d for d in self.all_data if d.get('ticker') == ticker), None)
+        if item is None:
+            return
+        table_date = ((item.get('changes') or {}).get('atr') or {}).get('date')
+        dialogs = self.__dict__.setdefault("_atr_dialogs", {})
+        dlg = dialogs.get(ticker)
+        if dlg is not None and not sip.isdeleted(dlg):
+            if dlg.isMinimized():
+                dlg.showNormal()
+            dlg.raise_()
+            dlg.activateWindow()
+            if dlg.shown_date is None or not table_date or dlg.shown_date == table_date:
+                return              # still loading, or showing the table's session
+        else:
+            dlg = AtrChartDialog(ticker, item.get('name', ticker), parent=self)
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dlg.closed.connect(self._on_atr_dialog_closed)
+            dialogs[ticker] = dlg
+            dlg.show()
+        # Each request has its own serial: a window closed while loading and
+        # opened again must not take the first request's answer (codex #1).
+        self._atr_serial = self.__dict__.get("_atr_serial", 0) + 1
+        dlg.show_loading(self._atr_serial)
+        self.__dict__.setdefault("_atr_table_dates", {})[self._atr_serial] = table_date
+        thread = self._track_thread(AtrHistoryThread(ticker, self._atr_serial))
+        thread.finished.connect(self._on_atr_history_loaded)
+        thread.start()
+
+    def _on_atr_history_loaded(self, data, error: str, ticker: str, serial: int):
+        from PyQt6 import sip
+        table_date = self.__dict__.get("_atr_table_dates", {}).pop(serial, None)
+        dlg = self.__dict__.get("_atr_dialogs", {}).get(ticker)
+        if dlg is None or sip.isdeleted(dlg) or dlg.serial != serial:
+            return              # closed, or waiting for a later request
+        dlg.set_data(data, error, us=not is_kr_code(ticker), table_date=table_date)
+
+    def _on_atr_dialog_closed(self, ticker: str, serial: int):
+        """AtrChartDialog.closed: drop the entry -- it held the closed window's
+        figure and bars (codex #5) -- unless a newer window took the ticker."""
+        dialogs = self.__dict__.get("_atr_dialogs", {})
+        dlg = dialogs.get(ticker)
+        if dlg is not None and dlg.serial == serial:
+            del dialogs[ticker]
 
     def open_ma_chart(self, ticker: str) -> bool:
         """Open a row's MA chart from outside the table (the Dashboard's index

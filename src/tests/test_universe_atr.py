@@ -1,6 +1,7 @@
 """Trading Universe's ATR% Rank column (docs/ui.md 8.167): data.indicators.atr_percentile,
 its place in fetch_historical_changes, and the StockTable bar / range filter / column order."""
 import unittest
+from unittest.mock import MagicMock, patch
 from datetime import date, datetime, timedelta
 
 import numpy as np
@@ -261,3 +262,232 @@ class TestAtrColumn(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── docs/ui.md 8.177: the ATR%(20) chart window ────────────────────────────
+class TestAtrHistory(unittest.TestCase):
+    def test_last_year_ending_on_the_columns_figure(self):
+        from data.indicators import ATR_PERIOD, atr_history, atr_percentile
+        df = _ohlc()
+        got = atr_history(df, "005930")
+        self.assertEqual(len(got["pct"]), 252)
+        self.assertEqual(got["rank"], atr_percentile(df, "005930"))
+        self.assertAlmostEqual(got["pct"][-1], got["rank"]["pct"], places=12)
+        self.assertEqual(got["dates"][-1], date(2025, 12, 31))
+        closes = df["Close"].to_list()[-252:]
+        self.assertEqual(got["close"], closes)
+        for a, c, p in zip(got["atr"], got["close"], got["pct"]):
+            self.assertAlmostEqual(a / c * 100, p, places=10)
+        # The first ATR belongs to bar ATR_PERIOD: with a short frame the dates start there.
+        short = atr_history(_ohlc(n=ATR_PERIOD + 130), "005930")
+        self.assertEqual(short["dates"][0], _weekdays(ATR_PERIOD + 130)[ATR_PERIOD])
+
+    def test_none_where_the_column_has_none(self):
+        from data.indicators import atr_history
+        self.assertIsNone(atr_history(_ohlc(n=100), "005930"))
+
+
+class TestAtrChart(unittest.TestCase):
+    def _data(self, us=False):
+        from data.indicators import atr_history
+        return {**atr_history(_ohlc(), "AAPL" if us else "005930"), "us": us}
+
+    def test_rank_level_is_where_the_cell_turns_warn(self):
+        from ui.dialogs.atr_chart import rank_level
+        pct = [float(v) for v in range(11)]          # ranks 0, 0.1 .. 1
+        self.assertEqual(rank_level(pct), 8.0)
+        self.assertIsNone(rank_level([1.0]))
+
+    def test_marker_names_date_atr_pct_close_and_atr(self):
+        from ui.dialogs.atr_chart import AtrChart
+        chart = AtrChart()
+        data = self._data()
+        chart.show_data(data)
+        chart.show_hover(10)
+        vline, dot, box = chart._hover
+        self.assertTrue(box.get_visible())
+        text = box.get_text().splitlines()
+        self.assertEqual(text[0], data["dates"][10].isoformat())
+        self.assertEqual(text[1], f"ATR(20)%  {data['pct'][10]:.2f}%")
+        self.assertEqual(text[2], f"주가  {data['close'][10]:,.0f}")
+        self.assertEqual(text[3], f"ATR(20)  {data['atr'][10]:,.0f}")
+        self.assertEqual(box.get_horizontalalignment(), "right")      # marker on the left: box right
+        chart.show_hover(240)
+        self.assertEqual(box.get_horizontalalignment(), "left")
+        chart.show_hover(None)
+        self.assertFalse(box.get_visible() or dot.get_visible() or vline.get_visible())
+
+    def test_us_prices_in_dollars_and_nearest_session(self):
+        from ui.dialogs.atr_chart import AtrChart
+        chart = AtrChart()
+        data = self._data(us=True)
+        chart.show_data(data)
+        self.assertIn(f"${data['close'][5]:,.2f}", chart.hover_text(5))
+        x = chart._x
+        self.assertEqual(chart.nearest(x[7] + (x[8] - x[7]) * 0.4), 7)
+        self.assertEqual(chart.nearest(x[7] + (x[8] - x[7]) * 0.6), 8)
+        self.assertEqual((chart.nearest(x[0] - 5), chart.nearest(x[-1] + 5)), (0, len(x) - 1))
+
+    def test_dialog_shows_the_error_without_data(self):
+        from ui.dialogs import AtrChartDialog
+        dlg = AtrChartDialog("005930", "삼성전자")
+        self.assertIn("005930", dlg.windowTitle())
+        dlg.set_data(None, "일봉 부족")
+        self.assertEqual(dlg.chart._drawn, "일봉 부족")
+        self.assertIsNone(dlg.chart._hover)
+        dlg.set_data(self._data())
+        self.assertIsNotNone(dlg.chart._hover)
+
+
+class TestAtrChartOpening(unittest.TestCase):
+    def _table(self, atr=True):
+        from ui.universe_columns import COL_ATR, COL_PRICE
+        from ui.universe_table import StockTable
+        table = StockTable()
+        table.load_data([{"ticker": "005930", "name": "삼성전자", "market": "KOSPI", "price": 70000.0,
+                          "changes": {"atr": {"pct": 2.0, "rank": 0.5, "low": 1.0, "high": 3.0, "n": 252,
+                                              "date": "2025-12-31"}} if atr else {}}])
+        return table, COL_ATR, COL_PRICE
+
+    def _activate(self, table, col):
+        atr_sig, ma_sig = [], []
+        table.atr_chart_requested.connect(atr_sig.append)
+        table.ma_chart_requested.connect(ma_sig.append)
+        table._on_row_activated(table.model().index(0, col))
+        return atr_sig, ma_sig
+
+    def test_double_click_on_the_atr_cell_opens_its_chart(self):
+        table, col_atr, col_price = self._table()
+        self.assertEqual(self._activate(table, col_atr), (["005930"], []))
+        table, col_atr, col_price = self._table()
+        self.assertEqual(self._activate(table, col_price), ([], ["005930"]))
+
+    def test_an_atr_cell_without_the_figure_opens_the_ma_chart(self):
+        table, col_atr, _ = self._table(atr=False)
+        self.assertEqual(self._activate(table, col_atr), ([], ["005930"]))
+
+    def test_tab_opens_one_window_per_ticker_and_fills_it(self):
+        host, make = _host(), []
+        _open(host, "005930", make)
+        _open(host, "005930", make)
+        self.assertEqual([t.args for t in make], [("005930", 1)])
+        dlg = host._atr_dialogs["005930"]
+        self.assertTrue(dlg.isVisible())
+        host._on_atr_history_loaded(TestAtrChart()._data(), "", "005930", 1)
+        self.assertIsNotNone(dlg.chart._hover)
+        _close(dlg)
+        self.assertEqual(host._atr_dialogs, {})
+        host._on_atr_history_loaded(None, "late", "005930", 1)          # closed while loading: ignored
+
+
+class _FakeThread:
+    def __init__(self, *args):
+        self.args = args
+        self.finished = MagicMock()
+
+    def start(self):
+        pass
+
+
+def _host(atr_date="2025-12-31"):
+    from PyQt6.QtWidgets import QWidget
+    from ui.universe_tab import UniverseTab
+
+    class Host(QWidget):
+        _on_atr_chart_requested = UniverseTab._on_atr_chart_requested
+        _on_atr_history_loaded = UniverseTab._on_atr_history_loaded
+        _on_atr_dialog_closed = UniverseTab._on_atr_dialog_closed
+
+        def _track_thread(self, thread, attr=None):
+            return thread
+
+    host = Host()
+    host.all_data = [{"ticker": "005930", "name": "삼성전자", "changes": {"atr": {"date": atr_date}}}]
+    return host
+
+
+def _open(host, ticker, made):
+    from ui import universe_tab
+
+    def make(*args):
+        made.append(_FakeThread(*args))
+        return made[-1]
+    with patch.object(universe_tab, "AtrHistoryThread", side_effect=make):
+        host._on_atr_chart_requested(ticker)
+
+
+def _close(dlg):
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    dlg.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+class TestAtrChartReviewCodex(unittest.TestCase):
+    """code review/codex.md 2026-12-16 (docs/ui.md 8.177)."""
+
+    def test_1_a_closed_windows_late_answer_does_not_overwrite_the_new_one(self):
+        host, made = _host(), []
+        _open(host, "005930", made)
+        _close(host._atr_dialogs["005930"])
+        _open(host, "005930", made)
+        dlg = host._atr_dialogs["005930"]
+        self.assertEqual([t.args for t in made], [("005930", 1), ("005930", 2)])
+        host._on_atr_history_loaded(TestAtrChart()._data(), "", "005930", 2)
+        host._on_atr_history_loaded(None, "first request failed", "005930", 1)
+        self.assertIsInstance(dlg.chart._drawn, dict)
+        _close(dlg)
+
+    def test_2_a_moved_table_figure_asks_again_and_a_mismatch_is_named(self):
+        data = TestAtrChart()._data()                    # ends 2025-12-31
+        host, made = _host(atr_date="2025-12-30"), []
+        _open(host, "005930", made)
+        host._on_atr_history_loaded(data, "", "005930", 1)
+        dlg = host._atr_dialogs["005930"]
+        title = dlg.chart._ax.get_title(loc="left")
+        self.assertIn("2025-12-31 기준", title)
+        self.assertIn("표는 2025-12-30 기준", title)
+        _open(host, "005930", made)                        # table still 12-30, chart 12-31: asked again
+        self.assertEqual(len(made), 2)
+        host._on_atr_history_loaded(data, "", "005930", 2)
+        host.all_data[0]["changes"]["atr"]["date"] = "2025-12-31"
+        _open(host, "005930", made)                        # the same session now: only raised
+        self.assertEqual(len(made), 2)
+        host.all_data[0]["changes"]["atr"]["date"] = "2026-01-02"
+        _open(host, "005930", made)                        # the table moved on: asked again
+        self.assertEqual(len(made), 3)
+        self.assertIsNone(dlg.chart._hover)                # loading line until the answer
+        _close(dlg)
+
+    def test_3_bars_are_read_once_for_rank_and_line(self):
+        from data import indicators
+        df = _ohlc(n=200)
+        with patch.object(indicators, "session_settled", side_effect=[False, True]) as settled:
+            got = indicators.atr_history(df, "005930")
+        self.assertEqual(settled.call_count, 1)
+        rank = got["rank"]
+        self.assertEqual(rank["date"], got["dates"][-1].isoformat())
+        self.assertEqual(rank["n"], len(got["pct"]))
+        self.assertEqual(rank["pct"], got["pct"][-1])
+
+    def test_4_rank_level_with_ties_at_the_boundary(self):
+        from ui.dialogs.atr_chart import rank_level
+        pct = [1.0] * 90 + [2.0] * 20 + [3.0] * 10       # 2% ranks 90/119 = 75.6%
+        self.assertEqual(rank_level(pct), 3.0)
+        self.assertIsNone(rank_level([2.0] * 30))
+        self.assertIsNone(rank_level([1.0] * 5 + [2.0] * 95))   # the top value shared: no figure reaches 80%
+
+    def test_5_closed_windows_leave_the_registry(self):
+        host, made = _host(), []
+        host.all_data.append({"ticker": "000660", "name": "SK하이닉스", "changes": {}})
+        _open(host, "005930", made)
+        _open(host, "000660", made)
+        old = host._atr_dialogs["005930"]
+        old.hide()
+        host._atr_dialogs.pop("005930")
+        _open(host, "005930", made)                          # a newer window took the ticker
+        new = host._atr_dialogs["005930"]
+        _close(old)                                          # the old one's close leaves the new entry
+        self.assertIs(host._atr_dialogs["005930"], new)
+        _close(new)
+        _close(host._atr_dialogs["000660"])
+        self.assertEqual(host._atr_dialogs, {})
