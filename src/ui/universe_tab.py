@@ -35,13 +35,13 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QMessageBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QMessageBox, QComboBox,
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 
 import paths
 from paths import CUSTOM_SETTINGS_FILE
-from data_fetcher import INDEX_TICKERS, is_kr_code, merge_market_betas, use_market_beta
+from data_fetcher import ATR_PERIOD, ATR_PERIODS, INDEX_TICKERS, atr_key, is_kr_code, merge_market_betas, use_market_beta
 from threads.fetch_threads import GeminiStockReportThread
 from threads.universe_threads import (
     SingleStockFetchThread,
@@ -166,6 +166,7 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self._markets = self._saved_markets()
         self._sync_market_buttons()
         self._restore_signals()
+        self._restore_atr_period()
         self._update_signal_button()
 
         # Try to load cached universe data to make startup instant, but always refresh to latest afterwards.
@@ -236,6 +237,8 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # button beside it until then, 8.64).
         bar.addSpacing(self._GROUP_GAP)
         self._build_signal_button(bar)
+        bar.addSpacing(self._GROUP_GAP)
+        self._build_atr_period_combo(bar)
 
         bar.addStretch()
 
@@ -272,6 +275,48 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         self.signal_btn = make_button(tr("전략 신호", "Signals"), checkable=True, on_click=self._open_signal_panel)
         bar.addWidget(self.signal_btn)
         # No refresh button (user direction 2026-12-02): the 60 s tick refreshes.
+
+    def _build_atr_period_combo(self, bar: QHBoxLayout) -> None:
+        """ATR 기간 (user direction 2026-12-16, docs/ui.md 8.181): the ATR%
+        column's period, 14 or 20 sessions. The column, its filter and the
+        chart a double-click opens follow it; both figures are computed with
+        each row's changes, so a switch reads nothing new."""
+        self.atr_period_combo = QComboBox()
+        for period in ATR_PERIODS:
+            self.atr_period_combo.addItem(tr(f"ATR {period}일", f"ATR {period}D"), period)
+        self.atr_period_combo.setCurrentIndex(ATR_PERIODS.index(ATR_PERIOD))
+        self.atr_period_combo.setToolTip(tr("ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다",
+                                            "The ATR% column's period: 14 or 20 sessions (Wilder smoothing). "
+                                            "Its filter and the double-click chart use it too"))
+        self.atr_period_combo.activated.connect(self._on_atr_period_chosen)
+        bar.addWidget(self.atr_period_combo)
+
+    def _restore_atr_period(self) -> None:
+        """The period saved in custom_settings.json ("atr_period"); anything
+        else is the default. The ATR_PERIODS entry it equals is what is used:
+        a hand-edited 14.0 equals 14 but made the key "atr14.0" (codex
+        2026-12-16 #6 of 8.181)."""
+        saved = self.custom_settings.get("atr_period", ATR_PERIOD)
+        self._apply_atr_period(next((p for p in ATR_PERIODS
+                                     if not isinstance(saved, bool) and p == saved), ATR_PERIOD))
+
+    def _apply_atr_period(self, period: int) -> None:
+        self.atr_period_combo.setCurrentIndex(ATR_PERIODS.index(period))
+        self.table.set_atr_period(period)
+
+    def _on_atr_period_chosen(self, index: int) -> None:
+        """The combo's pick: saved, the column redrawn and the filter run again
+        on the new figure. Open ATR charts keep the period they show until
+        the next double-click."""
+        period = self.atr_period_combo.itemData(index)
+        if period == self.table.atr_period:
+            return
+        self._apply_atr_period(period)
+        self.custom_settings["atr_period"] = period
+        self.save_custom_settings()
+        if self.all_data:
+            self._reload_table()
+            self.filter_table()
 
     def _build_table(self, universe_layout: QVBoxLayout) -> None:
         self.table = StockTable()
@@ -1076,19 +1121,21 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
             return
         self._show_stock_ma(ticker, item.get('name', ticker), item.get('market', ''), item.get('change_mode', 'pct'))
 
-    # ---ATR%(20) chart (docs/ui.md 8.177) ---
+    # ---ATR% chart (docs/ui.md 8.177; the toolbar's period, 8.181) ---
     def _on_atr_chart_requested(self, ticker: str):
-        """StockTable.atr_chart_requested: the row's ATR%(20) over the last
-        year in a window of its own, one per ticker. The window opens at once
-        with a loading line; AtrHistoryThread fills it. An open window is
-        brought forward, and asked again when the table's figure has moved to
-        another session since it was filled (code review/codex.md 2026-12-16 #2)."""
+        """StockTable.atr_chart_requested: the row's ATR% over the last year,
+        for the column's period, in a window of its own, one per ticker. The
+        window opens at once with a loading line; AtrHistoryThread fills it. An
+        open window is brought forward, and asked again when the table's figure
+        has moved to another session since it was filled (code review/codex.md
+        2026-12-16 #2) or the column's period is not the one it shows (8.181)."""
         from PyQt6 import sip
         from ui.dialogs import AtrChartDialog
         item = next((d for d in self.all_data if d.get('ticker') == ticker), None)
         if item is None:
             return
-        table_date = ((item.get('changes') or {}).get('atr') or {}).get('date')
+        period = self.table.atr_period
+        table_date = ((item.get('changes') or {}).get(atr_key(period)) or {}).get('date')
         dialogs = self.__dict__.setdefault("_atr_dialogs", {})
         dlg = dialogs.get(ticker)
         if dlg is not None and not sip.isdeleted(dlg):
@@ -1096,8 +1143,10 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
                 dlg.showNormal()
             dlg.raise_()
             dlg.activateWindow()
-            if dlg.shown_date is None or not table_date or dlg.shown_date == table_date:
-                return              # still loading, or showing the table's session
+            if dlg.period == period and (dlg.loading or (dlg.shown_date is not None and (
+                    not table_date or dlg.shown_date == table_date))):
+                return              # still loading, or showing the table's session and period
+            # Else: another period, a moved table figure, or a failed answer: asked again.
         else:
             dlg = AtrChartDialog(ticker, item.get('name', ticker), parent=self)
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -1107,9 +1156,9 @@ class UniverseTab(StockMaLauncherMixin, ThreadOwnerMixin, QWidget):
         # Each request has its own serial: a window closed while loading and
         # opened again must not take the first request's answer (codex #1).
         self._atr_serial = self.__dict__.get("_atr_serial", 0) + 1
-        dlg.show_loading(self._atr_serial)
+        dlg.show_loading(self._atr_serial, period)
         self.__dict__.setdefault("_atr_table_dates", {})[self._atr_serial] = table_date
-        thread = self._track_thread(AtrHistoryThread(ticker, self._atr_serial))
+        thread = self._track_thread(AtrHistoryThread(ticker, self._atr_serial, period))
         thread.finished.connect(self._on_atr_history_loaded)
         thread.start()
 

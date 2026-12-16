@@ -14,7 +14,10 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from i18n import tr
 from data_fetcher import (
+    ATR_PERIOD,
+    ATR_PERIODS,
     atr_history,
+    atr_key,
     fetch_index_members,
     fetch_market_data,
     fetch_single_stock,
@@ -53,33 +56,36 @@ class SingleStockFetchThread(QThread):
 
 
 # ---------------------------------------------------------------------------
-# ATR%(20) chart (docs/ui.md 8.177)
+# ATR% chart (docs/ui.md 8.177; the period picked in the toolbar, 8.181)
 # ---------------------------------------------------------------------------
 class AtrHistoryThread(QThread):
-    """The last year of a row's ATR%(20) for its chart window.
+    """The last year of a row's ATR%(period) for its chart window.
 
     Reads the daily bars the row's own figure was computed from -- a KR code's
     from get_historical_data, a US stock's dividend-unadjusted closes from
     get_valuation_history (as UniverseLightweightFetchThread does, 8.154) --
     mostly from the history cache, so it is no new request after a refresh.
     finished(data | None, error, ticker, serial): data is data.indicators.atr_history's
-    dict; the ticker and the request's serial are echoed so the slot needs no
-    closure and can tell this answer from an earlier request's."""
+    dict (its "period" says which ATR); the ticker and the request's serial are
+    echoed so the slot needs no closure and can tell this answer from an
+    earlier request's."""
     finished = pyqtSignal(object, str, str, int)
 
-    def __init__(self, ticker, serial=0):
+    def __init__(self, ticker, serial=0, period=ATR_PERIOD):
         super().__init__()
         self.ticker = ticker
         self.serial = serial
+        self.period = period
 
     def run(self):
         from data_fetcher import get_historical_data, get_valuation_history, is_kr_code, start_date
         data, error = None, ""
         try:
             read = get_historical_data if is_kr_code(self.ticker) else get_valuation_history
-            data = atr_history(read(self.ticker, start_date()), self.ticker)
+            data = atr_history(read(self.ticker, start_date()), self.ticker, period=self.period)
             if data is None:
-                error = tr("ATR%(20)을 계산할 일봉이 부족합니다.", "Not enough daily bars for ATR%(20).")
+                error = tr(f"ATR%({self.period})을 계산할 일봉이 부족합니다.",
+                           f"Not enough daily bars for ATR%({self.period}).")
         except Exception as e:
             # boundary: QThread.run; always emit so the waiting window gets an answer.
             logger.error("AtrHistoryThread failed for %s", self.ticker, exc_info=True)
@@ -365,21 +371,44 @@ def _reversal_due(item: dict, settled) -> bool:
     nothing else would recompute it (docs/ui.md 8.129). The same for the ATR%
     rank (8.167): it waits for `settled`, the reversal only for the close, so a
     refresh in between left it on the session before until the price moved
-    again (code review/codex.md 2026-12-15). `reversal_day` marks a session
-    already done, whatever it gave: once per session."""
+    again (code review/codex.md 2026-12-15); both periods' ranks count (8.181).
+    `reversal_day` marks a session already done, whatever it gave: once per
+    session. A row with the 20-session figure's key but not every other period's
+    -- cached before the period choice (8.181) -- is due at once, settled or not
+    and whatever `reversal_day` says: nothing else adds the key until the price
+    moves."""
     day = item.get("quote_day")
-    if not day or item.get("is_index") or item.get("change_mode", "pct") != "pct" or item.get("reversal_day") == day:
+    if not day or item.get("is_index") or item.get("change_mode", "pct") != "pct":
         return False
     changes = item.get("changes") or {}
-    found, atr = changes.get("reversal"), changes.get("atr")
+    if atr_key(ATR_PERIOD) in changes and not all(atr_key(p) in changes for p in ATR_PERIODS):
+        return True
+    if item.get("reversal_day") == day:
+        return False
+    found = changes.get("reversal")
     reversal_current = isinstance(found, dict) and str(found.get("date") or "") >= day
-    atr_behind = isinstance(atr, dict) and str(atr.get("date") or "") < day
+    atr_behind = any(isinstance(a, dict) and str(a.get("date") or "") < day
+                     for a in (changes.get(atr_key(p)) for p in ATR_PERIODS))
     if reversal_current and not atr_behind:
         return False
+    return _quote_day_settled(item, settled)
+
+
+def _quote_day_settled(item: dict, settled) -> bool:
+    """Has the session of the row's quote (`quote_day`) settled?"""
     try:
-        return settled(item.get("ticker", ""), _date.fromisoformat(day))
+        return settled(item.get("ticker", ""), _date.fromisoformat(item.get("quote_day") or ""))
     except ValueError:
         return False
+
+
+def _recheck_failed(old: dict, new: dict) -> bool:
+    """A row read again for its settled session or its missing ATR period
+    (_reversal_due) got changes from no bars: fetch_historical_changes sets
+    "reversal" whenever it read any. Its old changes are kept and the row is
+    tried again on a later tick, not wiped to the empty defaults (code review/
+    codex.md 2026-12-16 #1 of 8.181)."""
+    return "reversal" not in new and bool(old)
 
 
 # Rows whose changes one tick computes at a time: each may read its daily history
@@ -495,7 +524,9 @@ class UniverseLightweightFetchThread(QThread):
                     prices_dict[_KR3Y], quote_days[_KR3Y] = kr3y
 
             reversals = 0
-            due = []             # (item, ticker, new_price, day) whose changes are computed again
+            # (item, ticker, new_price, day, recheck) whose changes are computed again;
+            # recheck = (the row's reversal_day before) for a row read only by _reversal_due.
+            due = []
             for item in self.current_data:
                 ticker = item.get("ticker", "")
                 if not ticker or ticker not in prices_dict or not _usable_price(item, prices_dict[ticker]):
@@ -509,18 +540,24 @@ class UniverseLightweightFetchThread(QThread):
                 if not item.get("is_index", False):
                     # Outside `moved`: the KRX price can move while the shown one (NXT's) does not.
                     refresh_row_cap(item, quote.krx_price if quote else new_price)
+                recheck = None
                 if not moved and reversals < REVERSAL_ROWS_PER_TICK and _reversal_due(item, session_settled):
                     moved = True
                     reversals += 1
-                    item["reversal_day"] = item["quote_day"]
+                    recheck = (item.get("reversal_day"),)
+                    # Done for the session only once it has settled: a cached row's
+                    # missing ATR period is read before that too, and marking the day
+                    # then skipped the settled read (codex 2026-12-16 #2 of 8.181).
+                    if _quote_day_settled(item, session_settled):
+                        item["reversal_day"] = item["quote_day"]
                 if moved:
-                    due.append((item, ticker, new_price, day))
+                    due.append((item, ticker, new_price, day, recheck))
 
             # The changes of the rows that moved, CHANGES_WORKERS at a time (code review/
             # gemini.md 2026-12-12 P0): after the close up to REVERSAL_ROWS_PER_TICK rows read
             # their daily history again. Written into the rows here, in the rows' order.
             def changes_of(entry):
-                item, ticker, new_price, day = entry
+                item, ticker, new_price, day, _recheck = entry
                 # Every change follows the shown quote (NXT's in its sessions; the
                 # MA divergences too since docs/ui.md 8.107). A US stock's closes are
                 # not adjusted for dividends, as the full refresh's (8.154).
@@ -532,9 +569,16 @@ class UniverseLightweightFetchThread(QThread):
 
             with ThreadPoolExecutor(max_workers=CHANGES_WORKERS) as pool:
                 computed = [pool.submit(changes_of, entry) for entry in due]
-                for (item, ticker, new_price, _day), future in zip(due, computed):
+                for (item, ticker, new_price, _day, recheck), future in zip(due, computed):
                     try:
-                        item["changes"] = future.result()
+                        new = future.result()
+                        if recheck is not None and _recheck_failed(item.get("changes"), new):
+                            if recheck[0] is None:
+                                item.pop("reversal_day", None)
+                            else:
+                                item["reversal_day"] = recheck[0]
+                            continue
+                        item["changes"] = new
                         if item.get("is_index", False):
                             item["usd_price"] = new_price
                         # PER follows the price (2026-11-20): price / the stored EPS.

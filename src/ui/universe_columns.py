@@ -68,7 +68,7 @@ COLUMNS = [
     # Beta to the market's index after the valuation pair (user direction 2026-12-15, docs/ui.md 8.166).
     ColSpec("beta",      "Beta",           54, 0.55, "value",    None),
     # The ATR% rank bar, then 52W Range moved next to it: the two range bars side by side
-    # left of Price (user direction 2026-12-15, docs/ui.md 8.167). Header "ATR%(20)" and
+    # left of Price (user direction 2026-12-15, docs/ui.md 8.167). Header "ATR%(20)" (or (14), the toolbar's pick, 8.181) and
     # narrower (92 px: room for "10.5%  100%  25.3%") since 8.169; 52W Range keeps
     # 112 px for seven-digit won ends but a smaller share, both handing width to MA Div.
     ColSpec("atr",       "ATR%(20)",       92, 1.1,  "price",    None),

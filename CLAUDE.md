@@ -165,7 +165,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `QCalendarWidget` rules have no current caller and are kept for the next `QDateEdit`),
   `dialogs/` (one module per
   dialog group: `stock_ma`, `trade_edit`, `trade_history`,
-  `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger`, `atr_chart` (the Universe ATR%(20) cell's one-year chart, docs/ui.md 8.177) (the Total Assets chart window `assets_chart` was removed on 2026-12-06: its chart is the Dashboard's `AssetChart`, docs/ui.md 8.88); import from `ui.dialogs`;
+  `stock_report`, `variant_picker`, `trend_conditions`, `strategy_trades`, `add_ticker`, `signal_conditions` (신호 추가), `cash_flow`, `cash_check`, `cash_ledger`, `atr_chart` (the Universe ATR% cell's one-year chart, docs/ui.md 8.177; the column's period, 14 or 20 sessions, is the toolbar's drop-down, `custom_settings.json` `atr_period`, 8.181) (the Total Assets chart window `assets_chart` was removed on 2026-12-06: its chart is the Dashboard's `AssetChart`, docs/ui.md 8.88); import from `ui.dialogs`;
   `StockMaDialog` is split into mixins over shared dialog state since 2026-11-15: `stock_ma_plot`
   (panels, slots, margins, end labels, toggles), `stock_ma_hover` (crosshair/hover), `stock_ma_view`
   (pan/zoom/period/autofit), plus `stock_ma_axis` (the monthly "yy.mm" date axis, docs/ui.md 8.120, 8.121), `stock_ma_side` (right panel), `stock_ma_consts`, `stock_ma_helpers`;

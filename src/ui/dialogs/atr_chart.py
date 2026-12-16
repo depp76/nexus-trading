@@ -1,11 +1,12 @@
-"""ui/dialogs/atr_chart.py -- the ATR%(20) chart window (docs/ui.md 8.177).
+"""ui/dialogs/atr_chart.py -- the ATR% chart window (docs/ui.md 8.177).
 
-Opened by a double-click on a Trading Universe row's ATR%(20) cell: the last
-year (ATR_SESSIONS settled sessions) of the figure the cell ranks -- ATR(20) /
-close x100, data.indicators.atr_history -- as a line, with the year's 80 %
-rank level (the cell turns WARN there) and the latest value. A marker follows
-the mouse to the nearest session and names its date, ATR(20)%, close and
-ATR(20). Non-modal; the Universe tab keeps one per ticker.
+Opened by a double-click on a Trading Universe row's ATR% cell: the last
+year (ATR_SESSIONS settled sessions) of the figure the cell ranks -- ATR(n) /
+close x100, data.indicators.atr_history, n the column's period, 14 or 20
+(8.181) -- as a line, with the year's 80 % rank level (the cell turns WARN
+there) and the latest value. A marker follows the mouse to the nearest session
+and names its date, ATR(n)%, close and ATR(n). Non-modal; the Universe tab
+keeps one per ticker.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from matplotlib.ticker import FuncFormatter
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QDialog, QVBoxLayout
 
+from data_fetcher import ATR_PERIOD
 from i18n import tr
 from ui.colors import WARN
 from ui.common import button_row, fit_to_screen, make_button
@@ -54,7 +56,8 @@ def price_text(value: float, us: bool) -> str:
 
 class AtrChart(_Chart):
     """`data` is atr_history's dict plus "us" (bool), or None while waiting,
-    or a str to show as the message."""
+    or a str to show as the message. `period` names the ATR in the waiting
+    line; a filled chart takes its data's own "period"."""
 
     def __init__(self, parent=None, height: int = 420):
         super().__init__(parent, height)
@@ -63,6 +66,7 @@ class AtrChart(_Chart):
         self._x = []                    # the sessions as matplotlib date numbers
         self._hover = None
         self.hovered = None
+        self.period = ATR_PERIOD
         self.canvas.mpl_connect("motion_notify_event", self._on_motion)
         self.canvas.mpl_connect("axes_leave_event", self._on_leave)
 
@@ -70,9 +74,11 @@ class AtrChart(_Chart):
         self._ax, self._hover, self.hovered, self._x = None, None, None, []
         if not isinstance(data, dict):
             self._data = None
-            self._message(data or tr("ATR%(20) 불러오는 중", "Loading ATR%(20)"))
+            p = self.period
+            self._message(data or tr(f"ATR%({p}) 불러오는 중", f"Loading ATR%({p})"))
             return
         self._data = data
+        p = self.period = data.get("period", ATR_PERIOD)
         ax = self.fig.add_subplot()
         self._ax = ax
         self._x = [mdates.date2num(d) for d in data["dates"]]
@@ -95,8 +101,8 @@ class AtrChart(_Chart):
         ax.set_xlim(self._x[0], self._x[-1] + (self._x[-1] - self._x[0]) * 0.04)
         rank = data.get("rank") or {}
         if rank:
-            title = tr(f"ATR(20) / 종가 · {rank['date']} 기준 최근 {rank['n']}거래일 중 {rank['rank'] * 100:.0f}% 위치",
-                       f"ATR(20) / close · {rank['rank'] * 100:.0f}% rank in the last {rank['n']} sessions "
+            title = tr(f"ATR({p}) / 종가 · {rank['date']} 기준 최근 {rank['n']}거래일 중 {rank['rank'] * 100:.0f}% 위치",
+                       f"ATR({p}) / close · {rank['rank'] * 100:.0f}% rank in the last {rank['n']} sessions "
                        f"as of {rank['date']}")
             table_day = data.get("table_date")
             if table_day and table_day != rank["date"]:
@@ -115,11 +121,12 @@ class AtrChart(_Chart):
         day = d["dates"][i]
         when = day.isoformat() if isinstance(day, _dt.date) else str(day)
         us = bool(d.get("us"))
+        p = d.get("period", ATR_PERIOD)
         return "\n".join((
             when,
-            f"ATR(20)%  {d['pct'][i]:.2f}%",
+            f"ATR({p})%  {d['pct'][i]:.2f}%",
             tr(f"주가  {price_text(d['close'][i], us)}", f"Close  {price_text(d['close'][i], us)}"),
-            f"ATR(20)  {price_text(d['atr'][i], us)}",
+            f"ATR({p})  {price_text(d['atr'][i], us)}",
         ))
 
     def show_hover(self, i: int | None) -> None:
@@ -168,7 +175,11 @@ class AtrChart(_Chart):
 class AtrChartDialog(QDialog):
     """`serial` is the request the window waits for or shows (the Universe
     tab's counter): an answer to another request is not this window's.
-    `closed(ticker, serial)` lets the tab drop its entry (codex 2026-12-16 #1, #5)."""
+    `closed(ticker, serial)` lets the tab drop its entry (codex 2026-12-16 #1, #5).
+    `period` is the ATR period the window was last asked for (8.181);
+    `loading` is True from show_loading until set_data -- an answer, data or
+    error, ends it, so a failed request can be asked again (codex 2026-12-16 #4
+    of 8.181)."""
     closed = pyqtSignal(str, int)
 
     def __init__(self, ticker: str, name: str, parent=None):
@@ -176,7 +187,10 @@ class AtrChartDialog(QDialog):
         self.ticker = ticker
         self.serial = 0
         self.shown_date = None          # the session the chart ends on, once filled
-        self.setWindowTitle(f"{name} ({ticker}) · ATR%(20)")
+        self.name = name
+        self.period = ATR_PERIOD
+        self.loading = False
+        self._set_title()
         root = QVBoxLayout(self)
         self.chart = AtrChart()
         self.chart.show_data(None)
@@ -184,14 +198,23 @@ class AtrChartDialog(QDialog):
         root.addLayout(button_row(make_button(tr("닫기", "Close"), on_click=self.close)))
         fit_to_screen(self, 960, 560)
 
-    def show_loading(self, serial: int) -> None:
-        self.serial, self.shown_date = serial, None
-        self.chart.show_data(None)
+    def _set_title(self) -> None:
+        self.setWindowTitle(f"{self.name} ({self.ticker}) · ATR%({self.period})")
+
+    def show_loading(self, serial: int, period: int = ATR_PERIOD) -> None:
+        """The waiting line names `period`: given as the message text, so a
+        window built with the default's line still redraws it (show_data skips
+        what is already drawn; codex 2026-12-16 #5 of 8.181)."""
+        self.serial, self.shown_date, self.period, self.loading = serial, None, period, True
+        self._set_title()
+        self.chart.period = period
+        self.chart.show_data(tr(f"ATR%({period}) 불러오는 중", f"Loading ATR%({period})"))
 
     def set_data(self, data: dict | None, error: str = "", us: bool = False, table_date: str | None = None) -> None:
         """AtrHistoryThread's answer: atr_history's dict, or the error shown.
         `table_date` is the session of the table's figure when it was asked
         for; another session is named in the title (codex 2026-12-16 #2)."""
+        self.loading = False
         self.shown_date = (data.get("rank") or {}).get("date") if data else None
         self.chart.show_data({**data, "us": us, "table_date": table_date} if data
                              else (error or tr("자료 없음", "No data")))
