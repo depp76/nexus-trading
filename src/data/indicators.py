@@ -445,20 +445,10 @@ ATR_SESSIONS = 252
 ATR_MIN_SESSIONS = 120
 
 
-def atr_percentile(df, ticker: str, now: datetime | None = None) -> dict | None:
-    """{"pct", "rank", "low", "high", "n", "date"} of `df` (daily OHLC of `ticker`), or None.
-
-    True range = max(high - low, |high - prev close|, |low - prev close|); the ATR
-    starts at the mean of the first ATR_PERIOD ranges and is Wilder-smoothed after
-    it. `pct` is the ATR / close x100 of the latest session settled on the
-    ticker's clock (session_settled: a partial bar's range is still filling in),
-    `rank` its place among the last `n` (<= ATR_SESSIONS) figures, 0 = the
-    lowest and 1 = the highest, `low` / `high` the lowest and highest of them and
-    `date` that session's ISO date. Bars without a finite positive high, low and
-    close, or whose close is outside its high-low range (Low <= Close <= High, as
-    reversal_pattern asks), are left out: one bad bar skewed the rank for two weeks
-    (code review/codex.md 2026-12-15). A value that is no number is such a bar,
-    not an error that would take the row's other changes down with it."""
+def _atr_bars(df, ticker: str, now: datetime | None):
+    """(dates, close, atr, pct) of every session with an ATR, oldest first, or
+    None without enough bars (ATR_PERIOD + ATR_MIN_SESSIONS). See atr_percentile
+    for the bars kept and the smoothing; atr[k] belongs to bar ATR_PERIOD + k."""
     df = _to_polars(df)
     if df.is_empty() or not {"Date", "High", "Low", "Close"} <= set(df.columns):
         return None
@@ -478,7 +468,33 @@ def atr_percentile(df, ticker: str, now: datetime | None = None) -> dict | None:
     atr[0] = tr[:ATR_PERIOD].mean()
     for i, r in enumerate(tr[ATR_PERIOD:], start=1):
         atr[i] = (atr[i - 1] * (ATR_PERIOD - 1) + r) / ATR_PERIOD
-    pct = atr / close[ATR_PERIOD:] * 100.0
+    close = close[ATR_PERIOD:]
+    dates = bars.get_column("Date").to_list()[ATR_PERIOD:]
+    return dates, close, atr, atr / close * 100.0
+
+
+def atr_percentile(df, ticker: str, now: datetime | None = None) -> dict | None:
+    """{"pct", "rank", "low", "high", "n", "date"} of `df` (daily OHLC of `ticker`), or None.
+
+    True range = max(high - low, |high - prev close|, |low - prev close|); the ATR
+    starts at the mean of the first ATR_PERIOD ranges and is Wilder-smoothed after
+    it. `pct` is the ATR / close x100 of the latest session settled on the
+    ticker's clock (session_settled: a partial bar's range is still filling in),
+    `rank` its place among the last `n` (<= ATR_SESSIONS) figures, 0 = the
+    lowest and 1 = the highest, `low` / `high` the lowest and highest of them and
+    `date` that session's ISO date. Bars without a finite positive high, low and
+    close, or whose close is outside its high-low range (Low <= Close <= High, as
+    reversal_pattern asks), are left out: one bad bar skewed the rank for two weeks
+    (code review/codex.md 2026-12-15). A value that is no number is such a bar,
+    not an error that would take the row's other changes down with it."""
+    return _atr_rank(_atr_bars(df, ticker, now))
+
+
+def _atr_rank(series) -> dict | None:
+    """atr_percentile's dict from _atr_bars' tuple (None passes through)."""
+    if series is None:
+        return None
+    dates, _close, _atr, pct = series
     window = pct[-ATR_SESSIONS:]
     n = len(window)
     if n < ATR_MIN_SESSIONS or not np.isfinite(window).all():
@@ -486,7 +502,25 @@ def atr_percentile(df, ticker: str, now: datetime | None = None) -> dict | None:
     now_pct = float(window[-1])
     rank = float((window < now_pct).sum()) / (n - 1)
     return {"pct": now_pct, "rank": rank, "low": float(window.min()), "high": float(window.max()),
-            "n": n, "date": bars.get_column("Date")[-1].isoformat()}
+            "n": n, "date": dates[-1].isoformat()}
+
+
+def atr_history(df, ticker: str, now: datetime | None = None) -> dict | None:
+    """The last year of the ATR% column's figure, for its chart (docs/ui.md 8.177):
+    {"dates": [date], "close": [float], "atr": [float], "pct": [float],
+    "rank": atr_percentile's dict}, the last ATR_SESSIONS settled sessions,
+    oldest first, on the same bars and smoothing as the column -- so the
+    chart's last point is the column's figure. None when the column has none.
+    The bars are read once: two reads could fall on either side of the
+    session's settling time and give a rank a day behind the line (code
+    review/codex.md 2026-12-16 #3)."""
+    series = _atr_bars(df, ticker, now)
+    rank = _atr_rank(series)
+    if rank is None:
+        return None
+    dates, close, atr, pct = (part[-ATR_SESSIONS:] for part in series)
+    return {"dates": list(dates), "close": [float(v) for v in close], "atr": [float(v) for v in atr],
+            "pct": [float(v) for v in pct], "rank": rank}
 
 
 def fetch_historical_changes(ticker, current_price, df_pd=None, mode='pct', quote_date=None):

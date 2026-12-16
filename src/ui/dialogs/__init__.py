@@ -14,6 +14,7 @@ from ui.dialogs.cash_flow import CashFlowDialog
 from ui.dialogs.cash_check import CashCheckDialog
 from ui.dialogs.cash_ledger import CashLedgerDialog
 from ui.dialogs.yield_curve import YieldCurveDialog
+from ui.dialogs.atr_chart import AtrChartDialog
 
 __all__ = [
     "StockMaDialog",
@@ -22,5 +23,5 @@ __all__ = [
     "VariantPickerDialog", "TrendConditions", "TrendConditionsDialog", "StrategyTradesDialog",
     "AddTickerDialog",
     "KisSyncDialog", "SignalConditionsDialog", "CashFlowDialog", "CashCheckDialog", "CashLedgerDialog",
-    "YieldCurveDialog",
+    "YieldCurveDialog", "AtrChartDialog",
 ]

@@ -25,7 +25,7 @@ from data.cache import (
 
 from data.frames import _to_polars
 
-from data.indicators import fetch_historical_changes, session_settled
+from data.indicators import atr_history, fetch_historical_changes, session_settled
 
 from data.collectors.naver import _fetch_naver_info, get_kr3y_quote
 
