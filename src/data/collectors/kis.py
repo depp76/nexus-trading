@@ -37,6 +37,12 @@ _KIS_TOKEN_CACHE_PATH = KIS_TOKEN_CACHE_FILE
 # every REST call, so any call inside this window renews it -- no separate
 # scheduler needed.
 _KIS_TOKEN_REFRESH_MARGIN_SEC = 6 * 3600
+# After a failed token issuance no new one is asked for this long: KIS allows
+# one issuance a minute per appkey and refuses the next with HTTP 403
+# (EGW00133). Without the pause every waiting thread asked again in turn and
+# the burst kept hitting the limit (2026-12-16: 30 s of "KIS 403 tokenP").
+_KIS_TOKEN_FAIL_PAUSE_SEC = 65
+_KIS_TOKEN_FAIL: dict = {"until": 0.0, "error": None}
 
 _KST = timezone(timedelta(hours=9))
 
@@ -122,11 +128,10 @@ def _kis_oauth_post(path: str, json_payload: dict, max_attempts: int = 3):
     retry for transient network errors, mirroring naver._fast_kr_history's
     retry pattern (roadmap 2026-09-18, review.md 3-3).
 
-    Only smooths over connection errors/timeouts and real HTTP error statuses.
-    KIS returns issuance failures (bad keys, rate-limited) as HTTP 200 with an
-    error payload, which _get_kis_token() still raises
-    on immediately after this returns -- retrying those instantly would just
-    fail again given KIS's ~once/minute-per-appkey issuance limit.
+    Only connection errors/timeouts and 5xx replies are retried. A 4xx reply
+    is raised at once: KIS refuses an issuance within a minute of the last
+    one with HTTP 403 (EGW00133) and bad keys with 4xx too, and retrying
+    those a second later only fails again and keeps the limit hit.
     """
     last_exc = None
     for attempt in range(max_attempts):
@@ -141,7 +146,8 @@ def _kis_oauth_post(path: str, json_payload: dict, max_attempts: int = 3):
             return res
         except requests.RequestException as e:
             last_exc = e
-            if attempt == max_attempts - 1:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if attempt == max_attempts - 1 or (status is not None and status < 500):
                 raise
             logger.debug(
                 "KIS OAuth POST %s failed (attempt %d/%d), retrying: %s",
@@ -183,27 +189,46 @@ def _get_kis_token():
             _KIS_TOKEN_CACHE["expires"] = disk_cache["expires"]
             return disk_cache["token"], appkey, appsecret
 
-        res = _kis_oauth_post(
-            "/oauth2/tokenP",
-            {"grant_type": "client_credentials", "appkey": appkey, "appsecret": appsecret},
-        )
-        data = res.json()
-        token = data.get("access_token")
-        if not token:
-            reason = data.get("error_description") or data.get("msg1") or str(data)
-            raise ValueError(
-                f"Failed to issue KIS access token: {reason} "
-                "(check kis_appkey.txt/kis_secretkey.txt in the KIS_KEY_PATH folder are "
-                "correct and current, that the account is registered for real/live "
-                "Open API access, and that token issuance hasn't been rate-limited — "
-                "KIS allows roughly one issuance per minute per appkey)."
+        if now < _KIS_TOKEN_FAIL["until"] and _KIS_TOKEN_FAIL["error"] is not None:
+            raise _KIS_TOKEN_FAIL["error"]
+        try:
+            return _issue_kis_token(now, appkey, appsecret)
+        except (requests.RequestException, ValueError) as e:
+            _KIS_TOKEN_FAIL["until"] = now + _KIS_TOKEN_FAIL_PAUSE_SEC
+            _KIS_TOKEN_FAIL["error"] = e
+            logger.warning(
+                "KIS token issuance failed; no new request for %ds: %s",
+                _KIS_TOKEN_FAIL_PAUSE_SEC, kis_error_text(e),
             )
-        expires_in = int(data.get("expires_in", 86400))
-        expires = now + max(expires_in - _KIS_TOKEN_REFRESH_MARGIN_SEC, 60)
-        _KIS_TOKEN_CACHE["token"] = token
-        _KIS_TOKEN_CACHE["expires"] = expires
-        _save_kis_token_cache({"token": token, "expires": expires})
-        return token, appkey, appsecret
+            raise
+
+
+def _issue_kis_token(now: float, appkey: str, appsecret: str):
+    """Asks KIS for a new access token and caches it (memory and disk).
+    Called by _get_kis_token under _KIS_TOKEN_LOCK."""
+    res = _kis_oauth_post(
+        "/oauth2/tokenP",
+        {"grant_type": "client_credentials", "appkey": appkey, "appsecret": appsecret},
+    )
+    data = res.json()
+    token = data.get("access_token")
+    if not token:
+        reason = data.get("error_description") or data.get("msg1") or str(data)
+        raise ValueError(
+            f"Failed to issue KIS access token: {reason} "
+            "(check kis_appkey.txt/kis_secretkey.txt in the KIS_KEY_PATH folder are "
+            "correct and current, that the account is registered for real/live "
+            "Open API access, and that token issuance hasn't been rate-limited — "
+            "KIS allows roughly one issuance per minute per appkey)."
+        )
+    expires_in = int(data.get("expires_in", 86400))
+    expires = now + max(expires_in - _KIS_TOKEN_REFRESH_MARGIN_SEC, 60)
+    _KIS_TOKEN_CACHE["token"] = token
+    _KIS_TOKEN_CACHE["expires"] = expires
+    _save_kis_token_cache({"token": token, "expires": expires})
+    _KIS_TOKEN_FAIL["until"] = 0.0
+    _KIS_TOKEN_FAIL["error"] = None
+    return token, appkey, appsecret
 
 
 # KIS reply codes for a token the server no longer accepts (EGW00121 invalid,
@@ -254,8 +279,12 @@ def kis_error_text(e: BaseException) -> str:
             d = r.json()
         except ValueError:
             d = None
-        if isinstance(d, dict) and (d.get("msg_cd") or d.get("msg1")):
-            text += f": {str(d.get('msg_cd') or '').strip()} {str(d.get('msg1') or '').strip()}".rstrip()
+        if isinstance(d, dict):
+            # The OAuth endpoints answer with error_code / error_description.
+            code = d.get("msg_cd") or d.get("error_code")
+            msg = d.get("msg1") or d.get("error_description")
+            if code or msg:
+                text += f": {str(code or '').strip()} {str(msg or '').strip()}".rstrip()
         return text
     if isinstance(e, requests.Timeout):
         return "KIS timeout"
