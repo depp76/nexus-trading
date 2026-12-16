@@ -9,6 +9,8 @@ import os
 import sqlite3
 import tempfile
 import unittest
+
+import requests
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -287,6 +289,71 @@ class TestKisCollector(unittest.TestCase):
             r = kis._kis_get("/x", "TR", {}, timeout=1)
         self.assertEqual(r.status_code, 401)
         self.assertEqual(get.call_count, 2)
+
+
+# ── 2026-12-16: token issuance refused with 403 (once-a-minute limit) ───────
+class TestKisTokenIssuance(unittest.TestCase):
+
+    def setUp(self):
+        self._keys = dict(kis._KIS_KEYS_CACHE)
+        self._token = dict(kis._KIS_TOKEN_CACHE)
+        self._fail = dict(kis._KIS_TOKEN_FAIL)
+        kis._KIS_KEYS_CACHE.update(appkey="k", appsecret="s")
+        kis._KIS_TOKEN_CACHE.update(token=None, expires=0)
+        kis._KIS_TOKEN_FAIL.update(until=0.0, error=None)
+        self._patches = [
+            patch.object(kis, "_get_kis_keys", return_value=("k", "s")),
+            patch.object(kis, "_load_kis_token_cache", return_value={}),
+            patch.object(kis, "_save_kis_token_cache"),
+            patch.object(kis.time, "sleep"),
+        ]
+        for p in self._patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+        kis._KIS_KEYS_CACHE.clear()
+        kis._KIS_KEYS_CACHE.update(self._keys)
+        kis._KIS_TOKEN_CACHE.update(self._token)
+        kis._KIS_TOKEN_FAIL.update(self._fail)
+
+    @staticmethod
+    def _reply(status, body):
+        r = requests.Response()
+        r.status_code = status
+        r.url = "https://openapi.koreainvestment.com:9443/oauth2/tokenP"
+        r._content = json.dumps(body).encode()
+        return r
+
+    def test_403_is_not_retried_and_pauses_further_requests(self):
+        refused = self._reply(403, {"error_code": "EGW00133",
+                                    "error_description": "접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)"})
+        with patch.object(kis._KIS_SESSION, "post", return_value=refused) as post:
+            with self.assertRaises(requests.HTTPError) as first:
+                kis._get_kis_token()
+            with self.assertRaises(requests.HTTPError):
+                kis._get_kis_token()
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(kis.kis_error_text(first.exception),
+                         "KIS 403 tokenP: EGW00133 접근토큰 발급 잠시 후 다시 시도하세요(1분당 1회)")
+
+    def test_issuance_is_asked_again_after_the_pause(self):
+        refused = self._reply(403, {"error_code": "EGW00133"})
+        issued = self._reply(200, {"access_token": "t", "expires_in": 86400})
+        with patch.object(kis._KIS_SESSION, "post", side_effect=[refused, issued]) as post:
+            with self.assertRaises(requests.HTTPError):
+                kis._get_kis_token()
+            kis._KIS_TOKEN_FAIL["until"] = 0.0
+            self.assertEqual(kis._get_kis_token(), ("t", "k", "s"))
+        self.assertEqual(post.call_count, 2)
+        self.assertIsNone(kis._KIS_TOKEN_FAIL["error"])
+
+    def test_server_error_is_still_retried(self):
+        issued = self._reply(200, {"access_token": "t", "expires_in": 86400})
+        with patch.object(kis._KIS_SESSION, "post", side_effect=[self._reply(502, {}), issued]) as post:
+            self.assertEqual(kis._get_kis_token()[0], "t")
+        self.assertEqual(post.call_count, 2)
 
 
 # ── review_agy M7: realtime thread and reload ───────────────────────────────
