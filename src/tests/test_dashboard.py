@@ -593,14 +593,16 @@ class TestMainWindowWiring(unittest.TestCase):
         self.assertIn("차트", w.dashboard_tab._message.text())
 
     def test_auto_update_always_runs(self):
-        """8.162: no 자동 갱신 check box; the 60 s timer runs from the start and a
+        """8.162: no 자동 갱신 check box; the per-minute timer runs from the start and a
         language switch's state (old ones with "auto_refresh" included) keeps it on."""
         import main
         from PyQt6.QtWidgets import QCheckBox
         w = main.MainWindow(initial_refresh=False, run_backup=False)
         self.addCleanup(w.close)
         self.assertTrue(w.global_auto_timer.isActive())
-        self.assertEqual(w.global_auto_timer.interval(), main.MainWindow.AUTO_REFRESH_MS)
+        # On the minute since 8.178: single-shot up to the next xx:00, never more than a minute and a second away.
+        self.assertTrue(w.global_auto_timer.isSingleShot())
+        self.assertLessEqual(w.global_auto_timer.interval(), main.MainWindow.AUTO_REFRESH_MS + 1000)
         self.assertFalse(hasattr(w, "auto_refresh_cb"))
         self.assertFalse(any("갱신" in cb.text() for cb in w._status_corner.findChildren(QCheckBox)))
         state = w.export_state()

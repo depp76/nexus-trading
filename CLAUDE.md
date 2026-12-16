@@ -122,7 +122,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Tests live in `src/tests/strategy/trend_following/` on synthetic price paths
   (`helpers.synthetic_dataset`).
 - **`src/main.py`** (~580 lines): `MainWindow` builds the five tabs, wires cross-tab
-  signals, owns the 60-second `global_auto_timer` (the only auto-refresh timer; always on since
+  signals, owns the 60-second `global_auto_timer` (the only auto-refresh timer; on the minute, at xx:00, since 2026-12-16 -- single-shot, re-armed by `ui.common.ms_to_next_minute`, docs/ui.md 8.178; always on since
   2026-12-14 -- the "Auto Update" check box that stopped it was removed, docs/ui.md 8.162), the app stylesheet, and
   logging setup (root INFO; `app.log` gets INFO and above, the console WARNING and above).
 - **`src/ui/`**: `universe_tab.py` (`UniverseTab`), `history_tab.py` (`TradingHistoryTab`),
