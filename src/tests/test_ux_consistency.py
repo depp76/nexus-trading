@@ -285,7 +285,8 @@ class TestButtonOrderAndSizing(unittest.TestCase):
 
     def test_universe_signal_button_ends_the_toolbar(self):
         # 전략 신호 (strategies and conditions in one panel since 8.95; 신호 포착 sat
-        # before it until then, 8.64) right after the status filter, then the stretch.
+        # before it until then, 8.64) right after the status filter, then the ATR
+        # period combo (8.181), then the stretch.
         from ui.universe_tab import UniverseTab
         with patch("ui.universe_tab.safe_load_json", side_effect=lambda _p, default=None: default):
             tab = UniverseTab()
@@ -295,8 +296,11 @@ class TestButtonOrderAndSizing(unittest.TestCase):
         i = widgets.index(tab.signal_btn)
         self.assertEqual([w for w in widgets[:i] if w is not None][-1], tab.tg_filter_btn)
         self.assertFalse(hasattr(tab, "filters_btn"))                     # no separate 신호 포착 button
-        self.assertIsNotNone(items[i + 1].spacerItem())                  # the stretch comes after it
-        self.assertEqual(i + 2, bar.count())                              # nothing at the right end
+        # Then the ATR period combo after a group gap (docs/ui.md 8.181), the stretch, nothing more.
+        self.assertIsNotNone(items[i + 1].spacerItem())
+        self.assertIs(widgets[i + 2], tab.atr_period_combo)
+        self.assertIsNotNone(items[i + 3].spacerItem())                  # the stretch comes after it
+        self.assertEqual(i + 4, bar.count())                              # nothing at the right end
 
     def test_make_button_is_never_an_implicit_default(self):
         self.assertFalse(make_button("저장", "primary").autoDefault())

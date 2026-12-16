@@ -158,15 +158,16 @@ class TestAtrReviewCodex(unittest.TestCase):
             with self.subTest(ticker=ticker):
                 prev = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
                 item = {"ticker": ticker, "quote_day": day,
-                        "changes": {"reversal": {"date": day}, "atr": {"date": prev}}}
+                        "changes": {"reversal": {"date": day}, "atr": {"date": prev}, "atr14": {"date": prev}}}
                 at = lambda now: (lambda t, d: session_settled(t, d, now=now))  # noqa: E731
                 self.assertFalse(_reversal_due(item, at(before)))      # not final yet
                 self.assertTrue(_reversal_due(item, at(after)))
                 item["reversal_day"] = day                              # done once this session
                 self.assertFalse(_reversal_due(item, at(after)))
-                current = {**item, "reversal_day": None, "changes": {"reversal": {"date": day}, "atr": {"date": day}}}
+                current = {**item, "reversal_day": None, "changes": {"reversal": {"date": day}, "atr": {"date": day},
+                                                                   "atr14": {"date": day}}}
                 self.assertFalse(_reversal_due(current, at(after)))
-                no_atr = {**current, "changes": {"reversal": {"date": day}, "atr": None}}
+                no_atr = {**current, "changes": {"reversal": {"date": day}, "atr": None, "atr14": None}}
                 self.assertFalse(_reversal_due(no_atr, at(after)))
 
 
@@ -370,7 +371,7 @@ class TestAtrChartOpening(unittest.TestCase):
         host, make = _host(), []
         _open(host, "005930", make)
         _open(host, "005930", make)
-        self.assertEqual([t.args for t in make], [("005930", 1)])
+        self.assertEqual([t.args for t in make], [("005930", 1, 20)])
         dlg = host._atr_dialogs["005930"]
         self.assertTrue(dlg.isVisible())
         host._on_atr_history_loaded(TestAtrChart()._data(), "", "005930", 1)
@@ -402,6 +403,7 @@ def _host(atr_date="2025-12-31"):
             return thread
 
     host = Host()
+    host.table = MagicMock(atr_period=20)                  # the column's period (8.181)
     host.all_data = [{"ticker": "005930", "name": "삼성전자", "changes": {"atr": {"date": atr_date}}}]
     return host
 
@@ -431,7 +433,7 @@ class TestAtrChartReviewCodex(unittest.TestCase):
         _close(host._atr_dialogs["005930"])
         _open(host, "005930", made)
         dlg = host._atr_dialogs["005930"]
-        self.assertEqual([t.args for t in made], [("005930", 1), ("005930", 2)])
+        self.assertEqual([t.args for t in made], [("005930", 1, 20), ("005930", 2, 20)])
         host._on_atr_history_loaded(TestAtrChart()._data(), "", "005930", 2)
         host._on_atr_history_loaded(None, "first request failed", "005930", 1)
         self.assertIsInstance(dlg.chart._drawn, dict)

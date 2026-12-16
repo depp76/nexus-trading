@@ -15,6 +15,7 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QKeySequence
 from PyQt6 import sip
 
 from i18n import tr
+from data_fetcher import ATR_PERIOD, atr_key
 from ui.common import create_font, FONT_BODY, _EmptyHint
 from ui.delegates import IdentityDelegate, NoFocusDelegate, RangeBarDelegate, TrendDelegate
 from ui.universe_views import MARKETS, matches as view_matches
@@ -206,7 +207,7 @@ class StockTable(QTableWidget):
         (toggle_requested, user direction 2026-09-29), as does the context
         menu entry
       - MA chart: double-click or Enter/Return on a row (ma_chart_requested)
-      - ATR%(20) chart: double-click on a stock's ATR%(20) cell (atr_chart_requested, docs/ui.md 8.177)
+      - ATR% chart: double-click on a stock's ATR% cell (atr_chart_requested, docs/ui.md 8.177)
       - Delete: context menu, still confirmed by the caller (delete_requested)
       - AI Stock Report: context menu (ai_report_requested, unchanged)
       - Ctrl+C: copies the selected rows as TSV
@@ -215,7 +216,7 @@ class StockTable(QTableWidget):
     sort_cleared = pyqtSignal()        # a third click on the sorted column cleared the sort (docs/ui.md 8.168)
     ai_report_requested = pyqtSignal(str)  # emitted with the row's ticker (roadmap 2-1)
     ma_chart_requested = pyqtSignal(str)   # emitted with the row's ticker
-    atr_chart_requested = pyqtSignal(str)  # the row's ticker; a double-click on its ATR%(20) cell (8.177)
+    atr_chart_requested = pyqtSignal(str)  # the row's ticker; a double-click on its ATR% cell (8.177)
     delete_requested = pyqtSignal(str)     # emitted with the row's ticker
     toggle_requested = pyqtSignal(str)     # emitted with the row's ticker
 
@@ -228,6 +229,8 @@ class StockTable(QTableWidget):
         super().__init__()
         self.setColumnCount(len(COLUMNS))
         self.setHorizontalHeaderLabels([c.label for c in COLUMNS])
+        # The ATR% column's period, 14 or 20 sessions (the toolbar's choice, docs/ui.md 8.181).
+        self.atr_period = ATR_PERIOD
         # Table font: Malgun Gothic Semilight 9pt (set appropriate size to prevent text cutoff)
         self.setFont(create_font(FONT_BODY, style_name="Semilight"))
         # Same family as text cells (one app font); built once per table
@@ -601,7 +604,7 @@ class StockTable(QTableWidget):
 
     def _on_row_activated(self, index):
         """Double-click opens the MA chart (docs/ui.md 1.8), replacing the
-        old per-row 📈 button; on a stock's ATR%(20) cell it opens that
+        old per-row 📈 button; on a stock's ATR% cell it opens that
         figure's one-year chart instead (8.177). A cell without the figure
         (an index row, under a year of bars) still opens the MA chart."""
         data = self._row_identity(index.row())
@@ -663,7 +666,7 @@ class StockTable(QTableWidget):
                 text = item.text() if item else ""
                 bar = item.data(Qt.ItemDataRole.UserRole) if item is not None and not text else None
                 if isinstance(bar, dict) and "pos_label" in bar:
-                    # A bar cell (52W Range, ATR%(20)) has no text: its low / rank / high
+                    # A bar cell (52W Range, ATR%) has no text: its low / rank / high
                     # (code review fable 2026-12-15 UI 2).
                     text = f"{bar['low']} / {bar['pos_label']} / {bar['high']}"
                 cells.append(text)
@@ -1062,14 +1065,24 @@ class StockTable(QTableWidget):
             range_item = NumericItem("", -1.0)
         self.setItem(row, COL_RANGE52W, range_item)
 
+    def set_atr_period(self, period: int) -> None:
+        """Show the ATR% column for `period` sessions (14 or 20, docs/ui.md 8.181):
+        its header now; its cells at the next load_data, which the caller runs."""
+        self.atr_period = period
+        header = self.horizontalHeaderItem(COL_ATR)
+        if header is not None:
+            header.setText(f"ATR%({period})")
+
     def _set_atr_cell(self, row, item, changes):
-        """COL_ATR: where the ATR(20) / close of the latest settled session ranks in
+        """COL_ATR: where the ATR(period) / close of the latest settled session ranks in
         the last year (data.indicators.atr_percentile, docs/ui.md 8.167), drawn as
         the 52W Range bar: the year's lowest and highest ATR% at the ends, the
         marker and the middle label at the rank. A high rank is volatility, not a
         direction, so it is WARN, not PROFIT/LOSS; a low one faint. Sorts and
-        filters by the rank; no bar for index rows or without a year of bars."""
-        atr = None if item.get('is_index') else changes.get("atr")
+        filters by the rank; no bar for index rows or without a year of bars.
+        `atr_period` picks the figure (8.181): changes[atr_key(period)]."""
+        period = self.atr_period
+        atr = None if item.get('is_index') else changes.get(atr_key(period))
         if not atr:
             self.setItem(row, COL_ATR, NumericItem("", -1.0))
             return
@@ -1081,9 +1094,9 @@ class StockTable(QTableWidget):
             "pos": rank, "pos_label": f"{rank * 100:.0f}%", "color": color,
         })
         n, pct, day = atr.get("n", 0), atr["pct"], atr.get("date", "")
-        cell.setToolTip(tr(f"ATR(20) {pct:.2f}% ({day} 기준) · 최근 {n}거래일 중 {rank * 100:.0f}% 위치\n"
+        cell.setToolTip(tr(f"ATR({period}) {pct:.2f}% ({day} 기준) · 최근 {n}거래일 중 {rank * 100:.0f}% 위치\n"
                            f"1년 범위 {atr['low']:.2f}% ~ {atr['high']:.2f}%",
-                           f"ATR(20) {pct:.2f}% (as of {day}) · {rank * 100:.0f}% rank in the last {n} sessions\n"
+                           f"ATR({period}) {pct:.2f}% (as of {day}) · {rank * 100:.0f}% rank in the last {n} sessions\n"
                            f"Year's range {atr['low']:.2f}% to {atr['high']:.2f}%"))
         self.setItem(row, COL_ATR, cell)
 
