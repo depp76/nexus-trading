@@ -225,6 +225,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   and at the first tick of a new day; the start waits for DNS first, at most 180 s (`services/network.py`
   `wait_for_dns`: a LaunchDaemon starts before the Mac's network), and a retry after a load that failed without the
   network first forgets the data layer's remembered failures (`data/recovery.py` `forget_network_failures`);
+  "without the network" is asked before the load and after it, each DNS check waiting `DNS_CHECK_S` (10 s) at most in a
+  daemon thread, and `UniverseState.stop()` ends the start's wait at shutdown; index rows a load did not bring keep their
+  previous row, and those with no row at all are asked again alone on the same schedule (`services/universe.py`
+  `missing_indices` / `load_indices`, `retry.missing_indices`; code review/codex.md, gemini.md 2026-12-17);
   `retry_status()` is in `/api/health`, `/api/universe` and the notice's `status`, shown in the page's footer; the index rows' PER / PBR summed after every load and
   tick, a switched-off market's from `refresh_index_members`, hourly; `_lock` over a load or tick, `_state_lock` over
   the fields `snapshot()` reads), `app.py` `create_app()` the routes (`/api/health`, `/api/login`, `/api/logout`,
