@@ -62,7 +62,9 @@ the SQLite online backup API) and `custom_settings.json` on every start (last 7 
 All source lives under `src/`. Runtime files (`.env`, `portfolio.db`, the cache/state JSON
 files, `app.log`, `archive/`) live at the repo root and are resolved through `src/paths.py`
 (absolute paths derived from the module location), so the app behaves the same from any
-working directory:
+working directory. Since 2026-12-17 `NEXUS_DATA_DIR` / `NEXUS_CACHE_DIR` / `NEXUS_LOG_DIR` / `NEXUS_HOLDOUT_DIR`
+(environment or `.env`; see `.env.example`) can move them out of the checkout, e.g. on the Mac mini server;
+unset, everything stays at the repo root (the test isolation moves those folders too). Run:
 
 ```powershell
 .\.venv\Scripts\python.exe src\main.py
@@ -353,7 +355,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   constant is used).
 - KIS (한국투자증권) Open API keys are **not** in this repo: `data/collectors/kis.py` reads
   `kis_appkey.txt`, `kis_secretkey.txt` and `kis_account.txt` (10 digits: 8-digit CANO plus
-  2-digit product code) from `KIS_KEY_PATH` (default `D:\Source Code\Trading MCP`). KIS calls
+  2-digit product code) from `KIS_KEY_PATH` (default `paths.KIS_KEY_DIR_DEFAULT`: `D:\Source Code\Trading MCP` on
+  Windows, `~/.config/nexus-trading/kis` elsewhere). KIS calls
   fail without that folder. The issued access token is cached in plain text in
   `kis_token_cache.json` (gitignored).
 - VKOSPI comes from the KRX Open API's derivative-index daily service

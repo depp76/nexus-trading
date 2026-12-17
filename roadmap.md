@@ -51,7 +51,8 @@
 src/
 ├── main.py                # PyQt6 진입점 + MainWindow (헤더·국기 언어 선택·자동 갱신 타이머)
 ├── i18n.py                # tr("한국어", "English"), 화면 언어 저장/불러오기
-├── paths.py                # 경로 상수 (cwd 무관)
+├── paths.py                # 경로 상수 (cwd 무관); NEXUS_DATA_DIR·CACHE_DIR·LOG_DIR·HOLDOUT_DIR로 데이터 폴더 분리 (2026-12-17)
+├── fonts.py                # OS별 한글 글꼴 목록 (Windows 맑은 고딕 Semilight, macOS Apple SD Gothic Neo; Qt-free)
 ├── data_fetcher.py          # data/ 재노출 파사드 (데이터 접근 전용)
 ├── trade_db.py               # SQLite (portfolio.db, WAL): trades, asset_records
 ├── gemini_helper.py            # Gemini 종목 리포트
@@ -406,6 +407,7 @@ src/
 | 2026-12-16 | **DART 표시 폭 고정**(사용자 결정, docs/ui.md 8.180): DART 표시가 상태에 따라 0~121px이라 왼쪽의 `최근 갱신`이 수집 진행마다 움직이던 것. 가장 긴 문구 폭으로 고정(`label_samples`, 언어별). 테스트 2개. |
 | 2026-12-16 | **ATR 기간 선택 14일 · 20일**(사용자 지시, docs/ui.md 8.181): ATR 계산(TR · Wilder 평활 · ÷ 종가) 검토 결과 바꿀 것 없음, 1년 구간 앞쪽에 첫 ATR 영향이 남는 점만 기록. Universe 툴바 드롭다운으로 열 · 범위 조건 · 더블클릭 차트의 기간을 고른다(`atr_period` 저장). 두 기간을 함께 계산(`atr`, `atr14`)해 바꿀 때 새 요청 없음. 이전 캐시 행은 틱에서 한 번 다시 계산. 테스트 9개. |
 | 2026-12-16 | **ATR 기간 선택 리뷰 반영**(code review/codex.md, docs/ui.md 8.181): 다시 읽기 실패 때 이전 변화값 유지 · 다음 틱 재시도, 확정 뒤에만 `reversal_day` 기록, 두 기간이 일봉 확정 판정 한 번(`atr_percentiles`), 실패한 차트 다시 요청 가능(`loading`), 불러오는 중 문구에 기간, 저장값 `14.0`을 정수로. 테스트 6개. |
+| 2026-12-17 | **맥미니 서버 이전 사전 정리**(사용자 지시, 브랜치 `feature/server-migration-prep`): (1) `requirements.txt`에 직접 import하는 `urllib3`·`python-dateutil` 고정(그동안 requests·pandas의 전이 의존성; `python-dotenv`는 첫 커밋부터 있었음). (2) `paths.py`: `NEXUS_DATA_DIR`(DB·설정·상태 JSON·archive·reports), `NEXUS_CACHE_DIR`(기본 `<data>/cache`), `NEXUS_LOG_DIR`·`NEXUS_HOLDOUT_DIR`(기본 `<data>`)를 환경 변수, 없으면 `.env`에서 읽음 — 하나도 없으면 지금처럼 저장소 최상위. `ensure_runtime_dirs()`(main.py·tools/dart_sync.py 시작 시), KIS 키 폴더 기본값 `paths.KIS_KEY_DIR_DEFAULT`(Windows는 기존 경로, 그 밖은 `~/.config/nexus-trading/kis`), 자동 백업 문구 경로를 데이터 폴더 기준으로, pre-commit 훅이 macOS venv(`.venv/bin/python`)도 찾음. 테스트 격리(conftest·`subprocess_isolation`)가 저장소 밖 NEXUS_* 폴더도 임시 폴더로 옮김(외부 폴더를 지정한 실행에서 그 폴더에 쓴 파일 0개 확인). `.env.example`에 Windows·macOS 예시. (3) `src/fonts.py`: Qt 위젯·QSS·matplotlib 글꼴을 OS별로 한곳에서(Windows 그대로, macOS Apple SD Gothic Neo → AppleGothic, Linux Noto Sans CJK KR; `PREFERRED_FAMILIES`로 웹폰트 통일 대비). 맥미니 테스트의 DejaVu Sans 글리프 경고 1,000여 건 대응. (4) pytest 마커 `ui`: 테스트마다 QWidget 생성 여부를 기록해 638개(67개 파일)에 표시, 서버 배포 검사는 `pytest -m "not ui"`(TESTING.md 1절). 테스트 삭제·약화 없음. 검증: pytest 2,622 통과(Windows), `-m "not ui"` 1,974 통과(그 실행에서 위젯 생성 0), `-m ui` 648 통과, ruff 0건. |
 | 2026-12-12 | **WTI 선물 표 이름 · 제목**(사용자 지시, docs/ui.md 8.151): 코드 · 인도월을 Yahoo와 대조해 이상 없음 확인. 종목명을 `WTI 2027-01` 형태로, 제목을 "선물 가격"으로(괄호 설명 없이). 테스트 1개. |
 | 2026-12-12 | **달러 인덱스 이평 차트 빈 구간**(사용자 보고): Yahoo(FDR)가 `DX-Y.NYB`의 일요일 · 미국 휴일을 가격 없는 행으로 보내 종가선 · RSI가 매주 끊기고 SMA20/60/200은 전 구간 비어 있었음. `_load_ohlcv_window`가 종가 없는 행을 버림. 테스트 1개. |
 | 2026-12-11 | **Dashboard 시장 지표 열 맞춤**(사용자 지시, docs/ui.md 8.140): 한국 · 미국의 같은 성격 지표(지수 · 변동성 · 통화 · 금리)를 같은 열에, 상승 비율 · 프로그램은 수급 묶음으로, DOW는 대표 지수로. 11칸이지만 폭 1,646px 안. |
