@@ -1,0 +1,211 @@
+// The Trading Universe table (src/ui/universe_table.py StockTable, column spec
+// src/ui/universe_columns.py COLUMNS): the same columns, numbers and heat colors; the groups
+// (GROUP_START_COLS) are a divider line on their first column's left, no header row.
+// Read-only in this first web version (roadmap 4-1 step 2).
+import { useMemo } from "react";
+import { AgGridReact } from "ag-grid-react";
+import {
+  AllCommunityModule,
+  ModuleRegistry,
+  themeQuartz,
+  type CellClassParams,
+  type CellStyle,
+  type ColDef,
+  type ValueFormatterParams,
+  type ValueGetterParams,
+} from "ag-grid-community";
+import type { Row } from "../api";
+import * as T from "../theme";
+import { atrBar, BarCell, IdentityCell, rangeBar, TrendCell } from "./cells";
+import {
+  capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
+} from "./format";
+
+ModuleRegistry.registerModules([AllCommunityModule]);
+
+const gridTheme = themeQuartz.withParams({
+  backgroundColor: T.SURFACE,
+  oddRowBackgroundColor: T.ZEBRA,
+  foregroundColor: T.TEXT,
+  headerBackgroundColor: T.HDR_BG,
+  headerTextColor: T.TEXT_MUTED,
+  borderColor: T.LINE_GROUP,
+  rowBorder: { color: T.LINE_GRID },
+  columnBorder: { color: T.LINE_GRID },
+  headerColumnBorder: { color: T.LINE_GRID },
+  selectedRowBackgroundColor: T.ACCENT_BG,
+  rowHoverColor: "rgba(196, 184, 241, 0.08)",
+  accentColor: T.ACCENT,
+  fontFamily: T.FONT_FAMILY,
+  fontSize: 12,
+  headerFontSize: 12,
+  headerFontWeight: 600,
+  rowHeight: 28,
+  headerHeight: 26,
+  cellHorizontalPadding: 6,
+  spacing: 4,
+  wrapperBorderRadius: 0,
+});
+
+const NUM: CellStyle = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
+const EMPTY = { color: T.TEXT_EMPTY };
+
+function num(v: unknown): number | null {
+  return v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v);
+}
+
+/** A change column (Chg, 1W..6M): text, PROFIT/LOSS color and heat by its scale. */
+function changeCol(field: string, header: string, scale: number, width = 58): ColDef<Row> {
+  return {
+    colId: field,
+    headerName: header,
+    width,
+    minWidth: width,
+    valueGetter: (p: ValueGetterParams<Row>) => num(p.data?.changes?.[field]),
+    valueFormatter: (p: ValueFormatterParams<Row, number | null>) =>
+      p.value === null || p.value === undefined ? "-" : changeText(p.value, modeOf(p.data!)),
+    cellStyle: (p: CellClassParams<Row, number | null>) => {
+      const v = p.value;
+      if (v === null || v === undefined) return { ...NUM, ...EMPTY };
+      const bg = changeBg(v, scale, modeOf(p.data!));
+      return { ...NUM, color: T.fgFor(v), ...(bg ? { backgroundColor: bg } : {}) };
+    },
+  };
+}
+
+/** MA20 / MA60 Div: price / MA x 100, heat around 100. */
+function divCol(field: string, header: string): ColDef<Row> {
+  return {
+    colId: field,
+    headerName: header,
+    width: 76,
+    minWidth: 76,
+    valueGetter: (p) => {
+      const v = num(p.data?.changes?.[field]);
+      return v === null || v === 0 ? null : v;
+    },
+    valueFormatter: (p) => (p.value === null || p.value === undefined ? "-" : `${(p.value as number).toFixed(1)}%`),
+    cellStyle: (p: CellClassParams<Row, number | null>) => {
+      if (p.value === null || p.value === undefined) return { ...NUM, ...EMPTY };
+      const diff = p.value - 100;
+      const bg = T.heatmapBg(diff, 20);
+      return { ...NUM, color: T.fgFor(diff), ...(bg ? { backgroundColor: bg } : {}) };
+    },
+  };
+}
+
+/** tPER / fPER / tPBR / fPBR / Beta. */
+function ratioCol(field: string, header: string, text: (v: number) => string,
+                  color?: (v: number) => string): ColDef<Row> {
+  return {
+    colId: field,
+    headerName: header,
+    width: 54,
+    minWidth: 54,
+    valueGetter: (p) => (field === "beta" && p.data?.is_index ? null : num(p.data?.[field])),
+    valueFormatter: (p) => (p.value === null || p.value === undefined ? "-" : text(p.value as number)),
+    cellStyle: (p: CellClassParams<Row, number | null>) => {
+      if (p.value === null || p.value === undefined) return { ...NUM, ...EMPTY };
+      return { ...NUM, color: color && !p.data?.is_index ? color(p.value) : T.TEXT };
+    },
+  };
+}
+
+function groupStart(col: ColDef<Row>): ColDef<Row> {
+  return { ...col, cellClass: "group-start", headerClass: "group-start" };
+}
+
+export function columnDefs(atrPeriod: number): ColDef<Row>[] {
+  return [
+    {
+      colId: "identity",
+      headerName: "종목 / 코드",
+      minWidth: 150,
+      flex: 2.4,
+      pinned: "left",
+      valueGetter: (p) => p.data?.name || p.data?.ticker,
+      getQuickFilterText: (p) => identitySearchText(p.data),
+      cellRenderer: IdentityCell,
+    },
+    groupStart({
+      colId: "cap",
+      headerName: "시총",
+      width: 80,
+      valueGetter: (p) => capEok(p.data!),
+      valueFormatter: (p) => capText(p.data!),
+      cellStyle: (p) => (p.value === null ? { ...NUM, ...EMPTY } : NUM),
+    }),
+    ratioCol("trailing_per", "tPER", (v) => v.toFixed(1), perColor),
+    ratioCol("forward_per", "fPER", (v) => v.toFixed(1)),
+    ratioCol("trailing_pbr", "tPBR", pbrText, pbrColor),
+    ratioCol("forward_pbr", "fPBR", pbrText),
+    ratioCol("beta", "Beta", (v) => v.toFixed(2)),
+    groupStart({
+      colId: "atr",
+      headerName: `ATR%(${atrPeriod})`,
+      minWidth: 92,
+      flex: 1.1,
+      valueGetter: (p) => atrBar(p.data!, atrPeriod),
+      cellRenderer: BarCell,
+      comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
+    }),
+    {
+      colId: "range52w",
+      headerName: "52주 범위",
+      minWidth: 112,
+      flex: 1.4,
+      valueGetter: (p) => rangeBar(p.data!),
+      cellRenderer: BarCell,
+      comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
+    },
+    groupStart(divCol("ma20_div", "MA20 Div")),
+    divCol("ma60_div", "MA60 Div"),
+    groupStart({
+      colId: "price",
+      headerName: "가격",
+      width: 80,
+      valueGetter: (p) => priceValue(p.data!),
+      valueFormatter: (p) => priceText(p.data!),
+      cellStyle: NUM,
+    }),
+    changeCol("1d", "등락", 5),
+    groupStart(changeCol("1w", "1주", 10)),
+    changeCol("2w", "2주", 10),
+    changeCol("1m", "1개월", 10),
+    changeCol("3m", "3개월", 10),
+    changeCol("6m", "6개월", 10),
+    groupStart({
+      colId: "trend",
+      headerName: "추세",
+      minWidth: 80,
+      flex: 1,
+      valueGetter: (p) => num(p.data?.changes?.["6m"]) ?? -Infinity,
+      cellRenderer: TrendCell,
+    }),
+  ];
+}
+
+export default function UniverseTable(props: {
+  rows: Row[];
+  atrPeriod: number;
+  quickFilter: string;
+  onOpenChart: (row: Row) => void;
+}) {
+  const cols = useMemo(() => columnDefs(props.atrPeriod), [props.atrPeriod]);
+  return (
+    <div className="grid-wrap">
+      <AgGridReact<Row>
+        theme={gridTheme}
+        rowData={props.rows}
+        columnDefs={cols}
+        getRowId={(p) => p.data.ticker}
+        defaultColDef={{ sortable: true, resizable: true, suppressMovable: true, sortingOrder: ["desc", "asc", null] }}
+        quickFilterText={props.quickFilter}
+        animateRows={false}
+        suppressCellFocus={false}
+        onRowDoubleClicked={(e) => e.data && props.onOpenChart(e.data)}
+        overlayNoRowsTemplate="표시할 종목이 없습니다"
+      />
+    </div>
+  );
+}

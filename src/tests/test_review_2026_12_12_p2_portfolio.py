@@ -68,8 +68,8 @@ class TestGeminiFailureIsAnError(unittest.TestCase):
 class TestThreadsGoThroughData(unittest.TestCase):
 
     def test_no_third_party_data_library_in_the_threads(self):
-        import threads.chart_threads as chart
-        import threads.universe_threads as universe
+        import services.chart as chart            # the threads' work since 2026-12-17
+        import services.universe as universe
         for mod in (chart, universe):
             src = inspect.getsource(mod)
             self.assertNotIn("FinanceDataReader", src)

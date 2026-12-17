@@ -1,0 +1,206 @@
+"""server/app.py — create_app(): the web server's routes, WebSocket and minute loop.
+
+- GET  /api/health             no login: is the server up, has the Universe loaded
+- POST /api/login {password}   sets the session cookie; POST /api/logout clears it
+- GET  /api/session            200 with a valid session, else 401 (what the page asks when its
+                               WebSocket drops: log in again, or just reconnect)
+- GET  /api/universe           the rows, their version and when they changed
+- GET  /api/chart?ticker=&market=[&variant=]   one stock's MA chart (services.chart)
+- WS   /ws                     {"type": "universe", "version": n, "error": text} at the connect and
+                               whenever either changes (new rows, a failure, a recovery)
+- /                            the built frontend (web/dist) when it exists
+
+The minute loop (start_loop=True) runs the full load at start, then a quote
+refresh at every minute's :00, whether or not a browser is connected (user
+decision 2026-12-17, roadmap 4-1), each in a worker thread so the server keeps
+answering; beside it the members of the switched-off index markets are fetched when
+due (UniverseState.refresh_index_members). Everything but /api/health and /api/login
+needs the session cookie. Identical chart requests under way at once share one load.
+"""
+import asyncio
+import contextlib
+import datetime as _dt
+import logging
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from server.auth import COOKIE, SESSION_SECONDS, Auth
+from server.jsonable import frame_columns, to_jsonable
+from server.state import UniverseState
+
+logger = logging.getLogger(__name__)
+
+
+def seconds_to_next_minute(now: _dt.datetime) -> float:
+    """Seconds until the next minute's :00 (the desktop's tick, docs/ui.md 8.178)."""
+    nxt = (now + _dt.timedelta(minutes=1)).replace(second=0, microsecond=0)
+    return max(0.0, (nxt - now).total_seconds())
+
+
+class _Login(BaseModel):
+    password: str
+
+
+class Hub:
+    """The open WebSockets; broadcast() sends to all of them at once and drops the ones
+    that fail or do not take the message within `send_timeout` seconds: one stalled
+    connection used to hold back the others' notice and the next minute's refresh
+    (code review/codex.md 2026-12-17). A dropped browser reconnects and is told the
+    version then, so it misses nothing but the notices in between."""
+    def __init__(self, send_timeout: float = 5.0):
+        self.sockets: set[WebSocket] = set()
+        self.send_timeout = send_timeout
+
+    async def _send(self, ws: WebSocket, message: dict) -> None:
+        try:
+            await asyncio.wait_for(ws.send_json(message), self.send_timeout)
+        except Exception:
+            # boundary: a closed or stalled browser must not stop the others' notice.
+            self.sockets.discard(ws)
+            with contextlib.suppress(Exception):     # kept broad: the socket is given up either way
+                await asyncio.wait_for(ws.close(), 1.0)
+
+    async def broadcast(self, message: dict) -> None:
+        await asyncio.gather(*(self._send(ws, message) for ws in list(self.sockets)))
+
+
+def create_app(state: UniverseState | None = None, auth: Auth | None = None,
+               start_loop: bool = True, static_dir: str | None = None,
+               secure_cookie: bool | None = None) -> FastAPI:
+    state = state or UniverseState()
+    auth = auth or Auth()
+    hub = Hub()
+    if secure_cookie is None:
+        secure_cookie = os.environ.get("NEXUS_WEB_SECURE_COOKIE", "") == "1"
+
+    announced: list = [None]
+
+    async def run_and_announce(step) -> None:
+        """Run a state step in a worker thread, then tell the browsers when the rows'
+        version or the error text is not what they were last told: a failure and a
+        recovery are announced too, not only new rows."""
+        try:
+            await asyncio.to_thread(step)
+        except Exception:
+            # boundary: services never raise; a bug must not end the loop.
+            logger.exception("Universe update failed")
+            return
+        notice = state.notice()
+        if notice != announced[0]:
+            announced[0] = notice
+            await hub.broadcast(notice)
+
+    async def minute_loop() -> None:
+        members: asyncio.Task | None = None
+        try:
+            await run_and_announce(state.full_load)
+            while True:
+                # Beside the tick, not in it: the members of two markets take longer than a minute's refresh may.
+                if members is None or members.done():
+                    members = asyncio.create_task(run_and_announce(state.refresh_index_members))
+                await asyncio.sleep(seconds_to_next_minute(_dt.datetime.now()))
+                await run_and_announce(state.tick)
+        finally:
+            if members is not None:
+                members.cancel()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if not auth.enabled:
+            logger.warning("NEXUS_WEB_PASSWORD is not set: nobody can log in")
+        task = asyncio.create_task(minute_loop()) if start_loop else None
+        _app.state.loop_task = task
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(title="Nexus Trading", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.universe = state
+    app.state.hub = hub
+    app.state.run_and_announce = run_and_announce
+
+    charts: dict[tuple, asyncio.Future] = {}
+
+    async def load_chart(key: tuple):
+        """services.chart.load_stock_chart(*key); requests for the same stock, market and
+        variant that arrive while one is loading wait for that one (two devices opening a
+        chart asked every source twice). Nothing is kept once it has answered: the next
+        request reads the prices and the held buys again."""
+        from services.chart import load_stock_chart
+        task = charts.get(key)
+        if task is None:
+            task = charts[key] = asyncio.ensure_future(asyncio.to_thread(load_stock_chart, *key))
+            task.add_done_callback(lambda _done: charts.pop(key, None))
+        return await asyncio.shield(task)
+
+    def require_session(request: Request) -> None:
+        if not auth.valid(request.cookies.get(COOKIE)):
+            raise HTTPException(status_code=401, detail="login required")
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "loaded": state.loaded, "version": state.version}
+
+    @app.post("/api/login")
+    def login(body: _Login, response: Response):
+        if not auth.check_password(body.password):
+            raise HTTPException(status_code=401, detail="wrong password")
+        response.set_cookie(COOKIE, auth.new_session(), max_age=SESSION_SECONDS, httponly=True,
+                            samesite="strict", secure=secure_cookie)
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(response: Response):
+        # The attributes the login set: a browser may keep a Secure cookie otherwise.
+        response.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=secure_cookie)
+        return {"ok": True}
+
+    @app.get("/api/session")
+    def session(request: Request):
+        require_session(request)
+        return {"ok": True}
+
+    @app.get("/api/universe")
+    def universe(request: Request):
+        require_session(request)
+        return JSONResponse(to_jsonable(state.snapshot()))
+
+    @app.get("/api/chart")
+    async def chart(request: Request, ticker: str, market: str, variant: str | None = None):
+        require_session(request)
+        got = await load_chart((ticker, market, variant))
+        return JSONResponse({"ticker": ticker, "market": market, "error": got.error,
+                             "frame": frame_columns(got.df), "side": to_jsonable(got.side),
+                             "overlays": to_jsonable(got.overlays), "buys": to_jsonable(got.buys)})
+
+    @app.websocket("/ws")
+    async def ws(socket: WebSocket):
+        await socket.accept()
+        if not auth.valid(socket.cookies.get(COOKIE)):
+            # After the accept: a close before it is an HTTP 403 to the handshake, and
+            # the browser sees code 1006, not this one (code review 2026-12-17).
+            await socket.close(code=4401)
+            return
+        hub.sockets.add(socket)
+        try:
+            await socket.send_json(state.notice())
+            while True:
+                await socket.receive_text()          # the browser sends nothing; this waits for its close
+        except WebSocketDisconnect:
+            pass
+        finally:
+            hub.sockets.discard(socket)
+
+    if static_dir and os.path.isdir(static_dir):
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")
+
+    return app

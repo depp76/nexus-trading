@@ -177,7 +177,7 @@ class TestIndicesRunAlongsideMarkets(unittest.TestCase):
         t.market_loaded.connect(lambda part, rows: loaded.append(part))
         t.failed.connect(lambda reason, parts: failed.append(parts))
         with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=slow_indices), \
-             patch("threads.universe_threads.fetch_market_data", side_effect=market):
+             patch("services.universe.fetch_market_data", side_effect=market):
             t.run()
         self.assertEqual([x["ticker"] for x in done[0]], ["^KS11", "KOSPI", "KOSDAQ"])   # indices first
         self.assertEqual(done[0][0]["market"], "Index")
@@ -191,9 +191,9 @@ class TestIndicesRunAlongsideMarkets(unittest.TestCase):
         t.finished_all.connect(done.append)
         t.failed.connect(lambda reason, parts: failed.append(parts))
         with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=RuntimeError("down")), \
-             patch("threads.universe_threads.fetch_market_data",
+             patch("services.universe.fetch_market_data",
                    side_effect=lambda m, n, cb: [{"ticker": m, "market": m}]), \
-             self.assertLogs("threads.universe_threads", level="WARNING"):
+             self.assertLogs("services.universe", level="WARNING"):
             t.run()
         self.assertEqual([x["ticker"] for x in done[0]], ["KOSPI", "KOSDAQ"])
         self.assertEqual(failed, [["Indices"]])

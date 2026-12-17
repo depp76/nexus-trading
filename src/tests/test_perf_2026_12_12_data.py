@@ -260,7 +260,7 @@ class TestIndexMembersAtOnce(unittest.TestCase):
         got = {}
         t = ut.IndexMembersThread(["NASDAQ 100", "S&P500"])
         t.finished_all.connect(got.update)
-        with patch.object(ut, "fetch_index_members", side_effect=members):
+        with patch("services.universe.fetch_index_members", side_effect=members):
             t.run()
         self.assertEqual(got, {"NASDAQ 100": [{"ticker": "AAPL"}], "S&P500": []})
 
@@ -351,7 +351,7 @@ class TestLightweightTickAtOnce(unittest.TestCase):
         def pulse(rows):
             next(r for r in rows if r["ticker"] == "^KS11")["pulse"] = {"part": 1}
             raise RuntimeError("bug")
-        with self.assertLogs("threads.universe_threads", "WARNING") as logs:
+        with self.assertLogs("services.universe", "WARNING") as logs:
             got = self._run(_lightweight_rows(), attach_market_pulse=pulse)
         self.assertNotIn("error", got)
         self.assertEqual({r["ticker"]: r for r in got["data"]}["^KS11"]["pulse"], {"part": 1})
@@ -503,6 +503,7 @@ class TestStockMaAtOnce(unittest.TestCase):
     def test_investor_flows_beside_the_price_frame(self):
         from data import history
         from threads import chart_threads as ct
+        from services import chart as cs     # the work since 2026-12-17
         import data_fetcher
         meet = _together(2)
         seen = {}
@@ -518,11 +519,11 @@ class TestStockMaAtOnce(unittest.TestCase):
         got = {}
         t = ct.StockMaThread("005930", "Samsung", "KOSPI")
         t.finished.connect(lambda *args: got.update(args=args))
-        with patch.object(ct, "fetch_stock_ma_multi", side_effect=frame), \
-                patch.object(ct, "attach_market_index", side_effect=lambda df, m: df), \
+        with patch.object(cs, "fetch_stock_ma_multi", side_effect=frame), \
+                patch.object(cs, "attach_market_index", side_effect=lambda df, m: df), \
                 patch.object(data_fetcher, "fetch_investor_trend", side_effect=flows), \
-                patch.object(ct, "stock_chart_overlays", return_value=[]), \
-                patch.object(ct, "held_buys", return_value=[]):
+                patch.object(cs, "stock_chart_overlays", return_value=[]), \
+                patch.object(cs, "held_buys", return_value=[]):
             t.run()
         self.assertEqual(got["args"][3], "")
         self.assertEqual(got["args"][4], [{"date": "2026-01-05"}])
@@ -530,20 +531,21 @@ class TestStockMaAtOnce(unittest.TestCase):
 
     def test_a_failed_side_fetch_is_still_the_chart_s_error(self):
         from threads import chart_threads as ct
+        from services import chart as cs     # the work since 2026-12-17
         import data_fetcher
         got = {}
         t = ct.StockMaThread("005930", "Samsung", "KOSPI")
         t.finished.connect(lambda *args: got.update(args=args))
-        with patch.object(ct, "fetch_stock_ma_multi", return_value=(_frame([1.0]), None)), \
-                patch.object(ct, "attach_market_index", side_effect=lambda df, m: df), \
+        with patch.object(cs, "fetch_stock_ma_multi", return_value=(_frame([1.0]), None)), \
+                patch.object(cs, "attach_market_index", side_effect=lambda df, m: df), \
                 patch.object(data_fetcher, "fetch_investor_trend", side_effect=RuntimeError("flows")):
             t.run()
         self.assertIsNone(got["args"][2])
         self.assertEqual(got["args"][3], "flows")
 
     def test_no_side_data_for_other_markets(self):
-        from threads import chart_threads as ct
-        self.assertEqual(ct.StockMaThread("AAPL", "Apple", "NASDAQ 100")._side_data(), [])
+        from services import chart as cs
+        self.assertEqual(cs.side_data("AAPL", "NASDAQ 100"), [])
 
 
 # --- yahoo.fetch_us_stock_data_bulk ------------------------------------------------------

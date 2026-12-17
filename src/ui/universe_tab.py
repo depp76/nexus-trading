@@ -55,7 +55,7 @@ from threads.universe_threads import (
 from threads.strategy_threads import SignalPicksThread, CANCELLED_MESSAGE
 from strategy import signal_api
 from ui.universe_table import StockTable
-from ui.index_valuation import INDEX_MEMBERS, MIN_MEMBERS, apply_index_valuation, member_count
+from services.index_valuation import INDEX_MEMBERS, MIN_MEMBERS, apply_index_valuation, member_count
 from ui.heat_legend import HeatLegend
 from ui.filter_popups import SignalPanel
 from ui.universe_views import (

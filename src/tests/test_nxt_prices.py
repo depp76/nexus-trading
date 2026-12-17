@@ -76,10 +76,10 @@ class TestCallersAskForNxt(unittest.TestCase):
     def test_universe_asks_for_nxt(self):
         import inspect
         from data import market
-        from threads import universe_threads
+        from services import universe as universe_service
         # Since the codex review of 2026-12-07 the Universe asks for the whole quote (the
         # NXT price with the KRX price beside it); since 8.102 through data.quotes.
-        self.assertIn("get_kr_quotes(kr_tickers, nxt=True)", inspect.getsource(universe_threads))
+        self.assertIn("get_kr_quotes(kr_tickers, nxt=True)", inspect.getsource(universe_service))  # services.universe since 2026-12-17
         # The universe build, a single added stock and an off market's index members (8.131).
         self.assertEqual(inspect.getsource(market).count("nxt=True"), 3)
 

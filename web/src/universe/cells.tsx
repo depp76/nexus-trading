@@ -1,0 +1,96 @@
+// The Universe's drawn cells, ported from src/ui/delegates.py: the identity cell (name + faint
+// "ticker · market"), the 52W Range / ATR% bars and the Trend polyline.
+import type { CustomCellRendererProps } from "ag-grid-react";
+import type { Row } from "../api";
+import { FLAT, LOSS, PROFIT, TEXT, TEXT_FAINT, WARN } from "../theme";
+import { marketLabel, modeOf, priceValue, rangeEndText } from "./format";
+
+export function IdentityCell({ data }: CustomCellRendererProps<Row>) {
+  if (!data) return null;
+  const meta = (data.signal_tag as string) || `${data.ticker} · ${marketLabel(data.market)}`;
+  return (
+    <span className="identity">
+      <span className="identity-name">{data.name || data.ticker}</span>
+      <span className="identity-meta">{meta}</span>
+    </span>
+  );
+}
+
+export interface BarData { low: string; high: string; pos: number; posLabel: string; color: string }
+
+function Bar({ bar }: { bar: BarData }) {
+  const pos = Math.max(0, Math.min(1, bar.pos));
+  return (
+    <span className="bar">
+      <span className="bar-track">
+        <span className="bar-marker" style={{ left: `${pos * 100}%`, background: bar.color }} />
+      </span>
+      <span className="bar-labels">
+        <span>{bar.low}</span>
+        <span style={{ color: bar.color }}>{bar.posLabel}</span>
+        <span>{bar.high}</span>
+      </span>
+    </span>
+  );
+}
+
+/** RangeBarDelegate's data for the 52W Range (universe_table._set_range_cell); null without a range. */
+export function rangeBar(row: Row): BarData | null {
+  const ch = row.changes || {};
+  const low = Number(ch["52w_low"]) || 0;
+  const high = Number(ch["52w_high"]) || 0;
+  if (!(high > low && low > 0)) return null;
+  const pos = Math.max(0, Math.min(1, (priceValue(row) - low) / (high - low)));
+  const color = pos > 0.8 ? PROFIT : pos < 0.25 ? LOSS : FLAT;
+  return { low: rangeEndText(low, row), high: rangeEndText(high, row), pos, posLabel: `${(pos * 100).toFixed(0)}%`, color };
+}
+
+type Atr = { rank: number; low: number; high: number; pct: number; n?: number; date?: string };
+
+/** The ATR% rank bar (universe_table._set_atr_cell); `period` 14 or 20. */
+export function atrBar(row: Row, period: number): BarData | null {
+  if (row.is_index) return null;
+  const key = period === 20 ? "atr" : `atr${period}`;
+  const atr = (row.changes || {})[key] as Atr | undefined;
+  if (!atr) return null;
+  const rank = Math.max(0, Math.min(1, Number(atr.rank)));
+  const color = rank >= 0.8 ? WARN : rank <= 0.2 ? TEXT_FAINT : TEXT;
+  return { low: `${atr.low.toFixed(1)}%`, high: `${atr.high.toFixed(1)}%`, pos: rank, posLabel: `${(rank * 100).toFixed(0)}%`, color };
+}
+
+export function BarCell({ value }: CustomCellRendererProps<Row, BarData | null>) {
+  return value ? <Bar bar={value} /> : null;
+}
+
+/** universe_table.trend_path: the price 6M / 3M / 1M / 2W / 1W ago and now, from the readings. */
+export function trendPath(row: Row): { points: (number | null)[]; color: string } {
+  const ch = row.changes || {};
+  const readings = ["1w", "2w", "1m", "3m", "6m"].map((k) => (ch[k] === undefined || ch[k] === null ? null : Number(ch[k])));
+  const mode = modeOf(row);
+  const back = (r: number | null) => (r === null ? null : mode !== "pct" ? -r : r > -100 ? 1 / (1 + r / 100) : null);
+  const past = [...readings].reverse().map(back);
+  const now = mode === "pct" ? 1 : 0;
+  const known = readings.filter((r): r is number => r !== null);
+  return {
+    points: [...past, past.some((p) => p !== null) ? now : null],
+    color: known.length && known[known.length - 1] >= 0 ? PROFIT : LOSS,
+  };
+}
+
+export function TrendCell({ data }: CustomCellRendererProps<Row>) {
+  if (!data) return null;
+  const { points, color } = trendPath(data);
+  const pts = points.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] !== null);
+  if (pts.length < 2) return null;
+  const W = 64, H = 18, n = points.length;
+  const values = pts.map((p) => p[1]);
+  const lo = Math.min(...values), hi = Math.max(...values), span = hi - lo;
+  const d = pts
+    .map(([i, v], k) => `${k ? "L" : "M"}${((W * i) / (n - 1)).toFixed(1)},${(H - (span ? (v - lo) / span : 0.5) * H).toFixed(1)}`)
+    .join(" ");
+  return (
+    <svg className="trend" viewBox={`-1 -1 ${W + 2} ${H + 2}`} preserveAspectRatio="none">
+      <path d={d} fill="none" stroke={color} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}

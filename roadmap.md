@@ -70,9 +70,13 @@ src/
 │   ├── ma_chart.py / strategy_check_section.py
 │   └── dialogs/                         # index_ma·stock_ma·trade_edit·trade_history·assets_graph·holdings_summary·
 │                                        #   assets_report·stock_report·variant_picker·trend_conditions·strategy_trades
-├── threads/                       # fetch_threads.py, realtime.py, strategy_threads.py
+├── services/                      # Qt 없는 작업 함수, 데스크톱 스레드와 웹 서버 공용 (2026-12-17~): universe.py, chart.py
+├── server/                        # FastAPI 웹 서버 (2026-12-17~): app.py, state.py, auth.py, jsonable.py — python -m server
+├── threads/                       # fetch_threads.py, realtime.py, strategy_threads.py (services/ 호출 · 시그널 전달)
 └── tests/                          # pytest (네트워크 없음), tests/strategy/trend_following/
 ```
+
+`web/` (저장소 최상위, 2026-12-17~): React + TypeScript + Vite 프론트엔드 — AG Grid(Universe 표) · ECharts(MA 차트). `npm run build` → `web/dist`, 서버가 `/`에서 제공.
 
 옛 전략 계층(rebalance·ma_cross·첫 trend_following)은 2026-09-28에 삭제했고(git `070f639` 이전), 지금의
 `strategy/trend_following/`은 2026-09-28 이후 스펙에서 새로 만든 것이다.
@@ -81,18 +85,25 @@ src/
 
 ## 4. 장기 개선 (3개월+)
 
-### 4-1. 아키텍처 — 웹 앱 전환 검토
+### 4-1. 아키텍처 — 웹 앱 전환 (2026-12-17 결정: B안 착수)
 
-**현황**: PyQt6 데스크톱 앱 (단일 머신 의존)  
-**방향 옵션**:
+**방향(사용자 결정, 2026-12-17)**: 맥미니에서 창 없이 백그라운드로 도는 서버 + 브라우저 화면. Fable 5.2 검토(NiceGUI 시험 구현 권장)를 보고
+사용자가 **B안(FastAPI 백엔드 + TypeScript 프론트엔드)으로 바로** 가기로 결정.
 
-| 옵션 | 기술 | 장점 | 단점 |
-|------|------|------|------|
-| A. 유지 | PyQt6 | 현행 자산 재사용 | 멀티 디바이스 불가 |
-| B. 웹 프론트 | FastAPI + React | 모바일 접근 가능 | 재작성 비용 큼 |
-| C. 경량 웹 | Streamlit / Dash | Python 자산 재사용 | 커스터마이징 제한 |
+| 항목 | 결정 |
+|---|---|
+| 백엔드 | Python 유지 — `data/`, `portfolio/`, `strategy/`, `trade_db.py`(약 2.8만 줄)와 Qt 없는 테스트 그대로. FastAPI, 60초 자동 갱신(접속자가 없어도), WebSocket 푸시, 앱 로그인 |
+| 프론트엔드 | React + TypeScript (Vite) + AG Grid + ECharts. 화면은 지금과 최대한 같게, 구현 결과를 보고 수정 |
+| 실행 | macOS `launchd` LaunchDaemon(로그인 없이 부팅 시 시작, 꺼지면 재시작), `pmset` 잠자기 끔 · 정전 후 자동 켜짐, **FileVault 끔** |
+| 접속 | Tailscale 안에서만(포트 포워딩 · Funnel 없음), 서버는 `127.0.0.1` + `tailscale serve` |
+| 데이터 | **DB 원본은 맥미니만**. 네트워크 공유로 두 기기가 같은 DB를 열지 않음. 전환 중에는 데스크톱이 쓰고 웹은 사본을 읽음 |
+| 모바일 | 우선 고려하지 않음(필요해지면 모바일 화면을 따로) |
+| 데스크톱 앱 | 모든 화면이 옮겨지면 `src/ui`, `src/threads`, `main.py`, PyQt 삭제 |
 
-> **권장**: 단기~중기는 PyQt6 유지. 장기적으로 FastAPI 백엔드 + React 프론트엔드 검토.
+**단계**:
+1. **서버 핵심(공통)** — QThread 본문을 Qt 없는 `src/services/`로(스레드는 호출 · 시그널 전달만), `QSettings` 값(언어, Trading History 원금 · 입출금)을 파일 · DB로, FastAPI 서버 · 예약 작업 · WebSocket · 로그인, launchd · Tailscale. *진행 중: 2026-12-17 `services/universe.py` · `services/chart.py`, 서버 뼈대 `src/server/`(로그인 · Universe · MA 차트 API · WebSocket · 매분 갱신). 남은 것: QSettings 이전, launchd · Tailscale.* 2단계 시험 구현 착수(2026-12-17): `web/`의 읽기 전용 Universe 표 + MA 차트.
+2. **B 시험 구현(1~2주)** — 읽기 전용 Universe 표 + MA 차트 하나를 맥미니에 띄워 모양 · 조작감 확인.
+3. **화면별 이전** — 기록 · 장부 화면이 웹으로 넘어가는 날 맥미니 DB가 유일한 원본. 전부 옮긴 뒤 데스크톱 삭제.
 
 ---
 
@@ -163,7 +174,7 @@ src/
 | 3-6 | 다크 모드 | 낮음 | 낮음 | ⭐ 낮음 | 제외 (2026-08-29 구현 후 사용자 요청으로 철회) |
 | 4-4 | 백테스트 UI | 중 | 높음 | ⭐ 낮음 | 부분 (2026-09-28 Strategy 탭 Trend Following 리서치: 스코어카드·NAV 차트·이벤트 스터디) |
 | UI | UI 일관성·명세 (`docs/ui.md` 8장) | 중 | 중간 | — | ✅ 완료 (2026-10-25, 열 그룹 토글만 미정 — 2026-09-19 사용자 결정으로 삭제됐던 기능) |
-| 4-1 | 웹 전환 | 높음 | 매우 높음 | ⭐ 낮음 | 미착수 |
+| 4-1 | 웹 전환 (B안: FastAPI + TypeScript, 맥미니) | 높음 | 매우 높음 | ⭐⭐⭐ 높음 | 진행 중 (2026-12-17 1단계 착수) |
 | 4-2 | 클라우드 동기화 | 중 | 높음 | ⭐ 낮음 | 미착수 |
 | 6-1 | 동작 버그 5건 (로깅·타이머 이중화·UI 프리즈·경로·키 생성) | 높음 | 낮음 | — | ✅ 완료 |
 | 6-3a | CLAUDE.md / AGENTS.md 현행화 | 높음 | 낮음 | — | ✅ 완료 |
@@ -410,6 +421,10 @@ src/
 | 2026-12-17 | **맥미니 서버 이전 사전 정리**(사용자 지시, 브랜치 `feature/server-migration-prep`): (1) `requirements.txt`에 직접 import하는 `urllib3`·`python-dateutil` 고정(그동안 requests·pandas의 전이 의존성; `python-dotenv`는 첫 커밋부터 있었음). (2) `paths.py`: `NEXUS_DATA_DIR`(DB·설정·상태 JSON·archive·reports), `NEXUS_CACHE_DIR`(기본 `<data>/cache`), `NEXUS_LOG_DIR`·`NEXUS_HOLDOUT_DIR`(기본 `<data>`)를 환경 변수, 없으면 `.env`에서 읽음 — 하나도 없으면 지금처럼 저장소 최상위. `ensure_runtime_dirs()`(main.py·tools/dart_sync.py 시작 시), KIS 키 폴더 기본값 `paths.KIS_KEY_DIR_DEFAULT`(Windows는 기존 경로, 그 밖은 `~/.config/nexus-trading/kis`), 자동 백업 문구 경로를 데이터 폴더 기준으로, pre-commit 훅이 macOS venv(`.venv/bin/python`)도 찾음. 테스트 격리(conftest·`subprocess_isolation`)가 저장소 밖 NEXUS_* 폴더도 임시 폴더로 옮김(외부 폴더를 지정한 실행에서 그 폴더에 쓴 파일 0개 확인). `.env.example`에 Windows·macOS 예시. (3) `src/fonts.py`: Qt 위젯·QSS·matplotlib 글꼴을 OS별로 한곳에서(Windows 그대로, macOS Apple SD Gothic Neo → AppleGothic, Linux Noto Sans CJK KR; `PREFERRED_FAMILIES`로 웹폰트 통일 대비). 맥미니 테스트의 DejaVu Sans 글리프 경고 1,000여 건 대응. (4) pytest 마커 `ui`: 테스트마다 QWidget 생성 여부를 기록해 638개(67개 파일)에 표시, 서버 배포 검사는 `pytest -m "not ui"`(TESTING.md 1절). 테스트 삭제·약화 없음. 검증: pytest 2,622 통과(Windows), `-m "not ui"` 1,974 통과(그 실행에서 위젯 생성 0), `-m ui` 648 통과, ruff 0건. |
 | 2026-12-17 | **서버 이전 사전 정리: Codex 리뷰 반영**(`code review/codex.md` P0 4건, 모두 재현 후 수정; 1인용 앱 · 가정용 서버 기준 실제 심각도는 P2~P3): (1) **DART 수집 잠금이 캐시 폴더가 아니라 DB를 따름** — 같은 `dart.db`를 쓰면서 `NEXUS_CACHE_DIR`만 다른 두 수집이 각자 잠금을 얻어 둘째가 첫째의 `running` 행을 interrupted로 닫던 것. `data/dart/lock.py` `lock_path_for(db_path)` = DB 폴더의 `cache/dart/sync.lock`(환경 변수가 없으면 지금과 같은 `<저장소>/cache/dart/sync.lock`), `run_sync` · `vacuum` 공용. (2) **`.env`의 `${NEXUS_DATA_DIR}` 참조** — dotenv가 파일 값으로 먼저 치환해, 프로세스 환경 변수로 데이터 폴더를 바꿔도 홀드아웃 원장이 파일의 폴더로 가던 것. `dotenv_values(interpolate=False)`로 읽고 `paths._expand`가 네 변수끼리의 참조를 실제 적용 값(환경 변수 → `.env`)으로 풀며, 정의되지 않은 변수(`${VAR:-기본값}` 꼴 포함)는 `${NAME}`이라는 폴더를 만드는 대신 시작 시 `ValueError`. (3) **테스트 실행이 실제 `.env`를 열지 않음** — `paths`가 import 시 파일 전체(키 포함)를 파싱한 뒤 네 줄만 남기던 것(키가 `os.environ` · 로그로 나간 적은 없음). conftest와 `subprocess_isolation`(`child_env` · `isolate`)이 첫 `import paths` 전에 `NEXUS_SKIP_ENV_FILE=1`을 두고, 그러면 `paths`는 `.env`를 읽지 않음(TESTING.md 4절). (4) **macOS 권한** — `ensure_runtime_dirs()`가 Windows 밖에서 새 폴더를 0700으로, KIS 토큰 파일은 `save_json_cache(private=True)`로 0600(기존 0644 파일 · 남은 .tmp도 다음 저장에서 0600). 이미 있는 폴더의 권한은 바꾸지 않음(`.env.example`에 `chmod 700` 안내). Windows 동작은 네 건 모두 그대로. 테스트 `tests/test_review_2026_12_17_codex.py` 18개(수정 전 코드에서 15개 실패 확인; POSIX 권한 비트 1개는 Windows에서 플랫폼 조건으로 건너뛰며 맥미니에서 실행됨 — 같은 내용을 `os.makedirs` · `os.open`에 넘긴 mode로 Windows에서도 확인). 검증: pytest 2,639 통과 · 1 건너뜀(Windows), `-m "not ui"` 1,991 통과 · 1 건너뜀, ruff 0건. |
 | 2026-12-17 | **Strategy KPI 카드 배지 높이 고정**(맥미니 확인 결과, 브랜치 `fix/kpi-badge-height`): macOS(offscreen)에서 `TestNothingMovesAfterARun`이 실패 — 결과가 오면 KPI 행이 77→80px로 커져 아래 목표 카드 · 차트 · 결과 탭이 2~3px 밀림. 원인은 `KpiCard`의 배지: 숨긴 채 자리만 남기던 빈 배지와 글(`✓ 목표 충족` · `✕ 1.0 미만`)이 들어간 배지의 높이가 다르고, Apple SD Gothic Neo에 없는 ✓ · ✕가 더 높은 대체 글꼴로 줄 높이를 정함. Windows에서 통과한 것은 Windows offscreen 플랫폼에 글꼴이 하나도 없어(`QFontDatabase.families()` 0개) 카드에 여유가 있었기 때문(그 상태에서도 카드 높이 힌트는 59→57px로 달라졌음). macOS offscreen은 화면(cocoa)과 같은 CoreText 글꼴을 쓰므로 실제 화면에서도 같은 원인으로 밀린다고 판단해 레이아웃을 고침: `ui/common.py` `KpiCard._reserve_badge_height()`가 배지 높이를 `BADGE_RULER`(✓✕ · 한글 · 영문 · 숫자)의 높이로 고정(폭은 그대로 글 기준), 스타일 · 글꼴이 바뀌면 다시 잼. 테스트는 약화하지 않았고, `test_ux_consistency.py` `test_card_height_does_not_follow_the_badge`를 더함(수정 전 Windows에서도 57≠55로 실패 확인). Windows 화면의 카드 높이는 그대로(Malgun Gothic 71px). `QT_QPA_PLATFORM=windows`로 Malgun · 굴림 · Arial · Noto Sans KR · 바탕을 넣어 봐도 통과. TESTING.md 1절에 Windows offscreen의 글꼴 없음을 기록. |
+| 2026-12-17 | **웹 전환 4-1 결정 · 1단계 착수: `services/universe.py`**(사용자 결정, 브랜치 `feature/web-server`): 4-1을 B안(FastAPI + TypeScript, 맥미니 백그라운드 서버, Tailscale)으로 정하고 결정 사항(데스크톱 최종 삭제, DB 원본 맥미니, 모바일 보류, FileVault 끔, 상시 자동 갱신, 지금과 같은 화면)을 기록. 첫 작업으로 `threads/universe_threads.py`의 본문을 Qt 없는 `src/services/universe.py`로 옮김 — `load_universe` · `index_members` · `refresh_quotes`(60초 갱신) · `fetch_single` · `atr_chart` · `validate_ticker`, 진행 상황은 시그널 대신 콜백. 스레드 6개는 함수를 불러 시그널로 넘기기만 하고, 도우미는 재노출해 호출부 그대로. 코드는 옮기기만 함(동작 변경 없음). 테스트의 patch 대상 · 로거 이름 · 소스 검사 대상을 새 모듈로 옮김(검사 내용은 그대로), `tests/test_services_qt_free.py`(services가 PyQt · ui · threads · `data.*`를 import하지 않음, import해도 Qt가 로드되지 않음, 콜백 · 반환값 동작) 6개. |
+| 2026-12-17 | **웹 전환 1단계: MA 차트 분리 · FastAPI 서버 뼈대**(사용자 지시, 브랜치 `feature/web-server`): (1) `StockMaThread`의 작업을 `services/chart.py` `load_stock_chart()` → `StockChart`로(동작 변경 없음, 테스트 patch 대상 이동). (2) `src/server/` — `python -m server`(src/에서, 기본 127.0.0.1:8765): `UniverseState`가 서버의 유일한 Universe 행(시작 시 전체 로드, 매분 00초 `refresh_quotes`, 접속자 없어도; 앞 갱신이 안 끝났으면 건너뜀, 실패한 부분은 이전 행 유지), API `/api/health` · `/api/login` · `/api/logout` · `/api/universe` · `/api/chart`, WebSocket `/ws`(바뀔 때마다 version 알림), 비밀번호 하나(`NEXUS_WEB_PASSWORD`) + HMAC 서명 세션 쿠키(외부 패키지 없음), NaN 없는 JSON, `paths.SERVER_LOG_FILE`, `web/dist`가 있으면 정적 제공. requirements에 fastapi · uvicorn · websockets, dev에 httpx 고정. `.env.example`에 `NEXUS_WEB_*`. 테스트 `tests/test_server.py` 14개(서버가 Qt를 로드하지 않음 포함). 실제 실행 확인(Windows): 첫 전체 로드 약 20초에 1,216행, 삼성전자 MA 차트 2,451봉 · 투자자 60일 · 전략 선 2 · 보유 매수 1, 로그인 없이 401, 1분 뒤 갱신으로 version 증가. |
+| 2026-12-17 | **웹 전환 2단계 시험 구현: `web/` 프론트엔드**(사용자 지시, 브랜치 `feature/web-server`): React 19 + TypeScript + Vite, AG Grid 37(Community), ECharts 6, 버전 고정(`package-lock.json`). 로그인 화면 → Trading Universe 표(데스크톱 `COLUMNS`와 같은 19열 · 순서 · 폭, 그룹 경계 세로선, 행 높이 28, Soft Slate 색 · 히트맵 공식 `heatmap_bg` · 숫자 형식 · tPER/tPBR 색 · 52주 범위 / ATR% 막대 · 추세 꺾은선을 그대로 옮김, 검색 · ATR 기간 14/20, 정렬, 종목 열 고정) → 행 두 번 누르면 MA 차트 창(종가 · MA20/60/200 · 시장지수 · 돌파 채널 토글, 거래량 · 이격도 · RSI 패널 3:1:1:1, 보유 매수 별, 기간 1개월~전체 · 1년으로 열림, 공통 십자선 · 휠 확대, 월 시작에만 yy.mm). 서버 WebSocket 알림을 받으면 행을 다시 받음. 차트 코드는 처음 열 때 불러옴. 실제 확인(Windows, Chrome): 1,216행 표시 · 삼성전자 · SK하이닉스 차트, 콘솔 오류 없음. 아직 없음: 지수 행의 PER/PBR(데스크톱 화면 쪽 계산), 시장 선택, 전략 신호, 필터, 한/영 전환, 다른 탭. |
+| 2026-12-17 | **웹 서버 · 화면 코드 리뷰 반영**(`code review/codex.md` 13건 · `code review/gemini.md` 9건, 브랜치 `feature/web-server`): **인증** — 세션 서명 키를 `NEXUS_WEB_SECRET`과 비밀번호에서 만들어 비밀번호를 바꾸거나 지우면 이전 쿠키가 무효, 만료 시각은 ASCII 숫자만(유니코드 숫자 쿠키의 500), 로그아웃 쿠키에 로그인과 같은 속성, `/ws`는 accept 뒤 4401로 닫음(accept 전 close는 HTTP 403이라 브라우저가 무한 재연결), `GET /api/session` 추가. **상태** — `UniverseState`에 `_state_lock`(`snapshot()`이 한 묶음으로 읽음), 전체 로드 재실행(행이 없으면 매분, 일부 실패 시 10분 뒤, 날짜가 바뀐 첫 tick — 데스크톱 `auto_update_tick`과 같게), 로드 오류와 tick 오류를 따로 보관(tick 성공이 로드 오류를 지우지 않음), 전부 실패한 로드는 행 · 갱신 시각을 그대로 둠. **지수 PER/PBR** — `ui/index_valuation.py`를 `services/index_valuation.py`로 옮기고(`ui` 쪽은 재노출) 로드 · tick 뒤에 적용, 꺼진 시장(S&P500 · NASDAQ 100) 구성 종목은 `refresh_index_members`로 1시간마다(실패 시 10분 뒤). **알림** — WebSocket 알림에 `error`를 실어 실패 · 복구도 전달(버전은 행이 바뀔 때만 오름), 소켓별 5초 제한으로 동시에 보내고 막힌 소켓은 끊음, lifespan 종료 시 루프 태스크를 await. **차트 · 시작** — 같은 종목 · 시장 · 전략의 진행 중 차트 요청은 한 번만 조회(결과는 보관하지 않음), 서버 시작 시 `trade_db.init_db()`(`prepare_data`). **테스트 격리** — `SECRET_ENV`에 `NEXUS_WEB_PASSWORD` · `NEXUS_WEB_SECRET`. **화면(`web/`)** — 요청 순서 관리 `requests.ts`(로그아웃 · 401 뒤의 늦은 응답과 뒤바뀐 응답을 버림, 로그아웃 시 표 · 차트 상태 삭제), 첫 조회 오류 시 오류 · 다시 시도 · 5초 자동 재시도, 로그인 화면의 비밀번호 오류 / 연결 오류 구분, WebSocket 4401 또는 `/api/session` 401에서 재연결 중단, 종목 코드 검색, 기간 시작일 `chart/period.ts`(3월 31일의 1개월이 3월 3일부터 시작하던 문제 · 시간대 혼용), 미국 시총 `usd_market_cap` 우선, 상태 갱신 함수 안의 `load()` 제거. vitest 5.1.2 추가(`npm test`, 16개). 기존 테스트 변경 1건: `/ws` 첫 메시지 기대값에 `"error": ""` 추가(알림 형식이 바뀜). 새 테스트 `tests/test_review_2026_12_17_web.py` 26개. 남은 것: 화면 컴포넌트 테스트는 아직 없음(순수 함수만), 서버는 `portfolio.db` 자동 백업(`AutoBackupThread`)을 하지 않음, 서버의 시장은 KOSPI · KOSDAQ 고정. |
 | 2026-12-12 | **WTI 선물 표 이름 · 제목**(사용자 지시, docs/ui.md 8.151): 코드 · 인도월을 Yahoo와 대조해 이상 없음 확인. 종목명을 `WTI 2027-01` 형태로, 제목을 "선물 가격"으로(괄호 설명 없이). 테스트 1개. |
 | 2026-12-12 | **달러 인덱스 이평 차트 빈 구간**(사용자 보고): Yahoo(FDR)가 `DX-Y.NYB`의 일요일 · 미국 휴일을 가격 없는 행으로 보내 종가선 · RSI가 매주 끊기고 SMA20/60/200은 전 구간 비어 있었음. `_load_ohlcv_window`가 종가 없는 행을 버림. 테스트 1개. |
 | 2026-12-11 | **Dashboard 시장 지표 열 맞춤**(사용자 지시, docs/ui.md 8.140): 한국 · 미국의 같은 성격 지표(지수 · 변동성 · 통화 · 금리)를 같은 열에, 상승 비율 · 프로그램은 수급 묶음으로, DOW는 대표 지수로. 11칸이지만 폭 1,646px 안. |

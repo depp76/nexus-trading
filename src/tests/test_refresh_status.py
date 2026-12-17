@@ -218,7 +218,7 @@ class TestFullRefreshFailure(unittest.TestCase):
         failures = []
         t.failed.connect(lambda reason, parts: failures.append((reason, parts)))
         with patch("data_fetcher.fetch_major_indices_as_stocks", return_value=[{"ticker": "^KS11"}]), \
-             patch("threads.universe_threads.fetch_market_data",
+             patch("services.universe.fetch_market_data",
                    side_effect=lambda m, n, cb: [{"ticker": "A"}] if m == "KOSPI" else []):
             t.run()
         self.assertEqual(failures, [("데이터 없음: KOSDAQ", ["KOSDAQ"])])
@@ -234,7 +234,7 @@ class TestFullRefreshFailure(unittest.TestCase):
         rows = {"NASDAQ 100": [{"ticker": "AAPL", "market": "NASDAQ 100"}],
                 "S&P500": [{"ticker": "AAPL", "market": "S&P500"}, {"ticker": "JPM", "market": "S&P500"}]}
         with patch("data_fetcher.fetch_major_indices_as_stocks") as indices, \
-             patch("threads.universe_threads.fetch_market_data",
+             patch("services.universe.fetch_market_data",
                    side_effect=lambda m, n, cb: asked.append(m) or rows[m]):
             t.run()
         indices.assert_not_called()
