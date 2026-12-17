@@ -5,7 +5,10 @@ second layer (a lost Tailscale device still needs the password). The password is
 NEXUS_WEB_PASSWORD (environment or .env). Unset, nobody can log in: the server
 still starts and says so in its log. A session is `<expiry>.<HMAC-SHA256>` signed
 with NEXUS_WEB_SECRET, or a random key per process (a restart then logs everyone
-out). No third-party dependency.
+out). The signing key is derived from that secret and the password, so a session
+ends when the password is changed, and none is valid while no password is set
+(code review/codex.md 2026-12-17: with the secret kept, an old cookie outlived the
+password). No third-party dependency.
 """
 import hashlib
 import hmac
@@ -22,7 +25,9 @@ class Auth:
                  clock=time.time):
         self._password = password if password is not None else os.environ.get("NEXUS_WEB_PASSWORD", "")
         key = secret if secret is not None else os.environ.get("NEXUS_WEB_SECRET", "")
-        self._key = key.encode("utf-8") if key else secrets.token_bytes(32)
+        base = key.encode("utf-8") if key else secrets.token_bytes(32)
+        # The password is part of the key: changing it ends every session.
+        self._key = hmac.new(base, b"nexus-session:" + self._password.encode("utf-8"), hashlib.sha256).digest()
         self._clock = clock
 
     @property
@@ -43,9 +48,13 @@ class Auth:
         return f"{expiry}.{self._sign(expiry)}"
 
     def valid(self, token: str | None) -> bool:
-        if not token or "." not in token:
+        if not self._password or not token or "." not in token:
             return False
         expiry, sig = token.split(".", 1)
-        if not expiry.isdigit() or not hmac.compare_digest(sig, self._sign(expiry)):
+        # ASCII digits only: str.isdigit() alone takes "\u00b2" or "\u0662", which _sign
+        # cannot encode (a 500 from one made-up cookie) and int() cannot always read.
+        if not (expiry.isascii() and expiry.isdigit() and sig.isascii()):
+            return False
+        if not hmac.compare_digest(sig, self._sign(expiry)):
             return False
         return int(expiry) > self._clock()

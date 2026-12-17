@@ -2,6 +2,8 @@
 
 - GET  /api/health             no login: is the server up, has the Universe loaded
 - POST /api/login {password}   sets the session cookie; POST /api/logout clears it
+- GET  /api/session            200 with a valid session, else 401 (what the page asks when its
+                               WebSocket drops: log in again, or just reconnect)
 - GET  /api/universe           the rows, their version and when they changed
 - GET  /api/chart?ticker=&market=[&variant=]   one stock's MA chart (services.chart)
 - WS   /ws                     {"type": "universe", "version": n} after every change
@@ -111,7 +113,13 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     @app.post("/api/logout")
     def logout(response: Response):
-        response.delete_cookie(COOKIE)
+        # The attributes the login set: a browser may keep a Secure cookie otherwise.
+        response.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=secure_cookie)
+        return {"ok": True}
+
+    @app.get("/api/session")
+    def session(request: Request):
+        require_session(request)
         return {"ok": True}
 
     @app.get("/api/universe")
@@ -130,10 +138,12 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
+        await socket.accept()
         if not auth.valid(socket.cookies.get(COOKIE)):
+            # After the accept: a close before it is an HTTP 403 to the handshake, and
+            # the browser sees code 1006, not this one (code review 2026-12-17).
             await socket.close(code=4401)
             return
-        await socket.accept()
         hub.sockets.add(socket)
         try:
             await socket.send_json({"type": "universe", "version": state.version})

@@ -11,7 +11,7 @@ import os
 
 # Environment variables the app reads secrets or account settings from.
 SECRET_ENV = ("DART_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL", "KRX_AUTH_KEY", "ECOS_API_KEY",
-              "KIS_KEY_PATH", "KIS_CMA_PRDT_CD")
+              "KIS_KEY_PATH", "KIS_CMA_PRDT_CD", "NEXUS_WEB_PASSWORD", "NEXUS_WEB_SECRET")
 
 
 _ORIGINAL_ROOTS: list = []
