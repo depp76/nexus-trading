@@ -114,7 +114,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         members: asyncio.Task | None = None
         try:
             # Said before the wait, not after it: a browser sees "waiting for the network".
-            state.set_network_wait(_dt.datetime.now())
+            state.set_network_wait(state.now())
             await announce()
             await run_and_announce(state.wait_for_network)
             await run_and_announce(state.full_load)
@@ -122,7 +122,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 # Beside the tick, not in it: the members of two markets take longer than a minute's refresh may.
                 if members is None or members.done():
                     members = asyncio.create_task(run_and_announce(state.refresh_index_members))
-                now = _dt.datetime.now()
+                # The state's clock, which set the retry's time: the wall clock beside a
+                # state on another one made every wake a retry that was not due.
+                now = state.now()
                 wait, retry = seconds_to_next_minute(now), state.seconds_to_retry(now)
                 if retry is not None and retry < wait:
                     # A retry before the next :00: wake for it (a hair late, so it is due then).
@@ -134,6 +136,8 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         finally:
             if members is not None:
                 members.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await members
 
     async def backup_loop() -> None:
         """The daily backup (04:30), asked at every minute's :00 like the Universe tick but
@@ -160,7 +164,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             yield
         finally:
             # SIGTERM (launchd's stop, `launchctl kickstart -k`) ends here through uvicorn:
-            # both loops are cancelled and awaited before the process goes.
+            # both loops are cancelled and awaited before the process goes. The wait for
+            # DNS is in a worker thread a cancel does not reach: it is told to end first.
+            state.stop()
             for t in (task, backup_task):
                 if t is not None:
                     t.cancel()

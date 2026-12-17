@@ -137,7 +137,7 @@ class TestRoutes(unittest.TestCase):
         self.assertEqual(self.client.get("/api/health").json(), {
             "ok": True, "loaded": True, "version": 4, "error": "",
             "retry": {"waiting_for_network": False, "waiting_since": None, "failures": 0, "failed_parts": [],
-                      "network_down": False, "next_retry_at": None}})
+                      "missing_indices": [], "network_down": False, "next_retry_at": None}})
 
     def test_universe_needs_the_login_and_gives_plain_json(self):
         self.assertEqual(self.client.get("/api/universe").status_code, 401)
