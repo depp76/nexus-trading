@@ -38,6 +38,8 @@ export type Row = Record<string, unknown> & {
   ticker: string;
   name?: string;
   market?: string;
+  /** The other markets of a name in two (AAPL in NASDAQ 100 and S&P500). */
+  also_in?: string[];
   price?: number;
   usd_price?: number;
   market_cap?: number;
@@ -109,6 +111,13 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticker }),
+    }),
+  /** The market toggles: the server saves them and loads a market switched on (docs/ui.md 2.1). */
+  setMarkets: (markets: string[]) =>
+    call<{ markets: string[] }>("/api/universe/markets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markets }),
     }),
   chart: (ticker: string, market: string) =>
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),

@@ -1,4 +1,5 @@
-"""services/highlights.py — the Universe rows' status (Held / Target), for the web server.
+"""services/highlights.py — the Universe rows' status (Held / Target) and the Universe's
+markets (`markets`, the page's toggles), for the web server.
 
 The desktop keeps a ticker's status in custom_settings.json `highlights` ({ticker: "On" |
 "Tg"}, docs/ui.md 1.7; "-" / absent = none) and cycles it from the identity cell's
@@ -92,3 +93,48 @@ def cycle_highlight(ticker: str) -> str:
         _write(data)
         logger.info("Universe status of %s -> %s", ticker, new)
         return new
+
+
+# --- The Trading Universe's markets (custom_settings.json `markets`) ---------------
+# The same key the desktop's market toggles save (UniverseTab.set_markets, docs/ui.md
+# 2.1): a list of market keys in display order; absent or "ALL" means the default.
+UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ", "NASDAQ 100", "S&P500")     # services.universe.UNIVERSE_MARKET_SIZES' order
+DEFAULT_MARKETS = ("KOSPI", "KOSDAQ")
+LEGACY_MARKET_KEYS = {"NASDAQ 150": "NASDAQ 100"}                   # ui.universe_views.LEGACY_MARKET_KEYS
+
+
+def clean_markets(raw) -> list:
+    """The known markets of `raw` in display order (legacy keys renamed); [] when none."""
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    given = {LEGACY_MARKET_KEYS.get(m, m) for m in raw if isinstance(m, str)}
+    return [m for m in UNIVERSE_MARKETS if m in given]
+
+
+def load_markets() -> tuple:
+    """The markets switched on; the default without the file, without the key or when
+    the file cannot be read (logged)."""
+    with _lock:
+        try:
+            picked = clean_markets(_read().get("markets"))
+        except (OSError, ValueError):
+            logger.warning("custom_settings.json unreadable: the default Universe markets", exc_info=True)
+            picked = []
+    return tuple(picked) or DEFAULT_MARKETS
+
+
+def save_markets(markets) -> tuple:
+    """Save the markets switched on (at least one known market, else ValueError) and
+    return them in display order. Raises OSError / ValueError when the file cannot be
+    read or written (nothing changed)."""
+    picked = clean_markets(markets)
+    if not picked:
+        raise ValueError("no known market")
+    with _lock:
+        data = _read()
+        data["markets"] = picked
+        _write(data)
+    logger.info("Universe markets -> %s", ", ".join(picked))
+    return tuple(picked)
