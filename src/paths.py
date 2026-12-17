@@ -153,6 +153,8 @@ DB_FILE = root_path("portfolio.db")
 
 # Per-tab state / caches
 CUSTOM_SETTINGS_FILE = root_path("custom_settings.json")
+# The UI language and Trading History's 예수금 (app_settings.py; QSettings until 2026-12-17).
+APP_SETTINGS_FILE = root_path("app_settings.json")
 UNIVERSE_CACHE_FILE = root_path("universe_cache.json")
 TRADING_RECORD_FILE = root_path("trading_record.json")
 VKOSPI_CACHE_FILE = root_path("vkospi_cache.json")

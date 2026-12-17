@@ -1,14 +1,13 @@
 """tests/test_review_2026_11_20_history.py — regression tests for the
 2026-11-20 reviews (review_codex.md #1-#4, review_agy.md C2/H6/H17/H18/M2/M4/
 M7/M12/M13) in the Trading History / KIS sync area. No network: every KIS and
-Yahoo call is patched; QSettings writes go to a temporary INI file."""
+Yahoo call is patched; settings writes go to the test's own app_settings.json."""
 import pytest
 import datetime as dt
 import json
 import math
 import os
 import sqlite3
-import tempfile
 import unittest
 
 import requests
@@ -16,9 +15,10 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QObject, QSettings, pyqtSignal  # noqa: E402
+from PyQt6.QtCore import QObject, pyqtSignal  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog  # noqa: E402
 
+import app_settings  # noqa: E402
 import i18n  # noqa: E402
 import trade_db  # noqa: E402
 from data.collectors import kis  # noqa: E402
@@ -41,7 +41,8 @@ def lot(key, ticker, buy_date, qty, price, name=None, market="KOSPI"):
 
 
 class _TabMixin(TempDBMixin):
-    """A TradingHistoryTab on a temp DB, prices never fetched, QSettings in a temp INI."""
+    """A TradingHistoryTab on a temp DB, prices never fetched, settings in the test's
+    own app_settings.json (conftest; QSettings in a temp INI until 2026-12-17)."""
 
     def _tab(self):
         from ui.history_tab import TradingHistoryTab
@@ -50,10 +51,6 @@ class _TabMixin(TempDBMixin):
         self.addCleanup(patcher.stop)
         tab = TradingHistoryTab()
         self.addCleanup(tab._settings_save_timer.stop)
-        ini = tempfile.NamedTemporaryFile(suffix=".ini", delete=False)
-        ini.close()
-        self.addCleanup(os.unlink, ini.name)
-        tab._settings = QSettings(ini.name, QSettings.Format.IniFormat)
         tab.load_from_db()
         return tab
 
@@ -432,12 +429,13 @@ class TestSettingsFlush(_TabMixin, unittest.TestCase):
         self.assertTrue(tab._settings_save_timer.isActive())
         tab.export_state()
         self.assertFalse(tab._settings_save_timer.isActive())
-        self.assertEqual(tab._settings.value("trading_history/deposit"), "1,234")
+        # The store is app_settings.json since 2026-12-17 (QSettings before; roadmap 4-1).
+        self.assertEqual(app_settings.get("trading_history/deposit"), "1,234")
 
     def test_nothing_written_without_a_pending_edit(self):
         tab = self._tab()
         tab.flush_pending_settings()
-        self.assertIsNone(tab._settings.value("trading_history/deposit"))
+        self.assertIsNone(app_settings.get("trading_history/deposit"))
 
 
 # ── review_agy H18 / M12-6: trade edit dialogs ──────────────────────────────

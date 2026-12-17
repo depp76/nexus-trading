@@ -88,7 +88,12 @@ _SCRIPT = textwrap.dedent(r'''
     print("STATE_KEPT", state(new) == before)
     print("NO_HANGUL", not any(han.search(s) for s in texts(new)))
     print("SAVED_EN", i18n.saved_language() == "en")
-    print("TEMP_INI_USED", os.path.isfile(_INI) and "language=en" in open(_INI, encoding="utf-8").read())
+    # The language is in app_settings.json since 2026-12-17 (the temp INI before): the
+    # child's own file, and nothing of it in the INI any more.
+    _SAVED = json.load(open(paths.APP_SETTINGS_FILE, encoding="utf-8"))
+    print("TEMP_FILE_USED", os.path.abspath(paths.APP_SETTINGS_FILE).lower().startswith(os.path.abspath(tmp).lower())
+          and _SAVED.get("ui/language") == "en"
+          and not (os.path.isfile(_INI) and "language=" in open(_INI, encoding="utf-8").read()))
     back = main.switch_language(new, "ko")
     for _ in range(3): app.processEvents()
     print("BACK_KO", any(s == "거래 추가" for s in texts(back)) and state(back) == before)
@@ -104,7 +109,7 @@ class TestLanguageSwitchWithoutRestart(unittest.TestCase):
             proc = subprocess.run([sys.executable, "-c", _SCRIPT, tmp, _SRC], cwd=_SRC, env=env,
                                   capture_output=True, text=True, encoding="utf-8", timeout=240)
         out = proc.stdout
-        for flag in ("ISOLATED", "LEGACY_JSON_ISOLATED", "RELOADED", "ONE_WINDOW", "STATE_KEPT", "NO_HANGUL", "SAVED_EN", "TEMP_INI_USED", "BACK_KO"):
+        for flag in ("ISOLATED", "LEGACY_JSON_ISOLATED", "RELOADED", "ONE_WINDOW", "STATE_KEPT", "NO_HANGUL", "SAVED_EN", "TEMP_FILE_USED", "BACK_KO"):
             self.assertIn(f"{flag} True", out, f"{flag} failed\n--- stdout\n{out}\n--- stderr\n{proc.stderr[-3000:]}")
 
 

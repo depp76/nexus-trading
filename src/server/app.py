@@ -14,7 +14,10 @@ The minute loop (start_loop=True) runs the full load at start, then a quote
 refresh at every minute's :00, whether or not a browser is connected (user
 decision 2026-12-17, roadmap 4-1), each in a worker thread so the server keeps
 answering; beside it the members of the switched-off index markets are fetched when
-due (UniverseState.refresh_index_members). Everything but /api/health and /api/login
+due (UniverseState.refresh_index_members). The backup loop beside it copies
+portfolio.db and the settings files once a day (services.backup.DailyBackup: at the
+minute tick of 04:30, and at the start only when the newest backup is older than 24
+hours; user decision 2026-12-17), in a worker thread too. Everything but /api/health and /api/login
 needs the session cookie. Identical chart requests under way at once share one load.
 """
 import asyncio
@@ -31,6 +34,7 @@ from pydantic import BaseModel
 from server.auth import COOKIE, SESSION_SECONDS, Auth
 from server.jsonable import frame_columns, to_jsonable
 from server.state import UniverseState
+from services.backup import DailyBackup
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +74,12 @@ class Hub:
 
 def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                start_loop: bool = True, static_dir: str | None = None,
-               secure_cookie: bool | None = None) -> FastAPI:
+               secure_cookie: bool | None = None, backup: DailyBackup | None = None,
+               clock=_dt.datetime.now) -> FastAPI:
+    """`backup` is the daily backup's schedule (a DailyBackup by default; it runs only
+    with start_loop) and `clock` the time its loop reads -- the tests pass their own."""
     state = state or UniverseState()
+    backup = backup or DailyBackup()
     auth = auth or Auth()
     hub = Hub()
     if secure_cookie is None:
@@ -108,19 +116,39 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             if members is not None:
                 members.cancel()
 
+    async def backup_loop() -> None:
+        """The daily backup (04:30), asked at every minute's :00 like the Universe tick but
+        in a task of its own: a slow load or tick does not delay it, nor it them. The copy runs in a worker
+        thread, so the server keeps answering; DailyBackup.run never raises."""
+        while True:
+            now = clock()
+            if backup.due(now):
+                await asyncio.to_thread(backup.run, now)
+                now = clock()                # the copy took time
+            # From the time that was checked, not a second reading: a day that turns between
+            # the two is then seen at the next minute's :00, not a minute after it.
+            await asyncio.sleep(seconds_to_next_minute(now))
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if not auth.enabled:
             logger.warning("NEXUS_WEB_PASSWORD is not set: nobody can log in")
         task = asyncio.create_task(minute_loop()) if start_loop else None
+        backup_task = asyncio.create_task(backup_loop()) if start_loop else None
         _app.state.loop_task = task
+        _app.state.backup_task = backup_task
         try:
             yield
         finally:
-            if task is not None:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            # SIGTERM (launchd's stop, `launchctl kickstart -k`) ends here through uvicorn:
+            # both loops are cancelled and awaited before the process goes.
+            for t in (task, backup_task):
+                if t is not None:
+                    t.cancel()
+            for t in (task, backup_task):
+                if t is not None:
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await t
 
     app = FastAPI(title="Nexus Trading", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.universe = state

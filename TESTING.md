@@ -69,10 +69,12 @@ A change is verified when **all** of these hold:
 - Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`, ...),
   never names on the `data_fetcher` facade.
 - `tests/conftest.py` gives every test temporary runtime files: it patches the names the code actually reads
-  (`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `threads.fetch_threads` backup
+  (`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `services.backup` backup
   paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)
   and replaces `QSettings` so `QSettings(org, app)` is a per-test INI file, not the registry
-  (`tests/test_isolation.py` checks all of it). **A module that gets a new runtime file adds its name there.**
+  (`tests/test_isolation.py` checks all of it). The UI language and Trading History's 예수금 are in
+  `paths.APP_SETTINGS_FILE` since 2026-12-17 (`app_settings.py` reads the path at call time, so the `paths.*` move
+  below covers it); only the splitter sizes and the one-time `qsettings_migration` still touch `QSettings`. **A module that gets a new runtime file adds its name there.**
   Since 2026-12-01 it also moves every `paths.*` runtime path (`.env` included) and every loaded app module's copy of one
   (an upper-case str / Path constant under the repo root outside `src/`, `_module_runtime_paths`) to the test's temporary folder, drops
   the secret environment variables and points `KIS_KEY_PATH` at an empty folder. Since 2026-12-17 it also sets

@@ -120,7 +120,7 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     (TempDBMixin); this is the net under a test that forgot to."""
     import paths
     import trade_db
-    import threads.fetch_threads as fetch_threads
+    import services.backup as backup_service
     import ui.universe_tab as universe_tab
     from tests.subprocess_isolation import SECRET_ENV, redirected_paths
     # Every paths.* runtime path, for the code that reads it at call time -- .env included,
@@ -163,11 +163,11 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))
     monkeypatch.setattr(universe_tab, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))
-    monkeypatch.setattr(fetch_threads, "DB_FILE", str(tmp_path / "portfolio.db"))
-    monkeypatch.setattr(fetch_threads, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))
-    monkeypatch.setattr(fetch_threads, "_AUTO_BACKUP_FILES",
-                        [str(tmp_path / "portfolio.db"), str(tmp_path / "custom_settings.json")])
-    monkeypatch.setattr(fetch_threads, "ARCHIVE_DIR", str(tmp_path / "archive"))
+    # The automatic backup (services.backup since 2026-12-17; threads.fetch_threads before).
+    monkeypatch.setattr(backup_service, "DB_FILE", str(tmp_path / "portfolio.db"))
+    monkeypatch.setattr(backup_service, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))
+    monkeypatch.setattr(backup_service, "ARCHIVE_DIR", str(tmp_path / "archive"))
+    monkeypatch.setattr(backup_service, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(paths, "HOLDOUT_LEDGER_FILE", str(tmp_path / "holdout_ledger.jsonl"))
     # Same for the Universe cache (2026-11-18: a Universe test's table render saved its one
     # fixture row over the real universe_cache.json).

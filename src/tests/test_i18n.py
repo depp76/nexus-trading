@@ -35,7 +35,7 @@ class TestTr(unittest.TestCase):
 
     def test_saved_language_ignores_garbage(self):
         class _S:
-            def value(self, *_a):
+            def get(self, *_a):          # the store is app_settings since 2026-12-17 (QSettings.value before)
                 return "xx"
         with patch.object(i18n, "_settings", return_value=_S()):
             self.assertEqual(i18n.saved_language(), "ko")

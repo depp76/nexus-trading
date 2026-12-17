@@ -21,8 +21,10 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QTableWidget, QHeaderView, QPushButton, QMessageBox, QDialog, QMenu,
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSettings, QTimer
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer
 
+import app_settings
+import qsettings_migration
 import trade_db
 from data_fetcher import is_kr_code
 
@@ -193,7 +195,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         self._kis_retry_timer.setInterval(_KIS_START_RETRY_MS)
         self._kis_retry_timer.timeout.connect(self._retry_startup_kis_sync)
         self._row_data: list = []   # (kind, rec) per visible table row
-        self._settings = QSettings("PortfolioManagement", "PortfolioManagement")
         self._settings_save_timer = QTimer(self)
         self._settings_save_timer.setSingleShot(True)
         self._settings_save_timer.setInterval(400)
@@ -207,34 +208,20 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         # This tab used to run its own QTimer on top of it (roadmap 6-1b).
         self._rt_price_thread = None
 
-    _SETTINGS_KEYS = ("principal", "deposit", "withdrawal", "cma", "cma_principal")
-    # QSettings scope the app shipped with before roadmap 6-2f; read once so the
-    # user does not lose the saved principal/deposit/withdrawal on upgrade.
-    _LEGACY_SETTINGS_SCOPE = ("MyCompany", "PortfolioManager")
-
-    def _migrate_legacy_settings(self):
-        if any(self._settings.value(f"trading_history/{k}", "") for k in self._SETTINGS_KEYS):
-            return
-        legacy = QSettings(*self._LEGACY_SETTINGS_SCOPE)
-        migrated = False
-        for k in self._SETTINGS_KEYS:
-            v = legacy.value(f"trading_history/{k}", "")
-            if v:
-                self._settings.setValue(f"trading_history/{k}", v)
-                migrated = True
-        if migrated:
-            logger.info("Migrated Trading History settings from legacy QSettings scope")
-
     def _load_settings(self):
-        self._migrate_legacy_settings()
+        """예수금 from app_settings.json (QSettings until 2026-12-17, roadmap 4-1). The
+        one-time copy of the old QSettings value -- the pre-6-2f scope's included --
+        is qsettings_migration's; main.py has run it already, this covers a tab built
+        without main.py."""
+        qsettings_migration.migrate()
         for key, edit in self._money_edits().items():
-            value = self._settings.value(f"trading_history/{key}", "")
+            value = app_settings.get(f"trading_history/{key}", "")
             if value and value != "-":
                 edit.setText(_fmt_amount_text(str(value)))
 
     def _money_edits(self) -> dict:
-        """QSettings key -> its field: 예수금 only since 2026-12-04 (the other
-        keys of _SETTINGS_KEYS stay in QSettings, unread; docs/ui.md 8.66)."""
+        """Settings key -> its field: 예수금 only since 2026-12-04 (principal,
+        withdrawal, cma and cma_principal are left in QSettings, unread; docs/ui.md 8.66)."""
         return {"deposit": self._deposit_lbl}
 
     # ---UI construction ---
@@ -374,7 +361,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     # the new language and carries this state over. Plain values only (the
     # ui classes themselves are re-imported).
     def export_state(self) -> dict:
-        # The rebuilt tab reads principal/deposit/withdrawal from QSettings, so
+        # The rebuilt tab reads 예수금 from app_settings.json, so
         # an edit still inside the 400 ms debounce is written first (review_agy H17).
         self.flush_pending_settings()
         return {"by_month": self._sort_by_date,
@@ -842,10 +829,9 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
 
     # ---Input handler ---
     def _flush_settings(self):
-        """Flush the money inputs to QSettings (called by debounce timer)."""
-        for key, edit in self._money_edits().items():
-            text = edit.text()
-            self._settings.setValue(f"trading_history/{key}", "" if text == "-" else text)
+        """Flush the money inputs to app_settings.json (called by debounce timer)."""
+        app_settings.update({f"trading_history/{key}": ("" if edit.text() == "-" else edit.text())
+                             for key, edit in self._money_edits().items()})
 
     def flush_pending_settings(self) -> None:
         """Write a debounced principal/deposit/withdrawal edit now (language
@@ -854,7 +840,6 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             return
         self._settings_save_timer.stop()
         self._flush_settings()
-        self._settings.sync()
 
     def _on_deposit_changed(self, *args, **kwargs):
         """KIS 조회 filled 예수금: save it (debounced) and recompute the summary."""
