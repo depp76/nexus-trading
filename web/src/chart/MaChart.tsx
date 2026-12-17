@@ -3,11 +3,14 @@
 // by toggle), volume, divergence (MA20 / MA60 Div around 100) and RSI(14) in fixed slots
 // (price 3 : 1 : 1 : 1), the held buys' stars, the period buttons (1Y on open), a shared
 // crosshair and wheel / drag zoom. Opens on close + divergence, as the desktop does.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts";
 import { api, LoginRequired, type Row, type StockChart } from "../api";
 import * as T from "../theme";
 import { startIndex } from "./period";
+
+// The 기업 정보 tab (DART, KOSPI / KOSDAQ stocks only), loaded the first time it opens.
+const CompanyInfo = lazy(() => import("./CompanyInfo"));
 
 const PERIODS: [string, number | null][] = [
   ["1개월", 1], ["3개월", 3], ["6개월", 6], ["1년", 12], ["3년", 36], ["5년", 60], ["10년", 120], ["전체", null],
@@ -131,6 +134,9 @@ export default function MaChart({ row, onClose, onLoginRequired }: {
   const [on, setOn] = useState<Set<string>>(new Set(["Close"]));
   const box = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
+  // 차트 | 기업 정보 for a KOSPI / KOSDAQ stock, as the desktop's StockMaDialog (docs/ui.md 8.34).
+  const hasInfo = !row.is_index && (row.market === "KOSPI" || row.market === "KOSDAQ");
+  const [page, setPage] = useState<"chart" | "info">("chart");
 
   useEffect(() => {
     let live = true;
@@ -154,6 +160,8 @@ export default function MaChart({ row, onClose, onLoginRequired }: {
   }, [chart, on, start]);
 
   useEffect(() => () => { inst.current?.dispose(); inst.current = null; }, []);
+  // The canvas was hidden behind the other tab: its size again when it shows.
+  useEffect(() => { if (page === "chart") inst.current?.resize(); }, [page]);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -173,10 +181,21 @@ export default function MaChart({ row, onClose, onLoginRequired }: {
         <div className="chart-head">
           <span className="chart-title">{row.name || row.ticker}</span>
           <span className="identity-meta">{row.ticker} · {row.market}</span>
+          {hasInfo && (
+            <span className="chart-pages">
+              <button className={page === "chart" ? "seg on" : "seg"} onClick={() => setPage("chart")}>차트</button>
+              <button className={page === "info" ? "seg on" : "seg"} onClick={() => setPage("info")}>기업 정보</button>
+            </span>
+          )}
           <span className="spacer" />
           <button className="close" onClick={onClose}>닫기</button>
         </div>
-        <div className="chart-tools">
+        {page === "info" && (
+          <Suspense fallback={<div className="chart-loading">불러오는 중...</div>}>
+            <CompanyInfo ticker={row.ticker} onLoginRequired={onLoginRequired} />
+          </Suspense>
+        )}
+        <div className="chart-tools" hidden={page !== "chart"}>
           {PERIODS.map(([label, months]) => (
             <button key={label} className={period === months ? "seg on" : "seg"} onClick={() => setPeriod(months)}>{label}</button>
           ))}
@@ -187,9 +206,9 @@ export default function MaChart({ row, onClose, onLoginRequired }: {
             </label>
           ))}
         </div>
-        {error && <div className="chart-error">{error}</div>}
-        {!chart && !error && <div className="chart-loading">불러오는 중...</div>}
-        <div ref={box} className="chart-canvas" />
+        {page === "chart" && error && <div className="chart-error">{error}</div>}
+        {page === "chart" && !chart && !error && <div className="chart-loading">불러오는 중...</div>}
+        <div ref={box} className="chart-canvas" hidden={page !== "chart"} />
       </div>
     </div>
   );

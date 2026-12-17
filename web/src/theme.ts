@@ -10,6 +10,9 @@ export const GRP_BG = "#46525f";
 export const TEXT = "#f0f2f6";
 export const TEXT_SUB = "#dce1e9";
 export const TEXT_MUTED = "#c6ceda";
+// Table header labels: TEXT_SUB, one step brighter than the desktop's TEXT_MUTED (QHeaderView), which
+// in the browser read as faint (user report 2026-12-17). styles.css --header-text is the same.
+export const HEADER_TEXT = "#dce1e9";
 export const TEXT_FAINT = "#afb9c6";
 export const TEXT_EMPTY = "#8592a3";
 export const LINE_STRONG = "#66768a";

@@ -3,7 +3,7 @@
 // 마감 갱신 of closed weeks that differ, the 입출금 장부 and the KIS cash check's rows. The
 // server computes the result (services/account.py AssetInputsJob, portfolio/assets_calc.py)
 // every minute and after every ledger write; this page draws it.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { ApiError, call, LoginRequired, send, type Notice } from "../api";
 import { amountColor, fixed, fmtAmount, fmtPct, pctColor } from "../numbers";
 import * as T from "../theme";
@@ -89,15 +89,9 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
   const [cashOpen, setCashOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const view = data?.view ?? null;
-  const wrap = useRef<HTMLDivElement>(null);
-  const scrolled = useRef(false);
-
-  // The newest week into view the first time the table is filled (rows are oldest first).
-  useEffect(() => {
-    if (!view || scrolled.current || tab !== "week") return;
-    const box = wrap.current?.querySelector(".data-table-wrap");
-    if (box) { box.scrollTop = box.scrollHeight; scrolled.current = true; }
-  }, [view, tab]);
+  // The weeks newest first (user direction 2026-12-17; the server sends them oldest first, as
+  // computed): the week in progress at the top, no scrolling to reach it.
+  const weekRows = useMemo(() => (view ? [...view.table].reverse() : []), [view]);
 
   const weekCols = useMemo(() => (view ? weekColumns(view, usd) : []), [view, usd]);
   const monthCols = useMemo((): Column<Month>[] => view ? [
@@ -159,7 +153,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
   if (!data) return <div className="center">{error ? `Total Asset을 불러오지 못했습니다 (${error})` : "불러오는 중..."}</div>;
   const pending = data.cash_pending;
   return (
-    <div className="page assets-page" ref={wrap}>
+    <div className="page assets-page">
       <div className="subtabs">
         <div className="subtab-bar">
           {([["week", "주간"], ["pl", "손익 분해"], ["stock", "종목별"]] as const).map(([key, label]) => (
@@ -191,7 +185,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
           {data.error ? `총자산을 계산하지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 총자산을 계산하는 중입니다..."}
         </div>
       ) : tab === "week" ? (
-        <DataTable columns={weekCols} rows={view.table} rowKey={(w) => w.date} empty="기록이 없습니다" />
+        <DataTable columns={weekCols} rows={weekRows} rowKey={(w) => w.date} empty="기록이 없습니다" />
       ) : tab === "pl" ? (
         <div className="fit-wrap" title={view.pl_tip}>
           <DataTable columns={monthCols} rows={view.months} rowKey={(m) => m.label} sortable={false} className="fit-content" />

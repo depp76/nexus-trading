@@ -8,6 +8,7 @@
                                WebSocket drops: log in again, or just reconnect)
 - GET  /api/universe           the rows, their version and when they changed
 - GET  /api/chart?ticker=&market=[&variant=]   one stock's MA chart (services.chart)
+- GET  /api/company-info?ticker=   the MA chart's 기업 정보 tab: DART results and segments (services.company_info)
 - GET  /api/highlights         the rows' status {ticker: "On" | "Tg"} (services.highlights, docs/ui.md 1.7)
 - POST /api/highlights/cycle {ticker}   the identity cell's button: - -> On (보유) -> Tg (관심) -> -;
                                the other browsers hear {"type": "highlights"} and ask again
@@ -326,6 +327,23 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         return JSONResponse({"ticker": ticker, "market": market, "error": got.error,
                              "frame": frame_columns(got.df), "side": to_jsonable(got.side),
                              "overlays": to_jsonable(got.overlays), "buys": to_jsonable(got.buys)})
+
+    @app.get("/api/company-info")
+    async def company_info(request: Request, ticker: str):
+        """The MA chart's 기업 정보 tab (services.company_info): a KOSPI / KOSDAQ stock's
+        DART results and segments from dart.db, read-only."""
+        from services.company_info import company_info as build
+        require_session(request)
+        ticker = ticker.strip()
+        if not ticker or len(ticker) > 32:
+            raise HTTPException(status_code=400, detail="bad ticker")
+        try:
+            got = await asyncio.to_thread(build, ticker)
+        except Exception as e:
+            # boundary: a dart.db that cannot be read (locked, a newer schema) is said, not a 500 trace.
+            logger.exception("Company info failed for %s", ticker)
+            raise HTTPException(status_code=503, detail=f"dart.db: {type(e).__name__}: {e}") from None
+        return JSONResponse(to_jsonable(got))
 
     @app.get("/api/highlights")
     def highlights(request: Request):

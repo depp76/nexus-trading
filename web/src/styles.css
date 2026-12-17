@@ -5,19 +5,17 @@
    A browser on Windows knows only the family "Malgun Gothic" -- Semilight is one of its faces, not
    a family -- so `font-family: "Malgun Gothic Semilight"` matched nothing there and the page drew
    the heavier, wider Regular face (measured 2026-12-17: the same text 546 px wide against the
-   desktop's 525). local() goes by the face's full name, which does find it; bold text (the table
-   header, the title) takes the Bold face as Qt does. Off Windows no local() matches and the next
-   family of the list is used, as on the desktop. */
+   desktop's 525). local() goes by the face's full name, which does find it. Bold text (table
+   headers, the title, badges) is the same Semilight face emboldened, as Qt draws it (QFontInfo:
+   "Semilight Bold") -- until 2026-12-17 it took Malgun Gothic Bold, whose small Hangul came out
+   soft and smudged in the browser (user report). Off Windows no local() matches and the next
+   family of the list is used, with its own bold face. */
 @font-face {
   font-family: "Nexus UI"; font-weight: 100 500;
   src: local("Malgun Gothic Semilight"), local("MalgunGothic-Semilight"), local("맑은 고딕 Semilight");
 }
-@font-face {
-  font-family: "Nexus UI"; font-weight: 600 900;
-  src: local("Malgun Gothic Bold"), local("MalgunGothicBold"), local("맑은 고딕 Bold");
-}
 :root {
-  --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --muted: #c6ceda;
+  --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #dce1e9; --muted: #c6ceda;
   --faint: #afb9c6; --empty: #8592a3; --line: #526071; --line-soft: #465263; --line-strong: #66768a;
   --line-group: #5d6b7d; --accent: #c4b8f1; --accent-bg: #514b69; --primary: #675a94;
   --primary-hover: #75689f; --primary-line: #b8a9e3; --danger: #ff9e94;
@@ -107,3 +105,37 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .chart-canvas { flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 4px; }
 .chart-error { color: var(--danger); }
 .chart-loading { color: var(--muted); }
+
+/* The MA chart's 차트 | 기업 정보 switch and the 기업 정보 tab (chart/CompanyInfo.tsx; the desktop's
+   StockFinancialsTab geometry: charts 300 px high, tables 282, item names 132, periods 104). */
+.chart-pages { display: inline-flex; gap: 2px; margin-left: 16px; }
+.chart-tools[hidden], .chart-canvas[hidden] { display: none; }
+.fin-page { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 8px; }
+.fin-message { flex: 1; display: grid; place-items: center; color: var(--muted); text-align: center; white-space: pre-line; }
+.fin-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.fin-kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+.fin-kpi-value { font-size: 14pt; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.fin-kpi-help { font-size: 8pt; color: var(--faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fin-card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 6px; }
+.fin-head { display: flex; align-items: baseline; gap: 10px; }
+.fin-title { font-size: 11pt; }
+.small { font-size: 8pt; }
+.fin-rule { height: 1px; background: var(--line); margin: 4px 0; }
+.fin-body { display: grid; grid-template-columns: 5fr 4fr; gap: 12px; align-items: start; }
+.fin-chart { height: 300px; min-width: 0; }
+.fin-table-wrap { height: 282px; overflow: auto; border: 1px solid var(--line-group); background: var(--bg); min-width: 0; }
+.fin-table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; table-layout: fixed; }
+.fin-table th, .fin-table td { width: 104px; min-width: 104px; max-width: 104px; height: 24px; padding: 0 6px;
+  border-right: 1px solid var(--line-grid, #47535f); border-bottom: 1px solid var(--line-grid, #47535f);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.fin-table.tall td { height: 36px; line-height: 1.2; }
+.fin-table thead th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: 600; text-align: center; }
+.fin-table .fin-name { position: sticky; left: 0; z-index: 1; width: 132px; min-width: 132px; max-width: 132px;
+  background: var(--hdr); color: var(--text); text-align: left; font-weight: normal; }
+.fin-table thead .fin-name { z-index: 3; }
+.fin-table tr.sub .fin-name { color: var(--muted); padding-left: 16px; }
+.fin-table td.left { text-align: left; }
+.fin-table td.center { text-align: center; }
+.fin-table .marked { background: var(--accent-bg); }
+.fin-sub { font-size: 8pt; opacity: 0.9; }
