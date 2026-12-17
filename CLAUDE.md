@@ -244,7 +244,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   uvicorn), `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an HMAC-signed session cookie whose key
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
   `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
-  (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py`); logs to
+  (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py` and, the second round, `tests/test_review_2026_12_17_web2.py`: a write answers once saved and the book read again, the prices and Total Asset follow in the background (`HistoryState.after_write`); a book that could not be read again after a write (`_stale`) plans nothing; 거래 추가 is saved once per `request_id` (`trade_db.add_trade_once`, table `trade_requests`); ledger edits / deletes carry the row as read (`read`, `trade_db.CashFlowConflict` -> 409); the cash-check list and 마감 갱신 are named by tokens (`token`, `diffs_token`); one WebSocket send at a time per socket, `Hub.lock`); logs to
   `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. `strategy_state.py` `StrategyState` + `routes_strategy.py`
   (`/api/strategy*`): the Strategy tab's one research run at a time in a worker thread (progress in the "strategy"
   notice, cancel, the last result kept in memory for every browser, the report as a download; the hold-out ledger

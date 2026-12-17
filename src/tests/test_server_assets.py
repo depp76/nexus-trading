@@ -171,9 +171,14 @@ class TestAssetsView(unittest.TestCase):
         closed = next(w for w in result["weekly"] if svc.week_closed(w["date"], TODAY))
         key = week_key(closed["date"])
         result["snapshot_diffs"] = {key: dict(svc.snapshot_of(closed), total=1.0)}
-        self.assertEqual(svc.accept_snapshot_diffs(result, ["1999-W01"]), 0)       # not a week the user saw
-        self.assertEqual(svc.accept_snapshot_diffs(result, [key]), 1)
-        self.assertEqual(result["snapshot_diffs"], {})
+        self.assertEqual(svc.accept_snapshot_diffs(result, ["1999-W01"]), (0, None))   # not a week the user saw
+        token = svc.snapshot_token(result)
+        with self.assertRaises(LookupError):                                       # not what the page showed
+            svc.accept_snapshot_diffs(result, [key], "other")
+        n, fields = svc.accept_snapshot_diffs(result, [key], token)
+        self.assertEqual(n, 1)
+        self.assertEqual(fields["snapshot_diffs"], {})
+        self.assertIn(key, result["snapshot_diffs"])           # the result is not changed in place
         self.assertEqual(trade_db.load_weekly_snapshots()[key]["total"], closed["total"])
 
 
@@ -272,13 +277,13 @@ class TestAssetState(unittest.TestCase):
         self.assertIn("주식 계좌 예수금 500,000", pending["summary"])
         self.assertEqual(state.notice()["pending"], 1)
         with self.assertRaises(LookupError):                            # not the list the page showed
-            state.record_cash(pending["generation"] - 1, [{"checked": True, "values": None}])
+            state.record_cash("other", [{"checked": True, "values": None}])
         with self.assertRaises(ValueError):                             # an edit the ledger cannot hold
-            state.record_cash(pending["generation"], [{"checked": True, "values": {
+            state.record_cash(pending["token"], [{"checked": True, "values": {
                 "date": "2026-12-17", "kind": "deposit", "amount": "-1", "name": "", "memo": ""}}])
         self.assertEqual(trade_db.load_cash_flows(), [])
-        out = state.record_cash(pending["generation"], [{"checked": True, "values": None}])
-        self.assertEqual(out, {"saved": 1, "dropped": 0})
+        out = state.record_cash(pending["token"], [{"checked": True, "values": None}])
+        self.assertEqual(out, {"saved": 1, "dropped": 0, "recheck": False})
         flows = trade_db.load_cash_flows()
         self.assertEqual([(f["kind"], f["amount"], f["source"]) for f in flows], [("deposit", 500000.0, "kis_check")])
         self.assertTrue(flows[0]["ext_key"].startswith("kis_check:2026-12-17:deposit:500000"))
@@ -290,13 +295,15 @@ class TestAssetState(unittest.TestCase):
                "dividend_error": "", "auto": False}
         with patch("services.account.fetch_kis_cash", return_value=(kis, "")):
             state.run_cash_check(None, [], unattended=False)
-        gen = state.cash_pending()["generation"]
-        self.assertEqual(state.record_cash(gen, [{"checked": False, "values": None}]), {"saved": 0, "dropped": 0})
+        gen = state.cash_pending()["token"]
+        self.assertEqual(state.record_cash(gen, [{"checked": False, "values": None}]),
+                         {"saved": 0, "dropped": 0, "recheck": False})
         self.assertEqual(len(state.cash_pending()["rows"]), 1)
         # Recorded by hand meanwhile: the ticked row is no longer proposed, so it is not saved twice.
         trade_db.add_cash_flows([{"date": "2026-12-17", "kind": "deposit", "amount": 500000.0}])
-        gen = state.cash_pending()["generation"]
-        self.assertEqual(state.record_cash(gen, [{"checked": True, "values": None}]), {"saved": 0, "dropped": 1})
+        gen = state.cash_pending()["token"]
+        self.assertEqual(state.record_cash(gen, [{"checked": True, "values": None}]),
+                         {"saved": 0, "dropped": 1, "recheck": False})
         self.assertEqual(len(trade_db.load_cash_flows()), 1)
 
     def test_an_unattended_check_records_interest_itself(self):
@@ -359,7 +366,7 @@ class TestAssetRoutes(unittest.TestCase):
         self.assertEqual(self.client.put("/api/ledger/1", json=entry).status_code, 401)
         self.assertEqual(self.client.post("/api/ledger/delete", json={"ids": [1]}).status_code, 401)
         self.assertEqual(self.client.post("/api/assets/snapshots", json={}).status_code, 401)
-        self.assertEqual(self.client.post("/api/cash-check/record", json={"generation": 0, "picks": []}).status_code, 401)
+        self.assertEqual(self.client.post("/api/cash-check/record", json={"token": "x", "picks": []}).status_code, 401)
         self.assertEqual(trade_db.load_cash_flows(), [])
 
     def test_dashboard_has_both_halves(self):
@@ -450,13 +457,13 @@ class TestAssetRoutes(unittest.TestCase):
         self.assertEqual((out["error"], out["pending"]), ("", 1))
         pending = self.client.get("/api/cash-check").json()
         self.assertEqual(len(pending["rows"]), 1)
-        stale = self.client.post("/api/cash-check/record", json={"generation": pending["generation"] + 1,
+        stale = self.client.post("/api/cash-check/record", json={"token": pending["token"] + "x",
                                                                  "picks": [{"checked": True}]})
         self.assertEqual(stale.status_code, 409)
         edit = {"date": "2026-12-16", "kind": "deposit", "amount": "500,000", "name": "", "memo": "급여"}
-        res = self.client.post("/api/cash-check/record", json={"generation": pending["generation"],
+        res = self.client.post("/api/cash-check/record", json={"token": pending["token"],
                                                                "picks": [{"checked": True, "values": edit}]})
-        self.assertEqual(res.json(), {"saved": 1, "dropped": 0})
+        self.assertEqual(res.json(), {"saved": 1, "dropped": 0, "recheck": False})
         _wait(self.app)
         self.assertEqual([(f["date"], f["memo"], f["source"]) for f in trade_db.load_cash_flows()],
                          [("2026-12-16", "급여", "kis_check")])

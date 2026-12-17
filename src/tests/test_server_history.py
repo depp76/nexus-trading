@@ -214,7 +214,10 @@ class TestKisFlow(unittest.TestCase):
         with self.assertRaises(LookupError):
             self.state.kis_apply("not-the-token")
         with patch("services.account.fetch_kis_account", return_value=_kis(fills)):
-            out = self.state.kis_preview()                                   # the wrong token dropped it: ask again
+            again = self.state.kis_preview()                                 # a new query replaces the preview
+        with self.assertRaises(LookupError):
+            self.state.kis_apply(out["token"])                               # the replaced one is gone
+        out = again
         got = self.state.kis_apply(out["token"])
         self.assertEqual((got["applied"], got["cash_pending"]), (1, 2))
         self.assertIn("체결 1건 반영", got["message"])
@@ -222,7 +225,7 @@ class TestKisFlow(unittest.TestCase):
         self.assertEqual(len(trades), 4)
         self.assertEqual(trade_db.load_kis_imports(), {"2026-12-16:7": (4.0, 200000.0)})
         self.assertEqual(self.state.view()["rows"][0]["ticker"], "035720")
-        self.assets.refresh.assert_called_once()
+        self.assets.refresh.assert_not_called()          # after_write: the route runs it in the background
         with self.assertRaises(LookupError):                                 # a plan is applied once
             self.state.kis_apply(out["token"])
         # The same fills again are nothing new (kis_imports).
@@ -327,7 +330,7 @@ class TestKisFlow(unittest.TestCase):
         self.assertEqual([(t["company"], t["market"], t["buy_date"], t["qty"], t["buy_amount"], t["sell_date"])
                           for t in saved], [("Invesco QQQM", "US", "2026-12-01", 3.0, 631.5, "")])
         self.assertEqual(saved[0]["orig_key"], out["orig_key"])
-        self.assets.refresh.assert_called_once()
+        self.assets.refresh.assert_not_called()          # after_write: the route runs it in the background
         with patch("services.universe.validate_ticker", return_value=(False, "ZZZZ", "not found")):
             with self.assertRaises(ValueError) as caught:
                 self.state.add_trade(dict(TestNewTradeRules.OK, ticker="zzzz"), confirm=True)

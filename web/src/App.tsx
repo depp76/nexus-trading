@@ -263,7 +263,8 @@ export default function App() {
 
   const shownRows = rowsForMarkets(data?.rows ?? [], markets);
   const stocks = shownRows.filter((r) => !r.is_index).length;
-  const loading = data?.loaded ? loadingMarkets(data.rows, markets) : [];
+  // A market whose load failed waits for the retry (the footer says so): not "loading".
+  const loading = data?.loaded ? loadingMarkets(data.rows, markets, data.retry?.failed_parts) : [];
   const retry = retryText(data?.retry);
   return (
     <div className="app">

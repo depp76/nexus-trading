@@ -21,7 +21,16 @@ its difference). Trades are never edited or deleted (docs/ui.md 8.54); 거래 �
 adds a buy the KIS 조회 cannot bring.
 
 Locks: `_lock` over the book and the fields the readers take (no network inside),
-`_kis_lock` over one KIS query or import, `_price_lock` over one price fetch.
+`_kis_lock` over one KIS query or import -- and over every reading of the trades into
+the book, so a reload never interleaves with a write --, `_price_lock` over one price
+fetch.
+
+A book that could not be read again after a write (`_stale`) plans nothing: the KIS
+조회, the unattended import and 추가 read the trades first and stop when they still
+cannot (code review/codex.md 2026-12-17 P0: a plan on the lots before a sale sold the
+same shares twice). A write answers once the trades are saved and the book read again;
+the prices and the Total Asset result follow in the background (after_write; code
+review/gemini.md 2026-12-17 P1: a slow fetch inside the request invited a retry).
 """
 import datetime as _dt
 import logging
@@ -71,6 +80,12 @@ class HistoryState:
         self._preview: dict | None = None
         self._kis_auto_last: float | None = None
         self._loaded_day: _dt.date | None = None
+        self._stale = False               # the trades changed and could not be read again
+        self._prices_due = False          # the book was read again without its prices
+
+    def now(self) -> _dt.datetime:
+        """This state's clock: what the minute loop reads (app.py history_loop)."""
+        return self._clock()
 
     # --- readers ---
     def notice(self) -> dict:
@@ -107,13 +122,23 @@ class HistoryState:
     # --- loading and prices ---
     def reload(self) -> bool:
         """The trades table again, then every lot's price (TradingHistoryTab.load_from_db).
-        False when the table could not be read (the old lots stay)."""
+        False when the table could not be read (the old lots stay, marked stale when a
+        write came before). Waits for a KIS query or import under way."""
+        with self._kis_lock:
+            ok = self._load_book()
+        if ok:
+            self.fetch_prices()
+        return ok
+
+    def _load_book(self) -> bool:
+        """The trades into the book (under _kis_lock); False when they could not be read."""
         try:
             trades = trade_db.load_all_trades()
         except sqlite3.Error as e:
             logger.error("Trading History: trades unreadable", exc_info=True)
             with self._lock:
                 self.error = f"portfolio.db: {e}"
+                self.version += 1
             return False
         try:
             splits = trade_db.load_split_factors()
@@ -126,16 +151,27 @@ class HistoryState:
             # go by them (a lot sold within 30 days).
             self.book.summary(None, self._clock().date())
             self.loaded = True
+            self._stale = False
+            self._prices_due = True
+            if self.error.startswith("portfolio.db:"):
+                self.error = ""
             self._loaded_day = self._clock().date()
             self.version += 1
-        self.fetch_prices()
         return True
+
+    def _ensure_book(self) -> bool:
+        """Under _kis_lock, before a plan or a save: a book left stale by a write is read
+        again first; False when it still cannot be."""
+        with self._lock:
+            stale = self._stale
+        return not stale or self._load_book()
 
     def fetch_prices(self) -> bool:
         """The full price fetch (services.account.PositionPriceJob): names, markets,
         current prices, the period returns and the split test. True when applied."""
         with self._price_lock:
             with self._lock:
+                self._prices_due = False
                 job, request = self.book.price_job(self._clock().date())
             if job is None:
                 return False
@@ -153,9 +189,12 @@ class HistoryState:
         before the first load, the whole load. Then the unattended KIS import when
         its interval has passed. True when the shown figures changed."""
         with self._lock:
-            stale = not self.loaded or self._loaded_day != self._clock().date()
+            stale = not self.loaded or self._stale or self._loaded_day != self._clock().date()
+            prices_due = self._prices_due
         if stale:
             changed = self.reload()
+        elif prices_due:
+            changed = self.fetch_prices()
         else:
             changed = self.tick_quotes()
         return self.auto_sync() or changed
@@ -185,9 +224,19 @@ class HistoryState:
 
     # --- KIS 조회 ---
     def _set_deposit(self, value) -> str:
-        """Save a readable deposit; the footer text that says what happened."""
+        """Save a readable deposit; the footer text that says what happened. A file that
+        could not be written keeps the old value and says so (code review/codex.md,
+        gemini.md 2026-12-17 P1: the save's failure was shown as done, or ended the
+        KIS 조회 and the unattended import with an error)."""
         if isinstance(value, (int, float)) and math.isfinite(value):
-            app_settings.set_value(app_settings.KEY_DEPOSIT, f"{int(value):,}")
+            try:
+                saved = app_settings.set_value(app_settings.KEY_DEPOSIT, f"{int(value):,}")
+            except OSError:
+                logger.error("예수금 could not be saved", exc_info=True)
+                saved = False
+            if not saved:
+                return tr(f"계좌 예수금 {int(value):,} KRW를 저장하지 못해 예수금 칸은 그대로 두었습니다",
+                          f"Account deposit {int(value):,} KRW could not be saved; Deposit was left as it was")
             return tr(f"계좌 예수금: {int(value):,} KRW (추정) -- 예수금에 입력했습니다",
                       f"Account deposit: {int(value):,} KRW (estimate) -- filled into Deposit")
         return tr("계좌 예수금을 읽지 못해 예수금 칸은 그대로 두었습니다",
@@ -207,13 +256,23 @@ class HistoryState:
         return self._assets.run_cash_check(balances, tickers, unattended).get("pending", 0)
 
     def _after_import(self) -> None:
-        """The trades changed: the lots again, and Total Asset's result from them."""
+        """The trades changed (under _kis_lock): any preview is void and the lots are read
+        again -- or the book is marked stale, and nothing plans on it until it is read."""
         with self._lock:
             self._generation += 1
             self._preview = None
-        self.reload()
+            self._stale = True
+        self._load_book()
+
+    def after_write(self) -> None:
+        """After a write, in the background: the lots' prices and Total Asset's result."""
+        self.fetch_prices()
         if self._assets is not None:
             self._assets.refresh()
+
+    def _stale_text(self) -> str:
+        return tr("보유분을 다시 읽지 못했습니다 (portfolio.db). 잠시 후 다시 시도하세요",
+                  "The lots could not be read again (portfolio.db); try again shortly")
 
     def kis_preview(self) -> dict:
         """A browser's KIS 조회 (TradingHistoryTab._on_kis_account_fetched). Returns
@@ -226,6 +285,9 @@ class HistoryState:
             self._kis_auto_last = self._monotonic()       # the unattended import waits a full interval after this
             with self._lock:
                 self._preview = None                      # a new query replaces a preview left open
+            if not self._ensure_book():
+                return self._kis_error(self._stale_text())
+            with self._lock:
                 blanks = self.book.blank_market_tickers()
             try:
                 start = svc.kis_query_start(self._clock().date())
@@ -283,7 +345,10 @@ class HistoryState:
         with self._kis_lock:
             with self._lock:
                 p = self._live_preview()
-                if p is None or p["token"] != token or p["generation"] != self._generation:
+                if p is None or p["token"] != token:
+                    # Another browser's newer preview stays (code review/codex.md 2026-12-17 P1).
+                    raise LookupError("preview is no longer current")
+                if p["generation"] != self._generation or self._stale:
                     self._preview = None
                     raise LookupError("preview is no longer current")
                 plan, result, deposit_msg = p["plan"], p["result"], p["deposit_msg"]
@@ -309,8 +374,13 @@ class HistoryState:
                 return False
         if not self._kis_lock.acquire(blocking=False):
             return False
+        imported = False
         try:
             self._kis_auto_last = now
+            if not self._ensure_book():
+                logger.error("KIS auto sync: the trades could not be read again; skipped")
+                self._say(self._stale_text())
+                return False
             with self._lock:
                 blanks = self.book.blank_market_tickers()
             try:
@@ -363,17 +433,23 @@ class HistoryState:
             self._say(msg)
             if not held:
                 self._cash_check(None, True)
+            imported = True
             return True
         finally:
             self._kis_lock.release()
+            if imported:
+                self.after_write()
 
     # --- 거래 추가 ---
-    def add_trade(self, values: dict, confirm: bool) -> dict:
+    def add_trade(self, values: dict, confirm: bool, request_id: str = "") -> dict:
         """거래 추가 (TradeEntryDialog): the fields are checked, the ticker looked up
         (its company name), and with `confirm` the buy is saved -- without, the one
         line to confirm is returned ({"status": "confirm", "company", "summary"}).
-        ValueError with the dialog's text for a bad field or an unknown ticker;
-        sqlite3.Error when the save failed."""
+        `request_id` names the confirmed request: sent again (an answer lost on the
+        way), it saves nothing and answers with the trade it saved ("duplicate": True;
+        code review/codex.md 2026-12-17 P0). ValueError with the dialog's text for a
+        bad field or an unknown ticker; sqlite3.Error when the save failed. The prices
+        and Total Asset follow with after_write(), which the route runs in the background."""
         trade, why = svc.check_new_trade(values, self._clock().date().isoformat())
         if trade is None:
             raise ValueError(why)
@@ -385,7 +461,10 @@ class HistoryState:
         if not confirm:
             return {"status": "confirm", "company": company, "summary": svc.new_trade_summary(trade, company)}
         with self._kis_lock:              # not between a KIS plan and its save
-            key = trade_db.upsert_trade(svc.new_trade_record(trade, company))
-            self._after_import()
-        self._say(tr(f"거래 추가: {company} ({trade['ticker']})", f"Trade added: {company} ({trade['ticker']})"))
-        return {"status": "saved", "orig_key": key}
+            key, saved = trade_db.add_trade_once(svc.new_trade_record(trade, company),
+                                                 request_id or secrets.token_hex(16))
+            if saved:
+                self._after_import()
+        if saved:
+            self._say(tr(f"거래 추가: {company} ({trade['ticker']})", f"Trade added: {company} ({trade['ticker']})"))
+        return {"status": "saved", "orig_key": key, "duplicate": not saved}

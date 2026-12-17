@@ -323,6 +323,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       if (e.shiftKey) {
         const ids = rows.map((r) => r.id);
         const a = ids.indexOf(prev.focus), b = ids.indexOf(id);
+        // The focus row gone from the list: the click alone (at least one row stays selected).
+        if (a < 0 || b < 0) return { ids: [id], focus: id };
         const span = ids.slice(Math.min(a, b), Math.max(a, b) + 1);
         return { ids: span, focus: id };
       }

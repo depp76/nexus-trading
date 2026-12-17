@@ -33,4 +33,7 @@ describe("loadingMarkets", () => {
   it("names the markets on with no row yet", () => {
     expect(loadingMarkets(rows, ["KOSPI", "KOSDAQ", "S&P500"])).toEqual(["KOSDAQ"]);
   });
+  it("leaves out a market whose load failed", () => {
+    expect(loadingMarkets(rows, ["KOSPI", "KOSDAQ"], ["KOSDAQ"])).toEqual([]);
+  });
 });

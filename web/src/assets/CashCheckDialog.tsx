@@ -8,7 +8,7 @@ import Modal from "../ui/Modal";
 import EntryDialog, { type EntryValues, type Kind } from "./EntryDialog";
 
 interface PendingRow { date: string; kind: string; kind_label: string; amount: number; name?: string; memo?: string }
-interface Pending { rows: PendingRow[]; summary: string; generation: number; kinds: Kind[] }
+interface Pending { rows: PendingRow[]; summary: string; token: string; kinds: Kind[] }
 
 export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }: {
   onClose: () => void; onLoginRequired: () => void; onRecorded: (text: string) => void;
@@ -44,11 +44,12 @@ export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }
     if (!pending) return;
     setBusy(true);
     try {
-      const out = await send<{ saved: number; dropped: number }>("/api/cash-check/record", {
-        generation: pending.generation,
+      const out = await send<{ saved: number; dropped: number; recheck?: boolean }>("/api/cash-check/record", {
+        token: pending.token,
         picks: pending.rows.map((_r, i) => ({ checked: checked[i], values: edits[i] ?? null })),
       });
-      onRecorded(`입출금 ${out.saved}건 기록${out.dropped ? ` · ${out.dropped}건은 장부에 이미 있어 제외` : ""}`);
+      onRecorded(`입출금 ${out.saved}건 기록${out.dropped ? ` · ${out.dropped}건은 장부에 이미 있어 제외` : ""}`
+        + (out.recheck ? " · 남은 항목을 확인하지 못했습니다. KIS 잔고 확인을 다시 실행하세요" : ""));
       onClose();
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();

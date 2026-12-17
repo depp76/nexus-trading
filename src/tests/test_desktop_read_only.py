@@ -30,6 +30,7 @@ class TestTradeDb(_Switches):
             lambda: trade_db.upsert_trade({"company": "A", "market": "KOSPI", "ticker": "005930",
                                            "buy_date": "2026-01-02", "buy_price": 1.0, "qty": 1.0}),
             lambda: trade_db.upsert_trades([]),
+            lambda: trade_db.add_trade_once({"company": "A", "buy_date": "2026-01-02"}, "r1"),
             lambda: trade_db.apply_kis_import([], []),
             lambda: trade_db.add_cash_flows([]),
             lambda: trade_db.update_cash_flow(1, {}),

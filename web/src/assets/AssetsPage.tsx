@@ -4,7 +4,7 @@
 // server computes the result (services/account.py AssetInputsJob, portfolio/assets_calc.py)
 // every minute and after every ledger write; this page draws it.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call, LoginRequired, send, type Notice } from "../api";
+import { ApiError, call, LoginRequired, send, type Notice } from "../api";
 import { amountColor, fixed, fmtAmount, fmtPct, pctColor } from "../numbers";
 import * as T from "../theme";
 import DataTable, { type Cell, type Column } from "../ui/DataTable";
@@ -23,7 +23,7 @@ interface Stock { name: string; ticker: string; realized: number; unrealized: nu
 interface Diff { week: string; date: string; saved: number; now: number }
 interface View {
   today: string; table: Week[]; months: Month[]; parts: string[]; stocks: Stock[]; rate_label: string;
-  base_tip: string; pl_tip: string; diffs: Diff[]; missing: string[]; note: string;
+  base_tip: string; pl_tip: string; diffs: Diff[]; diffs_token: string; missing: string[]; note: string;
 }
 interface Assets {
   version: number; updated_at: string | null; error: string; loaded: boolean; cash_pending: number; view: View | null;
@@ -133,7 +133,16 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
     const lines = view.diffs.map((d) => `${d.date}: 마감 ${fixed(d.saved)} → 지금 ${fixed(d.now)} (${fmtAmount(d.now - d.saved, true)})`);
     if (!window.confirm(`마감한 주 ${view.diffs.length}개의 값이 지금 계산과 다릅니다.\n\n${lines.join("\n")}\n\n지금 값으로 마감 값을 바꿀까요?`)) return;
     void act("마감 갱신", async () => {
-      const out = await send<{ saved: number }>("/api/assets/snapshots", { weeks: view.diffs.map((d) => d.week) });
+      // The token says what this confirmation showed: changed since, the server refuses (409).
+      let out: { saved: number };
+      try {
+        out = await send<{ saved: number }>("/api/assets/snapshots",
+          { weeks: view.diffs.map((d) => d.week), token: view.diffs_token });
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        await reload();
+        return "마감 값이 그사이 다시 계산되었습니다. 바뀐 값을 확인한 뒤 다시 누르세요";
+      }
       await reload();
       return `마감 값 ${out.saved}주 갱신`;
     });
