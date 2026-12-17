@@ -430,6 +430,9 @@ not fixtures. Trading History principal/deposit/withdrawal live in `QSettings`
   numeric cells included — there is no separate monospace/tabular face — and matplotlib
   charts get the same family from `apply_matplotlib_font()` at startup. Inline stylesheets
   splice `FONT_FAMILY_CSS` instead of repeating the family list, and size in `pt`, not `px`.
+  The family itself is chosen in `src/fonts.py` (Qt-free, 2026-12-17) by operating system --
+  Malgun Gothic Semilight on Windows (unchanged), Apple SD Gothic Neo on macOS, Noto Sans CJK KR
+  on Linux; `PREFERRED_FAMILIES` there puts one family (e.g. a web font) first everywhere.
 - Exceptions (code review 2026-11-15 #6): an inner `try` around one fetch/parse catches what
   that body can raise from outside — `data.cache.PAYLOAD_ERRORS` (requests errors, ValueError,
   KeyError, IndexError, TypeError/AttributeError from a reply of the wrong shape),
