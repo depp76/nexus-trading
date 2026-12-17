@@ -65,7 +65,7 @@ class TestKisFailureNamesViaFacade(unittest.TestCase):
         import inspect
         import re
         from threads import account_threads, chart_threads, fetch_threads, position_calc, universe_threads
-        from services import universe as universe_service   # the threads' work since 2026-12-17
-        for mod in (account_threads, chart_threads, fetch_threads, position_calc, universe_threads, universe_service):
+        from services import chart as chart_service, universe as universe_service   # the threads' work since 2026-12-17
+        for mod in (account_threads, chart_threads, fetch_threads, position_calc, universe_threads, universe_service, chart_service):
             imports = re.findall(r"^\s*(?:from|import)\s+(data\.\S+)", inspect.getsource(mod), re.M)
             self.assertEqual(imports, [], mod.__name__)                        # docstrings may still name them

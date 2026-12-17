@@ -95,7 +95,7 @@ class TestSignalSlotArity(unittest.TestCase):
         got = []
         t = StockMaThread("AAPL", "Apple", "NASDAQ 100", change_mode="pct")
         t.finished.connect(lambda *a: got.append(a))
-        with patch("threads.chart_threads.fetch_stock_ma_multi", return_value=(None, "boom")):
+        with patch("services.chart.fetch_stock_ma_multi", return_value=(None, "boom")):
             t.run()
         self.assertEqual(len(got), 1)
         ticker, name, df, err, inv, market, cm, overlays, buys = got[0]
