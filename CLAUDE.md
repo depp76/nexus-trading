@@ -213,7 +213,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`), `chart.py` what `StockMaThread` did
   (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR sums (from `ui/` on 2026-12-17;
   `ui/index_valuation.py` re-exports it), `backup.py` what `AutoBackupThread` did (`run_backup`, and `DailyBackup`, the
-  server's 04:30 schedule); progress goes through plain callbacks, and the thread only calls the function
+  server's 04:30 schedule); `strategy.py` what `TrendFollowingResearchThread` did and the Trend Following
+  screen's non-drawing rules (`TrendConditions` -- `ui/dialogs/trend_conditions.py` re-exports it --, `build_request`,
+  `run_research_job`, `result_view` / `run_detail` / `report_markdown`, the run / exit-reason labels and the H targets
+  `ui/strategy_widgets.py` imports; labels are functions, the language switch does not reload `services`); progress goes through plain callbacks, and the thread only calls the function
   and emits its result. Like the thread modules it imports data access from
   `data_fetcher` only, and nothing from PyQt, matplotlib, `ui` or `threads` (`tests/test_services_qt_free.py`). Move a
   thread's `run()` body here when its screen goes to the web; patch targets in tests follow the code.
@@ -241,7 +244,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
   `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
   (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py`); logs to
-  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. It may create and migrate `portfolio.db` at
+  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. `strategy_state.py` `StrategyState` + `routes_strategy.py`
+  (`/api/strategy*`): the Strategy tab's one research run at a time in a worker thread (progress in the "strategy"
+  notice, cancel, the last result kept in memory for every browser, the report as a download; the hold-out ledger
+  line is written by the load layer with source `web_strategy_tab`). It may create and migrate `portfolio.db` at
   start (user decision 2026-12-17).
 - **`deploy/macos/`** (repo root, since 2026-12-17; `README.md` there, Korean, is the user's operations guide): the
   Mac mini's background service. `com.nexus-trading.server.plist.template` is a LaunchDaemon (starts at boot with

@@ -640,7 +640,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
         from threads.strategy_threads import TrendFollowingResearchThread
         tab = TrendFollowingTab()
         req = tab.build_request()
-        with patch("threads.strategy_threads.load_dataset", side_effect=RuntimeError("stop")) as load:
+        with patch("services.strategy.load_dataset", side_effect=RuntimeError("stop")) as load:
             TrendFollowingResearchThread(req).run()
         self.assertTrue(load.call_args.kwargs["allow_holdout"])
 
@@ -762,7 +762,7 @@ class TestMarketChoice(unittest.TestCase):
         from threads.strategy_threads import TrendFollowingResearchThread
         tab = TrendFollowingTab()
         tab.market_buttons["NYSE"].click()
-        with patch("threads.strategy_threads.load_dataset", side_effect=RuntimeError("stop")) as load:
+        with patch("services.strategy.load_dataset", side_effect=RuntimeError("stop")) as load:
             TrendFollowingResearchThread(tab.build_request()).run()
         self.assertEqual(load.call_args.kwargs["markets"], ("KOSPI", "NYSE"))
 

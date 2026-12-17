@@ -27,6 +27,18 @@ export const OK = "#8fd6b0";
 export const WARN = "#f2b866";
 
 export const MA_RAMP: Record<string, string> = { SMA20: "#d1c5ff", SMA60: "#bcabff", SMA200: "#977cff" };
+// colors.py: the badges (KpiCard / TargetCheckCard) and the Strategy chart's fixed lines.
+export const OK_BG = "#2f5446";
+export const OK_TEXT = "#bdefd3";
+export const WARN_BG = "#5a4a2e";
+export const WARN_TEXT = "#ffdda6";
+export const FAIL_BG = "#5e3b42";
+export const FAIL_TEXT = "#ffc7c0";
+export const NA_BG = "#4a5666";
+export const NA_TEXT = "#dce1e9";
+export const SERIES_BENCH = "#afb9c6";      // BM1, dashed
+export const SERIES_TARGET = WARN;          // the -15% drawdown target line, dashed
+export const DRAWDOWN_ALPHA = 0.25;         // LOSS fill under the focused run's drawdown
 export const SERIES_PALETTE = ["#c4b8f1", "#6fd3c4", "#f5a863", "#a6d96a", "#f08cc8", "#e3c86a", "#9fb8d0", "#d2a894"];
 
 // src/ui/common.py fonts: one family app-wide (src/fonts.py picks it per OS).

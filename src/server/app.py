@@ -36,13 +36,14 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from server import routes_assets, routes_history
+from server import routes_assets, routes_history, routes_strategy
 from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
 from server.deps import Deps
 from server.history_state import HistoryState
 from server.jsonable import frame_columns, to_jsonable
 from server.state import UniverseState
+from server.strategy_state import StrategyState
 from services.backup import DailyBackup
 
 logger = logging.getLogger(__name__)
@@ -85,14 +86,16 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                start_loop: bool = True, static_dir: str | None = None,
                secure_cookie: bool | None = None, backup: DailyBackup | None = None,
                clock=_dt.datetime.now, assets: AssetState | None = None,
-               history: HistoryState | None = None) -> FastAPI:
+               history: HistoryState | None = None, strategy: StrategyState | None = None) -> FastAPI:
     """`backup` is the daily backup's schedule (a DailyBackup by default; it runs only
     with start_loop) and `clock` the time its loop reads -- the tests pass their own.
     `assets` is the Total Asset result's state (server/assets_state.py), `history`
-    Trading History's (server/history_state.py)."""
+    Trading History's (server/history_state.py), `strategy` the Strategy tab's research
+    run (server/strategy_state.py)."""
     state = state or UniverseState()
     assets = assets or AssetState()
     history = history or HistoryState(assets)
+    strategy = strategy or StrategyState()
     backup = backup or DailyBackup()
     auth = auth or Auth()
     hub = Hub()
@@ -100,7 +103,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         secure_cookie = os.environ.get("NEXUS_WEB_SECURE_COOKIE", "") == "1"
 
     # What each state last told the browsers, by notice type; `sources` are the states' notice().
-    sources: list = [state.notice, assets.notice, history.notice]
+    sources: list = [state.notice, assets.notice, history.notice, strategy.notice]
     # The states beside the Universe start as told: a connecting browser hears their
     # notice anyway, and only a change is worth a broadcast.
     announced: dict = {n["type"]: n for n in (source() for source in sources[1:])}
@@ -198,7 +201,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             await asyncio.sleep(seconds_to_next_minute(now))
 
     loops: list = [assets_loop, history_loop]       # started with start_loop, beside the minute and backup loops
-    stops: list = []                  # called at the shutdown, before the loops are cancelled
+    stops: list = [strategy.stop]     # called at the shutdown, before the loops are cancelled
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -229,6 +232,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     app.state.universe = state
     app.state.assets = assets
     app.state.history = history
+    app.state.strategy = strategy
     app.state.hub = hub
     app.state.run_and_announce = run_and_announce
     app.state.announce = announce
@@ -310,9 +314,11 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             hub.sockets.discard(socket)
 
     deps = Deps(require_session=require_session, announce=announce, run_and_announce=run_and_announce,
-                background=background, universe=state, assets=assets, history=history)
+                background=background, universe=state, assets=assets, history=history,
+                strategy=strategy)
     routes_assets.register(app, deps)
     routes_history.register(app, deps)
+    routes_strategy.register(app, deps)
 
     if static_dir and os.path.isdir(static_dir):
         from fastapi.staticfiles import StaticFiles

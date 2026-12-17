@@ -14,9 +14,10 @@ const DashboardPage = lazy(() => import("./dashboard/DashboardPage"));
 const AssetsPage = lazy(() => import("./assets/AssetsPage"));
 const LedgerDialog = lazy(() => import("./assets/LedgerDialog"));
 const HistoryPage = lazy(() => import("./history/HistoryPage"));
+const StrategyPage = lazy(() => import("./strategy/StrategyPage"));
 
 const TABS = [["dashboard", "Dashboard"], ["universe", "Trading Universe"], ["history", "Trading History"],
-              ["assets", "Total Asset"]] as const;
+              ["assets", "Total Asset"], ["strategy", "Strategy"]] as const;
 type TabKey = (typeof TABS)[number][0];
 
 function errorText(e: unknown): string {
@@ -183,6 +184,7 @@ export default function App() {
           <HistoryPage notices={notices} onLoginRequired={signOut} onOpenChart={setChartRow} stockFilter={stockFilter}
                        onClearFilter={() => setStockFilter("")} />
         )}
+        {tab === "strategy" && <StrategyPage notices={notices} onLoginRequired={signOut} />}
         {ledgerOpen && <LedgerDialog onClose={() => setLedgerOpen(false)} onLoginRequired={signOut} />}
       </Suspense>
       {tab === "universe" && (<>

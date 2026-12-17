@@ -51,6 +51,7 @@ from strategy.trend_following import (
     SPEC_VERSION, DEV_END, StrategyParams, VARIANTS, COST_MULTIPLIERS, ResearchRequest, ResearchResult, MARKETS,
 )
 from strategy.trend_following.research import SUMMARY_COLUMNS
+from services import strategy as strategy_service
 from threads.strategy_threads import TrendFollowingResearchThread, CANCELLED_MESSAGE
 from ui.dialogs.trend_conditions import TrendConditions, TrendConditionsDialog
 from ui.common import (
@@ -93,20 +94,13 @@ _TRADES_EMPTY_BM = tr("벤치마크는 매매 내역이 없습니다. 전략 변
                       "Benchmarks have no trades; pick a strategy variant")
 
 
-# Display labels of the scorecard columns (strategy.trend_following.research
-# SUMMARY_COLUMNS, whose English names stay the report's headers); a name not
-# listed here (ID, CAGR, Vol, Sharpe, MDD, Calmar, IR, Beta, Alpha, periods) is shown as is.
-SUMMARY_LABELS = {
-    "Trades": tr("매매 수", "Trades"), "Win": tr("승률", "Win"), "Hold(d)": tr("보유(일)", "Hold(d)"),
-    "Turnover": tr("회전율", "Turnover"), "Cost/yr": tr("연 비용", "Cost/yr"), "Cash": tr("현금", "Cash"),
-    "vs BM1": tr("BM1 대비", "vs BM1"), "Up cap": tr("상승 포착", "Up cap"),
-    "Down cap": tr("하락 포착", "Down cap"),
-}
+# Display labels of the scorecard columns (services.strategy.SUMMARY_LABELS in the UI language).
+SUMMARY_LABELS = {k: tr(*v) for k, v in strategy_service.SUMMARY_LABELS.items()}
 
 
 def summary_headers() -> list[str]:
-    """The All Metrics table's header labels: ID, cost, then SUMMARY_COLUMNS."""
-    return ["ID", tr("비용", "Cost")] + [SUMMARY_LABELS.get(h, h) for h, _ in SUMMARY_COLUMNS[1:]]
+    """The All Metrics table's header labels: ID, cost, then SUMMARY_COLUMNS (services.strategy)."""
+    return strategy_service.summary_headers()
 
 
 def _fit_headers(table: QTableWidget) -> None:
@@ -1461,14 +1455,13 @@ class TrendFollowingTab(ThreadOwnerMixin, QWidget):
         if self._result is None:
             return
         os.makedirs(REPORTS_DIR, exist_ok=True)
-        default = os.path.join(REPORTS_DIR, f"trend_following_{SPEC_VERSION}_{datetime.now():%Y%m%d_%H%M}.md")
+        default = os.path.join(REPORTS_DIR, strategy_service.report_filename(datetime.now()))
         path, _ = QFileDialog.getSaveFileName(self, tr("백테스트 리포트 저장", "Save backtest report"), default, "Markdown (*.md)")
         if not path:
             return
         try:
             with open(path, "w", encoding="utf-8") as f:
-                header = [f"- **{_HOLDOUT_NOTE_EN}**"] if self._result.request.allow_holdout else None
-                f.write(self._result.to_markdown(header))
+                f.write(strategy_service.report_markdown(self._result))
             self.status_lbl.setText(tr(f"리포트 저장됨: {path}", f"Report saved: {path}"))
         except Exception as e:  # boundary: UI action; any failure is shown in the status line
             logger.warning("Failed to save the Trend Following report", exc_info=True)
