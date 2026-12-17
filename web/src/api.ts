@@ -73,11 +73,11 @@ export const api = {
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),
 };
 
-/** Calls `onVersion` with every {"type": "universe", "version": n} the server pushes; reconnects
- *  after a drop. A refused session -- the server's close code 4401, or a 401 from /api/session when
+/** Calls `onNotice` with the version and the error text of every {"type": "universe", "version": n,
+ *  "error": text} the server pushes (at the connect, and when either changes); reconnects after a drop. A refused session -- the server's close code 4401, or a 401 from /api/session when
  *  the connection dropped without one (a proxy answering the handshake itself) -- calls `onDenied`
  *  and ends the reconnecting. Returns the function that stops it. */
-export function watchUniverse(onVersion: (version: number) => void, onDenied: () => void): () => void {
+export function watchUniverse(onNotice: (version: number, error: string) => void, onDenied: () => void): () => void {
   let socket: WebSocket | null = null;
   let stopped = false;
   let retry: number | undefined;
@@ -86,7 +86,7 @@ export function watchUniverse(onVersion: (version: number) => void, onDenied: ()
     socket = new WebSocket(`${proto}://${location.host}/ws`);
     socket.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
-      if (msg.type === "universe") onVersion(msg.version);
+      if (msg.type === "universe") onNotice(msg.version, msg.error ?? "");
     };
     socket.onclose = (ev) => {
       if (stopped) return;

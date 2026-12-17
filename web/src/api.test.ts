@@ -31,11 +31,12 @@ afterEach(() => {
 
 describe("watchUniverse", () => {
   it("passes the versions on", () => {
-    const seen: number[] = [];
-    watchUniverse((v) => seen.push(v), () => {});
+    const seen: [number, string][] = [];
+    watchUniverse((v, error) => seen.push([v, error]), () => {});
     expect(FakeSocket.made[0].url).toBe("wss://nexus.test/ws");
-    FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "universe", version: 7 }) });
-    expect(seen).toEqual([7]);
+    FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "universe", version: 7, error: "" }) });
+    FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "universe", version: 7, error: "no quotes" }) });
+    expect(seen).toEqual([[7, ""], [7, "no quotes"]]);
   });
 
   it("stops at the server's 4401 without asking again", async () => {

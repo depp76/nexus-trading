@@ -55,11 +55,12 @@ export default function App() {
   // (requests.ts): a GET still under way when the user logged out brought the table back,
   // and a slow answer could put older rows over newer ones.
   const gate = useRef(createGate()).current;
-  const version = useRef<number | null>(null);    // of the rows shown; null: fetch at the next notice
+  // The version and the server's error text of the rows shown; null: fetch at the next notice.
+  const shown = useRef<{ version: number; error: string } | null>(null);
 
   const signOut = useCallback(() => {
     gate.reset();
-    version.current = null;
+    shown.current = null;
     setData(null);
     setChartRow(null);
     setLoadError("");
@@ -72,7 +73,7 @@ export default function App() {
     try {
       const got = await api.universe();
       if (!ticket.take()) return;
-      version.current = got.version;
+      shown.current = { version: got.version, error: got.error };
       setData(got);
       setLoadError("");
       setFailures(0);
@@ -81,7 +82,7 @@ export default function App() {
       if (!ticket.live()) return;
       if (e instanceof LoginRequired) { signOut(); return; }
       if (!ticket.take()) return;
-      version.current = null;
+      shown.current = null;
       setLoadError(errorText(e));
       setFailures((n) => n + 1);
     }
@@ -98,7 +99,10 @@ export default function App() {
 
   useEffect(() => {
     if (!authed) return;
-    return watchUniverse((v) => { if (version.current !== v) void load(); }, signOut);
+    // A failure or a recovery changes the error text without new rows: fetch for that too.
+    return watchUniverse((version, error) => {
+      if (shown.current?.version !== version || shown.current.error !== error) void load();
+    }, signOut);
   }, [authed, load, signOut]);
 
   const logout = async () => {

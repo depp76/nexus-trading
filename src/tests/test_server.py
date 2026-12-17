@@ -162,7 +162,7 @@ class TestRoutes(unittest.TestCase):
                 ws.receive_json()
         self._login()
         with self.client.websocket_connect("/ws") as ws:
-            self.assertEqual(ws.receive_json(), {"type": "universe", "version": 4})
+            self.assertEqual(ws.receive_json(), {"type": "universe", "version": 4, "error": ""})
 
 
 class TestServerLayer(unittest.TestCase):
