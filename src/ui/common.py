@@ -16,7 +16,7 @@ from collections.abc import Callable
 from PyQt6.QtCore import QObject, QEvent, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QLineEdit, QPushButton, QTableWidget, QHeaderView, QLabel, QFrame, QHBoxLayout, QVBoxLayout,
-    QWidget, QApplication, QGridLayout, QTabBar, QSizePolicy,
+    QWidget, QApplication, QGridLayout, QTabBar, QSizePolicy, QWIDGETSIZE_MAX,
 )
 from PyQt6.QtGui import QFont, QPainter, QColor, QKeySequence
 
@@ -822,6 +822,11 @@ def make_badge(kind: BadgeKind, text: str) -> QLabel:
     return set_badge(lbl, kind, text)
 
 
+# A KpiCard badge's height is measured on this text: both judgement marks, Hangul,
+# Latin and digits -- every kind of glyph a badge shows, so no badge text is taller.
+BADGE_RULER = "✓✕ 가Ag 0%"
+
+
 class KpiCard(QFrame):
     """One boxed KPI: a small caps label (top left), a badge slot (top
     right), a large value and a one-line explanation under it. The card
@@ -849,6 +854,12 @@ class KpiCard(QFrame):
         pol = self.badge.sizePolicy()
         pol.setRetainSizeWhenHidden(True)
         self.badge.setSizePolicy(pol)
+        # ... and that place has one height whatever the badge says: the height
+        # of BADGE_RULER (_reserve_badge_height). An empty label and a written one
+        # measure differently, and a glyph the face lacks (✓ / ✕ in Apple SD Gothic
+        # Neo) sets the line in a taller fallback face: on macOS the cards grew
+        # 3 px when the badges came (2026-12-17). Only the height: the width stays
+        # the text's, so a card without a badge is no wider.
         self.badge.hide()
         self.value = QLabel("-")
         self.value.setObjectName("kpiValue")
@@ -864,6 +875,25 @@ class KpiCard(QFrame):
         grid.addWidget(self.value, 1, 0, 1, 2)
         grid.addWidget(self.help, 2, 0, 1, 2)
         grid.setColumnStretch(0, 1)
+        self._reserve_badge_height()
+
+    def _reserve_badge_height(self) -> None:
+        """Fix the badge's height at BADGE_RULER's in its current font and
+        style, whatever it shows; again whenever the style or font changes."""
+        badge = self.badge
+        text = badge.text()
+        badge.setMinimumHeight(0)
+        badge.setMaximumHeight(QWIDGETSIZE_MAX)
+        badge.ensurePolished()
+        badge.setText(BADGE_RULER)
+        height = badge.sizeHint().height()
+        badge.setText(text)
+        badge.setFixedHeight(height)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            self._reserve_badge_height()
 
     def set_value_size(self, pt: int) -> None:
         """Point size of the value line (FONT_KPI unless the card asks for

@@ -20,6 +20,10 @@ Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
   on every pull request and every push to `master`.
 - **Qt runs headless**: `tests/conftest.py` (since 2026-11-30) sets `QT_QPA_PLATFORM=offscreen` by default, so widgets
   can be built and driven without a display (the tests construct tabs and dialogs that way) -- but nothing can be looked at.
+  On Windows the offscreen platform registers **no font at all** (`QFontDatabase.families()` is empty), so a layout
+  test there measures text in a built-in stand-in, not Malgun Gothic; on macOS offscreen uses the same CoreText fonts
+  as the screen. A geometry bug that depends on the face can therefore show only on the Mac; to measure with Windows'
+  real fonts run the test with `QT_QPA_PLATFORM=windows` (2026-12-17, the KPI badge height).
 - **The `ui` marker** (since 2026-12-17, registered in `tests/conftest.py`): a test that builds Qt widgets -- a tab,
   a dialog, a table, a `FigureCanvasQTAgg` chart, any `QWidget` -- carries `@pytest.mark.ui` (on the test, on its class,
   or `pytestmark = pytest.mark.ui` for a module where every test does). A test that only uses QtCore (`QThread`,
@@ -32,8 +36,8 @@ Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
   ```sh
   .venv/bin/python -m pytest src/tests -q -m "not ui"            # macOS (the Mac mini server's deployment check)
   ```
-  `-m "not ui"` is the server's deployment check, where offscreen widget geometry differs from Windows (e.g.
-  `test_strategy_tab.py::TestNothingMovesAfterARun` on macOS). It is **not** a way to get a change in: on Windows the
+  `-m "not ui"` is the server's deployment check, where offscreen widget geometry can differ from Windows (it did in
+  `test_strategy_tab.py::TestNothingMovesAfterARun` on macOS until the KPI badge fix of 2026-12-17). It is **not** a way to get a change in: on Windows the
   full suite, `ui` tests included, is still what section 2 means by "verified", and section 3 still holds -- a `ui`
   test is never deleted, skipped or loosened. The markers were set on 2026-12-17 by recording, test by test, which
   ones construct a `QWidget`; a `-m "not ui"` run built none.
