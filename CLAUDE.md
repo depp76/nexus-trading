@@ -54,8 +54,11 @@ snapshots and the headless runner (`python -m strategy.trend_following.run`), no
 The repo is a git repository (branch `master`). Commit or branch as usual; the old
 `archive/backup_<timestamp>/` copy-before-editing convention is no longer needed.
 `AutoBackupThread` still writes `archive/auto_<timestamp>/` snapshots of `portfolio.db` (via
-the SQLite online backup API) and `custom_settings.json` on every start (last 7 kept);
-`archive/` is gitignored.
+the SQLite online backup API), `custom_settings.json` and `app_settings.json` on every start (last 7 kept);
+since 2026-12-17 its body is `services/backup.py` `run_backup` (made in `.tmp_auto_<timestamp>/`, then renamed;
+only `auto_*` folders are pruned), which the web server runs once a day at 04:30 (`DailyBackup`, user decision
+2026-12-17: at a start only when the newest backup is older than 24 hours or there is none; last 7; `dart.db` is
+not in it). `archive/` is gitignored.
 
 ## Running
 
@@ -209,7 +212,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   web). `universe.py` holds what `threads/universe_threads.py` did (`load_universe`, `index_members`,
   `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`), `chart.py` what `StockMaThread` did
   (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR sums (from `ui/` on 2026-12-17;
-  `ui/index_valuation.py` re-exports it); progress goes through plain callbacks, and the thread only calls the function
+  `ui/index_valuation.py` re-exports it), `backup.py` what `AutoBackupThread` did (`run_backup`, and `DailyBackup`, the
+  server's 04:30 schedule); progress goes through plain callbacks, and the thread only calls the function
   and emits its result. Like the thread modules it imports data access from
   `data_fetcher` only, and nothing from PyQt, matplotlib, `ui` or `threads` (`tests/test_services_qt_free.py`). Move a
   thread's `run()` body here when its screen goes to the web; patch targets in tests follow the code.
@@ -223,11 +227,22 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `/api/session`, `/api/universe`, `/api/chart` -- identical chart requests under way share one load), the `/ws`
   notice (`{"type": "universe", "version", "error"}`, sent when either changes, so failures and recoveries reach the
   page; a refused session is accepted then closed with 4401; a socket that does not take a notice in 5 s is dropped)
-  and the minute loop, `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an HMAC-signed session cookie whose key
+  and the minute loop, beside which a second task asks `services.backup.DailyBackup` at every minute's :00 and runs
+  the daily backup (04:30) in a worker thread; both are cancelled and awaited when the app stops (SIGTERM through
+  uvicorn), `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an HMAC-signed session cookie whose key
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
   `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
   (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py`); logs to
-  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built.
+  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. It may create and migrate `portfolio.db` at
+  start (user decision 2026-12-17).
+- **`deploy/macos/`** (repo root, since 2026-12-17; `README.md` there, Korean, is the user's operations guide): the
+  Mac mini's background service. `com.nexus-trading.server.plist.template` is a LaunchDaemon (starts at boot with
+  nobody logged in, `UserName` the user's own account, `WorkingDirectory` `src`, `.venv/bin/python -m server`,
+  `KeepAlive`, no secret in it -- the server reads `.env` itself); `install.sh` (`install` / `uninstall` / `status` /
+  `restart` / `render`) fills its `@NAME@` placeholders and runs `launchctl bootstrap system`, `deploy.sh` updates
+  (`git pull --ff-only`, pip, `npm ci && npm run build`, `launchctl kickstart -k`). A new placeholder goes into
+  `install.sh`'s `sed` too (`tests/test_deploy_macos.py` renders the template and checks both). launchd cannot be run
+  on the Windows PC: a change here is verified on the Mac mini.
 - **`web/`** (repo root, since 2026-12-17): the browser frontend, React + TypeScript + Vite with AG Grid (tables) and
   ECharts (charts), versions pinned in `package-lock.json`. `npm run dev` (5173, `/api` and `/ws` proxied to 8765) or
   `npm run build` -> `web/dist`. `src/theme.ts` copies `ui/theme.py` / `ui/colors.py` value for value and
@@ -352,6 +367,15 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   lists only the names callers outside `data/` use (52 as of 2026-12-12; trimmed from 79 on
   2026-09-19), so add a name there when a new UI/thread caller needs it rather than
   importing `data.*` directly.
+- **`src/app_settings.py`** + **`src/qsettings_migration.py`** (since 2026-12-17, roadmap 4-1): the UI language
+  (`ui/language`) and Trading History's 예수금 (`trading_history/deposit`) live in `app_settings.json` in the data
+  folder (`paths.APP_SETTINGS_FILE`), not in QSettings, so the web server can read them. `app_settings` uses the
+  standard library and `paths` only (no Qt, `ui` or `data`: `i18n` reads it before any `ui` import), writes through a
+  temporary file and puts an unreadable file aside as `.corrupt-<time>` instead of writing over it.
+  `qsettings_migration.migrate()` copies the old QSettings values in once on the desktop (the pre-6-2f scope's 예수금
+  included; QSettings left as it is; recorded in the file under `_migrated/qsettings`, so it never runs again or
+  replaces a newer file value) -- `main.py` calls it before `i18n.load_language()`, `TradingHistoryTab` before it
+  reads 예수금. A new setting the web needs goes into this file, not QSettings.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
   Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
   since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59; its `accrued` column (8.142) keeps the deposit interest accrued in the total, so a later interest payment is no difference) and
@@ -406,7 +430,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 
 ### Local state / cache files (gitignored)
 
-`portfolio.db` (source of truth for trades and asset snapshots), `custom_settings.json`,
+`portfolio.db` (source of truth for trades and asset snapshots), `custom_settings.json`, `app_settings.json`
+(the UI language and Trading History's 예수금, QSettings until 2026-12-17),
 `universe_cache.json`, `vkospi_cache.json`, `kis_token_cache.json`, `app.log`, `archive/`,
 `holdout_ledger.jsonl` (one line per dataset load past `DEV_END` -- Strategy tab, `load_dataset` or `load_snapshot`,
 written by the load layer since 2026-11-20: the hold-out opening record,
@@ -421,9 +446,10 @@ Treasury par yield curve, this year and last, for the Dashboard's curve chart, d
 (DART filings and financials collected over days within the API's daily limit -- rebuildable only
 slowly, so treat it as data, not a cache) with its raw replies under `cache/dart/` and its lock at `cache/dart/sync.lock` beside the DB.
 All of these paths come from `src/paths.py`. They are runtime data,
-not fixtures. Trading History principal/deposit/withdrawal live in `QSettings`
-(scope "PortfolioManagement"/"PortfolioManagement"; migrated once from the old
-"MyCompany"/"PortfolioManager" scope).
+not fixtures. `QSettings` (scope "PortfolioManagement"/"PortfolioManagement") now holds only the splitter sizes
+(`ui/splitter/*`, `ui.common.remember_splitter`: one machine's window layout, kept there by decision 2026-12-17)
+and the old values nothing reads any more (Trading History's principal / withdrawal / cma, and the language and
+예수금 that `qsettings_migration` copied into `app_settings.json`).
 
 ## Conventions
 
@@ -454,8 +480,8 @@ not fixtures. Trading History principal/deposit/withdrawal live in `QSettings`
   warnings/markdown reports and CSV/Excel export headers. Qt's own dialogs get Korean from the bundled `qtbase_ko`
   translator `main.py` installs (Korean mode only).
 - **UI language (user direction, 2026-11-15; docs/ui.md 8.20):** Korean (default) or English,
-  picked with the header's flag buttons (`ui/language_switch.py`, saved in `QSettings`
-  `ui/language`; a switch rebuilds the main window in place without restarting:
+  picked with the header's flag buttons (`ui/language_switch.py`, saved in `app_settings.json`
+  `ui/language` -- `QSettings` until 2026-12-17; a switch rebuilds the main window in place without restarting:
   `main.switch_language` re-imports the `ui`/`threads` packages and carries each tab's
   `export_state()`/`import_state()` over — a new tab state that matters belongs there). Every visible string that has a Korean form is
   written `tr("한국어", "English")` (`src/i18n.py`, no Qt-widget/ui/data imports, so
