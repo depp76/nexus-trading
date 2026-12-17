@@ -10,8 +10,10 @@ findings on the server migration prep (NEXUS_*_DIR, paths.py):
 import builtins
 import datetime as dt
 import importlib.util
+import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,7 @@ from unittest import mock
 import pytest
 
 import paths
+from data import cache as data_cache
 from data.dart import sync as dart_sync
 from data.dart.lock import SyncLock, lock_path_for
 from data.dart.sync import run_sync
@@ -249,3 +252,101 @@ class TestChildProcessesDoNotOpenTheRealEnvFile(unittest.TestCase):
         out = self._child("plain", child_env(self.tmp))
         self.assertIn("ENV_VALUES {}", out)
         self.assertIn("ENV_OPENS 0", out)
+
+
+# ---------------------------------------------------------------------------
+# 4. Private folders and token file outside Windows
+# ---------------------------------------------------------------------------
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def _folders(tmp_path):
+    return dict(zip(_VARS, (str(tmp_path / "new" / n) for n in ("data", "cache", "logs", "holdout"))))
+
+
+def test_new_runtime_folders_are_asked_for_as_private_outside_windows(monkeypatch, tmp_path):
+    # Runs on every OS: the mode handed to os.makedirs.
+    env = _folders(tmp_path)
+    p = _load(monkeypatch, _repo_copy(tmp_path), env=env)
+    calls = []
+    monkeypatch.setattr(os, "makedirs", lambda d, *a, **k: calls.append((d, a, k)))
+    monkeypatch.setattr(p, "POSIX_PRIVATE", True)
+    p.ensure_runtime_dirs()
+    assert calls == [(d, (), {"mode": 0o700, "exist_ok": True}) for d in env.values()]
+    calls.clear()
+    monkeypatch.setattr(p, "POSIX_PRIVATE", False)             # Windows: as it always was
+    p.ensure_runtime_dirs()
+    assert calls == [(d, (), {"exist_ok": True}) for d in env.values()]
+    assert paths.POSIX_PRIVATE == (os.name != "nt")
+
+
+def test_the_private_token_file_is_created_with_0600_where_that_applies(monkeypatch, tmp_path):
+    # Runs on every OS: the flags and mode handed to os.open, and the chmod of a file already there.
+    target = str(tmp_path / "data" / "kis_token_cache.json")
+    opened, chmods = [], []
+    real_open, real_chmod = os.open, os.chmod
+    monkeypatch.setattr(os, "open", lambda *a, **k: (opened.append(a), real_open(*a, **k))[1])
+    monkeypatch.setattr(os, "chmod", lambda path, mode, **k: (chmods.append((path, mode)), real_chmod(path, mode, **k))[1])
+    log = mock.Mock()
+
+    monkeypatch.setattr(paths, "POSIX_PRIVATE", True)
+    assert data_cache.save_json_cache(target, {"token": "t1", "expires": 1}, log=log, what="KIS token", private=True)
+    assert opened == [(target + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)]
+    assert chmods == [(target + ".tmp", 0o600)]
+    with open(target, encoding="utf-8") as f:
+        assert json.load(f) == {"token": "t1", "expires": 1}
+    assert not os.path.exists(target + ".tmp")
+
+    opened.clear(), chmods.clear()
+    assert data_cache.save_json_cache(target, {"a": 1}, log=log, what="x")              # not private: plain open
+    monkeypatch.setattr(paths, "POSIX_PRIVATE", False)                                   # Windows: plain open
+    assert data_cache.save_json_cache(target, {"token": "t2", "expires": 2}, log=log, what="KIS token", private=True)
+    assert opened == [] and chmods == []
+    with open(target, encoding="utf-8") as f:
+        assert json.load(f) == {"token": "t2", "expires": 2}
+    log.warning.assert_not_called()
+
+
+def test_the_kis_token_is_saved_as_private(monkeypatch):
+    from data.collectors import kis
+    saved = mock.Mock(return_value=True)
+    monkeypatch.setattr(kis, "save_json_cache", saved)
+    kis._save_kis_token_cache({"token": "fake", "expires": 0})
+    (path, payload), kwargs = saved.call_args
+    assert path == kis._KIS_TOKEN_CACHE_PATH and payload == {"token": "fake", "expires": 0}
+    assert kwargs["private"] is True
+    assert os.path.normcase(os.path.abspath(path)) != os.path.normcase(os.path.join(os.path.dirname(_SRC),
+                                                                                  "kis_token_cache.json"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits; Windows keeps its ACLs (covered by the two tests above)")
+def test_posix_folders_and_token_have_no_group_or_other_access(monkeypatch, tmp_path):
+    old = os.umask(0o022)
+    try:
+        env = _folders(tmp_path)
+        (tmp_path / "new").mkdir()
+        existing = tmp_path / "new" / "logs"
+        existing.mkdir()                                        # the user's own folder: left as made (0755)
+        p = _load(monkeypatch, _repo_copy(tmp_path), env=env)
+        p.ensure_runtime_dirs()
+        for name in ("NEXUS_DATA_DIR", "NEXUS_CACHE_DIR", "NEXUS_HOLDOUT_DIR"):
+            assert _mode(env[name]) == 0o700, name
+        assert _mode(str(existing)) == 0o755
+
+        from data.collectors import kis
+        token = str(tmp_path / "open_folder" / "kis_token_cache.json")
+        monkeypatch.setattr(kis, "_KIS_TOKEN_CACHE_PATH", token)
+        kis._save_kis_token_cache({"token": "fake-1", "expires": 1})         # first save
+        assert _mode(token) == 0o600
+        kis._save_kis_token_cache({"token": "fake-2", "expires": 2})         # renewal
+        assert _mode(token) == 0o600
+        os.chmod(token, 0o644)                                  # a token file written before this change
+        with open(token + ".tmp", "w") as f:                    # ... and a leftover temporary file
+            f.write("{}")
+        os.chmod(token + ".tmp", 0o644)
+        kis._save_kis_token_cache({"token": "fake-3", "expires": 3})
+        assert _mode(token) == 0o600
+        assert kis._load_kis_token_cache() == {"token": "fake-3", "expires": 3}
+    finally:
+        os.umask(old)

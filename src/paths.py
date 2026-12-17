@@ -23,7 +23,7 @@ reference to a variable that is not set stops the start-up (`ValueError`) rather
 than create a folder called `${NAME}`. `.env` itself always stays at the repo
 root; `NEXUS_SKIP_ENV_FILE=1` (the tests set it) leaves the file unread here.
 The folders are not created on import: `ensure_runtime_dirs()` does that at
-start-up.
+start-up, private to the user (0700) outside Windows.
 """
 import os
 import re
@@ -33,6 +33,11 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV_FILE = os.path.join(BASE_DIR, ".env")
 
 _DIR_VARS = ("NEXUS_DATA_DIR", "NEXUS_CACHE_DIR", "NEXUS_LOG_DIR", "NEXUS_HOLDOUT_DIR")
+# Folders and secret files are the user's alone outside Windows (0700 / 0600): on macOS a
+# home folder can be listed by the machine's other accounts. Windows keeps its ACLs.
+POSIX_PRIVATE = os.name != "nt"
+PRIVATE_DIR_MODE = 0o700
+
 _VAR_REF = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 _VAR_LEFT = re.compile(r"\$\{[^}]*\}|\$\w+")          # what expansion left: unset, or a form not supported
 
@@ -127,9 +132,17 @@ def runtime_roots() -> list:
 
 
 def ensure_runtime_dirs() -> None:
-    """Create the data / cache / log / hold-out folders when missing (app and tool start-up)."""
+    """Create the data / cache / log / hold-out folders when missing (app and tool start-up).
+
+    Outside Windows a folder made here is the user's alone (0700; code review/codex.md
+    2026-12-17 P0 4): it holds portfolio.db and the KIS token. A folder that exists is
+    left as it is -- its permissions are the user's choice -- and so are the parents
+    os.makedirs has to make on the way. Windows is unchanged."""
     for d in (DATA_DIR, CACHE_DIR, LOG_DIR, HOLDOUT_DIR):
-        os.makedirs(d, exist_ok=True)
+        if POSIX_PRIVATE:
+            os.makedirs(d, mode=PRIVATE_DIR_MODE, exist_ok=True)
+        else:
+            os.makedirs(d, exist_ok=True)
 
 
 APP_LOG_FILE = os.path.join(LOG_DIR, "app.log")

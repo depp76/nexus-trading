@@ -169,7 +169,8 @@ def _load_kis_token_cache() -> dict:
 
 
 def _save_kis_token_cache(cache: dict):
-    save_json_cache(_KIS_TOKEN_CACHE_PATH, cache, log=logger, what="KIS token", ensure_ascii=False)
+    save_json_cache(_KIS_TOKEN_CACHE_PATH, cache, log=logger, what="KIS token", ensure_ascii=False,
+                    private=True)
 
 
 def _get_kis_token():
