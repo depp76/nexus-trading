@@ -131,7 +131,8 @@ US_YIELD_CURVE_CACHE_FILE = cache_path("us_yield_curve.json")
 
 # DART financial statements (src/data/dart/, docs/dart_db_plan_2026-11-26.md):
 # the SQLite DB in the data folder (not a cache: it holds years of collected filings),
-# and the raw API replies + the collector's lock file under cache/dart/.
+# and the raw API replies under cache/dart/. The collector's lock is cache/dart/sync.lock
+# in dart.db's own folder (data/dart/lock.py lock_path_for), whatever NEXUS_CACHE_DIR is.
 DART_DB_FILE = root_path("dart.db")
 DART_CACHE_DIR = cache_path("dart")
 
