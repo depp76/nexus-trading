@@ -153,7 +153,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   Universe tab passes a `SignalContext` (its rows, its `SignalCache`, the pinned variant) through
   `StockMaDialog(signal_ctx=...)`),
   `table_items.py` `ColSpec`/`NumericItem`,
-  `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `index_valuation.py` (pure: the index rows' tPER/fPER (docs/ui.md 8.130) and tPBR/fPBR as
+  `universe_columns.py` the Universe `COLUMNS`/`COL_*`, `index_valuation.py` (a re-export since 2026-12-17: the code is `services/index_valuation.py`, which the web server uses too -- pure: the index rows' tPER/fPER (docs/ui.md 8.130) and tPBR/fPBR as
   their market's Universe rows' total cap / total book, docs/ui.md 8.36), `universe_table.py` `StockTable`,
   `filter_popups.py` `SignalPanel` (the 전략 신호 panel since 2026-12-06, docs/ui.md 8.95: strategy radios that pin a variant's lists + the range conditions that filter; it replaced the 신호 포착 button's `SignalScanPopup` and the 전략 신호 `QMenu`; the unused column `FilterPopup` was removed on 2026-12-03), `table_headers.py` `GroupedHeaderView`,
   `heat_legend.py` `HeatLegend` (the old `widgets.py` re-export of these was removed on 2026-11-26), `delegates.py`
@@ -202,28 +202,40 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   units, docs/ui.md 8.137; read by `chart_threads.held_buys`). They import `data_fetcher`, `i18n` and each other, nothing from
   `ui`/`threads`/Qt/matplotlib; the language switch does not reload them, so `tr()` is called inside functions only
   and labels that are `tr()` constants stay with their screen (`tests/test_review_2026_12_04_gemini.py` checks
-  all three rules). `ui/dart_financials_model.py` and `ui/index_valuation.py` are Qt-free too but no portfolio maths,
+  all three rules). `ui/dart_financials_model.py` and `ui/index_valuation.py` (in `services/` since 2026-12-17) are Qt-free too but no portfolio maths,
   and no worker uses them: they stay in `ui/`.
 - **`src/services/`** (since 2026-12-17, web migration step 1, roadmap 4-1): the app's work without Qt, shared by
   the desktop threads and the coming FastAPI server (the desktop app is to be removed once every screen is on the
   web). `universe.py` holds what `threads/universe_threads.py` did (`load_universe`, `index_members`,
   `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`), `chart.py` what `StockMaThread` did
-  (`load_stock_chart` -> `StockChart`); progress goes through plain callbacks, and the thread only calls the function
+  (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR sums (from `ui/` on 2026-12-17;
+  `ui/index_valuation.py` re-exports it); progress goes through plain callbacks, and the thread only calls the function
   and emits its result. Like the thread modules it imports data access from
   `data_fetcher` only, and nothing from PyQt, matplotlib, `ui` or `threads` (`tests/test_services_qt_free.py`). Move a
   thread's `run()` body here when its screen goes to the web; patch targets in tests follow the code.
 - **`src/server/`** (since 2026-12-17, roadmap 4-1): the FastAPI web server, `python -m server` from `src/`
   (127.0.0.1:8765; `NEXUS_WEB_*` in `.env.example`). `state.py` `UniverseState` is the one copy of the Universe rows
   (full load at start, `refresh_quotes` at every minute's :00 whether or not a browser is connected; a tick still
-  running is skipped), `app.py` `create_app()` the routes (`/api/health`, `/api/login`, `/api/universe`,
-  `/api/chart`), the `/ws` notice and the minute loop, `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an
-  HMAC-signed session cookie, `jsonable.py` NaN-free JSON. It imports no Qt (`tests/test_server.py`); logs to
+  running is skipped; the full load again while there are no rows, `FULL_RETRY_S` after one that missed a part and at
+  the first tick of a new day, as `UniverseTab.auto_update_tick`; the index rows' PER / PBR summed after every load and
+  tick, a switched-off market's from `refresh_index_members`, hourly; `_lock` over a load or tick, `_state_lock` over
+  the fields `snapshot()` reads), `app.py` `create_app()` the routes (`/api/health`, `/api/login`, `/api/logout`,
+  `/api/session`, `/api/universe`, `/api/chart` -- identical chart requests under way share one load), the `/ws`
+  notice (`{"type": "universe", "version", "error"}`, sent when either changes, so failures and recoveries reach the
+  page; a refused session is accepted then closed with 4401; a socket that does not take a notice in 5 s is dropped)
+  and the minute loop, `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an HMAC-signed session cookie whose key
+  is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
+  `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
+  (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py`); logs to
   `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built.
 - **`web/`** (repo root, since 2026-12-17): the browser frontend, React + TypeScript + Vite with AG Grid (tables) and
   ECharts (charts), versions pinned in `package-lock.json`. `npm run dev` (5173, `/api` and `/ws` proxied to 8765) or
   `npm run build` -> `web/dist`. `src/theme.ts` copies `ui/theme.py` / `ui/colors.py` value for value and
   `src/universe/format.ts` / `cells.tsx` port the Universe cell rules; when a desktop rule changes before its screen
-  is retired, change the port with it. `npm run typecheck` must pass.
+  is retired, change the port with it. `npm run typecheck` and `npm test` must pass (vitest since 2026-12-17, pinned;
+  `*.test.ts` beside the code: pure functions only -- `chart/period.ts` the period start, `requests.ts` which answers
+  of the repeated rows request are taken (none across a logout, none older than one already shown), `api.ts`
+  `watchUniverse`, `universe/format.ts`; there is no component test yet).
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `IndexMembersThread` (a switched-off market's members for the index PER / PBR, docs/ui.md 8.131), `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
   `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and
