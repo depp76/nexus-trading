@@ -235,7 +235,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `retry_status()` is in `/api/health`, `/api/universe` and the notice's `status`, shown in the page's footer; the index rows' PER / PBR summed after every load and
   tick, a switched-off market's from `refresh_index_members`, hourly; `_lock` over a load or tick, `_state_lock` over
   the fields `snapshot()` reads), `app.py` `create_app()` the routes (`/api/health`, `/api/login`, `/api/logout`,
-  `/api/session`, `/api/universe`, `/api/chart` -- identical chart requests under way share one load), the `/ws`
+  `/api/session`, `/api/universe`, `/api/chart` -- identical chart requests under way share one load, `/api/highlights` and
+  `/api/highlights/cycle` -- the rows' status button, `services/highlights.py` on custom_settings.json `highlights`), the `/ws`
   notice (`{"type": "universe", "version", "error"}`, sent when either changes, so failures and recoveries reach the
   page; a refused session is accepted then closed with 4401; a socket that does not take a notice in 5 s is dropped)
   and the minute loop, beside which a second task asks `services.backup.DailyBackup` at every minute's :00 and runs
@@ -261,7 +262,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   ECharts (charts), versions pinned in `package-lock.json`. `npm run dev` (5173, `/api` and `/ws` proxied to 8765) or
   `npm run build` -> `web/dist`. `src/theme.ts` copies `ui/theme.py` / `ui/colors.py` value for value and
   `src/universe/format.ts` / `cells.tsx` port the Universe cell rules; when a desktop rule changes before its screen
-  is retired, change the port with it. `npm run typecheck` and `npm test` must pass (vitest since 2026-12-17, pinned;
+  is retired, change the port with it. The font is the `@font-face` "Nexus UI" of `src/styles.css` (first in every family
+  list, `theme.ts` `FONT_FAMILY` included): a browser on Windows has no family "Malgun Gothic Semilight", only the face,
+  which `local()` finds -- naming the family alone draws the Regular face; sizes the desktop sets in pt are pt here too
+  (2026-12-17). `npm run typecheck` and `npm test` must pass (vitest since 2026-12-17, pinned;
   `*.test.ts` beside the code: pure functions only -- `chart/period.ts` the period start, `requests.ts` which answers
   of the repeated rows request are taken (none across a logout, none older than one already shown), `api.ts`
   `watchUniverse`, `universe/format.ts`; there is no component test yet).

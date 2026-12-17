@@ -6,6 +6,7 @@ import { api, LoginRequired, watchServer, type Notice, type Row, type Universe }
 import { createGate } from "./requests";
 import UniverseTable from "./universe/UniverseTable";
 import { retryText } from "./universe/retry";
+import { nextStatus, statusOf, type Highlights } from "./universe/status";
 import "./ui/ui.css";
 // The chart (ECharts) is loaded the first time a chart opens, not with the table.
 const MaChart = lazy(() => import("./chart/MaChart"));
@@ -49,6 +50,13 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
+function withStatus(cur: Highlights, ticker: string, status: string): Highlights {
+  const next = { ...cur };
+  if (status === "On" || status === "Tg") next[ticker] = status;
+  else delete next[ticker];
+  return next;
+}
+
 function timeText(iso: string | null): string {
   return iso ? iso.slice(11, 16) : "-";
 }
@@ -78,9 +86,15 @@ export default function App() {
   // The notice's status as last heard: the answer to the GET it caused is shown under it.
   const heardStatus = useRef("");
 
+  // The rows' status (docs/ui.md 1.7); asked at the login and when another browser changes one.
+  const [highlights, setHighlights] = useState<Highlights>({});
+  const [statusError, setStatusError] = useState("");
+
   const signOut = useCallback(() => {
     gate.reset();
     shown.current = null;
+    setHighlights({});
+    setStatusError("");
     setData(null);
     setChartRow(null);
     setLedgerOpen(false);
@@ -119,11 +133,36 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [authed, loadError, failures, load]);
 
+  const loadHighlights = useCallback(async () => {
+    try {
+      setHighlights(await api.highlights());
+    } catch (e) {
+      if (e instanceof LoginRequired) signOut();
+    }
+  }, [signOut]);
+
+  useEffect(() => { if (authed) void loadHighlights(); }, [authed, loadHighlights]);
+
+  const cycleStatus = useCallback(async (ticker: string) => {
+    // Shown at once, then the server's answer (it saves custom_settings.json).
+    setHighlights((cur) => withStatus(cur, ticker, nextStatus(statusOf(cur, ticker))));
+    try {
+      const got = await api.cycleHighlight(ticker);
+      setHighlights((cur) => withStatus(cur, ticker, got.status));
+      setStatusError("");
+    } catch (e) {
+      if (e instanceof LoginRequired) { signOut(); return; }
+      setStatusError(`상태를 저장하지 못했습니다 (${errorText(e)})`);
+      void loadHighlights();
+    }
+  }, [loadHighlights, signOut]);
+
   useEffect(() => {
     if (!authed) return;
     // A failure, a recovery or a retry changes the error text or the status without new rows: fetch for those too.
     return watchServer((notice) => {
       setNotices((prev) => ({ ...prev, [notice.type]: notice }));
+      if (notice.type === "highlights") { void loadHighlights(); return; }   // another browser pressed a status button
       if (notice.type !== "universe") return;
       const version = notice.version as number;
       const error = (notice.error as string) ?? "";
@@ -133,7 +172,7 @@ export default function App() {
         void load();
       }
     }, signOut);
-  }, [authed, load, signOut]);
+  }, [authed, load, signOut, loadHighlights]);
 
   const logout = async () => {
     try {
@@ -205,7 +244,8 @@ export default function App() {
             {retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
           </div>
         ) : (
-          <UniverseTable rows={data?.rows ?? []} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={setChartRow} />
+          <UniverseTable rows={data?.rows ?? []} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={setChartRow}
+            highlights={highlights} onCycleStatus={cycleStatus} />
         )}
         <footer className="footer">
           <span>종목 {stocks.toLocaleString()}개</span>
@@ -213,6 +253,7 @@ export default function App() {
           {retry ? <span className="footer-error">{retry}</span>
             : data?.error && <span className="footer-error">{data.error}</span>}
           {loadError && <span className="footer-error">서버 연결 끊김 ({loadError})</span>}
+          {statusError && <span className="footer-error">{statusError}</span>}
           <span className="spacer" />
           <span className="muted">행을 두 번 누르면 MA 차트</span>
         </footer>

@@ -101,6 +101,15 @@ export const api = {
   session: () => call<{ ok: boolean }>("/api/session"),
   logout: () => call<{ ok: boolean }>("/api/logout", { method: "POST" }),
   universe: () => call<Universe>("/api/universe"),
+  /** The rows' status {ticker: "On" | "Tg"} (custom_settings.json highlights, docs/ui.md 1.7). */
+  highlights: () => call<Record<string, "On" | "Tg">>("/api/highlights"),
+  /** The status button: the ticker's next state, saved by the server ("-" for none). */
+  cycleHighlight: (ticker: string) =>
+    call<{ ticker: string; status: "-" | "On" | "Tg" }>("/api/highlights/cycle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticker }),
+    }),
   chart: (ticker: string, market: string) =>
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),
 };
@@ -142,12 +151,13 @@ export function watchServer(onNotice: (notice: Notice) => void, onDenied: () => 
   };
 }
 
-/** watchServer for the Universe's notice alone: `onNotice` gets the version, the error text and
+/** watchServer for the Universe's notices alone: `onNotice` gets the version, the error text and
  *  the status of every {"type": "universe", "version": n, "error": text, "status": text} (the
  *  status changes with the network wait and every retry). */
 export function watchUniverse(onNotice: (version: number, error: string, status: string) => void,
-                              onDenied: () => void): () => void {
+                              onDenied: () => void, onHighlights?: () => void): () => void {
   return watchServer((msg) => {
     if (msg.type === "universe") onNotice(msg.version as number, (msg.error as string) ?? "", (msg.status as string) ?? "");
+    else if (msg.type === "highlights") onHighlights?.();   // another browser pressed a status button
   }, onDenied);
 }

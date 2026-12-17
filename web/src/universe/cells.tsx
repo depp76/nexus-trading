@@ -1,17 +1,40 @@
-// The Universe's drawn cells, ported from src/ui/delegates.py: the identity cell (name + faint
-// "ticker · market"), the 52W Range / ATR% bars and the Trend polyline.
+// The Universe's drawn cells, ported from src/ui/delegates.py: the identity cell (status marker,
+// name + faint "ticker · market", the fixed-size status button), the 52W Range / ATR% bars and
+// the Trend polyline.
 import type { CustomCellRendererProps } from "ag-grid-react";
 import type { Row } from "../api";
 import { FLAT, LOSS, PROFIT, TEXT, TEXT_FAINT, WARN } from "../theme";
 import { marketLabel, modeOf, priceValue, rangeEndText } from "./format";
+import { markerColor, statusLook, statusOf, type Highlights } from "./status";
 
-export function IdentityCell({ data }: CustomCellRendererProps<Row>) {
+/** What the identity cells read through the grid's context: the rows' status and the button's action. */
+export interface IdentityContext { highlights: Highlights; onCycle: (ticker: string) => void }
+
+/** IdentityDelegate: a 3 px status marker, the name with its meta, and the 56 x 18 status button
+ *  at the right that cycles the row's status (docs/ui.md 1.7, 2.2). */
+export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unknown, IdentityContext>) {
   if (!data) return null;
   const meta = (data.signal_tag as string) || `${data.ticker} · ${marketLabel(data.market)}`;
+  const status = statusOf(context?.highlights, data.ticker);
+  const look = statusLook(status);
   return (
     <span className="identity">
-      <span className="identity-name">{data.name || data.ticker}</span>
-      <span className="identity-meta">{meta}</span>
+      <span className="status-marker" style={{ background: markerColor(status) }} />
+      <span className="identity-text">
+        <span className="identity-name">{data.name || data.ticker}</span>
+        <span className="identity-meta">{meta}</span>
+      </span>
+      <button
+        type="button"
+        className="status-btn"
+        title="상태: 없음 → 보유 → 관심"
+        aria-label={`${data.name || data.ticker} 상태 ${look.label || "없음"}`}
+        style={{ color: look.fg, borderColor: look.border, background: look.fill ?? "transparent" }}
+        onClick={(e) => { e.stopPropagation(); context?.onCycle(data.ticker); }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {look.label}
+      </button>
     </span>
   );
 }
@@ -90,7 +113,8 @@ export function TrendCell({ data }: CustomCellRendererProps<Row>) {
     .join(" ");
   return (
     <svg className="trend" viewBox={`-1 -1 ${W + 2} ${H + 2}`} preserveAspectRatio="none">
-      <path d={d} fill="none" stroke={color} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+      {/* TrendDelegate's 1.4 cosmetic pen is 2 device pixels on the 175% display; 1.4 CSS px drew 3-4. */}
+      <path d={d} fill="none" stroke={color} strokeWidth={1.1} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }

@@ -42,6 +42,15 @@ describe("watchUniverse", () => {
     expect(seen).toEqual([[7, "", ""], [7, "no quotes", ""], [7, "no quotes", "retry 2 2026-12-17T07:01:30"]]);
   });
 
+  it("calls onHighlights when another browser changed a status", () => {
+    const heard = vi.fn();
+    const highlights = vi.fn();
+    watchUniverse(heard, () => {}, highlights);
+    FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "highlights" }) });
+    expect(highlights).toHaveBeenCalledTimes(1);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it("stops at the server's 4401 without asking again", async () => {
     const fetch = answer(200);
     vi.stubGlobal("fetch", fetch);
