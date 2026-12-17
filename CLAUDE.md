@@ -394,6 +394,15 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   included; QSettings left as it is; recorded in the file under `_migrated/qsettings`, so it never runs again or
   replaces a newer file value) -- `main.py` calls it before `i18n.load_language()`, `TradingHistoryTab` before it
   reads 예수금. A new setting the web needs goes into this file, not QSettings.
+- **Desktop read-only (since 2026-12-17, user decision, roadmap 4-1)**: records go to the Mac mini's `portfolio.db` only
+  and only the Mac mini server uses the KIS token. `main.make_desktop_read_only()` (desktop start only; never the
+  server or the tests) calls `trade_db.set_read_only` -- every write function (`@_writes`) raises `ReadOnlyDatabase`
+  (a `sqlite3.OperationalError`); `init_db` and `backup_to` stay allowed -- and `data.collectors.kis.disable_kis` --
+  no key file, no token, every KIS call raises `KisDisabled` (a `RuntimeError`, so in `KIS_ERRORS`); `data.quotes`
+  leaves KIS out of its chain. The tabs lock the buttons that write or call KIS (`ui.common.lock_if_read_only`) and
+  skip their automatic writes (`desktop_read_only()`): History's KIS 조회 / auto sync / 거래 추가, Total Asset's
+  closed-week snapshots, 마감 갱신, cash check and 입출금 rows, the ledger's add / edit / delete. Settings files
+  (`custom_settings.json`, `app_settings.json`'s language) are not records and stay writable.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
   Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
   since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59; its `accrued` column (8.142) keeps the deposit interest accrued in the total, so a later interest payment is no difference) and

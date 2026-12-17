@@ -111,7 +111,8 @@ def _chain(feed: str, calls: dict, wanted: int):
     while the first provider has recovered helps no one."""
     if not wanted:
         return {}, None
-    providers = _FEEDS[feed]
+    # KIS switched off in this process (the desktop since 2026-12-17): not a provider, not a failure.
+    providers = [p for p in _FEEDS[feed] if not (p == "kis" and kis.kis_disabled_reason())]
     skipped = []
     for i, name in enumerate(providers):
         with _LOCK:

@@ -74,6 +74,7 @@ from portfolio.assets_calc import (
 from ui.colors import LOSS, PROFIT, WARN
 from ui.asset_kpis import fmt_amount as _fmt, fmt_pct as _pct
 from ui.common import (
+    desktop_read_only, lock_if_read_only,
     BTN_H, EqualWidthTabBar, TAB_MARGINS, TAB_SPACING, ThreadOwnerMixin, fix_toolbar_widths, install_table_keys,
     FooterBar, make_button, register_toolbar_labels, setup_table, stale_sender,
 )
@@ -420,7 +421,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         thread read the table before that save) keeps its saved snapshot. A
         failed write is logged; the next run tries again."""
         new = result.get("snapshot_new") or []
-        if not new:
+        if not new or desktop_read_only():     # the Mac mini's server closes the weeks (roadmap 4-1)
             return False
         known = self._result.get("snapshots") or {}
         snapshots = result.setdefault("snapshots", {})
@@ -445,7 +446,7 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         those that agree with it), so a later interest payment is not a
         difference. A failed write is logged; the next run tries again."""
         accrued = result.get("snapshot_accrued") or {}
-        if not accrued:
+        if not accrued or desktop_read_only():
             return
         try:
             trade_db.fill_snapshot_accrued(accrued)
@@ -466,10 +467,13 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
             f"마감한 주 {n}개의 지금 계산이 저장된 마감 값과 다릅니다 (지난 날짜의 기록이 바뀜). 눌러서 확인하고 갱신",
             f"{n} closed week(s) now compute differently from their saved values (a past record changed). "
             "Click to review and update"))
+        lock_if_read_only(self._resnap_btn)
 
     def accept_snapshot_diffs(self, _checked: bool = False) -> bool:
         """Show the closed weeks whose values changed and, when confirmed,
         save the current values as their snapshots. True when saved."""
+        if desktop_read_only():
+            return False
         diffs = self._result.get("snapshot_diffs") or {}
         rows = {week_key(w["date"]): w for w in self._result.get("weekly") or []}
         changed = [(k, diffs[k], rows[k]) for k in sorted(diffs) if k in rows]
@@ -815,6 +819,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
         a check runs, it runs once that one has ended (with the latest
         balances; interactive when either request was -- code review
         2026-12-09: it was dropped)."""
+        if desktop_read_only():
+            return
         if not _rerun and self._cash_thread is not None and self._cash_thread.isRunning():
             if self._cash_rerun is not None:
                 unattended = unattended and self._cash_rerun[2]
@@ -872,6 +878,8 @@ class TradingRecordTab(ThreadOwnerMixin, QWidget):
     def review_cash_pending(self, _checked: bool = False) -> None:
         """The window with the rows waiting (CashCheckDialog): 기록 saves the
         ticked ones; what is left stays pending."""
+        if desktop_read_only():
+            return
         if not self._cash_pending:
             return
         dlg = CashCheckDialog(self._cash_pending, self._cash_summary, self)

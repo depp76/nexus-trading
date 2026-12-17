@@ -69,11 +69,37 @@ def is_krx_market_open() -> bool:
     return dt_time(9, 0) <= current_time <= dt_time(15, 30)
 
 
+class KisDisabled(RuntimeError):
+    """KIS is not called from this process (disable_kis): a KIS_ERRORS member, so every
+    caller treats it as a KIS failure."""
+
+
+# User decision 2026-12-17 (roadmap 4-1): only the Mac mini server uses the KIS token.
+# The desktop app calls disable_kis() at start: no key file is read and no token is
+# asked for or read from kis_token_cache.json; every KIS call raises KisDisabled.
+_KIS_DISABLED = {"reason": ""}
+
+
+def disable_kis(reason: str) -> None:
+    """Refuse every KIS call from now on ("" lifts it)."""
+    _KIS_DISABLED["reason"] = str(reason or "")
+
+
+def kis_disabled_reason() -> str:
+    return _KIS_DISABLED["reason"]
+
+
+def _check_enabled() -> None:
+    if _KIS_DISABLED["reason"]:
+        raise KisDisabled(_KIS_DISABLED["reason"])
+
+
 def _get_kis_keys():
     """Reads appkey and appsecret from the KIS_KEY_PATH folder (default: the
     Trading MCP sibling folder, an external-secrets location shared across
     brokerage-API projects on this machine), using an in-memory cache to avoid
     repeated disk I/O."""
+    _check_enabled()
     with _KIS_KEYS_LOCK:
         cached = _KIS_KEYS_CACHE.get("keys")
         if cached is not None:
@@ -116,6 +142,7 @@ def _get_kis_account():
     to catch that — the file read itself is a few bytes and negligible overhead next
     to the network call each caller makes right after this.
     """
+    _check_enabled()
     key_dir = _kis_key_dir()
     account_path = os.path.join(key_dir, "kis_account.txt")
     if not os.path.exists(account_path):
@@ -183,6 +210,7 @@ def _get_kis_token():
     expiry, so any call made within that window transparently reissues a fresh
     token instead of risking one that expires mid-session.
     """
+    _check_enabled()
     with _KIS_TOKEN_LOCK:
         now = time.time()
         if _KIS_TOKEN_CACHE["token"] and now < _KIS_TOKEN_CACHE["expires"]:

@@ -41,6 +41,8 @@ from data.collectors.yahoo import (
 
 from data.dividend_schedule import get_dividend_schedule, get_dividend_schedule_since
 from data.collectors.kis import (
+    disable_kis,
+    kis_disabled_reason,
     fetch_account_balance,
     fetch_cma_balance,
     fetch_kis_period_rights,
