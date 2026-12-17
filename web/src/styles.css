@@ -66,7 +66,16 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 /* Qt centers a header section's text (QHeaderView's default alignment). */
 .grid-wrap .ag-header-cell-label { justify-content: center; }
 
-.identity { display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; }
+.identity { display: flex; align-items: center; height: 100%; overflow: hidden; white-space: nowrap; }
+/* IdentityDelegate: a 3 x 18 marker 4 px in, the text 8 px after it, the 56 x 18 status button 6 px
+   from the right (src/ui/delegates.py; docs/ui.md 1.7). */
+.status-marker { flex: 0 0 3px; height: 18px; margin: 0 8px 0 -2px; }
+.identity-text { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }
+.status-btn {
+  flex: 0 0 56px; width: 56px; height: 18px; padding: 0; margin: 0 0 0 6px; border: 1px solid;
+  border-radius: 4px; font-size: 7pt; font-weight: 700; line-height: 16px; cursor: pointer;
+}
+.status-btn:hover { filter: brightness(1.15); }
 .identity-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .identity-meta { color: var(--faint); font-size: 8pt; flex-shrink: 0; }
 

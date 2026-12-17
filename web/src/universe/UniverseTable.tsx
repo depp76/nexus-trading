@@ -2,7 +2,7 @@
 // src/ui/universe_columns.py COLUMNS): the same columns, numbers and heat colors; the groups
 // (GROUP_START_COLS) are a divider line on their first column's left, no header row.
 // Read-only in this first web version (roadmap 4-1 step 2).
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { AgGridReact } from "ag-grid-react";
 import {
   AllCommunityModule,
@@ -16,7 +16,8 @@ import {
 } from "ag-grid-community";
 import type { Row } from "../api";
 import * as T from "../theme";
-import { atrBar, BarCell, IdentityCell, rangeBar, TrendCell } from "./cells";
+import { atrBar, BarCell, IdentityCell, rangeBar, TrendCell, type IdentityContext } from "./cells";
+import type { Highlights } from "./status";
 import {
   capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
 } from "./format";
@@ -121,7 +122,9 @@ export function columnDefs(atrPeriod: number): ColDef<Row>[] {
     {
       colId: "identity",
       headerName: "종목 / 코드",
-      minWidth: 150,
+      // The desktop's 150 px minimum plus the status button (56 + 6 px) and the marker: names
+      // elided to two letters at 150 once the button was in (2026-12-17).
+      minWidth: 230,
       flex: 2.4,
       pinned: "left",
       valueGetter: (p) => p.data?.name || p.data?.ticker,
@@ -191,11 +194,25 @@ export default function UniverseTable(props: {
   atrPeriod: number;
   quickFilter: string;
   onOpenChart: (row: Row) => void;
+  highlights: Highlights;
+  onCycleStatus: (ticker: string) => void;
 }) {
   const cols = useMemo(() => columnDefs(props.atrPeriod), [props.atrPeriod]);
+  const grid = useRef<AgGridReact<Row>>(null);
+  // The status is not in the rows: the identity cells read it from the context, and are
+  // redrawn when it changes.
+  const context = useMemo<IdentityContext>(
+    () => ({ highlights: props.highlights, onCycle: props.onCycleStatus }),
+    [props.highlights, props.onCycleStatus],
+  );
+  useEffect(() => {
+    grid.current?.api?.refreshCells({ columns: ["identity"], force: true });
+  }, [context]);
   return (
     <div className="grid-wrap">
       <AgGridReact<Row>
+        ref={grid}
+        context={context}
         theme={gridTheme}
         rowData={props.rows}
         columnDefs={cols}
@@ -204,7 +221,11 @@ export default function UniverseTable(props: {
         quickFilterText={props.quickFilter}
         animateRows={false}
         suppressCellFocus={false}
-        onRowDoubleClicked={(e) => e.data && props.onOpenChart(e.data)}
+        onRowDoubleClicked={(e) => {
+          // Two quick clicks on the status button are two state changes, not a chart.
+          const target = (e.event?.target ?? null) as HTMLElement | null;
+          if (e.data && !target?.closest(".status-btn")) props.onOpenChart(e.data);
+        }}
         overlayNoRowsTemplate="표시할 종목이 없습니다"
       />
     </div>

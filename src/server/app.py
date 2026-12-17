@@ -8,6 +8,9 @@
                                WebSocket drops: log in again, or just reconnect)
 - GET  /api/universe           the rows, their version and when they changed
 - GET  /api/chart?ticker=&market=[&variant=]   one stock's MA chart (services.chart)
+- GET  /api/highlights         the rows' status {ticker: "On" | "Tg"} (services.highlights, docs/ui.md 1.7)
+- POST /api/highlights/cycle {ticker}   the identity cell's button: - -> On (보유) -> Tg (관심) -> -;
+                               the other browsers hear {"type": "highlights"} and ask again
 - WS   /ws                     {"type": "universe", "version": n, "error": text, "status": text} at
                                the connect and whenever one changes (new rows, a failure, a
                                recovery, a retry, the wait for the network)
@@ -52,6 +55,10 @@ def seconds_to_next_minute(now: _dt.datetime) -> float:
 
 class _Login(BaseModel):
     password: str
+
+
+class _Ticker(BaseModel):
+    ticker: str
 
 
 class Hub:
@@ -235,6 +242,27 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         return JSONResponse({"ticker": ticker, "market": market, "error": got.error,
                              "frame": frame_columns(got.df), "side": to_jsonable(got.side),
                              "overlays": to_jsonable(got.overlays), "buys": to_jsonable(got.buys)})
+
+    @app.get("/api/highlights")
+    def highlights(request: Request):
+        from services.highlights import load_highlights
+        require_session(request)
+        return load_highlights()
+
+    @app.post("/api/highlights/cycle")
+    async def cycle_highlight(request: Request, body: _Ticker):
+        from services.highlights import cycle_highlight as cycle
+        require_session(request)
+        ticker = body.ticker.strip()
+        if not ticker or len(ticker) > 32:
+            raise HTTPException(status_code=400, detail="bad ticker")
+        try:
+            state_now = await asyncio.to_thread(cycle, ticker)
+        except (OSError, ValueError) as e:
+            logger.warning("Universe status of %s not saved: %s", ticker, e)
+            raise HTTPException(status_code=500, detail="custom_settings.json could not be saved") from e
+        await hub.broadcast({"type": "highlights"})
+        return {"ticker": ticker, "status": state_now}
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):

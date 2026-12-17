@@ -1,0 +1,35 @@
+// The Universe rows' status (docs/ui.md 1.7): custom_settings.json `highlights`, shown as
+// the identity cell's left marker and fixed-size button (src/ui/delegates.py STATUS_BUTTON,
+// STATUS_MARKER) and cycled by the button: - -> On (보유) -> Tg (관심) -> -.
+import { ACCENT, ACCENT_BG, ACCENT_TEXT, LINE, SURFACE, TEXT_FAINT } from "../theme";
+
+export type Status = "-" | "On" | "Tg";
+export type Highlights = Record<string, "On" | "Tg">;
+
+export interface StatusLook { label: string; fg: string; border: string; fill: string | null }
+
+const LOOK: Record<Status, StatusLook> = {
+  "-": { label: "", fg: TEXT_FAINT, border: LINE, fill: null },
+  On: { label: "보유", fg: ACCENT_TEXT, border: ACCENT, fill: ACCENT_BG },
+  Tg: { label: "관심", fg: SURFACE, border: ACCENT, fill: ACCENT },
+};
+
+export function statusOf(highlights: Highlights | undefined, ticker: string): Status {
+  const s = highlights?.[ticker];
+  return s === "On" || s === "Tg" ? s : "-";
+}
+
+/** The button's label and colours; an unknown state looks like none. */
+export function statusLook(status: string): StatusLook {
+  return LOOK[status as Status] ?? LOOK["-"];
+}
+
+/** The left marker's colour: the accent for Held / Target, the grid line for none. */
+export function markerColor(status: string): string {
+  return status === "On" || status === "Tg" ? ACCENT : LINE;
+}
+
+/** The state after a click, as the server computes it (services.highlights.next_state). */
+export function nextStatus(status: string): Status {
+  return status === "-" || !(status in LOOK) ? "On" : status === "On" ? "Tg" : "-";
+}
