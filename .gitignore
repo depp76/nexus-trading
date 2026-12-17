@@ -27,6 +27,8 @@ dart.db
 dart.db-wal
 dart.db-shm
 custom_settings.json
+app_settings.json
+app_settings.json.*
 holdout_ledger*.jsonl
 universe_cache.json
 vkospi_cache.json

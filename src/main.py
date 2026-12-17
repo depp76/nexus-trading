@@ -17,6 +17,8 @@ from PyQt6.QtGui import QFont, QShortcut, QKeySequence
 # A switch at run time re-imports the ui/threads modules (_reload_ui_modules).
 import importlib
 import i18n
+import qsettings_migration
+qsettings_migration.migrate()      # once: the QSettings language / 예수금 into app_settings.json (roadmap 4-1)
 i18n.load_language()
 from i18n import tr
 

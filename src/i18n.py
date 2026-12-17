@@ -11,21 +11,24 @@ Switching languages at run time saves the choice, re-imports the ui/threads
 modules and rebuilds the main window in place (`main.switch_language`, no
 restart; docs/ui.md 8.20).
 
-No Qt widgets here and no imports from `ui`/`data`/`strategy`, so any layer
-(including `strategy.trend_following.variant_info`) may use `tr()`.
+No Qt here (since 2026-12-17 the saved language is read from app_settings.json,
+not QSettings: roadmap 4-1) and no imports from `ui`/`data`/`strategy`, so any layer
+(including `strategy.trend_following.variant_info` and the web server) may use `tr()`.
 """
 from __future__ import annotations
 
 import logging
 
+import app_settings
+
 LANGUAGES = ("ko", "en")
 DEFAULT_LANGUAGE = "ko"
 LANGUAGE_NAMES = {"ko": "한국어", "en": "English"}
 
-# QSettings scope shared with Trading History's principal/deposit values; the
-# language is not in custom_settings.json, which UniverseTab rewrites whole.
-_SETTINGS_SCOPE = ("PortfolioManagement", "PortfolioManagement")
-_SETTINGS_KEY = "ui/language"
+# In app_settings.json (QSettings until 2026-12-17, the same key; main.py's
+# qsettings_migration.migrate() copies the old value in once). Not in
+# custom_settings.json, which UniverseTab rewrites whole.
+_SETTINGS_KEY = app_settings.KEY_LANGUAGE
 
 _language = DEFAULT_LANGUAGE
 
@@ -46,13 +49,13 @@ def tr(ko: str, en: str) -> str:
 
 
 def _settings():
-    from PyQt6.QtCore import QSettings
-    return QSettings(*_SETTINGS_SCOPE)
+    """The settings store (app_settings: `get(key, default)` / `set_value(key, value)`)."""
+    return app_settings
 
 
 def saved_language() -> str:
     try:
-        value = _settings().value(_SETTINGS_KEY, DEFAULT_LANGUAGE)
+        value = _settings().get(_SETTINGS_KEY, DEFAULT_LANGUAGE)
     except Exception:  # kept broad: any settings-backend failure means the default language
         logging.getLogger(__name__).debug("saved UI language unreadable, using the default", exc_info=True)
         return DEFAULT_LANGUAGE
@@ -68,6 +71,4 @@ def load_language() -> str:
 def save_language(lang: str) -> None:
     if lang not in LANGUAGES:
         raise ValueError(f"unknown language: {lang!r}")
-    s = _settings()
-    s.setValue(_SETTINGS_KEY, lang)
-    s.sync()
+    _settings().set_value(_SETTINGS_KEY, lang)

@@ -28,6 +28,7 @@ import os
 import shutil
 from dataclasses import dataclass
 
+import paths
 from paths import ARCHIVE_DIR, CUSTOM_SETTINGS_FILE, DATA_DIR, DB_FILE
 
 logger = logging.getLogger(__name__)
@@ -41,9 +42,10 @@ _STAMP = "%Y%m%d_%H%M%S"
 
 def backup_files() -> list:
     """Everything typed in by hand: portfolio.db (trades, the cash-flow ledger, the
-    weekly snapshots) and the settings files. Read at call time, so the tests' paths
-    are the ones used."""
-    return [DB_FILE, CUSTOM_SETTINGS_FILE]
+    weekly snapshots) and the settings files -- custom_settings.json and, since
+    2026-12-17, app_settings.json (the language and 예수금, QSettings before). Read at
+    call time, so the tests' paths are the ones used."""
+    return [DB_FILE, CUSTOM_SETTINGS_FILE, paths.APP_SETTINGS_FILE]
 
 
 @dataclass(frozen=True)

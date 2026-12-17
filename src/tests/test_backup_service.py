@@ -51,6 +51,15 @@ class TestRunBackup(unittest.TestCase):
         with open(os.path.join(got.dest_dir, "custom_settings.json"), encoding="utf-8") as f:
             self.assertEqual(f.read(), '{"markets": ["KOSPI"]}')
 
+    def test_the_app_settings_file_is_in_the_copy(self):
+        import app_settings
+        _prepare(with_settings=False)
+        app_settings.set_value("trading_history/deposit", "7,000")
+        got = backup.run_backup(_dt.datetime(2026, 12, 17, 9, 30, 5))
+        self.assertEqual(set(got.files), {"portfolio.db", "app_settings.json"})
+        with open(os.path.join(got.dest_dir, "app_settings.json"), encoding="utf-8") as f:
+            self.assertIn("7,000", f.read())
+
     def test_prunes_only_the_auto_folders(self):
         _prepare(with_settings=False)
         os.makedirs(os.path.join(backup.ARCHIVE_DIR, "backup_20260101_000000"))     # a manual copy
@@ -185,27 +194,25 @@ class TestServerBackupLoop(unittest.TestCase):
     def test_the_loop_follows_the_clock_and_ends_with_the_app(self):
         """One backup at the start, none in the same day, one after midnight; the
         cancelled task is awaited when the app stops (what SIGTERM does through uvicorn)."""
-        times = [_dt.datetime(2026, 12, 17, 23, 59, 59, 990000)]
+        # The loop's readings in order: the start's check, the one after its copy (10 ms to
+        # the minute), then the new day's -- scripted, so nothing depends on the test's timing.
+        late, midnight = _dt.datetime(2026, 12, 17, 23, 59, 59, 990000), _dt.datetime(2026, 12, 18, 0, 0, 0)
+        readings = [late, late]
         ran = []
         daily = backup.DailyBackup(backup=lambda now, keep: ran.append(now))
 
         def clock():
-            return times[0]
+            return readings.pop(0) if readings else midnight
         app = create_app(_state(), Auth(password="pw", secret="s"), start_loop=True, backup=daily, clock=clock)
 
         async def run():
             async with app.router.lifespan_context(app):
                 task = app.state.backup_task
-                for _ in range(200):
-                    if ran:
-                        break
-                    await asyncio.sleep(0.01)
-                self.assertEqual(len(ran), 1)
-                times[0] = _dt.datetime(2026, 12, 18, 0, 0, 0)         # the loop sleeps 10 ms to the minute
-                for _ in range(300):
+                for _ in range(500):
                     if len(ran) == 2:
                         break
                     await asyncio.sleep(0.01)
+                await asyncio.sleep(0.05)                              # no third one in the same day
                 self.assertFalse(task.done())
             return task.done(), app.state.loop_task.done()
         self.assertEqual(asyncio.run(run()), (True, True))

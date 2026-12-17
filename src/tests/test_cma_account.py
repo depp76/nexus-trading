@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from PyQt6.QtCore import QSettings
+
+import app_settings
 from PyQt6.QtWidgets import QApplication
 
 import trade_db
@@ -191,8 +193,10 @@ class TestHistoryTabStockAccount(TempDBMixin, unittest.TestCase):
         tab = self._tab()
         tab._on_kis_account_fetched(self._result(7_000.0), "")
         tab.flush_pending_settings()
-        settings = QSettings("PortfolioManagement", "PortfolioManagement")
-        self.assertEqual(settings.value("trading_history/deposit"), "7,000")
+        # In app_settings.json since 2026-12-17 (QSettings before; roadmap 4-1) ...
+        self.assertEqual(app_settings.get("trading_history/deposit"), "7,000")
+        # ... and no longer written to QSettings.
+        self.assertIsNone(QSettings("PortfolioManagement", "PortfolioManagement").value("trading_history/deposit"))
         again = self._tab()
         self.assertEqual(again._deposit_lbl.text(), "7,000")
 

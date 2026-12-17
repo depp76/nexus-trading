@@ -124,7 +124,10 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             now = clock()
             if backup.due(now):
                 await asyncio.to_thread(backup.run, now)
-            await asyncio.sleep(seconds_to_next_minute(clock()))
+                now = clock()                # the copy took time
+            # From the time that was checked, not a second reading: a day that turns between
+            # the two is then seen at the next minute's :00, not a minute after it.
+            await asyncio.sleep(seconds_to_next_minute(now))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
