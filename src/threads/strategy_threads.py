@@ -17,23 +17,14 @@ from i18n import tr
 
 from strategy import signal_api
 from strategy.common.prices import ResearchCancelled
-from strategy.trend_following import ResearchRequest, load_dataset, run_research
+from services.strategy import holdout_record, run_research_job  # noqa: F401 -- holdout_record re-exported
+from strategy.trend_following import ResearchRequest
 
 logger = logging.getLogger(__name__)
 
 # Displayed as-is and compared only against this same constant (the language
 # is fixed per process), so translating it is safe.
 CANCELLED_MESSAGE = tr("취소됨", "Cancelled")
-
-
-def holdout_record(req: ResearchRequest) -> dict:
-    """The Strategy tab's fields for the hold-out ledger line the load layer writes when
-    `req` reaches past DEV_END (``dataset.record_holdout_open``, trend_following.md 9-23,
-    10-7, 10-15): the source, the variants and the cost multipliers (start, end, markets
-    and the spec version come from ``load_dataset`` itself). The thread used to write the
-    line itself, so a direct ``load_dataset(..., allow_holdout=True)`` was not recorded."""
-    return {"source": "strategy_tab", "variants": list(req.variant_ids),
-            "cost_multipliers": list(req.cost_multipliers)}
 
 
 class TrendFollowingResearchThread(QThread):
@@ -59,14 +50,9 @@ class TrendFollowingResearchThread(QThread):
     def run(self):
         req = self.request
         try:
-            # load_dataset records a run past DEV_END in the hold-out ledger before its first fetch.
-            ds = load_dataset(
-                req.start, req.end, universe_size=req.params.universe_size,
-                include_flows=req.include_flows, params=req.params, progress=self.progress.emit,
-                should_stop=self.is_cancelled, allow_holdout=req.allow_holdout, markets=req.markets,
-                holdout_record=holdout_record(req),
-            )
-            result = run_research(ds, req, progress=self.progress.emit, should_stop=self.is_cancelled)
+            # The dataset load records a run past DEV_END in the hold-out ledger before its
+            # first fetch (services.strategy.run_research_job, shared with the web server).
+            result = run_research_job(req, progress=self.progress.emit, should_stop=self.is_cancelled)
             self.finished.emit(result, "")
         except ResearchCancelled:
             logger.info("Trend Following research run cancelled by the user")

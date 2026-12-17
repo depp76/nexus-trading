@@ -194,8 +194,8 @@ class TestAssetResultBuiltInTheThread(unittest.TestCase):
                 patch.object(trade_db, "load_all_trades", return_value=trades), \
                 patch.object(trade_db, "load_split_factors", return_value={}), \
                 patch.object(trade_db, "load_weekly_snapshots", return_value={}), \
-                patch("threads.account_threads.get_valuation_history", return_value=index), \
-                patch("threads.account_threads.get_historical_data", return_value=index), \
+                patch("services.account.get_valuation_history", return_value=index), \
+                patch("services.account.get_historical_data", return_value=index), \
                 patch("data_fetcher.get_usd_krw_base_history", return_value={}), \
                 patch("data_fetcher.get_usd_krw_history", return_value=pl.DataFrame()), \
                 patch.object(AssetTrendThread, "_overlay_live"):

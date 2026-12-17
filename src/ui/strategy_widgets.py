@@ -27,22 +27,22 @@ from PyQt6.QtWidgets import (
 )
 
 from strategy.trend_following import VARIANTS
-from strategy.trend_following.variant_info import describe_variant
 from strategy.trend_following.metrics import monthly_returns, yearly_returns
 from ui.colors import OK_TEXT, FAIL_TEXT, fg_for, heatmap_bg
 from ui.common import KpiCard, make_badge, make_button, set_badge
 from ui.delegates import CellDelegate
 from ui.theme import ACCENT, TEXT, TEXT_MUTED, TEXT_EMPTY, LINE_STRONG
 from i18n import tr
+from services.strategy import (  # noqa: F401 -- re-exported for the screens and tests
+    DEFAULT_TARGET_SHARPE, TARGET_MDD, TARGET_SHARPE_RANGE, entry_label, exit_reasons, reason_label, run_label,
+)
 
 # ---------------------------------------------------------------------------
 # Targets (user's performance bar, Nexus README "H"): Sharpe >= the target
 # set in the Strategy form (default 1.0, user direction 2026-11-13; it was a
 # fixed 1.5) and a maximum drawdown no deeper than 15% over the whole window.
 # ---------------------------------------------------------------------------
-DEFAULT_TARGET_SHARPE = 1.0
-TARGET_SHARPE_RANGE = (0.1, 3.0)
-TARGET_MDD = 0.15
+# The numbers are services.strategy's (shared with the web server since 2026-12-17).
 TARGET_SOURCE = tr("사용자 성과 기준 (Nexus README, 기준 H)",
                    "Target from the user's performance bar (Nexus README, criterion H)")
 
@@ -128,36 +128,6 @@ def fmt_num(x, digits: int = 2) -> str:
 
 def _hex(x) -> str | None:
     return fg_for(x).name() if _finite(x) else None
-
-
-def entry_label(run) -> str:
-    """Short description of a run for the comparison table: the variant's
-    picker title, or the benchmark's label in the UI language (run.label,
-    research.BENCHMARK_LABELS, is the English report's; code review
-    2026-12-12 P2 -- the Korean table showed it in English)."""
-    if run.kind == "strategy" and run.id in VARIANTS:
-        return describe_variant(run.id).title
-    return run_label(run)
-
-
-# Korean forms of research.BENCHMARK_LABELS (whose English stays the report's
-# text); the English UI shows run.label as before.
-_BENCHMARK_LABELS_KO = {
-    "BM1": "BM1: KOSPI 200 TR 매수 후 보유",
-    "BM2": "BM2: 유니버스 동일 비중",
-    "BM3": "BM3: KOSPI 200 ETF, MA200 위에서만 보유",
-    "BM4": "BM4: 무위험 수익 (CD 91일)",
-}
-
-
-def run_label(run) -> str:
-    """A run's one-line label for tooltips and titles: run.label in English;
-    in Korean the variant's picker title or the benchmark's Korean label."""
-    if run.kind == "strategy" and run.id in VARIANTS:
-        ko = f"{run.id}: {describe_variant(run.id).title}"
-    else:
-        ko = _BENCHMARK_LABELS_KO.get(run.id, run.label)
-    return tr(ko, run.label)
 
 
 # ---------------------------------------------------------------------------
@@ -597,26 +567,8 @@ def fill_monthly(table: QTableWidget, run) -> None:
         table.setUpdatesEnabled(True)
 
 
-# Exit reasons the engine and the policies record (backtest.py, scoring_policy.py,
-# benchmarks.py) -> the label the trade lists show; the code stays on the tooltip.
-EXIT_REASONS = {
-    "channel": tr("채널 이탈", "Channel exit"),
-    "stop": tr("손절", "Stop loss"),
-    "flow": tr("수급 이탈", "Flow exit"),
-    "rank_out": tr("순위 탈락", "Ranked out"),
-    "weight_trim": tr("비중 축소", "Weight trim"),
-    "year_end_trim": tr("연말 정산", "Year-end trim"),
-    "ma50_exit": tr("추세선 이탈", "Below trend line"),     # key kept from v06; the line is score_ma_long (60)
-    "score_rank_out": tr("점수 순위 탈락", "Score ranked out"),
-    "delisted": tr("시세 없음(상장폐지)", "No price (delisted)"),
-    "below_ma": tr("MA 이탈", "Below MA"),
-    "ineligible": tr("편입 제외", "Ineligible"),
-    "equal_weight": tr("동일 비중 조정", "Equal-weight rebalance"),
-}
-
-
-def reason_label(reason: str) -> str:
-    return EXIT_REASONS.get(reason, reason)
+# Exit reasons -> labels (services.strategy; made per import, the language switch re-imports this module).
+EXIT_REASONS = exit_reasons()
 
 
 def fmt_price(x) -> str:

@@ -3,11 +3,30 @@
 
 export class LoginRequired extends Error {}
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+/** A refused request with the server's own words (a 422's `detail`: the entry dialog's message). */
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { credentials: "same-origin", ...init });
   if (res.status === 401) throw new LoginRequired();
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+    } catch {
+      // Not JSON (a proxy's error page): the status line is all there is.
+    }
+    throw new ApiError(res.status, detail || `${res.status} ${res.statusText}`);
+  }
   return (await res.json()) as T;
+}
+
+/** POST / PUT with a JSON body. */
+export function send<T>(path: string, body: unknown = {}, method = "POST"): Promise<T> {
+  return call<T>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 export type Changes = Record<string, unknown> & {
@@ -95,13 +114,15 @@ export const api = {
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),
 };
 
-/** Calls `onNotice` with the version, the error text and the status of every {"type": "universe",
- *  "version": n, "error": text, "status": text} the server pushes (at the connect, and when one
- *  changes; the status changes with the network wait and every retry); reconnects after a drop. A refused session -- the server's close code 4401, or a 401 from /api/session when
- *  the connection dropped without one (a proxy answering the handshake itself) -- calls `onDenied`
- *  and ends the reconnecting. Returns the function that stops it. */
-export function watchUniverse(onNotice: (version: number, error: string, status: string) => void,
-                              onDenied: () => void, onHighlights?: () => void): () => void {
+/** A notice the server pushes over /ws: {"type": "universe" | "assets" | "history" | "strategy", ...}. */
+export type Notice = Record<string, unknown> & { type: string };
+
+/** Calls `onNotice` with every notice the server pushes (each state's at the connect, then
+ *  whenever one changes); reconnects after a drop. A refused session -- the server's close code
+ *  4401, or a 401 from /api/session when the connection dropped without one (a proxy answering
+ *  the handshake itself) -- calls `onDenied` and ends the reconnecting. Returns the function
+ *  that stops it. */
+export function watchServer(onNotice: (notice: Notice) => void, onDenied: () => void): () => void {
   let socket: WebSocket | null = null;
   let stopped = false;
   let retry: number | undefined;
@@ -110,8 +131,7 @@ export function watchUniverse(onNotice: (version: number, error: string, status:
     socket = new WebSocket(`${proto}://${location.host}/ws`);
     socket.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
-      if (msg.type === "universe") onNotice(msg.version, msg.error ?? "", msg.status ?? "");
-      else if (msg.type === "highlights") onHighlights?.();   // another browser pressed a status button
+      if (msg && typeof msg.type === "string") onNotice(msg as Notice);
     };
     socket.onclose = (ev) => {
       if (stopped) return;
@@ -129,4 +149,15 @@ export function watchUniverse(onNotice: (version: number, error: string, status:
     window.clearTimeout(retry);
     socket?.close();
   };
+}
+
+/** watchServer for the Universe's notices alone: `onNotice` gets the version, the error text and
+ *  the status of every {"type": "universe", "version": n, "error": text, "status": text} (the
+ *  status changes with the network wait and every retry). */
+export function watchUniverse(onNotice: (version: number, error: string, status: string) => void,
+                              onDenied: () => void, onHighlights?: () => void): () => void {
+  return watchServer((msg) => {
+    if (msg.type === "universe") onNotice(msg.version as number, (msg.error as string) ?? "", (msg.status as string) ?? "");
+    else if (msg.type === "highlights") onHighlights?.();   // another browser pressed a status button
+  }, onDenied);
 }

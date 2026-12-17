@@ -1,14 +1,25 @@
-// The web app's shell: the login, then the Trading Universe with its MA chart window.
-// The rows come from GET /api/universe; the server's WebSocket says when they changed
-// (every minute's refresh), and the page fetches them again.
+// The web app's shell: the login, then the tabs (Dashboard first, as the desktop opens).
+// The Trading Universe's rows come from GET /api/universe; the server's WebSocket says when
+// a state changed (every minute's refresh, a write) and the page that shows it fetches again.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { api, LoginRequired, watchUniverse, type Row, type Universe } from "./api";
+import { api, LoginRequired, watchServer, type Notice, type Row, type Universe } from "./api";
 import { createGate } from "./requests";
 import UniverseTable from "./universe/UniverseTable";
 import { retryText } from "./universe/retry";
 import { nextStatus, statusOf, type Highlights } from "./universe/status";
+import "./ui/ui.css";
 // The chart (ECharts) is loaded the first time a chart opens, not with the table.
 const MaChart = lazy(() => import("./chart/MaChart"));
+// The other tabs are loaded when first opened.
+const DashboardPage = lazy(() => import("./dashboard/DashboardPage"));
+const AssetsPage = lazy(() => import("./assets/AssetsPage"));
+const LedgerDialog = lazy(() => import("./assets/LedgerDialog"));
+const HistoryPage = lazy(() => import("./history/HistoryPage"));
+const StrategyPage = lazy(() => import("./strategy/StrategyPage"));
+
+const TABS = [["dashboard", "Dashboard"], ["universe", "Trading Universe"], ["history", "Trading History"],
+              ["assets", "Total Asset"], ["strategy", "Strategy"]] as const;
+type TabKey = (typeof TABS)[number][0];
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -56,6 +67,12 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [atrPeriod, setAtrPeriod] = useState(20);
   const [chartRow, setChartRow] = useState<Row | null>(null);
+  const [tab, setTab] = useState<TabKey>("dashboard");
+  // The last notice of each type the server sent ("universe", "assets", ...): the pages' cue to fetch.
+  const [notices, setNotices] = useState<Record<string, Notice>>({});
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  // Total Asset's 종목별 double-click: Trading History shows that ticker's trades only.
+  const [stockFilter, setStockFilter] = useState("");
 
   // Why the last request for the rows failed ("" when it did not), and how many have in a row.
   const [loadError, setLoadError] = useState("");
@@ -80,6 +97,8 @@ export default function App() {
     setStatusError("");
     setData(null);
     setChartRow(null);
+    setLedgerOpen(false);
+    setNotices({});
     setLoadError("");
     setFailures(0);
     setAuthed(false);
@@ -141,12 +160,18 @@ export default function App() {
   useEffect(() => {
     if (!authed) return;
     // A failure, a recovery or a retry changes the error text or the status without new rows: fetch for those too.
-    return watchUniverse((version, error, status) => {
+    return watchServer((notice) => {
+      setNotices((prev) => ({ ...prev, [notice.type]: notice }));
+      if (notice.type === "highlights") { void loadHighlights(); return; }   // another browser pressed a status button
+      if (notice.type !== "universe") return;
+      const version = notice.version as number;
+      const error = (notice.error as string) ?? "";
+      const status = (notice.status as string) ?? "";
       heardStatus.current = status;
       if (shown.current?.version !== version || shown.current.error !== error || shown.current.status !== status) {
         void load();
       }
-    }, signOut, () => void loadHighlights());
+    }, signOut);
   }, [authed, load, signOut, loadHighlights]);
 
   const logout = async () => {
@@ -178,40 +203,61 @@ export default function App() {
     <div className="app">
       <header className="app-header">
         <span className="app-title">Nexus Trading</span>
-        <nav className="tabs"><span className="tab on">Trading Universe</span></nav>
+        <nav className="tabs">
+          {TABS.map(([key, label]) => (
+            <button key={key} className={tab === key ? "tab on" : "tab"} onClick={() => setTab(key)}>{label}</button>
+          ))}
+        </nav>
         <span className="spacer" />
         <button onClick={() => void logout()}>로그아웃</button>
       </header>
-      <div className="toolbar">
-        <input className="search" placeholder="종목명 · 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <label className="check">
-          ATR 기간
-          <select value={atrPeriod} onChange={(e) => setAtrPeriod(Number(e.target.value))}>
-            <option value={14}>14일</option>
-            <option value={20}>20일</option>
-          </select>
-        </label>
-        <span className="spacer" />
-        <span className="muted">{data?.markets.join(" · ")}</span>
-      </div>
-      {data && !data.loaded ? (
-        <div className="center">
-          {retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
+      <Suspense fallback={<div className="center">불러오는 중...</div>}>
+        {tab === "dashboard" && (
+          <DashboardPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)} />
+        )}
+        {tab === "assets" && (
+          <AssetsPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)}
+                      onShowStock={(ticker) => { setStockFilter(ticker); setTab("history"); }} />
+        )}
+        {tab === "history" && (
+          <HistoryPage notices={notices} onLoginRequired={signOut} onOpenChart={setChartRow} stockFilter={stockFilter}
+                       onClearFilter={() => setStockFilter("")} />
+        )}
+        {tab === "strategy" && <StrategyPage notices={notices} onLoginRequired={signOut} />}
+        {ledgerOpen && <LedgerDialog onClose={() => setLedgerOpen(false)} onLoginRequired={signOut} />}
+      </Suspense>
+      {tab === "universe" && (<>
+        <div className="toolbar">
+          <input className="search" placeholder="종목명 · 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <label className="check">
+            ATR 기간
+            <select value={atrPeriod} onChange={(e) => setAtrPeriod(Number(e.target.value))}>
+              <option value={14}>14일</option>
+              <option value={20}>20일</option>
+            </select>
+          </label>
+          <span className="spacer" />
+          <span className="muted">{data?.markets.join(" · ")}</span>
         </div>
-      ) : (
-        <UniverseTable rows={data?.rows ?? []} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={setChartRow}
-          highlights={highlights} onCycleStatus={cycleStatus} />
-      )}
-      <footer className="footer">
-        <span>종목 {stocks.toLocaleString()}개</span>
-        <span>최근 갱신 {timeText(data?.updated_at ?? null)}</span>
-        {retry ? <span className="footer-error">{retry}</span>
-          : data?.error && <span className="footer-error">{data.error}</span>}
-        {loadError && <span className="footer-error">서버 연결 끊김 ({loadError})</span>}
-        {statusError && <span className="footer-error">{statusError}</span>}
-        <span className="spacer" />
-        <span className="muted">행을 두 번 누르면 MA 차트</span>
-      </footer>
+        {data && !data.loaded ? (
+          <div className="center">
+            {retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
+          </div>
+        ) : (
+          <UniverseTable rows={data?.rows ?? []} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={setChartRow}
+            highlights={highlights} onCycleStatus={cycleStatus} />
+        )}
+        <footer className="footer">
+          <span>종목 {stocks.toLocaleString()}개</span>
+          <span>최근 갱신 {timeText(data?.updated_at ?? null)}</span>
+          {retry ? <span className="footer-error">{retry}</span>
+            : data?.error && <span className="footer-error">{data.error}</span>}
+          {loadError && <span className="footer-error">서버 연결 끊김 ({loadError})</span>}
+          {statusError && <span className="footer-error">{statusError}</span>}
+          <span className="spacer" />
+          <span className="muted">행을 두 번 누르면 MA 차트</span>
+        </footer>
+      </>)}
       {chartRow && (
         <Suspense fallback={null}>
           <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut} />

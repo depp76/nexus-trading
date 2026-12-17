@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 from ui.common import (
+    desktop_read_only, lock_if_read_only,
     ThreadOwnerMixin,
     BTN_H, FooterBar, make_button, setup_table, TAB_MARGINS, TAB_SPACING,
     KPI_AMOUNT, KPI_PCT, KPI_SIGNED, KpiStrip, install_table_keys, clear_selection_on_outside_click,
@@ -332,6 +333,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         row.addWidget(self._add_trade_btn, 0, top)
         self._unify_button_widths()
         self._sync_cycle_buttons()
+        lock_if_read_only(self._fetch_dep_btn, self._add_trade_btn)     # writes and KIS are the web's (roadmap 4-1)
         return row
 
     @staticmethod
@@ -884,6 +886,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
     def _fetch_kis_account(self, startup: bool = False):
         """KIS 조회: deposit, holdings and executions off the UI thread (roadmap 6-1c).
         `startup` (run_startup_kis_sync): a failure goes to the footer row only."""
+        if desktop_read_only():       # KIS and the records are the Mac mini's (roadmap 4-1)
+            return
         if self._deposit_thread is not None and self._deposit_thread.isRunning():
             return
         if not startup:
@@ -923,7 +927,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         the preview, at most every _KIS_AUTO_INTERVAL_S (user direction
         2026-11-24, docs/ui.md 8.28). Never while a KIS query runs or a manual
         preview is open; the Deposit field is left alone (KIS 조회 fills it)."""
-        if self._kis_preview_open:
+        if self._kis_preview_open or desktop_read_only():
             return
         if self._deposit_thread is not None and self._deposit_thread.isRunning():
             return
@@ -1074,7 +1078,7 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
         sender = self.sender()
         if sender is not None and sender is not self._deposit_thread:
             return
-        self._fetch_dep_btn.setEnabled(True)
+        self._fetch_dep_btn.setEnabled(not desktop_read_only())
         startup, self._kis_startup = self._kis_startup, False
         if not err:
             self._fill_blank_markets(result.get("markets") or {})
@@ -1346,6 +1350,8 @@ class TradingHistoryTab(ThreadOwnerMixin, QWidget):
             "Trades cannot be edited (Kiwoom records reconciled; later trades come from the KIS sync)"))
 
     def _show_add_trade_dialog(self):
+        if desktop_read_only():
+            return
         """Open TradeEntryDialog to add manual trade record."""
         dlg = TradeEntryDialog(self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_data:

@@ -1,0 +1,77 @@
+/* Widgets the web tabs share, in the desktop's look (src/ui/common.py KpiStrip, setup_table,
+   the dialogs; src/ui/theme.py). New rules only: the Universe's are in styles.css. */
+
+/* --- the page tabs (header) --- */
+.tabs .tab { cursor: pointer; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+  height: auto; font-size: 12px; }
+.tabs .tab:hover { color: var(--text); border-color: transparent; border-bottom-color: var(--line-strong); }
+.tabs .tab.on, .tabs .tab.on:hover { color: var(--text); border-bottom-color: var(--accent); }
+.page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.page-status { color: var(--muted); }
+.page-error { color: var(--danger); }
+.faint { color: var(--faint); }
+.section-title { font-size: 12pt; }
+.section-head { display: flex; align-items: baseline; gap: 16px; }
+.section-head .status { color: var(--muted); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* --- KpiStrip --- */
+.kpi-strip { display: inline-flex; align-items: stretch; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 8px 16px; align-self: flex-start; max-width: 100%; overflow-x: auto; }
+.kpi-strip.clickable, .kpi-cell.clickable { cursor: pointer; }
+.kpi-group { display: flex; }
+.kpi-group + .kpi-group { border-left: 1px solid var(--line); margin-left: 14px; padding-left: 14px; }
+.kpi-cell { display: flex; flex-direction: column; gap: 2px; padding-right: 14px; flex-shrink: 0; white-space: nowrap; }
+.kpi-caption { font-size: 8pt; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
+.kpi-line { display: flex; align-items: baseline; gap: 8px; }
+.kpi-value { font-size: 9pt; font-variant-numeric: tabular-nums; }
+.kpi-sub { font-size: 8pt; color: var(--faint); font-variant-numeric: tabular-nums; }
+.kpi-sep { color: var(--faint); }
+
+/* --- DataTable --- */
+.data-table-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line-group); background: var(--surface);
+  position: relative; }
+.data-table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
+.data-table th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--muted); font-weight: 600;
+  height: 22px; padding: 0 6px; border-right: 1px solid #47535f; border-bottom: 1px solid var(--line-group);
+  white-space: nowrap; user-select: none; }
+.data-table thead tr:nth-child(2) th { top: 23px; }
+.data-table th.group { color: #dce1e9; background: #46525f; }
+.data-table th.sortable { cursor: pointer; }
+.data-table th.sortable:hover { color: var(--text); }
+.data-table .sort-mark { color: var(--accent); font-size: 9px; }
+.data-table td { height: 24px; padding: 0 6px; border-right: 1px solid #47535f; border-bottom: 1px solid #47535f;
+  white-space: nowrap; }
+.data-table tbody tr:nth-child(even) td { background: #3e4857; }
+.data-table tbody tr:hover td { background: rgba(196, 184, 241, 0.08); }
+.data-table tbody tr.selected td { background: var(--accent-bg); }
+.data-table tr.full-row td { background: #46525f !important; padding-left: 12px; text-align: left; }
+.data-table td.dash { color: var(--empty); text-align: center !important; }
+.data-table td.wrap { white-space: normal; }
+.data-table-empty { position: absolute; inset: 40px 0 0; display: grid; place-items: center; color: var(--empty);
+  pointer-events: none; }
+.fit-content .data-table { width: auto; }
+
+/* --- sub-tabs (QTabWidget#SubTabs) and the toolbar beside them --- */
+.subtabs { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+.subtab-bar { display: flex; }
+.subtab { width: 110px; height: 28px; border: 1px solid var(--line); border-bottom: none; border-radius: 4px 4px 0 0;
+  background: var(--bg); color: var(--muted); }
+.subtab.on { background: var(--surface); color: var(--text); border-color: var(--line-strong); }
+.toolbar-btn { min-width: 110px; }
+button.on { background: var(--accent-bg); border-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+
+/* --- dialogs --- */
+.dialog { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; max-width: 96vw; max-height: 92vh; }
+.dialog-title { font-size: 12pt; }
+.dialog-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; }
+.dialog-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.dialog-foot .lead { margin-right: auto; color: var(--muted); }
+.form-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
+.form-grid label { text-align: right; color: var(--muted); }
+.form-grid input, .form-grid select { width: 100%; }
+.form-hint { color: var(--muted); }
+.form-hint.error { color: var(--danger); }
+.pre-line { white-space: pre-line; }
+.message { color: var(--faint); min-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

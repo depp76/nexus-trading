@@ -198,6 +198,8 @@ def switch_language(old: "MainWindow", lang: str) -> "MainWindow":
     pending = old.request_stop_background_work()
     i18n.save_language(lang)
     i18n.set_language(lang)
+    if trade_db.read_only_reason():
+        make_desktop_read_only()       # the hint in the new language
     _install_qt_translator(app)
     _reload_ui_modules()
     new = MainWindow(initial_refresh=False, run_backup=False)
@@ -684,11 +686,30 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
+def desktop_read_only_text() -> str:
+    return tr("데스크톱은 읽기 전용입니다: 기록과 KIS 조회는 맥미니 웹 앱에서 하세요",
+              "The desktop is read-only: records and KIS queries are on the Mac mini web app")
+
+
+def make_desktop_read_only() -> None:
+    """User decision 2026-12-17 (roadmap 4-1): records are written to the Mac mini's
+    portfolio.db only, and only the Mac mini server uses the KIS token. The desktop
+    therefore refuses every write to the records (trade_db.set_read_only) and every
+    KIS call (data.collectors.kis.disable_kis); its tabs disable the buttons that would
+    do either and skip their automatic writes. Called by the desktop's start only:
+    the web server and the tests never call it."""
+    from data_fetcher import disable_kis
+    text = desktop_read_only_text()
+    trade_db.set_read_only(text)
+    disable_kis(text)
+
+
 if __name__ == "__main__":
     # The data / cache / log / hold-out folders (NEXUS_*_DIR, paths.py) may be new on a server.
     paths.ensure_runtime_dirs()
     setup_logging()
     install_exception_hooks()
+    make_desktop_read_only()
     print("Starting Nexus Trading...")
     app = QApplication(sys.argv)
     # Windows' native style silently ignores parts of the stylesheet below

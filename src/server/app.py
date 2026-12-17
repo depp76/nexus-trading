@@ -39,9 +39,14 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from server import routes_assets, routes_history, routes_strategy
+from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
+from server.deps import Deps
+from server.history_state import HistoryState
 from server.jsonable import frame_columns, to_jsonable
 from server.state import UniverseState
+from server.strategy_state import StrategyState
 from services.backup import DailyBackup
 
 logger = logging.getLogger(__name__)
@@ -87,35 +92,56 @@ class Hub:
 def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                start_loop: bool = True, static_dir: str | None = None,
                secure_cookie: bool | None = None, backup: DailyBackup | None = None,
-               clock=_dt.datetime.now) -> FastAPI:
+               clock=_dt.datetime.now, assets: AssetState | None = None,
+               history: HistoryState | None = None, strategy: StrategyState | None = None) -> FastAPI:
     """`backup` is the daily backup's schedule (a DailyBackup by default; it runs only
-    with start_loop) and `clock` the time its loop reads -- the tests pass their own."""
+    with start_loop) and `clock` the time its loop reads -- the tests pass their own.
+    `assets` is the Total Asset result's state (server/assets_state.py), `history`
+    Trading History's (server/history_state.py), `strategy` the Strategy tab's research
+    run (server/strategy_state.py)."""
     state = state or UniverseState()
+    assets = assets or AssetState()
+    history = history or HistoryState(assets)
+    strategy = strategy or StrategyState()
     backup = backup or DailyBackup()
     auth = auth or Auth()
     hub = Hub()
     if secure_cookie is None:
         secure_cookie = os.environ.get("NEXUS_WEB_SECURE_COOKIE", "") == "1"
 
-    announced: list = [None]
+    # What each state last told the browsers, by notice type; `sources` are the states' notice().
+    sources: list = [state.notice, assets.notice, history.notice, strategy.notice]
+    # The states beside the Universe start as told: a connecting browser hears their
+    # notice anyway, and only a change is worth a broadcast.
+    announced: dict = {n["type"]: n for n in (source() for source in sources[1:])}
+    tasks: set = set()                # background steps under way (kept so they are not collected)
+    network_ready = asyncio.Event()   # set once the start's wait for DNS is over
 
     async def run_and_announce(step) -> None:
-        """Run a state step in a worker thread, then tell the browsers when the rows'
-        version or the error text is not what they were last told: a failure and a
-        recovery are announced too, not only new rows."""
+        """Run a state step in a worker thread, then tell the browsers when a state's
+        notice (its version, its error text) is not what they were last told: a failure
+        and a recovery are announced too, not only new rows."""
         try:
             await asyncio.to_thread(step)
         except Exception:
             # boundary: services never raise; a bug must not end the loop.
-            logger.exception("Universe update failed")
+            logger.exception("State update failed")
             return
         await announce()
 
     async def announce() -> None:
-        notice = state.notice()
-        if notice != announced[0]:
-            announced[0] = notice
-            await hub.broadcast(notice)
+        for source in sources:
+            notice = source()
+            if notice != announced.get(notice["type"]):
+                announced[notice["type"]] = notice
+                await hub.broadcast(notice)
+
+    def background(step) -> None:
+        """run_and_announce(step) without waiting for it: a write answers first, the
+        recomputation it caused is announced when it is done."""
+        task = asyncio.ensure_future(run_and_announce(step))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     async def minute_loop() -> None:
         members: asyncio.Task | None = None
@@ -124,6 +150,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             state.set_network_wait(state.now())
             await announce()
             await run_and_announce(state.wait_for_network)
+            network_ready.set()
             await run_and_announce(state.full_load)
             while True:
                 # Beside the tick, not in it: the members of two markets take longer than a minute's refresh may.
@@ -146,6 +173,27 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 with contextlib.suppress(asyncio.CancelledError):
                     await members
 
+    async def assets_loop() -> None:
+        """The Total Asset result (server/assets_state.py): once the start's wait for
+        the network is over, then at every minute's :00 with today's live prices, as
+        the desktop's 60-second tick -- in a task of its own, so a slow Universe load
+        does not hold it back. A refresh still running at the next minute is asked to
+        run once more (AssetState.refresh)."""
+        await network_ready.wait()
+        while True:
+            await run_and_announce(assets.refresh)
+            await asyncio.sleep(seconds_to_next_minute(assets.now()))
+
+    async def history_loop() -> None:
+        """Trading History (server/history_state.py): the lots and their prices once the
+        network is there, then HistoryState.tick at every minute's :00 -- the live
+        quotes, and every 30 minutes the unattended KIS import."""
+        await network_ready.wait()
+        await run_and_announce(history.reload)
+        while True:
+            await asyncio.sleep(seconds_to_next_minute(assets.now()))
+            await run_and_announce(history.tick)
+
     async def backup_loop() -> None:
         """The daily backup (04:30), asked at every minute's :00 like the Universe tick but
         in a task of its own: a slow load or tick does not delay it, nor it them. The copy runs in a worker
@@ -159,12 +207,16 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             # the two is then seen at the next minute's :00, not a minute after it.
             await asyncio.sleep(seconds_to_next_minute(now))
 
+    loops: list = [assets_loop, history_loop]       # started with start_loop, beside the minute and backup loops
+    stops: list = [strategy.stop]     # called at the shutdown, before the loops are cancelled
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if not auth.enabled:
             logger.warning("NEXUS_WEB_PASSWORD is not set: nobody can log in")
         task = asyncio.create_task(minute_loop()) if start_loop else None
         backup_task = asyncio.create_task(backup_loop()) if start_loop else None
+        extra = [asyncio.create_task(loop()) for loop in loops] if start_loop else []
         _app.state.loop_task = task
         _app.state.backup_task = backup_task
         try:
@@ -174,18 +226,24 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             # both loops are cancelled and awaited before the process goes. The wait for
             # DNS is in a worker thread a cancel does not reach: it is told to end first.
             state.stop()
-            for t in (task, backup_task):
-                if t is not None:
-                    t.cancel()
-            for t in (task, backup_task):
-                if t is not None:
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await t
+            for stop in stops:
+                stop()
+            running = [t for t in (task, backup_task, *extra, *tasks) if t is not None]
+            for t in running:
+                t.cancel()
+            for t in running:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await t
 
     app = FastAPI(title="Nexus Trading", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.universe = state
+    app.state.assets = assets
+    app.state.history = history
+    app.state.strategy = strategy
     app.state.hub = hub
     app.state.run_and_announce = run_and_announce
+    app.state.announce = announce
+    app.state.background_tasks = tasks
 
     charts: dict[tuple, asyncio.Future] = {}
 
@@ -274,13 +332,21 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             return
         hub.sockets.add(socket)
         try:
-            await socket.send_json(state.notice())
+            for source in sources:
+                await socket.send_json(source())
             while True:
                 await socket.receive_text()          # the browser sends nothing; this waits for its close
         except WebSocketDisconnect:
             pass
         finally:
             hub.sockets.discard(socket)
+
+    deps = Deps(require_session=require_session, announce=announce, run_and_announce=run_and_announce,
+                background=background, universe=state, assets=assets, history=history,
+                strategy=strategy)
+    routes_assets.register(app, deps)
+    routes_history.register(app, deps)
+    routes_strategy.register(app, deps)
 
     if static_dir and os.path.isdir(static_dir):
         from fastapi.staticfiles import StaticFiles

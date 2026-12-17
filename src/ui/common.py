@@ -931,3 +931,23 @@ class KpiCard(QFrame):
 # -- are gone with docs/ui.md 1.6.)
 _STATUS_SUCCESS_COLOR = OK
 _STATUS_FAIL_COLOR = DANGER
+
+
+def lock_if_read_only(*buttons) -> bool:
+    """The desktop is read-only since 2026-12-17 (main.make_desktop_read_only, roadmap 4-1):
+    disable `buttons` (those that write the records or call KIS) with the reason as their
+    tooltip. True when locked; nothing changes when writes are allowed (the tests)."""
+    import trade_db
+    reason = trade_db.read_only_reason()
+    if not reason:
+        return False
+    for btn in buttons:
+        btn.setEnabled(False)
+        btn.setToolTip(reason)
+    return True
+
+
+def desktop_read_only() -> bool:
+    """True when this process refuses writes to the records (trade_db.set_read_only)."""
+    import trade_db
+    return bool(trade_db.read_only_reason())

@@ -386,11 +386,11 @@ class TestAssetTrendAtOnce(unittest.TestCase):
                 patch.object(trade_db, "load_all_trades", return_value=trades), \
                 patch.object(trade_db, "load_split_factors", return_value={}), \
                 patch.object(trade_db, "load_weekly_snapshots", return_value={}), \
-                patch("threads.account_threads.get_valuation_history", side_effect=history), \
-                patch("threads.account_threads.get_historical_data", return_value=_frame([2.0, 3.0])), \
+                patch("services.account.get_valuation_history", side_effect=history), \
+                patch("services.account.get_historical_data", return_value=_frame([2.0, 3.0])), \
                 patch("data_fetcher.get_usd_krw_base_history", return_value={"2026-01-05": 1400.0}), \
                 patch("data_fetcher.get_usd_krw_history", return_value=pl.DataFrame()), \
-                patch("threads.account_threads.build", return_value={}), \
+                patch("services.account.build", return_value={}), \
                 patch.object(AssetTrendThread, "_overlay_live"):
             t.run()
         return got

@@ -35,7 +35,7 @@ class TestKisErrorText(unittest.TestCase):
     def test_thread_logs_one_line_without_traceback(self):
         from threads.account_threads import _kis_failed
         e = _http_error(500, "{}", "https://x/uapi/v1/trading/inquire-balance?CANO=1")
-        with self.assertLogs("threads.account_threads", logging.WARNING) as logs:
+        with self.assertLogs("services.account", logging.WARNING) as logs:
             self.assertEqual(_kis_failed("KIS account balance fetch failed", e), "KIS 500 inquire-balance")
         self.assertEqual(logs.records[0].exc_info, None)
         self.assertEqual(logs.records[0].getMessage(), "KIS account balance fetch failed: KIS 500 inquire-balance")

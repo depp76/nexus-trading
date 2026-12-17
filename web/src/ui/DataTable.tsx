@@ -1,0 +1,137 @@
+// A read-only data table in the desktop's look (src/ui/common.py setup_table, GroupedHeaderView):
+// a sticky header of one or two rows (column groups over their columns), zebra rows, a sort on a
+// header click (numbers by value, not by text), a row double-click / Enter, and rows that span
+// every column (Trading History's month summary). Plain HTML: the tables here are a few hundred
+// rows at most.
+import { useMemo, useState, type ReactNode } from "react";
+
+export interface Cell {
+  text?: string;
+  node?: ReactNode;
+  color?: string;
+  title?: string;
+  bold?: boolean;
+  className?: string;
+}
+
+export interface Column<R> {
+  key: string;
+  header: string;
+  /** Columns next to each other with one group name share a header cell over them. */
+  group?: string;
+  align?: "left" | "center" | "right";
+  width?: number;
+  headerTitle?: string;
+  cell: (row: R) => Cell;
+  /** What the column sorts by; without it a header click does nothing. null sorts lowest. */
+  sort?: (row: R) => number | string | null;
+}
+
+export interface Sort { key: string; desc: boolean }
+
+/** `rows` in the order of `sort` (stable; null lowest, as the desktop's -inf sort key). */
+export function sortRows<R>(rows: R[], columns: Column<R>[], sort: Sort | null): R[] {
+  const col = sort && columns.find((c) => c.key === sort.key);
+  if (!sort || !col?.sort) return rows;
+  const value = col.sort;
+  const cmp = (a: R, b: R) => {
+    const x = value(a), y = value(b);
+    if (x === y) return 0;
+    if (x === null) return -1;
+    if (y === null) return 1;
+    return x < y ? -1 : 1;
+  };
+  const indexed = rows.map((row, i) => ({ row, i }));
+  indexed.sort((a, b) => (sort.desc ? -cmp(a.row, b.row) : cmp(a.row, b.row)) || a.i - b.i);
+  return indexed.map((x) => x.row);
+}
+
+/** The header's first row: [label, how many columns it spans] ("" for a column without a group). */
+export function headerGroups<R>(columns: Column<R>[]): [string, number][] {
+  const out: [string, number][] = [];
+  for (const c of columns) {
+    const name = c.group ?? "";
+    const last = out[out.length - 1];
+    if (last && name && last[0] === name) last[1] += 1;
+    else out.push([name, 1]);
+  }
+  return out;
+}
+
+export default function DataTable<R>({
+  columns, rows, rowKey, initialSort = null, sortable = true, onActivate, empty, fullRow, rowTitle, className = "",
+  selected, onSelect,
+}: {
+  columns: Column<R>[];
+  rows: R[];
+  rowKey: (row: R, index: number) => string | number;
+  initialSort?: Sort | null;
+  sortable?: boolean;
+  onActivate?: (row: R) => void;
+  empty?: string;
+  /** A row drawn as one cell over every column; null for an ordinary row. */
+  fullRow?: (row: R) => ReactNode | null;
+  rowTitle?: (row: R) => string | undefined;
+  className?: string;
+  selected?: Set<string | number>;
+  onSelect?: (key: string | number, e: React.MouseEvent) => void;
+}) {
+  const [sort, setSort] = useState<Sort | null>(initialSort);
+  const shown = useMemo(() => (sortable ? sortRows(rows, columns, sort) : rows), [rows, columns, sort, sortable]);
+  const groups = useMemo(() => headerGroups(columns), [columns]);
+  const grouped = groups.some(([name]) => name);
+  const click = (c: Column<R>) => {
+    if (!sortable || !c.sort) return;
+    setSort((s) => (s?.key === c.key ? { key: c.key, desc: !s.desc } : { key: c.key, desc: true }));
+  };
+  const head = (c: Column<R>, rowSpan?: number) => (
+    <th key={c.key} rowSpan={rowSpan} title={c.headerTitle} style={{ width: c.width, minWidth: c.width }}
+        className={sortable && c.sort ? "sortable" : undefined} onClick={() => click(c)}>
+      {c.header}{sort?.key === c.key && sortable ? <span className="sort-mark">{sort.desc ? " ▼" : " ▲"}</span> : null}
+    </th>
+  );
+  let at = 0;
+  return (
+    <div className={`data-table-wrap ${className}`}>
+      <table className="data-table">
+        <thead>
+          {grouped && (
+            <tr>
+              {groups.map(([name, span], i) => {
+                const first = columns[at];
+                at += span;
+                // A column without a group is one header cell over both rows (날짜, 총자산).
+                return name ? <th key={`g${i}`} colSpan={span} className="group">{name}</th> : head(first, 2);
+              })}
+            </tr>
+          )}
+          <tr>{columns.filter((c) => !grouped || c.group).map((c) => head(c))}</tr>
+        </thead>
+        <tbody>
+          {shown.map((row, r) => {
+            const key = rowKey(row, r);
+            const full = fullRow?.(row);
+            if (full !== null && full !== undefined)
+              return <tr key={key} className="full-row"><td colSpan={columns.length}>{full}</td></tr>;
+            return (
+              <tr key={key} title={rowTitle?.(row)} className={selected?.has(key) ? "selected" : undefined}
+                  onClick={onSelect && ((e) => onSelect(key, e))}
+                  onDoubleClick={onActivate && (() => onActivate(row))}>
+                {columns.map((c) => {
+                  const cell = c.cell(row);
+                  return (
+                    <td key={c.key} title={cell.title} className={cell.className}
+                        style={{ textAlign: c.align ?? "right", color: cell.color, fontWeight: cell.bold ? 600 : undefined }}>
+                      {cell.node ?? cell.text}
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {!shown.length && empty && <div className="data-table-empty">{empty}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,10 @@
+/* Total Asset (src/ui/assets_tab.py) and its windows. */
+.assets-page .fit-wrap { flex: 1; min-height: 0; display: flex; }
+.assets-page .fit-content { flex: 0 1 auto; }
+.assets-page .fit-content td, .assets-page .fit-content th { min-width: 110px; }
+button.warn { color: var(--warn, #f2b866); border-color: var(--warn, #f2b866); }
+.footer-warn { color: #f2b866; }
+.ledger-dialog { width: min(1100px, 96vw); height: min(760px, 92vh); }
+.cash-check-dialog { width: min(820px, 96vw); max-height: 86vh; }
+.cash-check-dialog .data-table-wrap { min-height: 120px; }
+.entry-dialog { width: 380px; z-index: 12; }

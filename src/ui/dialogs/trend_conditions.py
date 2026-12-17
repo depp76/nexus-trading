@@ -4,56 +4,26 @@ description pane on top (VariantPickerDialog), and under it the run
 conditions: market-cap top N, liquidity floor, max positions, check weekday,
 cost scenario and the target Sharpe the result is judged by.
 
-`TrendConditions` is the value the Strategy tab keeps per strategy; the dialog
-edits a copy, so 취소 leaves the tab's value as it was.
+`TrendConditions` (services/strategy.py since 2026-12-17, shared with the web
+server) is the value the Strategy tab keeps per strategy; the dialog edits a copy, so 취소 leaves the tab's value as it was.
 """
 from __future__ import annotations
-
-from dataclasses import dataclass
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QComboBox, QDoubleSpinBox, QGridLayout, QLabel, QSpinBox, QWidget
 
 from i18n import tr
-from strategy.trend_following import COST_MULTIPLIERS, VARIANTS, StrategyParams
+from services.strategy import (
+    LIQUIDITY_RANGE, POSITIONS_RANGE, UNIVERSE_RANGE, TrendConditions, cost_choices, weekdays,
+)
 from ui.common import FONT_CAPTION, create_font, fit_to_screen
 from ui.dialogs.variant_picker import VariantPickerDialog
-from ui.strategy_widgets import DEFAULT_TARGET_SHARPE, TARGET_MDD, TARGET_SHARPE_RANGE
+from ui.strategy_widgets import TARGET_MDD, TARGET_SHARPE_RANGE
 
-WEEKDAYS = [tr("월요일", "Monday"), tr("화요일", "Tuesday"), tr("수요일", "Wednesday"),
-            tr("목요일", "Thursday"), tr("금요일", "Friday")]
-COST_CHOICES = [(tr("0·1·2배 비교", "0x / 1x / 2x"), COST_MULTIPLIERS), (tr("1배만", "1x only"), (1.0,))]
+# Made per import: the language switch re-imports this module, not services.
+WEEKDAYS = weekdays()
+COST_CHOICES = cost_choices()
 _SPIN_W = 110
-
-
-@dataclass(frozen=True)
-class TrendConditions:
-    """Everything a Trend Following run takes besides markets and the window."""
-    variant_ids: tuple[str, ...] = ()
-    universe_size: int = StrategyParams.universe_size
-    min_liquidity_eok: int = int(StrategyParams.min_avg_trading_value / 1e8)
-    max_positions: int = StrategyParams.max_positions
-    check_weekday: int = StrategyParams.check_weekday
-    cost_choice: int = 0                  # index into COST_CHOICES
-    target_sharpe: float = DEFAULT_TARGET_SHARPE
-
-    def __post_init__(self):
-        # VARIANTS order, unknown ids dropped: the request and the summary
-        # never depend on the order the boxes were ticked.
-        ids = set(self.variant_ids)
-        object.__setattr__(self, "variant_ids", tuple(v for v in VARIANTS if v in ids))
-
-    def params(self) -> StrategyParams:
-        return StrategyParams(universe_size=int(self.universe_size),
-                              min_avg_trading_value=float(self.min_liquidity_eok) * 1e8,
-                              max_positions=int(self.max_positions),
-                              check_weekday=int(self.check_weekday))
-
-    def cost_multipliers(self) -> tuple[float, ...]:
-        return tuple(COST_CHOICES[self.cost_choice][1])
-
-    def cost_label(self) -> str:
-        return COST_CHOICES[self.cost_choice][0]
 
 
 def _make_spin(lo, hi, step, value, suffix, tip=""):
@@ -99,12 +69,12 @@ class TrendConditionsDialog(VariantPickerDialog):
     def _build_inputs(self, conditions: TrendConditions) -> None:
         """The six condition inputs, set from `conditions`."""
         spin = _make_spin
-        self.universe_spin = spin(20, 300, 10, conditions.universe_size, tr(" 개", " names"),
+        self.universe_spin = spin(*UNIVERSE_RANGE, 10, conditions.universe_size, tr(" 개", " names"),
                                   tr("선택한 시장 전체에서 시가총액(원화 환산) 상위 N개 종목",
                                      "Top N names by market cap (in KRW) across the selected markets"))
-        self.liquidity_spin = spin(0, 5000, 10, conditions.min_liquidity_eok, tr(" 억 원", " ×100M KRW"),
+        self.liquidity_spin = spin(*LIQUIDITY_RANGE, 10, conditions.min_liquidity_eok, tr(" 억 원", " ×100M KRW"),
                            tr("20일 평균 거래대금 하한", "Floor on the 20-day average trading value"))
-        self.positions_spin = spin(3, 12, 1, conditions.max_positions, tr(" 종목", " names"))
+        self.positions_spin = spin(*POSITIONS_RANGE, 1, conditions.max_positions, tr(" 종목", " names"))
         self.weekday_combo = QComboBox()
         self.weekday_combo.addItems(WEEKDAYS)
         self.weekday_combo.setCurrentIndex(conditions.check_weekday)

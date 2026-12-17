@@ -5,14 +5,12 @@ amount, its kind being the direction; income may be negative (a tax
 withheld)."""
 from __future__ import annotations
 
-import math
-import re
-
 from PyQt6.QtCore import QDate, Qt
 from PyQt6.QtWidgets import QComboBox, QDateEdit, QDialog, QFormLayout, QLabel, QLineEdit, QVBoxLayout
 
 import trade_db
 from i18n import tr
+from services.assets import parse_amount  # noqa: F401 - re-exported (services.assets since 2026-12-17)
 from ui.common import _fmt_num_value, button_row, make_button
 
 # The ledger kinds' labels: tr() constants, so they live with the screens the
@@ -28,21 +26,6 @@ KIND_LABELS = {
     "other": tr("기타", "Other"),
 }
 
-
-
-# A typed amount: digits with an optional sign and decimal part. float() alone
-# also takes "1e9", "inf" and "nan" (review_codex.md #6; code review
-# 2026-12-12 P2: exponent notation turned a typo into a huge amount).
-_AMOUNT_RE = re.compile(r"-?\d+(\.\d+)?")
-
-
-def parse_amount(text: str) -> float | None:
-    """The typed total ("1,234,567", "-12.5") as a finite float, else None."""
-    raw = text.replace(",", "").strip()
-    if not _AMOUNT_RE.fullmatch(raw):
-        return None
-    value = float(raw)
-    return value if math.isfinite(value) else None
 
 
 class CashFlowDialog(QDialog):

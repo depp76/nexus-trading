@@ -28,6 +28,7 @@ from threads.account_threads import DividendScheduleThread
 from portfolio.cash_flow_calc import INCOME_KINDS, dividend_detail, ledger_memo, name_tickers, replay
 from ui.colors import LOSS, PROFIT
 from ui.common import (
+    desktop_read_only, lock_if_read_only,
     KpiStrip, TAB_SPACING, button_row, fit_to_screen, install_table_keys, make_button, make_footer_label,
     setup_table,
 )
@@ -75,6 +76,7 @@ class CashLedgerDialog(QDialog):
         self.add_btn = make_button(tr("입출금 추가", "Add Entry"), "primary", self.add_entry)
         close_btn = make_button(tr("닫기", "Close"), on_click=self.accept)
         root.addLayout(button_row(close_btn, self.add_btn, leading=(self._footer,)))
+        lock_if_read_only(self.add_btn)        # read here, written on the Mac mini's web app (roadmap 4-1)
         fit_to_screen(self, 1200, 760)
         self.load()
 
@@ -231,6 +233,8 @@ class CashLedgerDialog(QDialog):
 
     # ---editing ---
     def add_entry(self):
+        if desktop_read_only():
+            return
         dlg = CashFlowDialog(parent=self)
         if dlg.exec():
             self._save_new([dict(dlg.values(), source="manual")])
@@ -262,6 +266,8 @@ class CashLedgerDialog(QDialog):
         return self._rows[r] if 0 <= r < len(self._rows) else None
 
     def _edit_row(self, r: int, _c: int = 0):
+        if desktop_read_only():
+            return
         row = self._row_at(r)
         if row is None:
             return
@@ -279,6 +285,8 @@ class CashLedgerDialog(QDialog):
         self._reload()
 
     def _delete_selected(self):
+        if desktop_read_only():
+            return
         rows = sorted({i.row() for i in self._table.selectedIndexes()})
         targets = [self._rows[r] for r in rows if self._row_at(r) is not None]
         if not targets:
@@ -296,6 +304,8 @@ class CashLedgerDialog(QDialog):
         self._reload()
 
     def _on_context_menu(self, pos):
+        if desktop_read_only():
+            return
         r = self._table.rowAt(pos.y())
         if self._row_at(r) is None:
             return

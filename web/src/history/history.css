@@ -1,0 +1,14 @@
+/* Trading History (src/ui/history_tab.py, history_table.py). */
+.history-toolbar { display: flex; align-items: flex-start; gap: 8px; }
+.history-toolbar .toolbar-btn { flex-shrink: 0; }
+.trade-name { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; }
+.state-dot { width: 3px; height: 14px; border-radius: 1px; background: var(--empty); flex-shrink: 0; }
+.state-dot.open { background: var(--accent); }
+.state-badge { font-size: 8pt; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--faint); }
+.state-badge.open { color: #d6cdf8; border-color: var(--accent); }
+.month-line { display: inline-flex; gap: 22px; align-items: baseline; }
+.month-name { font-weight: 600; color: #d6cdf8; }
+.kis-dialog { width: min(980px, 96vw); max-height: 88vh; }
+.kis-dialog .data-table-wrap { min-height: 140px; }
+.kis-dialog tr.held-back td { color: var(--empty); }
+.kis-warnings { color: #f2b866; }

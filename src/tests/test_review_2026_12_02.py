@@ -377,10 +377,14 @@ class TestCancelThread(unittest.TestCase):
 
     def test_the_two_fetch_loops_check_the_request(self):
         import inspect
+        from services import account
         from threads.account_threads import AssetTrendThread, KisCashThread
-        # AssetTrendThread's loop is in _run since 8.104 (run opens the KIS fallback context).
-        for fn in (AssetTrendThread._run, KisCashThread.run):
+        # The loops are services.account's since 2026-12-17: each asks its caller's
+        # stop check, which the threads answer with isInterruptionRequested.
+        for fn in (AssetTrendThread._stopped, KisCashThread.run):
             self.assertIn("isInterruptionRequested", inspect.getsource(fn), fn.__qualname__)
+        self.assertIn("if self._stopped():", inspect.getsource(AssetTrendThread._run))
+        self.assertIn("should_stop()", inspect.getsource(account.fetch_kis_cash))
 
 
 # ---KIS ---
@@ -433,7 +437,7 @@ class TestKisBoundary(unittest.TestCase):
         with patch.object(kis, "_get_kis_account", return_value=(self.CANO, "01")), \
                 patch.object(kis, "_kis_headers", return_value={"authorization": "Bearer t"}), \
                 patch.object(kis._KIS_SESSION, "get", return_value=resp), \
-                self.assertLogs("threads.account_threads", level=logging.WARNING) as logs:
+                self.assertLogs("services.account", level=logging.WARNING) as logs:
             thread.run()
         self.assertTrue(got and "503" in got[0])
         self.assertNotIn(self.CANO, got[0])

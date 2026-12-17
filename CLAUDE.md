@@ -213,7 +213,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`), `chart.py` what `StockMaThread` did
   (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR sums (from `ui/` on 2026-12-17;
   `ui/index_valuation.py` re-exports it), `backup.py` what `AutoBackupThread` did (`run_backup`, and `DailyBackup`, the
-  server's 04:30 schedule); progress goes through plain callbacks, and the thread only calls the function
+  server's 04:30 schedule); `strategy.py` what `TrendFollowingResearchThread` did and the Trend Following
+  screen's non-drawing rules (`TrendConditions` -- `ui/dialogs/trend_conditions.py` re-exports it --, `build_request`,
+  `run_research_job`, `result_view` / `run_detail` / `report_markdown`, the run / exit-reason labels and the H targets
+  `ui/strategy_widgets.py` imports; labels are functions, the language switch does not reload `services`); progress goes through plain callbacks, and the thread only calls the function
   and emits its result. Like the thread modules it imports data access from
   `data_fetcher` only, and nothing from PyQt, matplotlib, `ui` or `threads` (`tests/test_services_qt_free.py`). Move a
   thread's `run()` body here when its screen goes to the web; patch targets in tests follow the code.
@@ -242,7 +245,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
   `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
   (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py`); logs to
-  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. It may create and migrate `portfolio.db` at
+  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. `strategy_state.py` `StrategyState` + `routes_strategy.py`
+  (`/api/strategy*`): the Strategy tab's one research run at a time in a worker thread (progress in the "strategy"
+  notice, cancel, the last result kept in memory for every browser, the report as a download; the hold-out ledger
+  line is written by the load layer with source `web_strategy_tab`). It may create and migrate `portfolio.db` at
   start (user decision 2026-12-17).
 - **`deploy/macos/`** (repo root, since 2026-12-17; `README.md` there, Korean, is the user's operations guide): the
   Mac mini's background service. `com.nexus-trading.server.plist.template` is a LaunchDaemon (starts at boot with
@@ -388,6 +394,15 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   included; QSettings left as it is; recorded in the file under `_migrated/qsettings`, so it never runs again or
   replaces a newer file value) -- `main.py` calls it before `i18n.load_language()`, `TradingHistoryTab` before it
   reads 예수금. A new setting the web needs goes into this file, not QSettings.
+- **Desktop read-only (since 2026-12-17, user decision, roadmap 4-1)**: records go to the Mac mini's `portfolio.db` only
+  and only the Mac mini server uses the KIS token. `main.make_desktop_read_only()` (desktop start only; never the
+  server or the tests) calls `trade_db.set_read_only` -- every write function (`@_writes`) raises `ReadOnlyDatabase`
+  (a `sqlite3.OperationalError`); `init_db` and `backup_to` stay allowed -- and `data.collectors.kis.disable_kis` --
+  no key file, no token, every KIS call raises `KisDisabled` (a `RuntimeError`, so in `KIS_ERRORS`); `data.quotes`
+  leaves KIS out of its chain. The tabs lock the buttons that write or call KIS (`ui.common.lock_if_read_only`) and
+  skip their automatic writes (`desktop_read_only()`): History's KIS 조회 / auto sync / 거래 추가, Total Asset's
+  closed-week snapshots, 마감 갱신, cash check and 입출금 rows, the ledger's add / edit / delete. Settings files
+  (`custom_settings.json`, `app_settings.json`'s language) are not records and stay writable.
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
   Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
   since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59; its `accrued` column (8.142) keeps the deposit interest accrued in the total, so a later interest payment is no difference) and

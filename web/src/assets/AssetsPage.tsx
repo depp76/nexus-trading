@@ -1,0 +1,211 @@
+// Total Asset (src/ui/assets_tab.py TradingRecordTab, docs/ui.md 8.44): the weekly table
+// against KOSPI (the 구성 group in KRW or USD), the P/L breakdown by month and by stock, the
+// 마감 갱신 of closed weeks that differ, the 입출금 장부 and the KIS cash check's rows. The
+// server computes the result (services/account.py AssetInputsJob, portfolio/assets_calc.py)
+// every minute and after every ledger write; this page draws it.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { call, LoginRequired, send, type Notice } from "../api";
+import { amountColor, fixed, fmtAmount, fmtPct, pctColor } from "../numbers";
+import * as T from "../theme";
+import DataTable, { type Cell, type Column } from "../ui/DataTable";
+import { noticeKey, useServerData } from "../useServerData";
+import CashCheckDialog from "./CashCheckDialog";
+import "./assets.css";
+
+interface Week {
+  date: string; kospi: number | null; kospi_week: number | null; kospi_cum: number | null; total: number;
+  week_flow: number; week_pl: number; week_twr: number | null; cum_pl: number; twr: number | null;
+  excess: number | null; stocks: number; cash: number; cma: number; withdrawal: number; principal: number;
+  principal_usd: number | null; fx: number | null; lead: boolean; note: string; warn: boolean; diff_tip: string;
+}
+interface Month { label: string; total_row: boolean; sum: number; [part: string]: number | string | boolean }
+interface Stock { name: string; ticker: string; realized: number; unrealized: number; dividend: number; sum: number }
+interface Diff { week: string; date: string; saved: number; now: number }
+interface View {
+  today: string; table: Week[]; months: Month[]; parts: string[]; stocks: Stock[]; rate_label: string;
+  base_tip: string; pl_tip: string; diffs: Diff[]; missing: string[]; note: string;
+}
+interface Assets {
+  version: number; updated_at: string | null; error: string; loaded: boolean; cash_pending: number; view: View | null;
+}
+
+const PART_KEYS = ["stocks", "cash", "cma", "withdrawal", "principal"] as const;
+const PART_HEAD: Record<string, string> = { stocks: "주식", cash: "예수금", cma: "CMA", withdrawal: "출금", principal: "원금" };
+const MONTH_HEAD: Record<string, string> = {
+  realized: "실현 손익", unrealized: "평가 손익 증감", dividend: "배당", interest: "예탁금 이자",
+  cma_interest: "CMA 이자", other: "기타",
+};
+
+/** A signed amount cell: "" (plain) or "0" for a value that rounds to 0, else colored by its sign. */
+function signedCell(v: number | null, plain = false): Cell {
+  if (v === null || v === undefined) return { text: "-", className: "dash" };
+  if (!Math.round(v)) return { text: plain ? "" : "0" };
+  return { text: fmtAmount(v, true), color: plain ? undefined : amountColor(v) };
+}
+function pctCell(v: number | null, title?: string): Cell {
+  return { text: fmtPct(v), color: pctColor(v), title };
+}
+function krw(v: number): Cell {
+  return { text: fmtAmount(v, true), color: amountColor(v) };
+}
+
+function weekColumns(view: View, usd: boolean): Column<Week>[] {
+  const parts = `구성(${usd ? "USD" : "KRW"})`;
+  const partCell = (key: (typeof PART_KEYS)[number]) => (w: Week): Cell => {
+    if (!usd) return { text: fmtAmount(w[key]) };
+    if (!w.fx) return { text: "-", className: "dash" };
+    return { text: fmtAmount(key === "principal" ? w.principal_usd : w[key] / w.fx, false, true) };
+  };
+  return [
+    { key: "date", header: "날짜", align: "center", sort: (w) => w.date,
+      cell: (w) => ({ text: w.date, title: w.diff_tip || w.note, color: w.warn ? T.WARN : undefined }) },
+    { key: "kospi", header: "종가", group: "KOSPI", sort: (w) => w.kospi,
+      cell: (w) => ({ text: w.kospi ? fixed(w.kospi) : "-" }) },
+    { key: "kospi_week", header: "주간 %", group: "KOSPI", sort: (w) => w.kospi_week, cell: (w) => pctCell(w.kospi_week) },
+    { key: "kospi_cum", header: "누적 %", group: "KOSPI", sort: (w) => w.kospi_cum,
+      cell: (w) => pctCell(w.kospi_cum, view.base_tip) },
+    { key: "total", header: "총자산(KRW)", sort: (w) => w.total,
+      cell: (w) => ({ text: fmtAmount(w.total), title: w.diff_tip || undefined, color: w.diff_tip ? T.WARN : undefined }) },
+    { key: "week_flow", header: "입출금", group: "주간", sort: (w) => w.week_flow, cell: (w) => signedCell(w.week_flow, true) },
+    { key: "week_pl", header: "손익", group: "주간", sort: (w) => w.week_pl, cell: (w) => signedCell(w.week_pl) },
+    { key: "week_twr", header: "%", group: "주간", sort: (w) => w.week_twr, cell: (w) => pctCell(w.week_twr) },
+    { key: "cum_pl", header: "손익", group: "누적", sort: (w) => w.cum_pl, cell: (w) => signedCell(w.cum_pl) },
+    { key: "twr", header: "TWR", group: "누적", sort: (w) => w.twr, cell: (w) => pctCell(w.twr) },
+    { key: "excess", header: "KOSPI 대비", group: "누적", sort: (w) => w.excess, cell: (w) => pctCell(w.excess, view.base_tip) },
+    ...PART_KEYS.map((key): Column<Week> => ({
+      key, header: PART_HEAD[key], group: parts, sort: (w) => w[key], cell: partCell(key),
+    })),
+  ];
+}
+
+export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onShowStock }: {
+  notices: Record<string, Notice>; onLoginRequired: () => void; onOpenLedger: () => void;
+  onShowStock: (ticker: string) => void;
+}) {
+  const { data, error, reload } = useServerData<Assets>(() => call("/api/assets"), noticeKey(notices.assets), onLoginRequired);
+  const [tab, setTab] = useState<"week" | "pl" | "stock">("week");
+  const [usd, setUsd] = useState(false);
+  const [message, setMessage] = useState("");
+  const [cashOpen, setCashOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const view = data?.view ?? null;
+  const wrap = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(false);
+
+  // The newest week into view the first time the table is filled (rows are oldest first).
+  useEffect(() => {
+    if (!view || scrolled.current || tab !== "week") return;
+    const box = wrap.current?.querySelector(".data-table-wrap");
+    if (box) { box.scrollTop = box.scrollHeight; scrolled.current = true; }
+  }, [view, tab]);
+
+  const weekCols = useMemo(() => (view ? weekColumns(view, usd) : []), [view, usd]);
+  const monthCols = useMemo((): Column<Month>[] => view ? [
+    { key: "label", header: "월", align: "center", cell: (m) => ({ text: m.label, bold: m.total_row }) },
+    ...view.parts.map((p): Column<Month> => ({
+      key: p, header: MONTH_HEAD[p] ?? p, cell: (m) => ({ ...krw(m[p] as number), bold: m.total_row }),
+    })),
+    { key: "sum", header: "합계", cell: (m) => ({ ...krw(m.sum), bold: m.total_row }) },
+  ] : [], [view]);
+  const stockCols = useMemo((): Column<Stock>[] => [
+    { key: "name", header: "종목", align: "center", sort: (s) => s.name, cell: (s) => ({ text: s.name }) },
+    { key: "ticker", header: "코드", align: "center", sort: (s) => s.ticker, cell: (s) => ({ text: s.ticker }) },
+    { key: "realized", header: "실현 손익", sort: (s) => s.realized, cell: (s) => krw(s.realized) },
+    { key: "unrealized", header: "평가 손익", sort: (s) => s.unrealized, cell: (s) => krw(s.unrealized) },
+    { key: "dividend", header: "배당", sort: (s) => s.dividend, cell: (s) => krw(s.dividend) },
+    { key: "sum", header: "합계", sort: (s) => s.sum, cell: (s) => krw(s.sum) },
+  ], []);
+
+  const act = async (what: string, work: () => Promise<string>) => {
+    setBusy(true);
+    try {
+      setMessage(await work());
+    } catch (e) {
+      if (e instanceof LoginRequired) onLoginRequired();
+      else setMessage(`${what} 실패 (${e instanceof Error ? e.message : String(e)})`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reclose = () => {
+    if (!view?.diffs.length) return;
+    const lines = view.diffs.map((d) => `${d.date}: 마감 ${fixed(d.saved)} → 지금 ${fixed(d.now)} (${fmtAmount(d.now - d.saved, true)})`);
+    if (!window.confirm(`마감한 주 ${view.diffs.length}개의 값이 지금 계산과 다릅니다.\n\n${lines.join("\n")}\n\n지금 값으로 마감 값을 바꿀까요?`)) return;
+    void act("마감 갱신", async () => {
+      const out = await send<{ saved: number }>("/api/assets/snapshots", { weeks: view.diffs.map((d) => d.week) });
+      await reload();
+      return `마감 값 ${out.saved}주 갱신`;
+    });
+  };
+
+  const runCheck = () => void act("KIS 잔고 확인", async () => {
+    const out = await send<{ error: string; pending: number; saved: number }>("/api/cash-check/run");
+    if (out.error) return `KIS 잔고 확인 실패 (${out.error})`;
+    await reload();
+    if (out.pending) setCashOpen(true);
+    return out.pending ? `입출금 ${out.pending}건 확인 필요` : (out.saved ? `이자 ${out.saved}건 자동 기록 · ` : "") + "입출금: 장부와 KIS 잔고가 일치합니다";
+  });
+
+  if (!data) return <div className="center">{error ? `Total Asset을 불러오지 못했습니다 (${error})` : "불러오는 중..."}</div>;
+  const pending = data.cash_pending;
+  return (
+    <div className="page assets-page" ref={wrap}>
+      <div className="subtabs">
+        <div className="subtab-bar">
+          {([["week", "주간"], ["pl", "손익 분해"], ["stock", "종목별"]] as const).map(([key, label]) => (
+            <button key={key} className={tab === key ? "subtab on" : "subtab"} onClick={() => setTab(key)}>{label}</button>
+          ))}
+        </div>
+        <span className="muted">{view?.rate_label ?? "매매기준율: -"}</span>
+        <span className="spacer" />
+        {!!view?.diffs.length && (
+          <button className="toolbar-btn warn" disabled={busy} onClick={reclose}
+                  title="마감한 주의 저장된 값이 지금 계산과 다릅니다. 확인하고 지금 값으로 바꿉니다.">
+            마감 갱신 ({view.diffs.length})
+          </button>
+        )}
+        {pending > 0 && (
+          <button className="toolbar-btn warn" onClick={() => setCashOpen(true)}
+                  title="KIS 잔고가 장부와 다릅니다. 확인하고 기록합니다.">입출금 ({pending})</button>
+        )}
+        <button className="toolbar-btn" disabled={busy} onClick={runCheck}
+                title="KIS의 예수금 · CMA 잔고를 읽어 입출금 장부와 맞춰 봅니다.">KIS 잔고 확인</button>
+        <button className={usd ? "toolbar-btn on" : "toolbar-btn"} onClick={() => setUsd((v) => !v)}
+                title="주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환.">
+          구성 통화({usd ? "USD" : "KRW"})
+        </button>
+        <button className="toolbar-btn" onClick={onOpenLedger}>입출금 장부</button>
+      </div>
+      {!view ? (
+        <div className="center">
+          {data.error ? `총자산을 계산하지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 총자산을 계산하는 중입니다..."}
+        </div>
+      ) : tab === "week" ? (
+        <DataTable columns={weekCols} rows={view.table} rowKey={(w) => w.date} empty="기록이 없습니다" />
+      ) : tab === "pl" ? (
+        <div className="fit-wrap" title={view.pl_tip}>
+          <DataTable columns={monthCols} rows={view.months} rowKey={(m) => m.label} sortable={false} className="fit-content" />
+        </div>
+      ) : (
+        <div className="fit-wrap">
+          <DataTable columns={stockCols} rows={view.stocks} rowKey={(s) => s.ticker + s.name} className="fit-content"
+                     initialSort={{ key: "sum", desc: true }} onActivate={(s) => onShowStock(s.ticker)}
+                     rowTitle={() => "더블클릭: Trading History에서 이 종목의 거래 보기"} />
+        </div>
+      )}
+      <footer className="footer">
+        <span>최근 계산 {data.updated_at?.slice(11, 16) ?? "-"}</span>
+        {view?.note && <span className="footer-warn">{view.note}</span>}
+        {data.error && <span className="footer-error">{data.error}</span>}
+        {error && <span className="footer-error">서버 연결 끊김 ({error})</span>}
+        <span className="spacer" />
+        <span className="muted">{message}</span>
+      </footer>
+      {cashOpen && (
+        <CashCheckDialog onClose={() => { setCashOpen(false); void reload(); }}
+                         onLoginRequired={onLoginRequired} onRecorded={setMessage} />
+      )}
+    </div>
+  );
+}

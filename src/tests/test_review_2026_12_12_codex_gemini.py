@@ -288,7 +288,7 @@ class TestSoldLotSplit(TempDBMixin, unittest.TestCase):
         frame = pl.DataFrame({"Date": ["2025-03-07", "2025-10-20"], "Close": [40_000.0, 62_200.0]})
         info = {"LS": {"code": "010120", "market": "KOSPI", "name": "LS"}}
         t = self._thread(["2025-10-21", "2025-03-10"], [320_000.0, 41_000.0])
-        with patch("threads.account_threads.get_valuation_history", return_value=frame) as hist:
+        with patch("services.account.get_valuation_history", return_value=frame) as hist:
             rows = [t._compute_pl(i, "LS", info, {"010120": 64_000.0}, {}, {}) for i in range(2)]
         self.assertEqual([r["split"] for r in rows], [5.0, 1.0])
         self.assertEqual([r["curr_price"] for r in rows], [64_000.0, 64_000.0])
@@ -299,7 +299,7 @@ class TestSoldLotSplit(TempDBMixin, unittest.TestCase):
         import polars as pl
         frame = pl.DataFrame({"Date": ["2025-03-07"], "Close": [40_000.0]})      # the long history's only bar
         t = self._thread(["2025-10-21", "2025-03-10"], [320_000.0, 41_000.0])
-        with patch("threads.account_threads.get_valuation_history", return_value=frame):
+        with patch("services.account.get_valuation_history", return_value=frame):
             self.assertIsNone(t._split_of(0, "010120", "KOSPI"))
             self.assertEqual(t._split_of(1, "010120", "KOSPI"), 1.0)
 

@@ -1,0 +1,231 @@
+"""server/assets_state.py — the server's one copy of the Total Asset result.
+
+The Dashboard and Total Asset pages of every browser read the same result; only
+refresh() writes it. It is the desktop's computation (services.account.AssetInputsJob
++ portfolio.assets_calc.build): the ledger, the trades, the daily closes and today's
+live prices. The minute loop (app.py) runs it at every minute's :00 whether or not a
+browser is connected, as TradingRecordTab.auto_update_tick does, and the routes run
+it after every write (a ledger entry, a KIS import, a closed week accepted). A
+refresh asked for while one runs runs once more after it: the running one may have
+read the ledger or the trades before the change that asked (code review fable
+2026-12-08).
+
+The closed weeks are saved here as the tab saves them (services.assets, docs/ui.md
+8.59); the rows a KIS cash check left for the user (8.43) wait here too -- in
+memory, as on the desktop: a restart forgets them and the next check finds them again.
+
+Two locks, as UniverseState: `_lock` over a whole refresh (network inside), and
+`_state_lock` over the fields the readers take.
+"""
+import datetime as _dt
+import logging
+import sqlite3
+import threading
+
+import trade_db
+from services import account
+from services import assets as svc
+from services import dashboard
+
+logger = logging.getLogger(__name__)
+
+
+class AssetState:
+    def __init__(self, clock=_dt.datetime.now, job=None):
+        self.result: dict | None = None
+        self.version = 0              # +1 whenever the shown numbers change
+        self.updated_at: _dt.datetime | None = None    # the last refresh that succeeded
+        self.error = ""
+        self._clock = clock
+        self._job = job or (lambda: account.AssetInputsJob().run_job())
+        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._rerun = False
+        self._mwr_cache = None
+        # The KIS cash check (docs/ui.md 8.43): the rows waiting for the user, the two
+        # summary lines and the fetch_kis_cash result they came from.
+        self._cash_pending: list = []
+        self._cash_summary = ""
+        self._cash_result: dict | None = None
+        self._cash_lock = threading.Lock()
+        self._cash_generation = 0         # +1 whenever the pending rows are replaced
+        self._schedule: dict = {}         # ticker -> KIS dividend schedule rows, for the ledger's memos (8.50)
+
+    def now(self) -> _dt.datetime:
+        return self._clock()
+
+    # --- readers ---
+    def notice(self) -> dict:
+        """What the WebSocket announces: the pages fetch again when one differs."""
+        with self._state_lock:
+            return {"type": "assets", "version": self.version, "error": self.error,
+                    "pending": len(self._cash_pending)}
+
+    def status(self) -> dict:
+        with self._state_lock:
+            return self._status()
+
+    def view(self) -> dict:
+        """GET /api/assets (before to_jsonable)."""
+        with self._state_lock:
+            return dict(self._status(), view=svc.assets_view(self.result))
+
+    # --- under _state_lock ---
+    def _status(self) -> dict:
+        return {"version": self.version, "updated_at": self.updated_at, "error": self.error,
+                "loaded": self.result is not None, "cash_pending": len(self._cash_pending)}
+
+    def dashboard(self) -> dict:
+        """The asset half of GET /api/dashboard."""
+        with self._state_lock:
+            result, cache = self.result, self._mwr_cache
+        view, cache = dashboard.asset_view(result, self._clock().date().isoformat(), cache)
+        with self._state_lock:
+            if self.result is result:
+                self._mwr_cache = cache
+            return dict(self._status(), **view)
+
+    # --- the computation ---
+    def refresh(self) -> bool:
+        """Compute the result again; True when the shown numbers changed. Asked for
+        while one runs, it is run once more after that one (and answers False)."""
+        if not self._lock.acquire(blocking=False):
+            with self._state_lock:
+                self._rerun = True
+            return False
+        try:
+            changed = False
+            while True:
+                with self._state_lock:
+                    self._rerun = False
+                changed = self._refresh() or changed
+                with self._state_lock:
+                    if not self._rerun:
+                        return changed
+        finally:
+            self._lock.release()
+
+    def _refresh(self) -> bool:
+        got = self._job()
+        if got is None:
+            return False
+        inputs, error = got
+        if error:
+            with self._state_lock:
+                self.error = error
+            return False
+        today = self._clock().date().isoformat()
+        result = svc.built_result(inputs, today)
+        with self._state_lock:
+            known = (self.result or {}).get("snapshots") or {}
+        closed_now = svc.save_new_snapshots(result, known)
+        svc.fill_snapshot_accrued(result)
+        with self._state_lock:
+            self.error = ""
+            self.updated_at = self._clock()
+            if not closed_now and self.result is not None and svc.same_result(result, self.result):
+                return False
+            self.result = result
+            self.version += 1
+            return True
+
+    def accept_snapshot_diffs(self, weeks: list[str] | None = None) -> int:
+        """The 마감 갱신 button: the closed weeks that differ take the current values."""
+        with self._lock:                  # not while a refresh replaces the result
+            with self._state_lock:
+                result = self.result
+            if result is None:
+                return 0
+            n = svc.accept_snapshot_diffs(result, weeks)
+            if n:
+                with self._state_lock:
+                    self.version += 1
+            return n
+
+    # --- the KIS cash check (docs/ui.md 8.43) ---
+    def cash_pending(self) -> dict:
+        """The rows waiting, their summary and the list's generation (what a 기록 names)."""
+        labels = svc.kind_labels()
+        with self._state_lock:
+            return {"rows": [dict(r, kind_label=labels.get(r["kind"], r["kind"])) for r in self._cash_pending],
+                    "summary": self._cash_summary, "generation": self._cash_generation,
+                    "kinds": [{"key": k, "label": labels[k], "move": k in trade_db.CASH_FLOW_MOVES}
+                              for k in trade_db.CASH_FLOW_KINDS]}
+
+    def _set_pending(self, rows: list) -> None:      # under _state_lock
+        self._cash_pending = list(rows)
+        self._cash_generation += 1
+
+    def ledger(self, details: bool = False) -> dict:
+        """The 입출금 장부 (services.assets.ledger_view). With `details`, the KIS
+        dividend schedules of the ledger's dividends are read first (cached per
+        stock by the data layer; a failed stock only leaves its memo without the
+        shares x per-share detail)."""
+        with self._state_lock:
+            schedule = dict(self._schedule)
+        view = svc.ledger_view(schedule)
+        if details and view["dividend_days"]:
+            got = account.fetch_dividend_schedules(view["dividend_days"])
+            if got is not None and got[0]:
+                with self._state_lock:
+                    self._schedule.update(got[0])
+                    schedule = dict(self._schedule)
+                view = svc.ledger_view(schedule)
+        return view
+
+    def run_cash_check(self, balances, tickers, unattended: bool) -> dict:
+        """Compare the KIS balances with the ledger and the trades and look for
+        dividends of `tickers` (TradingRecordTab.run_cash_check). `balances` is the
+        fetch_kis_account result when it read both accounts; None reads them.
+        Unattended, interest is recorded straight away; the rest waits for the user.
+        Returns {"error", "summary", "pending", "saved"}."""
+        from portfolio.cash_flow_calc import KIS_START
+        if balances is not None and (balances.get("cma_error") or "cma" not in balances):
+            balances = None
+        with self._cash_lock:
+            got = account.fetch_kis_cash(list(tickers), KIS_START, balances=balances, auto=unattended)
+            result, err = got
+            if err:
+                logger.warning("Cash check failed: %s", err)
+                return {"error": err, "summary": "", "pending": 0, "saved": 0}
+            try:
+                out = svc.evaluate_cash_check(result, self._clock().date().isoformat())
+            except (sqlite3.Error, ValueError) as e:
+                logger.error("Cash check: DB failed", exc_info=True)
+                return {"error": str(e), "summary": "", "pending": 0, "saved": 0}
+            with self._state_lock:
+                self._set_pending(out["pending"])
+                self._cash_summary = out["summary"]
+                self._cash_result = result
+            return {"error": "", "summary": out["summary"], "pending": len(out["pending"]), "saved": out["saved"]}
+
+    def record_cash(self, generation: int, picks: list[dict]) -> dict:
+        """The 입출금 확인 window's 기록 (TradingRecordTab.review_cash_pending). `picks`
+        has one {"checked", "values" (the edited fields or None)} per pending row of
+        list `generation`. The ticked rows that a check on the ledger as it is now
+        still proposes are saved; the others stay pending unless the ledger explains
+        them by now. Returns {"saved", "dropped"}; LookupError when the list is no
+        longer the one the page showed, ValueError for an edit the ledger cannot
+        hold, sqlite3.Error when the save failed (nothing is changed then)."""
+        from portfolio.cash_flow_calc import edited_proposal
+        with self._cash_lock:
+            with self._state_lock:
+                if generation != self._cash_generation or len(picks) != len(self._cash_pending):
+                    raise LookupError("the pending rows changed")
+                rows = [dict(r) for r in self._cash_pending]
+                kis_result = self._cash_result
+            today = self._clock().date().isoformat()
+            chosen, left = [], []
+            for row, pick in zip(rows, picks):
+                if pick.get("values"):
+                    values, why = svc.check_cash_flow(pick["values"], today)
+                    if values is None:
+                        raise ValueError(why)
+                    row = edited_proposal(row, values)
+                (chosen if pick.get("checked") else left).append(row)
+            keep = svc.cash_rows_still_proposed(chosen, kis_result, today)
+            saved = svc.save_cash_rows(keep, checked=kis_result is not None)
+            rest = svc.cash_rows_still_proposed(left, kis_result, today)
+            with self._state_lock:
+                self._set_pending(rest)
+            return {"saved": saved, "dropped": len(chosen) - len(keep)}
