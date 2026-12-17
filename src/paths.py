@@ -20,7 +20,8 @@ Each is read from the process environment first, then from the repo's `.env`
 repo root. One of the four may name another (`${NEXUS_DATA_DIR}/ledger`): the
 reference is the value in effect, the environment's before the file's. A
 reference to a variable that is not set stops the start-up (`ValueError`) rather
-than create a folder called `${NAME}`. `.env` itself always stays at the repo root.
+than create a folder called `${NAME}`. `.env` itself always stays at the repo
+root; `NEXUS_SKIP_ENV_FILE=1` (the tests set it) leaves the file unread here.
 The folders are not created on import: `ensure_runtime_dirs()` does that at
 start-up.
 """
@@ -38,9 +39,14 @@ _VAR_LEFT = re.compile(r"\$\{[^}]*\}|\$\w+")          # what expansion left: uns
 
 def _env_file_values() -> dict:
     """The NEXUS_*_DIR entries of the repo's .env as written ({} without the file or
-    python-dotenv). Not interpolated by dotenv:
+    python-dotenv, or when NEXUS_SKIP_ENV_FILE is set). Not interpolated by dotenv:
     it would resolve `${NEXUS_DATA_DIR}` from the file even when the environment
     sets another one (code review/codex.md 2026-12-17 P0 2); `_dir_setting` does it."""
+    # NEXUS_SKIP_ENV_FILE (anything but "" / "0"): tests/conftest.py and
+    # tests/subprocess_isolation.py set it before the first `import paths`, so no test run
+    # opens the real .env, its keys included (TESTING.md 4; codex.md 2026-12-17 P0 3).
+    if os.environ.get("NEXUS_SKIP_ENV_FILE", "0").strip() not in ("", "0"):
+        return {}
     if not os.path.isfile(ENV_FILE):
         return {}
     try:

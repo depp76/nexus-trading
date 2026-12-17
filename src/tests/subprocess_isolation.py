@@ -62,10 +62,11 @@ def redirected_paths(paths_module, root: str) -> dict:
 
 def child_env(tmp: str) -> dict:
     """The environment for the child: the parent's without the secrets, the KIS
-    key folder pointing at an empty temporary folder, Qt offscreen."""
+    key folder pointing at an empty temporary folder, Qt offscreen, and paths.py
+    told not to open the real .env (NEXUS_SKIP_ENV_FILE)."""
     env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV}
     env.update(QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8",
-               KIS_KEY_PATH=os.path.join(tmp, "kis_keys"))
+               KIS_KEY_PATH=os.path.join(tmp, "kis_keys"), NEXUS_SKIP_ENV_FILE="1")
     return env
 
 
@@ -90,6 +91,7 @@ def isolate(tmp: str) -> str:
     for key in SECRET_ENV:
         os.environ.pop(key, None)
     os.environ["KIS_KEY_PATH"] = os.path.join(tmp, "kis_keys")
+    os.environ["NEXUS_SKIP_ENV_FILE"] = "1"   # the first `import paths` does not open the real .env
     import paths
     root = os.path.join(tmp, "runtime")
     for name, value in redirected_paths(paths, root).items():

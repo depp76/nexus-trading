@@ -7,10 +7,14 @@ findings on the server migration prep (NEXUS_*_DIR, paths.py):
 3. a test run -- conftest and the child-process isolation -- never opens the real .env;
 4. outside Windows the runtime folders made at start-up are 0700 and the KIS token 0600.
 """
+import builtins
 import datetime as dt
 import importlib.util
 import os
 import shutil
+import subprocess
+import sys
+import tempfile
 import textwrap
 import unittest
 from unittest import mock
@@ -21,6 +25,7 @@ import paths
 from data.dart import sync as dart_sync
 from data.dart.lock import SyncLock, lock_path_for
 from data.dart.sync import run_sync
+from tests.subprocess_isolation import child_env
 from tests.test_dart import DartClient, _TmpMixin
 
 _VARS = ("NEXUS_DATA_DIR", "NEXUS_CACHE_DIR", "NEXUS_LOG_DIR", "NEXUS_HOLDOUT_DIR")
@@ -158,3 +163,89 @@ def test_a_variable_that_is_not_set_stops_the_start(monkeypatch, tmp_path, value
         _load(monkeypatch, paths_file)
     with pytest.raises(ValueError, match="NEXUS_HOLDOUT_DIR"):
         _load(monkeypatch, _repo_copy(tmp_path / "b"), env={"NEXUS_HOLDOUT_DIR": value})
+
+
+def _spy_on_open(monkeypatch, watched):
+    opened = []
+    real_open = builtins.open
+
+    def spy(file, *args, **kwargs):
+        if isinstance(file, (str, os.PathLike)) and os.path.normcase(os.path.abspath(file)) == \
+                os.path.normcase(os.path.abspath(watched)):
+            opened.append(file)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", spy)
+    return opened
+
+
+def test_the_skip_variable_leaves_the_env_file_unopened(monkeypatch, tmp_path):
+    paths_file = _repo_copy(tmp_path, _REFERRING_ENV)
+    env_file = os.path.join(os.path.dirname(os.path.dirname(paths_file)), ".env")
+    opened = _spy_on_open(monkeypatch, env_file)
+    p = _load(monkeypatch, paths_file, skip_env_file=True)
+    assert opened == []
+    assert p.DATA_DIR == p.BASE_DIR and p.HOLDOUT_DIR == p.BASE_DIR
+    p = _load(monkeypatch, paths_file, env={"NEXUS_DATA_DIR": "from_env"}, skip_env_file=True)
+    assert p.DATA_DIR == os.path.join(p.BASE_DIR, "from_env")       # the environment is still read
+    assert opened == []
+    assert _load(monkeypatch, paths_file).DATA_DIR == os.path.join(p.BASE_DIR, "staging")   # the spy sees a read
+    assert len(opened) == 1
+
+
+def test_this_test_run_was_told_not_to_read_the_env_file(tmp_path):
+    # conftest sets it before its first app import; child processes get it both ways.
+    assert os.environ.get("NEXUS_SKIP_ENV_FILE") == "1"
+    assert paths._ENV_FILE_VALUES == {}
+    assert child_env(str(tmp_path))["NEXUS_SKIP_ENV_FILE"] == "1"
+
+
+_CHILD = r"""
+import builtins, os, sys
+real_env, tmp = os.path.normcase(sys.argv[1]), sys.argv[2]
+opened = []
+_open, _isfile = builtins.open, os.path.isfile
+
+def spy(file, *args, **kwargs):
+    if isinstance(file, (str, os.PathLike)) and os.path.normcase(os.path.abspath(file)) == real_env:
+        opened.append(file)
+    return _open(file, *args, **kwargs)
+
+builtins.open = spy
+# The file counts as present on a machine without one (CI), so a read would be attempted.
+os.path.isfile = lambda p: True if os.path.normcase(os.path.abspath(p)) == real_env else _isfile(p)
+if sys.argv[3] == "isolate":
+    from tests.subprocess_isolation import isolate, isolation_flag
+    isolate(tmp)
+    import paths
+    print(isolation_flag(tmp))
+else:
+    import paths
+print("ENV_VALUES", paths._ENV_FILE_VALUES)
+print("ENV_OPENS", len(opened))
+"""
+
+
+class TestChildProcessesDoNotOpenTheRealEnvFile(unittest.TestCase):
+    def _child(self, mode, env):
+        out = subprocess.run([sys.executable, "-c", _CHILD, _REAL_ENV_FILE, self.tmp, mode], env=env, cwd=_SRC,
+                             capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="nexus_review_env_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_isolate_alone_keeps_the_file_closed(self):
+        # Even started without child_env's variable, isolate() sets it before `import paths`.
+        env = {k: v for k, v in child_env(self.tmp).items() if k != "NEXUS_SKIP_ENV_FILE"}
+        out = self._child("isolate", env)
+        self.assertIn("ISOLATED True", out)
+        self.assertIn("ENV_VALUES {}", out)
+        self.assertIn("ENV_OPENS 0", out)
+
+    def test_child_env_alone_keeps_the_file_closed(self):
+        out = self._child("plain", child_env(self.tmp))
+        self.assertIn("ENV_VALUES {}", out)
+        self.assertIn("ENV_OPENS 0", out)

@@ -9,6 +9,12 @@ import tempfile
 # windows on the desktop and the layout tests depend on the display. Before any
 # PyQt import; an explicit QT_QPA_PLATFORM in the environment still wins.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# paths.py does not open the machine's .env in a test run (TESTING.md 4; code review/codex.md
+# 2026-12-17 P0 3): it would parse the whole file, keys included, to pick the NEXUS_*_DIR
+# lines. Before the first app import below; child processes inherit it. With the file unread
+# the runtime folders are the repo root's (or the process environment's NEXUS_*_DIR), which
+# _isolated_runtime_files moves to the test's temporary folder as before.
+os.environ["NEXUS_SKIP_ENV_FILE"] = "1"
 
 _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SRC_DIR not in sys.path:
@@ -67,8 +73,9 @@ import ui.trend_following_tab  # noqa: E402,F401
 
 
 # The runtime folders before any test moves them: the repo root, plus NEXUS_DATA_DIR /
-# NEXUS_CACHE_DIR / NEXUS_LOG_DIR / NEXUS_HOLDOUT_DIR when the machine's environment or .env
-# puts them elsewhere (the Mac mini server, 2026-12-17). Everything under them is redirected.
+# NEXUS_CACHE_DIR / NEXUS_LOG_DIR / NEXUS_HOLDOUT_DIR when the machine's environment puts
+# them elsewhere (2026-12-17; the .env's are not read in a test run, see NEXUS_SKIP_ENV_FILE
+# above, so the server's ~/nexus/data is never even named). Everything under them is redirected.
 import paths as _paths  # noqa: E402
 from tests.subprocess_isolation import original_roots as _original_roots, relocate as _relocate  # noqa: E402
 

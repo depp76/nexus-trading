@@ -16,6 +16,7 @@ _VARS = ("NEXUS_DATA_DIR", "NEXUS_CACHE_DIR", "NEXUS_LOG_DIR", "NEXUS_HOLDOUT_DI
 def _fresh_paths(monkeypatch, env=None, env_file=None):
     """paths.py executed anew with exactly `env` set and `env_file` as the .env's values."""
     import dotenv
+    monkeypatch.delenv("NEXUS_SKIP_ENV_FILE", raising=False)     # conftest's; the .env below is a stub
     for name in _VARS:
         monkeypatch.delenv(name, raising=False)
     for name, value in (env or {}).items():
