@@ -66,11 +66,12 @@ class TestCallersAskForNxt(unittest.TestCase):
 
     def test_history_and_total_asset_ask_for_krx(self):
         import inspect
-        from threads import account_threads, realtime
-        src = inspect.getsource(account_threads)
+        # The threads' work is services.account since 2026-12-17 (the web server runs it too).
+        from services import account
+        src = inspect.getsource(account)
         self.assertIn("get_kr_prices(unique_codes, nxt=False)", src)     # History positions
         self.assertIn("live.update(get_kr_prices(kr, nxt=False))", src)   # Total Asset's today
-        self.assertIn("get_kr_prices(self.kr_tickers, nxt=False)", inspect.getsource(realtime))   # History's tick
+        self.assertIn("get_kr_prices(kr_tickers, nxt=False)", inspect.getsource(account.fetch_kr_live))   # History's tick
         self.assertNotIn("nxt=True", src)
 
     def test_universe_asks_for_nxt(self):

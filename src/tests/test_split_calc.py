@@ -278,14 +278,14 @@ class TestPriceThreadSplitCheck(unittest.TestCase):
     def test_kr_and_us(self):
         import polars as pl
         frame = pl.DataFrame({"Date": ["2025-10-17", "2025-10-20"], "Close": [60000.0, 62200.0]})
-        with patch("threads.account_threads.get_valuation_history", return_value=frame):
+        with patch("services.account.get_valuation_history", return_value=frame):
             self.assertEqual(self._thread("010120", "KOSPI", 320000.0)._split_of(0, "010120", "KOSPI"), 5.0)
             self.assertEqual(self._thread("010120", "KOSPI", 63000.0)._split_of(0, "010120", "KOSPI"), 1.0)
         us = pl.DataFrame({"Date": ["2025-10-21"], "Close": [100.0]})
-        with patch("threads.account_threads.get_valuation_history", return_value=us),                 patch("data_fetcher.get_usd_krw_base_history", return_value={"2025-10-20": 1400.0}):
+        with patch("services.account.get_valuation_history", return_value=us),                 patch("data_fetcher.get_usd_krw_base_history", return_value={"2025-10-20": 1400.0}):
             # 1,400,000 won a share bought, 100 USD x 1,400 = 140,000 won in the series: 10-for-1.
             self.assertEqual(self._thread("NVDA", "US", 1_400_000.0)._split_of(0, "NVDA", "US"), 10.0)
-        with patch("threads.account_threads.get_valuation_history", return_value=pl.DataFrame()):
+        with patch("services.account.get_valuation_history", return_value=pl.DataFrame()):
             self.assertIsNone(self._thread("010120", "KOSPI", 320000.0)._split_of(0, "010120", "KOSPI"))
 
 

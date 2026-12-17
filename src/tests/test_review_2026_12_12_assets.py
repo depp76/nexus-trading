@@ -199,7 +199,7 @@ class TestCalendarGuard(unittest.TestCase):
                     patch.object(trade_db, "load_all_trades", return_value=[]), \
                     patch.object(trade_db, "load_split_factors", return_value={}), \
                     patch.object(trade_db, "load_weekly_snapshots", return_value={}), \
-                    patch("threads.account_threads.get_historical_data", return_value=index), \
+                    patch("services.account.get_historical_data", return_value=index), \
                     patch("data_fetcher.get_usd_krw_base_history", return_value={"2026-01-05": 1480.0}), \
                     patch("data_fetcher.get_usd_krw_history", return_value=pl.DataFrame()), \
                     patch("data_fetcher.get_kr_index_prices", return_value={"KOSPI": 3_050.0}):
