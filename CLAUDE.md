@@ -212,7 +212,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   web). `universe.py` holds what `threads/universe_threads.py` did (`load_universe`, `index_members`,
   `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`), `chart.py` what `StockMaThread` did
   (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR sums (from `ui/` on 2026-12-17;
-  `ui/index_valuation.py` re-exports it), `backup.py` what `AutoBackupThread` did (`run_backup`, and `DailyBackup`, the
+  `ui/index_valuation.py` re-exports it), `dart_financials.py` the 기업 정보 tab's maths (was `ui/dart_financials_model.py`,
+  now an alias of it) and `company_info.py` the web tab built from it (`GET /api/company-info`), `backup.py` what `AutoBackupThread` did (`run_backup`, and `DailyBackup`, the
   server's 04:30 schedule); `strategy.py` what `TrendFollowingResearchThread` did and the Trend Following
   screen's non-drawing rules (`TrendConditions` -- `ui/dialogs/trend_conditions.py` re-exports it --, `build_request`,
   `run_research_job`, `result_view` / `run_detail` / `report_markdown`, the run / exit-reason labels and the H targets
@@ -264,7 +265,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `src/universe/format.ts` / `cells.tsx` port the Universe cell rules; when a desktop rule changes before its screen
   is retired, change the port with it. The font is the `@font-face` "Nexus UI" of `src/styles.css` (first in every family
   list, `theme.ts` `FONT_FAMILY` included): a browser on Windows has no family "Malgun Gothic Semilight", only the face,
-  which `local()` finds -- naming the family alone draws the Regular face; sizes the desktop sets in pt are pt here too
+  which `local()` finds -- naming the family alone draws the Regular face; bold text is that face emboldened, as Qt draws it (the
+  Malgun Gothic Bold face read soft in the browser, 2026-12-17), and table header labels are `theme.ts` `HEADER_TEXT`; sizes the desktop sets in pt are pt here too
   (2026-12-17). `npm run typecheck` and `npm test` must pass (vitest since 2026-12-17, pinned;
   `*.test.ts` beside the code: pure functions only -- `chart/period.ts` the period start, `requests.ts` which answers
   of the repeated rows request are taken (none across a logout, none older than one already shown), `api.ts`

@@ -29,7 +29,7 @@ const gridTheme = themeQuartz.withParams({
   oddRowBackgroundColor: T.ZEBRA,
   foregroundColor: T.TEXT,
   headerBackgroundColor: T.HDR_BG,
-  headerTextColor: T.TEXT_MUTED,
+  headerTextColor: T.HEADER_TEXT,
   borderColor: T.LINE_GROUP,
   rowBorder: { color: T.LINE_GRID },
   columnBorder: { color: T.LINE_GRID },
