@@ -11,6 +11,9 @@
 - GET  /api/highlights         the rows' status {ticker: "On" | "Tg"} (services.highlights, docs/ui.md 1.7)
 - POST /api/highlights/cycle {ticker}   the identity cell's button: - -> On (보유) -> Tg (관심) -> -;
                                the other browsers hear {"type": "highlights"} and ask again
+- POST /api/universe/markets {markets}   the market toggles (docs/ui.md 2.1): saved in
+                               custom_settings.json `markets`; a market switched off goes from the
+                               rows, one switched on is loaded alone (UniverseState.apply_markets)
 - WS   /ws                     {"type": "universe", "version": n, "error": text, "status": text} at
                                the connect and whenever one changes (new rows, a failure, a
                                recovery, a retry, the wait for the network)
@@ -64,6 +67,10 @@ class _Login(BaseModel):
 
 class _Ticker(BaseModel):
     ticker: str
+
+
+class _Markets(BaseModel):
+    markets: list[str]
 
 
 class Hub:
@@ -321,6 +328,22 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             raise HTTPException(status_code=500, detail="custom_settings.json could not be saved") from e
         await hub.broadcast({"type": "highlights"})
         return {"ticker": ticker, "status": state_now}
+
+    @app.post("/api/universe/markets")
+    async def universe_markets(request: Request, body: _Markets):
+        from services.highlights import clean_markets, save_markets
+        require_session(request)
+        if not clean_markets(body.markets):
+            raise HTTPException(status_code=400, detail="at least one known market")
+        try:
+            markets = await asyncio.to_thread(save_markets, body.markets)
+        except (OSError, ValueError) as e:
+            logger.warning("Universe markets not saved: %s", e)
+            raise HTTPException(status_code=500, detail="custom_settings.json could not be saved") from e
+        state.set_markets(markets)
+        await announce()
+        background(state.apply_markets)
+        return {"markets": list(markets)}
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):

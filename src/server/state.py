@@ -39,6 +39,7 @@ import datetime as _dt
 import logging
 import threading
 
+from services import highlights as settings
 from services import network as net
 from services import universe as svc
 from services.index_valuation import INDEX_MEMBERS, MIN_MEMBERS, apply_index_valuation, member_count
@@ -58,9 +59,9 @@ class UniverseState:
     INDEX_MEMBERS_S = 3600          # a switched-off market's members are fetched again after an hour,
     INDEX_MEMBERS_RETRY_S = 600     # or after ten minutes when that failed
 
-    def __init__(self, markets=svc.DEFAULT_UNIVERSE_MARKETS, clock=_dt.datetime.now,
-                 network_ok=None):
-        self.markets = tuple(markets)
+    def __init__(self, markets=None, clock=_dt.datetime.now, network_ok=None):
+        # None: the markets saved in custom_settings.json (the page's toggles), else the default.
+        self.markets = tuple(settings.load_markets() if markets is None else markets)
         self.rows: list = []
         self.updated_at: _dt.datetime | None = None
         self.error: str = ""          # the load's and the tick's, joined
@@ -158,6 +159,50 @@ class UniverseState:
             return self._full_load()
         finally:
             self._lock.release()
+
+    def set_markets(self, markets) -> None:
+        """The page's market toggles (docs/ui.md 2.1): the markets switched on from now on.
+        Rows are not touched here -- a load or tick may be running; apply_markets() moves
+        them. The version moves, so every browser asks for the new list."""
+        with self._state_lock:
+            markets = tuple(markets)
+            if markets == self.markets:
+                return
+            self.markets = markets
+            self.version += 1
+
+    def apply_markets(self) -> bool:
+        """After set_markets: the rows of a market switched off go (a name also in a market
+        that is on moves there) and the markets switched on with no rows are loaded alone
+        (no indices). Waits for a load or tick under way; True when the rows changed. A
+        market that failed is a failed part: the full load's retry brings it."""
+        with self._lock:
+            with self._state_lock:
+                markets = self.markets
+                rows = svc.rows_for_markets(self.rows, markets)
+                missing = svc.missing_markets(rows, markets) if self.loaded else []
+            changed = len(rows) != len(self.rows) or any(a is not b for a, b in zip(rows, self.rows))
+            failed: list = []
+            if missing:
+                try:
+                    got, failed = svc.load_universe(missing, include_indices=False, on_progress=self._on_progress)
+                finally:
+                    with self._state_lock:
+                        self._progress = {}
+                if got:
+                    rows = svc.add_market_rows(rows, got, markets)
+                    changed = True
+            with self._state_lock:
+                if self.markets != markets:      # switched again meanwhile: the next apply_markets moves them
+                    return False
+                if failed:
+                    self._failed_parts = list(dict.fromkeys([*self._failed_parts, *failed]))
+                    self._schedule(network_down=False)
+                if not changed:
+                    return False
+                self.rows = self._valued(rows)
+                self._changed()
+                return True
 
     def _network_before_load(self) -> bool:
         """Is the network there before a load; the data layer's remembered failures are

@@ -25,7 +25,8 @@ from data_fetcher import (
     fetch_index_members,
     fetch_market_data,
     fetch_single_stock,
-    merge_market_betas,  # noqa: F401 - re-exported through threads.universe_threads
+    merge_market_betas,
+    use_market_beta,
     _fetch_naver_info,
     yahoo_company_name,
     INDEX_TICKERS,
@@ -206,6 +207,61 @@ def load_universe(markets=DEFAULT_UNIVERSE_MARKETS, include_indices: bool = True
         logger.warning("Error inside load_universe: %s", e, exc_info=True)
         failed_parts = (["Indices"] if include_indices else []) + list(markets)
     return all_data, list(dict.fromkeys(failed_parts))
+
+
+def rows_for_markets(rows: list, markets) -> list:
+    """The rows the switched-on `markets` keep (UniverseTab._rows_for_markets): the index
+    rows and the rows of a market that is on. A row of a market switched off that also
+    belongs to one that is on (`also_in`: AAPL in NASDAQ 100 and S&P500) moves under that
+    market, with its beta against that market's index (docs/ui.md 8.166). Moved rows are
+    copies; the others are the same objects."""
+    on = set(markets)
+    out = []
+    for x in rows:
+        market = x.get("market")
+        if x.get("is_index") or market == "Index" or market in on:
+            out.append(x)
+            continue
+        other = next((m for m in UNIVERSE_MARKET_SIZES if m in on and m in x.get("also_in", ())), None)
+        if other is not None:
+            x = dict(x)
+            x["also_in"] = [market] + [m for m in x.get("also_in", []) if m not in (market, other)]
+            x["market"] = other
+            use_market_beta(x, other)
+            out.append(x)
+    return out
+
+
+def add_market_rows(rows: list, new: list, markets) -> list:
+    """`rows` plus the rows of markets switched on after a load (UniverseTab.
+    _on_markets_fetched): a name already there records the new market in `also_in` and its
+    beta against that market's index (a copy of the row); the others are appended. The
+    index rows first, the markets in display order."""
+    out = list(rows)
+    at = {x.get("ticker"): i for i, x in enumerate(out)}
+    on = set(markets)
+    for x in new:
+        market = x.get("market")
+        i = at.get(x.get("ticker"))
+        if i is not None:
+            old = out[i]
+            if old.get("market") not in ("Index", market) and not old.get("is_index"):
+                old = out[i] = dict(old)
+                if market not in old.get("also_in", []):
+                    old["also_in"] = [*old.get("also_in", []), market]
+                merge_market_betas(old, x)
+        elif market in on:
+            at[x.get("ticker")] = len(out)
+            out.append(x)
+    order = {name: i for i, name in enumerate(UNIVERSE_MARKET_SIZES)}
+    # A stable sort: each market's rows keep their order (by market cap from the load).
+    return sorted(out, key=lambda r: -1 if r.get("is_index") else order.get(r.get("market"), len(order)))
+
+
+def missing_markets(rows: list, markets) -> list:
+    """The switched-on `markets` with no row of their own in `rows`, in display order."""
+    present = {r.get("market") for r in rows if not r.get("is_index")}
+    return [m for m in UNIVERSE_MARKET_SIZES if m in set(markets) and m not in present]
 
 
 def missing_indices(rows: list) -> list:

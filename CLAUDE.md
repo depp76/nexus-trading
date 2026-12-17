@@ -236,7 +236,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   tick, a switched-off market's from `refresh_index_members`, hourly; `_lock` over a load or tick, `_state_lock` over
   the fields `snapshot()` reads), `app.py` `create_app()` the routes (`/api/health`, `/api/login`, `/api/logout`,
   `/api/session`, `/api/universe`, `/api/chart` -- identical chart requests under way share one load, `/api/highlights` and
-  `/api/highlights/cycle` -- the rows' status button, `services/highlights.py` on custom_settings.json `highlights`), the `/ws`
+  `/api/highlights/cycle` -- the rows' status button, `services/highlights.py` on custom_settings.json `highlights`; `/api/universe/markets` -- the market toggles, custom_settings.json `markets` as the desktop saves it, `UniverseState.set_markets` / `apply_markets`: a market switched off leaves the rows, one switched on is loaded alone after the load or tick under way), the `/ws`
   notice (`{"type": "universe", "version", "error"}`, sent when either changes, so failures and recoveries reach the
   page; a refused session is accepted then closed with 4401; a socket that does not take a notice in 5 s is dropped)
   and the minute loop, beside which a second task asks `services.backup.DailyBackup` at every minute's :00 and runs
