@@ -90,7 +90,8 @@ export function TrendCell({ data }: CustomCellRendererProps<Row>) {
     .join(" ");
   return (
     <svg className="trend" viewBox={`-1 -1 ${W + 2} ${H + 2}`} preserveAspectRatio="none">
-      <path d={d} fill="none" stroke={color} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+      {/* TrendDelegate's 1.4 cosmetic pen is 2 device pixels on the 175% display; 1.4 CSS px drew 3-4. */}
+      <path d={d} fill="none" stroke={color} strokeWidth={1.1} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }

@@ -29,9 +29,11 @@ export const WARN = "#f2b866";
 export const MA_RAMP: Record<string, string> = { SMA20: "#d1c5ff", SMA60: "#bcabff", SMA200: "#977cff" };
 export const SERIES_PALETTE = ["#c4b8f1", "#6fd3c4", "#f5a863", "#a6d96a", "#f08cc8", "#e3c86a", "#9fb8d0", "#d2a894"];
 
-// src/ui/common.py fonts: one family app-wide (src/fonts.py picks it per OS).
+// src/ui/common.py fonts: one family app-wide (src/fonts.py picks it per OS). "Nexus UI" is the
+// @font-face of styles.css that finds the Semilight face in a browser on Windows, where
+// "Malgun Gothic Semilight" is not a family name (it fell through to the Regular face).
 export const FONT_FAMILY =
-  '"Malgun Gothic Semilight", "맑은 고딕 Semilight", "Malgun Gothic", "Apple SD Gothic Neo", "AppleGothic", ' +
+  '"Nexus UI", "Malgun Gothic Semilight", "맑은 고딕 Semilight", "Malgun Gothic", "Apple SD Gothic Neo", "AppleGothic", ' +
   '"Pretendard", "Noto Sans KR", "NanumGothic", sans-serif';
 export const FONT_BODY_PT = 9;
 export const TABLE_ROW_H = 24;

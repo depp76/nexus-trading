@@ -1,11 +1,27 @@
 /* The desktop's Soft Slate look (src/ui/theme.py app_qss; docs/ui.md 8.16). Colors match
    web/src/theme.ts; 9 pt body text is 12 px here. */
+
+/* "Nexus UI": the desktop's Windows face (src/fonts.py: Malgun Gothic Semilight, weight "light").
+   A browser on Windows knows only the family "Malgun Gothic" -- Semilight is one of its faces, not
+   a family -- so `font-family: "Malgun Gothic Semilight"` matched nothing there and the page drew
+   the heavier, wider Regular face (measured 2026-12-17: the same text 546 px wide against the
+   desktop's 525). local() goes by the face's full name, which does find it; bold text (the table
+   header, the title) takes the Bold face as Qt does. Off Windows no local() matches and the next
+   family of the list is used, as on the desktop. */
+@font-face {
+  font-family: "Nexus UI"; font-weight: 100 500;
+  src: local("Malgun Gothic Semilight"), local("MalgunGothic-Semilight"), local("맑은 고딕 Semilight");
+}
+@font-face {
+  font-family: "Nexus UI"; font-weight: 600 900;
+  src: local("Malgun Gothic Bold"), local("MalgunGothicBold"), local("맑은 고딕 Bold");
+}
 :root {
   --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --muted: #c6ceda;
   --faint: #afb9c6; --empty: #8592a3; --line: #526071; --line-soft: #465263; --line-strong: #66768a;
   --line-group: #5d6b7d; --accent: #c4b8f1; --accent-bg: #514b69; --primary: #675a94;
   --primary-hover: #75689f; --primary-line: #b8a9e3; --danger: #ff9e94;
-  font-family: "Malgun Gothic Semilight", "맑은 고딕 Semilight", "Malgun Gothic", "Apple SD Gothic Neo",
+  font-family: "Nexus UI", "Malgun Gothic Semilight", "맑은 고딕 Semilight", "Malgun Gothic", "Apple SD Gothic Neo",
     "AppleGothic", "Pretendard", "Noto Sans KR", "NanumGothic", sans-serif;
   font-size: 12px;
   color: var(--text);
@@ -32,7 +48,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 
 .app { display: flex; flex-direction: column; height: 100%; padding: 0 12px 8px; gap: 6px; }
 .app-header { display: flex; align-items: center; gap: 16px; height: 44px; border-bottom: 1px solid var(--line); }
-.app-title { font-size: 17pt; color: var(--text); }
+.app-title { font-size: 17pt; font-weight: 700; color: var(--text); }
 .tabs { display: flex; gap: 2px; }
 .tab { padding: 6px 18px; border-bottom: 2px solid transparent; color: var(--muted); }
 .tab.on { color: var(--text); border-bottom-color: var(--accent); }
@@ -47,15 +63,17 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .grid-wrap .ag-root-wrapper { border: none; }
 .grid-wrap .group-start { border-left: 1px solid var(--line-group) !important; }
 .grid-wrap .ag-header-cell-text { font-weight: 600; }
+/* Qt centers a header section's text (QHeaderView's default alignment). */
+.grid-wrap .ag-header-cell-label { justify-content: center; }
 
 .identity { display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; }
 .identity-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
-.identity-meta { color: var(--faint); font-size: 11px; flex-shrink: 0; }
+.identity-meta { color: var(--faint); font-size: 8pt; flex-shrink: 0; }
 
 .bar { display: flex; flex-direction: column; justify-content: flex-start; height: 100%; padding: 6px 4px 0; }
 .bar-track { position: relative; height: 5px; border-radius: 2px; background: var(--line-soft); }
 .bar-marker { position: absolute; top: -1px; width: 2px; height: 7px; border-radius: 1px; transform: translateX(-1px); }
-.bar-labels { display: flex; justify-content: space-between; font-size: 10px; color: var(--faint); line-height: 13px; margin-top: 2px; }
+.bar-labels { display: flex; justify-content: space-between; font-size: 7pt; color: var(--faint); line-height: 13px; margin-top: 2px; }
 .trend { width: 100%; height: 100%; padding: 5px 8px; display: block; }
 
 .login { margin: 18vh auto 0; width: 300px; display: flex; flex-direction: column; gap: 10px; padding: 24px;

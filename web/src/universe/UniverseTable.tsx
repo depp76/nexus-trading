@@ -41,7 +41,8 @@ const gridTheme = themeQuartz.withParams({
   headerFontSize: 12,
   headerFontWeight: 600,
   rowHeight: 28,
-  headerHeight: 26,
+  headerHeight: 31,          // QHeaderView::section: 9 pt bold + 5 px padding (31 px measured on the desktop)
+  headerColumnResizeHandleColor: "transparent",   // the desktop header has the section border only
   cellHorizontalPadding: 6,
   spacing: 4,
   wrapperBorderRadius: 0,
