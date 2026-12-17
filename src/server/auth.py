@@ -1,0 +1,51 @@
+"""server/auth.py — one user, one password, a signed session cookie.
+
+The server is reached over Tailscale only and binds to 127.0.0.1; the login is the
+second layer (a lost Tailscale device still needs the password). The password is
+NEXUS_WEB_PASSWORD (environment or .env). Unset, nobody can log in: the server
+still starts and says so in its log. A session is `<expiry>.<HMAC-SHA256>` signed
+with NEXUS_WEB_SECRET, or a random key per process (a restart then logs everyone
+out). No third-party dependency.
+"""
+import hashlib
+import hmac
+import os
+import secrets
+import time
+
+COOKIE = "nexus_session"
+SESSION_SECONDS = 30 * 24 * 3600
+
+
+class Auth:
+    def __init__(self, password: str | None = None, secret: str | None = None,
+                 clock=time.time):
+        self._password = password if password is not None else os.environ.get("NEXUS_WEB_PASSWORD", "")
+        key = secret if secret is not None else os.environ.get("NEXUS_WEB_SECRET", "")
+        self._key = key.encode("utf-8") if key else secrets.token_bytes(32)
+        self._clock = clock
+
+    @property
+    def enabled(self) -> bool:
+        """False when no password is set: every login fails."""
+        return bool(self._password)
+
+    def check_password(self, given: str) -> bool:
+        if not self._password:
+            return False
+        return hmac.compare_digest(given.encode("utf-8"), self._password.encode("utf-8"))
+
+    def _sign(self, text: str) -> str:
+        return hmac.new(self._key, text.encode("ascii"), hashlib.sha256).hexdigest()
+
+    def new_session(self) -> str:
+        expiry = str(int(self._clock()) + SESSION_SECONDS)
+        return f"{expiry}.{self._sign(expiry)}"
+
+    def valid(self, token: str | None) -> bool:
+        if not token or "." not in token:
+            return False
+        expiry, sig = token.split(".", 1)
+        if not expiry.isdigit() or not hmac.compare_digest(sig, self._sign(expiry)):
+            return False
+        return int(expiry) > self._clock()

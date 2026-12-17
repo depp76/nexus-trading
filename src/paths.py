@@ -146,6 +146,7 @@ def ensure_runtime_dirs() -> None:
 
 
 APP_LOG_FILE = os.path.join(LOG_DIR, "app.log")
+SERVER_LOG_FILE = os.path.join(LOG_DIR, "server.log")   # the web server (src/server, roadmap 4-1)
 
 # Trade log (SQLite, source of truth)
 DB_FILE = root_path("portfolio.db")

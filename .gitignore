@@ -11,6 +11,8 @@ __pycache__/
 # Runtime logs
 app.log
 app.log.*
+server.log
+server.log.*
 app_stdout.log
 app_stderr.log
 
