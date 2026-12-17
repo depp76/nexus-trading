@@ -40,6 +40,8 @@ export interface RetryStatus {
   waiting_since: string | null;
   failures: number;
   failed_parts: string[];
+  /** Indices with no row while the others came: asked again alone (optional: an older server). */
+  missing_indices?: string[];
   network_down: boolean;
   next_retry_at: string | null;
 }

@@ -25,4 +25,15 @@ describe("retryText", () => {
     expect(retryText({ ...idle, failures: 1, failed_parts: ["KOSPI"], next_retry_at: "2026-12-17T07:00:30" }))
       .toBe("불러오기 실패 KOSPI (1회 연속) · 다음 시도 07:00:30");
   });
+
+  it("names the indices without a row when every part came (code review/codex.md 2026-12-17)", () => {
+    expect(retryText({ ...idle, failures: 2, missing_indices: ["S&P500", "VIX"],
+      next_retry_at: "2026-12-17T07:01:30" }))
+      .toBe("지수 일부 없음 S&P500, VIX (2회 시도) · 다음 시도 07:01:30");
+    // A failed part comes first: the indices are named in the error text beside it.
+    expect(retryText({ ...idle, failures: 1, failed_parts: ["KOSDAQ"], missing_indices: ["VIX"],
+      next_retry_at: "2026-12-17T07:00:30" }))
+      .toBe("불러오기 실패 KOSDAQ (1회 연속) · 다음 시도 07:00:30");
+    expect(retryText({ ...idle, missing_indices: [] })).toBe("");
+  });
 });
