@@ -2,6 +2,7 @@
 every remaining MA50 became MA60 -- the long divergence ratio (data and the MA
 chart's divergence panel), the Universe "MA60 Div" column / range filter, and
 saved views that filtered "MA50 Div" are moved to "MA60 Div" when read."""
+import pytest
 import unittest
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -67,6 +68,7 @@ class TestUniverseColumnAndFilter(unittest.TestCase):
                "values": {"ma60div": 104.0}}
         self.assertTrue(matches(row, normalize({"ranges": {"ma50div": [100, 110]}})))
 
+    @pytest.mark.ui
     def test_old_saved_views_are_dropped(self):
         """The saved views went into the Filters panel on 2026-11-19: a `views`
         key left in custom_settings.json is dropped on load (docs/ui.md 8.9)."""
@@ -82,6 +84,7 @@ class TestUniverseColumnAndFilter(unittest.TestCase):
         self.assertNotIn("views", tab.custom_settings)
 
 
+@pytest.mark.ui
 class TestTestsLeaveTheRealCacheAlone(unittest.TestCase):
 
     def test_universe_cache_path_is_temporary_in_tests(self):

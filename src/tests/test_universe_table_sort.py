@@ -12,6 +12,7 @@ Column indices below are the docs/ui.md 2.2 redesign's 13-column layout
 (col 0 = merged identity cell, Price at COL_PRICE); ticker/name/status live in
 col 0's Qt.ItemDataRole.UserRole payload rather than separate columns.
 """
+import pytest
 import unittest
 
 from PyQt6.QtWidgets import QApplication
@@ -22,6 +23,9 @@ app = QApplication.instance() or QApplication([])
 from ui.universe_table import StockTable  # noqa: E402
 
 from ui.universe_columns import COL_IDENTITY, COL_PRICE  # noqa: E402
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 
 def _mk(ticker, name, price, market_cap=100_000_000_000):

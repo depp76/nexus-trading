@@ -1,5 +1,6 @@
 """tests/test_trade_dialogs.py — TradeEntryDialog (the edit dialogs were removed on 2026-12-03, docs/ui.md 8.54)
 input validation and the amount = price x qty fallback, headless."""
+import pytest
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -8,6 +9,9 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 app = QApplication.instance() or QApplication([])
 
 from ui.dialogs.trade_edit import TradeEntryDialog  # noqa: E402
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 
 class TestTradeEntryDialog(unittest.TestCase):

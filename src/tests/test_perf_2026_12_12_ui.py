@@ -1,6 +1,7 @@
 """Performance review 2026-12-12 (code review/codex.md, gemini.md), UI tabs and
 tables: each change keeps the old results (same rows, order, filter outcome,
 overlay, chart) and does less work, counted here."""
+import pytest
 import os
 import random
 import tempfile
@@ -75,6 +76,7 @@ STATES = [
 ]
 
 
+@pytest.mark.ui
 class TestUniverseFilter(unittest.TestCase):
     """codex P1 universe_table.py:1050 / gemini P0 apply_col_filters."""
 
@@ -146,6 +148,7 @@ class TestUniverseFilter(unittest.TestCase):
                 self.assertEqual(_order(table), shown)
 
 
+@pytest.mark.ui
 class TestFrozenOverlay(unittest.TestCase):
     """codex P1 universe_table.py:815 / gemini P0 _sync_frozen_column."""
 
@@ -207,6 +210,7 @@ class TestFrozenOverlay(unittest.TestCase):
         _overlay_matches(self, table)
 
 
+@pytest.mark.ui
 class TestRowStatuses(unittest.TestCase):
     """gemini P0: sync_held_tickers marked each ticker with its own row scan and overlay sync."""
 
@@ -271,6 +275,7 @@ class TestUniverseCacheSave(unittest.TestCase):
         self.assertIsNone(save.call_args.kwargs["indent"])
 
 
+@pytest.mark.ui
 class TestDashboardMwrCache(unittest.TestCase):
     """gemini P1 dashboard _perf_series: a language switch kept the result but
     solved every week's XIRR again on the UI thread."""
@@ -304,6 +309,7 @@ class TestDashboardMwrCache(unittest.TestCase):
         self.assertEqual(new._perf_series(), expected)
 
 
+@pytest.mark.ui
 class TestTrendImportStateRedraw(unittest.TestCase):
     """gemini P2 trend_following_tab.import_state: populate, set_cost and
     set_selection each redrew the chart."""

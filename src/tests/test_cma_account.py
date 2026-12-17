@@ -1,6 +1,7 @@
 """tests/test_cma_account.py — the CMA account in Trading History and Total
 Assets (docs/ui.md 8.37): the KIS collector, KisAccountThread, the summary
 maths, the tab's CMA fields and the report's cash anchor. No network."""
+import pytest
 import datetime as dt
 import math
 import unittest
@@ -111,6 +112,7 @@ class TestSummaryWithCma(unittest.TestCase):
         self.assertEqual(agg["cma_interest"], 0.0)
 
 
+@pytest.mark.ui
 class TestHistoryTabStockAccount(TempDBMixin, unittest.TestCase):
     """Trading History shows the stock account only (docs/ui.md 8.66): no CMA,
     no ledger figures, no total; 예수금 is KIS 조회's read-only figure (8.63)."""

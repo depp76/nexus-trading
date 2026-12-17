@@ -9,6 +9,7 @@ Total Asset's maths (portfolio.assets_calc):
 3. a deposit-interest payment, which spreads back over the days since the
    payment before it, is no difference to the closed weeks' snapshots.
 No network; temporary DB."""
+import pytest
 import datetime as dt
 import sqlite3
 import unittest
@@ -186,6 +187,7 @@ class TestCalendarGuard(unittest.TestCase):
         self.assertEqual(reconcile_snapshots([row], {}, "2026-01-16"), ([], {}))
         self.assertEqual(reconcile_snapshots([row], other, "2026-01-16"), ([], {}))
 
+    @pytest.mark.ui
     def test_the_thread_reports_an_empty_kospi(self):
         from threads.account_threads import AssetTrendThread
 
@@ -211,6 +213,7 @@ class TestCalendarGuard(unittest.TestCase):
         r = run(pl.DataFrame({"Date": [dt.date(2026, 1, 5)], "Close": [3_000.0]}))
         self.assertFalse(r["kospi_missing"])
 
+    @pytest.mark.ui
     def test_the_tab_saves_nothing_and_says_so(self):
         from ui.assets_tab import COL, TradingRecordTab
         tab = TradingRecordTab()
@@ -311,6 +314,7 @@ class TestAccruedInSnapshots(unittest.TestCase):
         self.assertEqual([got[k]["accrued"] for k in ("2026-W02", "2026-W03", "2026-W04")], [2.5, 0.0, 7.5])
         self.assertEqual(got["2026-W02"]["saved_at"], "2026-01-12 09:00:00")    # filled, not saved again
 
+    @pytest.mark.ui
     def test_the_tab_fills_old_snapshots_and_stays_quiet_after_a_payment(self):
         from ui.assets_tab import TradingRecordTab
         trade_db.save_weekly_snapshots([{k: v for k, v in s.items() if k != "accrued"} for s in self.saved.values()])

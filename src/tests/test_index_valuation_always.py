@@ -1,5 +1,6 @@
 """docs/ui.md 8.131: the index rows' PER / PBR for markets that are switched off,
 their uncolored cells and the forward ratio's tooltip."""
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +47,7 @@ class TestApply(unittest.TestCase):
         self.assertEqual((basis["fn"], basis["f_trailing"], basis["f_share"]), (MIN_MEMBERS, 20.0, 0.75))
 
 
+@pytest.mark.ui
 class TestCells(unittest.TestCase):
     def test_index_cells_are_uncolored_and_explain_the_forward_ratio(self):
         from ui.colors import OK
@@ -65,6 +67,7 @@ class TestCells(unittest.TestCase):
         self.assertNotIn("추정치", table.item(0, COL_TPER).toolTip())
 
 
+@pytest.mark.ui
 class TestTab(unittest.TestCase):
     def setUp(self):
         from ui.universe_tab import UniverseTab
@@ -108,6 +111,7 @@ class TestTab(unittest.TestCase):
 
 
 class TestFetch(unittest.TestCase):
+    @pytest.mark.ui
     def test_us_members_need_quotes_and_book_values_only(self):
         from data import market
         from data.collectors import yahoo

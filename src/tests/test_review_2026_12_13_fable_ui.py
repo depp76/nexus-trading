@@ -13,6 +13,9 @@ from PyQt6.QtWidgets import QApplication
 
 import ui.universe_tab as ut
 
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
+
 app = QApplication.instance() or QApplication([])
 
 

@@ -3,6 +3,7 @@
 lookup, the ledger's one-transaction delete and its title, the cash-flow
 form's amount / date checks, the MA chart's as-of date, volume colours and
 initial show, and the financials hover's unit. Synthetic data only."""
+import pytest
 import unittest
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -31,6 +32,7 @@ def _trades(n: int) -> list:
     return out
 
 
+@pytest.mark.ui
 class TestTradeListRowLookup(unittest.TestCase):
 
     def test_every_row_finds_its_own_trade_after_a_resort(self):
@@ -62,6 +64,7 @@ class TestLedgerDelete(TempDBMixin, unittest.TestCase):
         self.assertEqual([r["id"] for r in trade_db.load_cash_flows()], ids[2:])
         self.assertEqual(trade_db.delete_cash_flows([]), 0)
 
+    @pytest.mark.ui
     def test_the_ledger_deletes_a_selection_in_one_call_titled_total_asset(self):
         from ui.dialogs import CashLedgerDialog
         from ui.dialogs import cash_ledger
@@ -89,6 +92,7 @@ class TestCashFlowForm(unittest.TestCase):
         self.assertEqual(parse_amount("1,234,567"), 1234567.0)
         self.assertEqual(parse_amount("-12.5"), -12.5)
 
+    @pytest.mark.ui
     def test_an_unchanged_edit_keeps_the_decimals(self):
         from ui.dialogs.cash_flow import CashFlowDialog
         dlg = CashFlowDialog({"date": "2026-12-01", "kind": "interest", "amount": 1234.56})
@@ -96,6 +100,7 @@ class TestCashFlowForm(unittest.TestCase):
         self.assertEqual(dlg.values()["amount"], 1234.56)
         dlg.close()
 
+    @pytest.mark.ui
     def test_a_date_after_today_cannot_be_saved(self):
         from ui.dialogs.cash_flow import CashFlowDialog
         dlg = CashFlowDialog({"date": "2026-12-01", "kind": "deposit", "amount": 100.0})
@@ -127,6 +132,7 @@ def _chart_frame(n=80, last_close_null=False, with_open=True, open_nulls=()):
 
 class TestStockMaDialog(unittest.TestCase):
 
+    @pytest.mark.ui
     def test_the_as_of_date_is_the_last_close_s_day(self):
         from ui.dialogs.stock_ma import StockMaDialog
         df = _chart_frame(last_close_null=True)
@@ -136,6 +142,7 @@ class TestStockMaDialog(unittest.TestCase):
         self.assertEqual(d._price_lbl.text(), d._fmt_price(float(df.get_column("Close")[-2])))
         d.close()
 
+    @pytest.mark.ui
     def test_the_constructor_does_not_show_the_window(self):
         from ui.dialogs.stock_ma import StockMaDialog
         d = StockMaDialog("005930", "Samsung", "KOSPI", _chart_frame())
@@ -145,6 +152,7 @@ class TestStockMaDialog(unittest.TestCase):
         self.assertTrue(d.isVisible())
         d.close()
 
+    @pytest.mark.ui
     def test_volume_bars_without_an_open_column_or_with_a_null_open(self):
         from ui.dialogs.stock_ma import StockMaDialog
         for df in (_chart_frame(with_open=False), _chart_frame(open_nulls=(10, 11))):
@@ -160,6 +168,7 @@ class TestStockMaDialog(unittest.TestCase):
                                       [False, True, True, True, False])
 
 
+@pytest.mark.ui
 class TestFinancialsHoverUnit(unittest.TestCase):
 
     def test_a_period_in_another_currency_is_shown_in_its_own_unit(self):

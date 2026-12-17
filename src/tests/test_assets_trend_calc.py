@@ -2,6 +2,7 @@
 the Asset Trend tab until 2026-12-02): daily values rebuilt from the ledger
 and the trades, the TWR chain in KRW and USD, the weekly rows and the summary
 (portfolio.assets_calc), and the tab on made-up inputs. No network."""
+import pytest
 import unittest
 
 from PyQt6.QtGui import QColor
@@ -422,6 +423,7 @@ class TestWeeklySnapshots(unittest.TestCase):
         trade_db.save_weekly_snapshots([dict(snapshot_of(row), total=1.0)])
         self.assertEqual(trade_db.load_weekly_snapshots()["2026-W02"]["total"], 1.0)
 
+    @pytest.mark.ui
     def test_tab_freezes_flags_and_accepts(self):
         from unittest.mock import patch
         import trade_db
@@ -526,6 +528,7 @@ class TestTotalAssetsTab(unittest.TestCase):
                               "2026-01-16"))
         return tab, COL
 
+    @pytest.mark.ui
     def test_show_result(self):
         tab, col = self._tab()
         self.assertEqual(tab._table.rowCount(), 2)
@@ -541,6 +544,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._stock_table.rowCount(), 3)
         self.assertEqual(tab._stock_table.item(0, 1).text(), "QQQM")            # largest total first
 
+    @pytest.mark.ui
     def test_lead_weeks_head_the_table(self):
         # docs/ui.md 8.112: the rows before the ledger come first, KOSPI only.
         from ui.assets_tab import COL, TradingRecordTab
@@ -568,6 +572,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertTrue(start <= COL["excess"] < start + span)
         self.assertNotIn(COL["excess"], _MERGED)
 
+    @pytest.mark.ui
     def test_sub_tabs_leave_a_gap_above_the_table(self):
         # docs/ui.md 8.111: the table sat right on the 주간 | 손익 분해 | 종목별 row.
         from PyQt6.QtWidgets import QApplication, QStackedWidget
@@ -584,6 +589,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         bar = tab._tabs.tabBar().geometry()
         self.assertGreaterEqual(stack.geometry().top() - bar.bottom(), 8)
 
+    @pytest.mark.ui
     def test_newest_week_is_scrolled_into_view(self):
         tab, col = self._tab()
         tab._table.sortItems(col["date"])                                      # oldest first
@@ -591,6 +597,7 @@ class TestTotalAssetsTab(unittest.TestCase):
             tab._scroll_to_latest()
         self.assertEqual(scroll.call_args.args[0].text(), "2026-01-16")
 
+    @pytest.mark.ui
     def test_parts_always_shown_and_no_extra_buttons(self):
         """User direction 2026-12-02: no 구성 / 새로고침 buttons; the 그래프 button
         (8.53, 2026-12-03) went on 2026-12-06: the charts are the Dashboard's (8.88)."""
@@ -608,6 +615,7 @@ class TestTotalAssetsTab(unittest.TestCase):
                                               "weekly_sort": (col["date"], Qt.SortOrder.DescendingOrder.value),
                                               "stock_sort": (5, Qt.SortOrder.DescendingOrder.value)})
 
+    @pytest.mark.ui
     def test_missing_tickers_are_reported_in_the_status_bar(self):
         from ui.assets_tab import TradingRecordTab
         tab = TradingRecordTab()
@@ -618,6 +626,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(len(messages), 1)
         self.assertIn("ZZZ", messages[0])
 
+    @pytest.mark.ui
     def test_auto_update_keeps_the_view_and_skips_an_unchanged_result(self):
         from unittest.mock import patch
         tab, col = self._tab()
@@ -631,6 +640,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         scroll.assert_not_called()                                              # the view stays put
         self.assertNotEqual(tab._result["summary"]["total"], build(inputs, "2026-01-16")["summary"]["total"])
 
+    @pytest.mark.ui
     def test_auto_tick_waits_for_the_first_show(self):
         from unittest.mock import patch
         tab, _col = self._tab()
@@ -641,6 +651,7 @@ class TestTotalAssetsTab(unittest.TestCase):
             tab.auto_update_tick()
             refresh.assert_called_once_with(auto=True)
 
+    @pytest.mark.ui
     def test_table_has_no_usd_columns(self):
         """User direction 2026-12-02: the USD group is gone (the numbers were
         cut off); every other column stays."""
@@ -653,6 +664,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertFalse(any("$" in tab._table.item(r, c).text()
                              for r in range(tab._table.rowCount()) for c in range(tab._table.columnCount())))
 
+    @pytest.mark.ui
     def test_currency_button_switches_only_the_parts_group(self):
         """구성(KRW) <-> 구성(USD): the five parts columns in dollars at the
         row's rate, the principal at each deposit's rate; nothing else moves."""
@@ -684,6 +696,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertEqual(tab._grouped_hdr.group_label(col["stocks"]), "구성(KRW)")
         self.assertEqual(tab._table.item(0, col["principal"]).text(), "2,000")
 
+    @pytest.mark.ui
     def test_parts_in_usd_formatting_and_a_day_without_a_rate(self):
         from ui.assets_tab import COL, TradingRecordTab
         flows = [{"id": 1, "date": "2026-01-05", "kind": "deposit", "amount": 30_000_000.0, "source": "manual"},
@@ -700,6 +713,7 @@ class TestTotalAssetsTab(unittest.TestCase):
             self.assertEqual(tab._table.item(1, COL[key]).text(), "-", key)
         self.assertEqual(tab._table.item(1, COL["total"]).text(), "30,000,000")
 
+    @pytest.mark.ui
     def test_a_loaded_tab_keeps_computing_after_a_language_switch(self):
         # Code review fable 2026-12-08 ui 1: the new window's tab was "never
         # opened", so its 60 s tick did nothing and the Dashboard stood still.
@@ -717,6 +731,7 @@ class TestTotalAssetsTab(unittest.TestCase):
             idle.import_state({"currency": "KRW", "loaded": False})
             refresh.assert_not_called()
 
+    @pytest.mark.ui
     def test_currency_survives_a_new_result_and_the_state_round_trip(self):
         tab, col = self._tab()
         tab.import_state({"currency": "USD"})
@@ -727,6 +742,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertTrue(tab._table.item(0, col["cma"]).text().startswith("$"))
         self.assertEqual(tab._grouped_hdr.group_label(col["stocks"]), "구성(USD)")
 
+    @pytest.mark.ui
     def test_currency_button_sits_in_the_sub_tab_corner(self):
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import QLabel
@@ -754,6 +770,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         finally:
             tab.hide()
 
+    @pytest.mark.ui
     def test_sub_tabs_share_one_width(self):
         from ui.common import EqualWidthTabBar
         tab, _col = self._tab()
@@ -771,6 +788,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         finally:
             tab.hide()
 
+    @pytest.mark.ui
     def test_breakdown_table_is_monthly(self):
         tab, _col = self._tab()
         t = tab._pl_table
@@ -785,6 +803,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         self.assertIn("2025-01", t.toolTip())
         self.assertIn("2025년 이전", t.toolTip())
 
+    @pytest.mark.ui
     def test_breakdown_scrolls_to_the_newest_month_when_its_sub_tab_opens(self):
         from unittest.mock import patch
         tab, _col = self._tab()
@@ -800,6 +819,7 @@ class TestTotalAssetsTab(unittest.TestCase):
                                   "2026-01-16"), auto=True)
         scroll.assert_not_called()
 
+    @pytest.mark.ui
     def test_breakdown_table_labels_the_row_before_the_first_month(self):
         from ui.assets_tab import TradingRecordTab
         flows = [{"id": 1, "date": "2024-06-01", "kind": "deposit", "amount": 100.0, "source": "manual"},
@@ -813,6 +833,7 @@ class TestTotalAssetsTab(unittest.TestCase):
                          ["전체", "2025-02", "2025-01", "2025년 이전"])
         self.assertEqual(t.item(3, t.columnCount() - 1).text(), "+3")
 
+    @pytest.mark.ui
     def test_one_total_and_the_cma_block(self):
         """The rebuilt last day is the one total (docs/ui.md 8.66), each
         account by its P/L (8.70, 8.71) -- on the Dashboard since 8.77."""
@@ -849,6 +870,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         dash.set_asset_result(tab._result)
         return dash
 
+    @pytest.mark.ui
     def test_strips_keep_their_width(self):
         # As on Trading History (docs/ui.md 8.72, 8.73): not stretched over a wide window.
         dash = self._dash(self._tab()[0])
@@ -861,6 +883,7 @@ class TestTotalAssetsTab(unittest.TestCase):
             self.assertEqual(strip.width(), max(strip.sizeHint().width(), strip.minimumWidth()))
         self.assertEqual(dash._kpi.width(), dash._market.width())
 
+    @pytest.mark.ui
     def test_ledger_cells_ask_for_the_ledger(self):
         from PyQt6.QtCore import QEvent, QPointF, Qt
         from PyQt6.QtGui import QMouseEvent
@@ -886,6 +909,7 @@ class TestTotalAssetsTab(unittest.TestCase):
             QApplication.processEvents()
         self.addCleanup(dispose)
 
+    @pytest.mark.ui
     def test_stock_row_asks_for_its_trades(self):
         tab, _col = self._tab()
         asked = []
@@ -895,6 +919,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         tab._on_stock_activated(-1)                       # no row: nothing
         self.assertEqual(asked, [ticker])
 
+    @pytest.mark.ui
     def test_currency_corner_only_on_the_weekly_tab(self):
         # The weekly table's controls show on 주간 only; 입출금 장부 on every sub-tab (8.77).
         tab, _col = self._tab()
@@ -908,6 +933,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         tab._tabs.setCurrentIndex(0)
         self.assertTrue(tab._currency_btn.isVisible())
 
+    @pytest.mark.ui
     def test_ledger_button_opens_the_ledger(self):
         from unittest.mock import patch
         tab, _col = self._tab()
@@ -918,6 +944,7 @@ class TestTotalAssetsTab(unittest.TestCase):
         dlg.return_value.exec.assert_called_once()
 
 
+@pytest.mark.ui
 class TestSharedToolbarWidth(unittest.TestCase):
     """User direction 2026-11-16: Universe, History and Total Assets toolbar
     buttons share one width, wide enough for every label any of them shows."""
@@ -982,6 +1009,7 @@ class TestBaseRateSource(unittest.TestCase):
             fx.get_usd_krw_base_history(days[150])
             self.assertEqual(calls, [1])
 
+    @pytest.mark.ui
     def test_failed_download_serves_the_cache(self):
         from unittest.mock import patch
         import requests
@@ -1039,6 +1067,7 @@ class TestRefreshWhileRunning(unittest.TestCase):
     """Code review fable 2026-12-08: a refresh asked for while one ran was
     dropped, so a ledger or trade change made then never showed."""
 
+    @pytest.mark.ui
     def test_a_refresh_during_a_run_runs_once_more_after_it(self):
         from unittest.mock import MagicMock, patch
         from ui.assets_tab import TradingRecordTab
@@ -1061,6 +1090,7 @@ class TestRefreshWhileRunning(unittest.TestCase):
         self.assertIn("trading_history_tab.trades_changed.connect(self.trading_record_tab.on_trades_changed)", src)
 
 
+@pytest.mark.ui
 class TestViewKeptOnUpdates(unittest.TestCase):
     """Code review fable 2026-12-08 ui 4 and 5: a price update sent Trading
     History to the top, and Total Asset's 종목별 table lost the user's sort."""
@@ -1101,6 +1131,7 @@ class TestViewKeptOnUpdates(unittest.TestCase):
             self.assertEqual(tbl.verticalScrollBar().value(), 0)
 
 
+@pytest.mark.ui
 class TestBreakdownTablesLayout(unittest.TestCase):
     """User direction 2026-12-02: month, stock and code centred; columns at a
     fixed width instead of stretched to the window."""
@@ -1142,6 +1173,7 @@ class TestMwr(unittest.TestCase):
         cf = [("2023-01-01", -1e6), ("2024-01-01", 4e5), ("2024-01-01", 7e5)]
         self.assertAlmostEqual(self._annual(cf), 0.10, places=9)
 
+    @pytest.mark.ui
     def test_two_rates_or_none_show_nothing(self):
         from portfolio.assets_calc import xirr
         self.assertIsNone(xirr([("2023-01-01", -100), ("2024-01-01", 230), ("2024-12-31", -132)])[0])  # 10% and 20%
@@ -1203,6 +1235,7 @@ class TestMwr(unittest.TestCase):
         self.assertIsNotNone(s["mwr_annual"])
         self.assertAlmostEqual(s["mwr_ytd"], 0.10, places=9)     # 1.1M -> 1.21M, the deposit came on the last day
 
+    @pytest.mark.ui
     def test_the_dashboard_shows_the_mwr(self):
         from ui.dashboard_tab import DashboardTab
         dash = DashboardTab()

@@ -1,5 +1,6 @@
 """ui/strategy_tab.py + ui/trend_following_tab.py built headlessly: request
 building from the form, the worker wiring, result population, error path."""
+import pytest
 import unittest
 from datetime import date
 from unittest.mock import patch
@@ -56,6 +57,7 @@ class _Sig:
             s(*a)
 
 
+@pytest.mark.ui
 class TestTrendFollowingTab(unittest.TestCase):
     def test_request_reflects_the_form(self):
         from strategy.trend_following import VARIANTS
@@ -362,6 +364,7 @@ def _result(variants=("A0", "A1"), mults=(1.0,), **kw):
                                             cost_multipliers=mults, run_event_study=False, **kw))
 
 
+@pytest.mark.ui
 class TestResultScreen(unittest.TestCase):
     """docs/ui_redesign_2026-11.md P1: segments, KPI cards, target check,
     drawdown chart and the result tabs, all redrawn from one result."""
@@ -573,6 +576,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
     past DEV_END carries allow_holdout and the screen and report say so. The
     unfolded form is two rows in the chips' place."""
 
+    @pytest.mark.ui
     def test_end_defaults_to_today_and_flags_the_holdout(self):
         from PyQt6.QtCore import QDate
         from strategy.trend_following import DEV_END
@@ -591,6 +595,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
         self.assertFalse(tab.build_request().allow_holdout)
         self.assertFalse(tab.holdout_lbl.isVisibleTo(tab))
 
+    @pytest.mark.ui
     def test_dev_only_moves_the_end_and_falls_back_to_the_default_window(self):
         from PyQt6.QtCore import QDate
         from strategy.trend_following import DEV_END
@@ -611,6 +616,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
         tab.start_edit.setDate(QDate(2021, 2, 1))                            # the user edits: the note goes
         self.assertNotIn("바꿨습니다", tab.status_summary_lbl.text())
 
+    @pytest.mark.ui
     def test_holdout_result_is_marked_in_warnings_and_report(self):
         import dataclasses
         import os
@@ -629,6 +635,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
                 # conventions; code review 2026-12-12 P2): the English note.
                 self.assertIn("This result includes the hold-out", f.read())
 
+    @pytest.mark.ui
     def test_thread_passes_the_holdout_switch_to_the_loader(self):
         from threads.strategy_threads import TrendFollowingResearchThread
         tab = TrendFollowingTab()
@@ -653,6 +660,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
     def _mid(tab, w) -> int:
         return w.mapTo(tab, w.rect().center()).y()
 
+    @pytest.mark.ui
     def test_two_fixed_lines_when_narrow(self):
         """strategy_run_settings_ui.md 4: 전략 · 시장 · 조건 over 기간 · 중지 · 실행,
         switched by width only."""
@@ -674,6 +682,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
             self.assertLessEqual(tab.run_btn.mapTo(tab, tab.run_btn.rect().topRight()).x(), right)
         tab.hide()
 
+    @pytest.mark.ui
     def test_choices_never_move_a_control(self):
         """Same width: strategy, market and rule choices leave every control
         and the result area where they were (proposal 5)."""
@@ -696,6 +705,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
         self.assertEqual(geoms(), before)
         tab.hide()
 
+    @pytest.mark.ui
     def test_inputs_lock_while_running(self):
         tab = TrendFollowingTab()
         tab.set_variant_choice(["A0"])
@@ -721,6 +731,7 @@ class TestWindowEndAndFormLayout(unittest.TestCase):
         self.assertIn('QPushButton[invalid="true"]', qss)
 
 
+@pytest.mark.ui
 class TestMarketChoice(unittest.TestCase):
     """Spec 9-25: KOSPI / KOSDAQ / NASDAQ / NYSE, any combination, at least one."""
 
@@ -757,6 +768,7 @@ class TestMarketChoice(unittest.TestCase):
 
 
 
+@pytest.mark.ui
 class TestMultiSelect(unittest.TestCase):
     """docs/ui.md 8.14: several strategies and benchmarks at once; one focus."""
 
@@ -864,6 +876,7 @@ class TestMultiSelect(unittest.TestCase):
         self.assertTrue(all(r.cost_mult == 2.0 for r in tab.selected_runs()))
         self.assertEqual(set(tab.variant_seg.checked_keys()), set(before))
 
+@pytest.mark.ui
 class TestTradeList(unittest.TestCase):
     """docs/ui.md 8.13: the 매매 내역 tab and its popup show the same list
     (StrategyTradesView); the popup opens wide enough for every column."""
@@ -1018,6 +1031,7 @@ class TestTradeList(unittest.TestCase):
         self.assertEqual(len(copy_rows_tsv(dlg.table).split("	")), dlg.table.columnCount())
         dlg.close()
 
+@pytest.mark.ui
 class TestSharpeTarget(unittest.TestCase):
     """The Sharpe target is set in the form (default 1.0) and applies to the
     result of the run started with it."""
@@ -1109,6 +1123,7 @@ class TestTargetsAndDrawdown(unittest.TestCase):
         self.assertAlmostEqual(dd.min(), max_drawdown(nav))
         self.assertEqual(len(drawdown_series([])), 0)
 
+    @pytest.mark.ui
     def test_kpi_row_reflows_when_narrow(self):
         from ui.strategy_widgets import KpiRow
         row = KpiRow(wrap_width=900)
@@ -1122,6 +1137,7 @@ class TestTargetsAndDrawdown(unittest.TestCase):
         row.hide()
 
 
+@pytest.mark.ui
 class TestVariantPickerDialog(unittest.TestCase):
     def test_lists_every_variant_and_shows_its_description(self):
         from strategy.trend_following import VARIANTS
@@ -1152,6 +1168,7 @@ class TestVariantPickerDialog(unittest.TestCase):
         self.assertEqual(dlg.selected_ids(), ())
 
 
+@pytest.mark.ui
 class TestStrategyTab(unittest.TestCase):
     def test_has_the_trend_following_sub_tab_and_merges_threads(self):
         tab = StrategyTab()
@@ -1172,6 +1189,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@pytest.mark.ui
 class TestToolbarLikeTheOtherTabs(unittest.TestCase):
     """User direction 2026-11-16 (docs/ui.md 8.17): the run toolbar's buttons
     (market toggles, Conditions, Stop, Run) and Save Report share the one
@@ -1187,6 +1205,7 @@ class TestToolbarLikeTheOtherTabs(unittest.TestCase):
             self.assertIsNone(b.menu())
 
 
+@pytest.mark.ui
 class TestResetAfterRun(unittest.TestCase):
     """초기화 (user direction 2026-11-16): after a run, back to the screen
     before any run; the form stays."""
@@ -1250,6 +1269,7 @@ class TestResetAfterRun(unittest.TestCase):
         self.assertTrue(tab.reset_btn.isEnabled())   # a failed run keeps the last result
 
 
+@pytest.mark.ui
 class TestNothingMovesAfterARun(unittest.TestCase):
     """User direction 2026-11-16: the result head and selector row keep their
     place while hidden and the KPI cards keep their height, so a run (or a
@@ -1287,6 +1307,7 @@ class TestNothingMovesAfterARun(unittest.TestCase):
         self.assertFalse(tab.basis_lbl.wordWrap())
 
 
+@pytest.mark.ui
 class TestMainTabsOneWidth(unittest.TestCase):
     """User direction 2026-11-16: Trading Universe ~ Strategy tabs are one width."""
 

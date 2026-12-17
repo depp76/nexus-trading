@@ -1,4 +1,5 @@
 """tests/test_i18n.py — UI language selection (docs/ui.md 8.20)."""
+import pytest
 import os
 import unittest
 from unittest.mock import patch
@@ -48,6 +49,7 @@ class TestLanguageSwitch(unittest.TestCase):
         for path in FLAG_ICONS.values():
             self.assertTrue(os.path.isfile(path), path)
 
+    @pytest.mark.ui
     def test_current_language_is_checked(self):
         sw = LanguageSwitch()
         self.assertEqual(list(sw.buttons), ["ko", "en"])
@@ -59,6 +61,7 @@ class TestLanguageSwitch(unittest.TestCase):
         i18n.set_language("en")
         self.assertTrue(LanguageSwitch().buttons["en"].isChecked())
 
+    @pytest.mark.ui
     def test_other_flag_requests_a_switch_and_reset_restores(self):
         sw = LanguageSwitch()
         got = []

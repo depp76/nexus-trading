@@ -2,6 +2,7 @@
 re-deposit rule and the KIS check (portfolio.cash_flow_calc), the cash_flows table
 (trade_db), the Kiwoom statement parser (data.kiwoom_statement) and the tab.
 Synthetic data only; no network, no PDF."""
+import pytest
 import math
 import unittest
 from unittest.mock import patch
@@ -244,6 +245,7 @@ class _Ledger(TempDBMixin):
         trade_db.add_cash_flows(self.FLOWS)
 
 
+@pytest.mark.ui
 class TestCashLedgerDialog(_Ledger, unittest.TestCase):
 
     def test_figures_table_and_changed(self):
@@ -298,6 +300,7 @@ class TestDividendMemo(unittest.TestCase):
                          {"삼성전자": "005930"})
 
 
+@pytest.mark.ui
 class TestLedgerDividendColumns(TempDBMixin, unittest.TestCase):
 
     def test_no_stock_column_centered_date_and_memo_after_the_schedule(self):
@@ -331,6 +334,7 @@ class TestTotalAssetCashCheck(_Ledger, unittest.TestCase):
         return {"deposit": deposit, "cma": cma, "cma_error": "", "rights": [], "schedule": {},
                 "dividend_error": "", "auto": auto}
 
+    @pytest.mark.ui
     def test_history_hands_the_check_to_total_asset(self):
         from ui.history_tab import TradingHistoryTab
         with patch.object(TradingHistoryTab, "_start_price_fetch", lambda self: None):
@@ -345,6 +349,7 @@ class TestTotalAssetCashCheck(_Ledger, unittest.TestCase):
         self.assertEqual(sent, [({"deposit": 1.0}, ["005930", "035420"], True)])
         self.assertFalse(hasattr(history, "_cash_pending_btn"))
 
+    @pytest.mark.ui
     def test_unattended_check_records_interest_and_leaves_the_rest(self):
         tab = self._tab()
         # expected deposit 99,999,9xx: 200M in - 100M to the CMA; +1,234 interest and a 5M deposit nobody recorded.
@@ -356,6 +361,7 @@ class TestTotalAssetCashCheck(_Ledger, unittest.TestCase):
         self.assertFalse(tab._cash_pending_btn.isHidden())
         self.assertIn("(1)", tab._cash_pending_btn.text())
 
+    @pytest.mark.ui
     def test_manual_check_opens_one_window_and_saves_the_ticked_rows(self):
         tab = self._tab()
         seen = []
@@ -372,6 +378,7 @@ class TestTotalAssetCashCheck(_Ledger, unittest.TestCase):
         self.assertEqual(len(trade_db.load_cash_flows()), 5)
         self.assertEqual([r["kind"] for r in tab._cash_pending], ["deposit"])
 
+    @pytest.mark.ui
     def test_in_balance_clears_the_pending_rows(self):
         tab = self._tab()
         tab._set_cash_pending([{"date": "2026-12-02", "kind": "deposit", "amount": 1.0}])
@@ -412,6 +419,7 @@ class TestCumDividendDay(unittest.TestCase):
         self.assertEqual([d["qty"] for d in expected_dividends(schedule, cum_day_sale, [], **args)], [100.0])
 
 
+@pytest.mark.ui
 class TestSplitAutoWithoutDividends(unittest.TestCase):
     """Review fable 2026-12-13 money #5: with the dividend lookup failed, a
     small stock-account gap may be a dividend and is not recorded as interest."""

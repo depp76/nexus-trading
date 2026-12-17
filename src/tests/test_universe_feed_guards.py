@@ -1,6 +1,7 @@
 """docs/ui.md 8.136: what one bad reply of a Universe feed may cost -- a failed
 listing page, an unusable live price, one missing index, no daily bars, a broken
 cache or listing file, a part of an index's members."""
+import pytest
 import json
 import os
 import tempfile
@@ -140,6 +141,7 @@ class TestLivePrices(unittest.TestCase):
         self.assertEqual(self._tick([row], us={"CL=F": (-37.6, None)})["CL=F"]["price"], -37.6)
 
 
+@pytest.mark.ui
 class TestMissingIndex(unittest.TestCase):
     def setUp(self):
         from ui.universe_tab import UniverseTab
@@ -239,6 +241,7 @@ class TestIndexMembers(unittest.TestCase):
                 patch.object(yahoo, "fetch_naver_us_bps_batch", return_value={}):
             return market.fetch_index_members("S&P500", 510)
 
+    @pytest.mark.ui
     def test_one_failed_chunk_is_a_failure(self):
         self.assertEqual(self._members(453), [])
 

@@ -4,6 +4,7 @@
 8.2 tables from setup_table (row height, selection, empty hint);
 8.4/8.5 informational results go to a status line instead of a modal box.
 """
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ from ui.common import make_button, setup_table, BTN_H, TABLE_ROW_H, make_footer_
 app = QApplication.instance() or QApplication([])
 
 
+@pytest.mark.ui
 class TestMakeButton(unittest.TestCase):
     def test_height_role_and_toggle(self):
         btn = make_button("Run", "primary", checkable=True, checked=True, tooltip="tip")
@@ -34,6 +36,7 @@ class TestMakeButton(unittest.TestCase):
         self.assertEqual(hits, [1])
 
 
+@pytest.mark.ui
 class TestSetupTable(unittest.TestCase):
     def test_defaults(self):
         tbl = setup_table(QTableWidget(0, 3), empty_text="nothing here")
@@ -79,6 +82,7 @@ def _is_symbol(ch: str) -> bool:
     return 0x2190 <= cp <= 0x2BFF or cp >= 0x1F000
 
 
+@pytest.mark.ui
 class TestTabButtons(unittest.TestCase):
     """Every push button a tab builds follows 8.1: no emoji label, at most one
     primary per tab."""
@@ -103,6 +107,7 @@ class TestTabButtons(unittest.TestCase):
         self.assertFalse(any("Delete" in b.text() for b in tab.findChildren(QPushButton)))
 
 
+@pytest.mark.ui
 class TestTableKeys(unittest.TestCase):
     """docs/ui.md 8.6: Ctrl+C copies selected rows as TSV and Enter acts like
     a double-click, on every data table (install_table_keys)."""
@@ -134,6 +139,7 @@ class TestTableKeys(unittest.TestCase):
         self.assertEqual(hits, [(2, 1)])
 
 
+@pytest.mark.ui
 class TestKpiStrip(unittest.TestCase):
     def test_cells_values_and_colors(self):
         from ui.common import KpiStrip
@@ -152,6 +158,7 @@ class TestBadgesAndKpiCard(unittest.TestCase):
     """ui_redesign_2026-11 P0-3: badges are objectName-only labels, KpiCard
     shows a value, an optional badge and a help line."""
 
+    @pytest.mark.ui
     def test_badge_kinds(self):
         from ui.common import make_badge
         names = {"ok": "badgeOk", "warn": "badgeWarn", "fail": "badgeFail", "na": "badgeNa"}
@@ -167,6 +174,7 @@ class TestBadgesAndKpiCard(unittest.TestCase):
         for name in ("badgeOk", "badgeWarn", "badgeFail", "badgeNa", "KpiCard", "kpiHelp", "settingsChip"):
             self.assertIn(f"#{name}", qss)
 
+    @pytest.mark.ui
     def test_kpi_card_set(self):
         from ui.common import KpiCard
         from ui.theme import TEXT
@@ -187,6 +195,7 @@ class TestBadgesAndKpiCard(unittest.TestCase):
         self.assertIn(TEXT, card.value.styleSheet())
 
 
+@pytest.mark.ui
 class TestDialogTables(unittest.TestCase):
     def test_trade_history_dialog_opens_with_no_matching_trades(self):
         """It raised AttributeError (no item in row 0, only the total row) and never opened."""
@@ -210,6 +219,7 @@ class TestDialogTables(unittest.TestCase):
         self.assertEqual(dlg.minimumSize().width(), 0)   # resizable, not pinned
 
 
+@pytest.mark.ui
 class TestUniverseRowFitsRangeBar(unittest.TestCase):
     def test_52w_range_cell_fits_the_universe_row(self):
         """The 52W Range cell's bar + label line must fit the Universe row
@@ -257,6 +267,7 @@ class TestSoftSlateTheme(unittest.TestCase):
                 self.assertGreaterEqual(ratio(fg, bg), 4.5, (fg, bg))
         self.assertGreaterEqual(ratio(theme.PRIMARY_TEXT, theme.PRIMARY_BG), 4.5)
 
+    @pytest.mark.ui
     def test_matplotlib_theme_colors_text_and_faces(self):
         from matplotlib import rcParams
         from ui.theme import apply_matplotlib_theme, SURFACE, TEXT
@@ -275,6 +286,7 @@ class TestSoftSlateTheme(unittest.TestCase):
         self.assertTrue(os.path.isfile(ARROW_DOWN_ICON))
 
 
+@pytest.mark.ui
 class TestButtonOrderAndSizing(unittest.TestCase):
     """docs/ui.md 8.17: dialog button order, no implicit default button,
     initial sizes inside the screen, remembered splitters, toolbar rows."""
@@ -382,6 +394,7 @@ class TestButtonOrderAndSizing(unittest.TestCase):
         tab.hide()
 
 
+@pytest.mark.ui
 class TestClearSelectionOutside(unittest.TestCase):
     """Trading History (2026-11-15): a clicked trade row stayed highlighted after
     clicking elsewhere; the selection now goes once the user moves on."""
@@ -446,6 +459,7 @@ class TestClearSelectionOutside(unittest.TestCase):
         dlg.close()
 
 
+@pytest.mark.ui
 class TestKpiCardValueSize(unittest.TestCase):
     """Review 2026-11-15 #8: KpiCard.set() used to replace the value's whole
     inline sheet with its color, dropping any other size the card was given."""
@@ -467,6 +481,7 @@ class TestKpiCardValueSize(unittest.TestCase):
         self.assertEqual(small.value.font().pointSize(), FONT_KPI)
 
 
+@pytest.mark.ui
 class TestClearSelectionOutsideTheTab(unittest.TestCase):
     """Review 2026-11-15 #11: with the window's central widget taking click
     focus (main.py), a click on the header outside the tab clears too."""

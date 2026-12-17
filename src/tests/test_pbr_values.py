@@ -1,6 +1,7 @@
 """tPBR / fPBR (2026-11-30): Naver's BPS and consensus BPS for KR rows, Naver's
 ratio for US rows (Yahoo's priceToBook is wrong for ADRs), the 60 s update,
 the index rows' summed PBR and the table cells."""
+import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -195,6 +196,7 @@ class TestIndexPbr(unittest.TestCase):
         self.assertEqual(ks["pbr_basis"]["n"], MIN_MEMBERS)
 
 
+@pytest.mark.ui
 class TestPbrCells(unittest.TestCase):
     def test_format_color_and_index_tooltip(self):
         from PyQt6.QtGui import QColor

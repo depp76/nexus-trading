@@ -4,6 +4,7 @@ averages (min_samples=window) with warm-up history loaded ahead of the first
 shown day and the divergence / RSI values unchanged (the major-index series'
 60 / 200-day lines, data.market.fetch_index_mas, were removed with their last
 caller on 2026-12-12). Synthetic prices only; the loader is patched."""
+import pytest
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -115,6 +116,7 @@ class TestStockFetchWarmup(unittest.TestCase):
         for w in (60, 200):
             self.assertTrue(_frame_equal(joined.get_column(f"SMA{w}"), joined.get_column(f"SMA{w}_long")), w)
 
+    @pytest.mark.ui
     def test_new_listing_keeps_the_gap_and_greys_out_the_menu(self):
         hist = _history(datetime.now().date() - timedelta(days=150))     # ~107 sessions
         df, loader = self._fetch(hist)
@@ -145,6 +147,7 @@ class TestStockFetchWarmup(unittest.TestCase):
         self.assertGreaterEqual(full.filter(pl.col("Date") < display).height, 199)
 
 
+@pytest.mark.ui
 class TestStockChartMenu(unittest.TestCase):
 
     @classmethod

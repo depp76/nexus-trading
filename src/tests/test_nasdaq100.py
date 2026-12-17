@@ -1,4 +1,5 @@
 """docs/ui.md 8.133: the NASDAQ 100 market is the index's own constituents."""
+import pytest
 import json
 import os
 import unittest
@@ -47,6 +48,7 @@ class TestConstituents(unittest.TestCase):
 
 
 class TestIndexRows(unittest.TestCase):
+    @pytest.mark.ui
     def test_the_members_value_ndx_not_the_composite(self):
         from ui.index_valuation import MIN_MEMBERS, apply_index_valuation
         rows = [{"ticker": f"S{i}", "name": f"S{i}", "market": "NASDAQ 100", "currency": "$", "usd_price": 100.0,
@@ -65,6 +67,7 @@ class TestIndexRows(unittest.TestCase):
         self.assertEqual((row["trailing_per"], row["trailing_pbr"], row["per_basis"]), (None, None, None))
         self.assertEqual(apply_index_valuation([row]), [])
 
+    @pytest.mark.ui
     def test_an_empty_us_forward_pbr_says_why(self):
         from ui.universe_columns import COL_FPBR
         from ui.universe_table import StockTable

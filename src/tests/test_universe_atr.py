@@ -1,5 +1,6 @@
 """Trading Universe's ATR% Rank column (docs/ui.md 8.167): data.indicators.atr_percentile,
 its place in fetch_historical_changes, and the StockTable bar / range filter / column order."""
+import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 from datetime import date, datetime, timedelta
@@ -171,6 +172,7 @@ class TestAtrReviewCodex(unittest.TestCase):
                 self.assertFalse(_reversal_due(no_atr, at(after)))
 
 
+@pytest.mark.ui
 class TestAtrColumn(unittest.TestCase):
     def test_order_groups_and_bar_delegate(self):
         from ui.universe_columns import (COLUMNS, COL_ATR, COL_BETA, COL_MA20DIV, COL_PRICE, COL_RANGE52W,
@@ -299,6 +301,7 @@ class TestAtrChart(unittest.TestCase):
         self.assertEqual(rank_level(pct), 8.0)
         self.assertIsNone(rank_level([1.0]))
 
+    @pytest.mark.ui
     def test_marker_names_date_atr_pct_close_and_atr(self):
         from ui.dialogs.atr_chart import AtrChart
         chart = AtrChart()
@@ -318,6 +321,7 @@ class TestAtrChart(unittest.TestCase):
         chart.show_hover(None)
         self.assertFalse(box.get_visible() or dot.get_visible() or vline.get_visible())
 
+    @pytest.mark.ui
     def test_us_prices_in_dollars_and_nearest_session(self):
         from ui.dialogs.atr_chart import AtrChart
         chart = AtrChart()
@@ -329,6 +333,7 @@ class TestAtrChart(unittest.TestCase):
         self.assertEqual(chart.nearest(x[7] + (x[8] - x[7]) * 0.6), 8)
         self.assertEqual((chart.nearest(x[0] - 5), chart.nearest(x[-1] + 5)), (0, len(x) - 1))
 
+    @pytest.mark.ui
     def test_dialog_shows_the_error_without_data(self):
         from ui.dialogs import AtrChartDialog
         dlg = AtrChartDialog("005930", "삼성전자")
@@ -340,6 +345,7 @@ class TestAtrChart(unittest.TestCase):
         self.assertIsNotNone(dlg.chart._hover)
 
 
+@pytest.mark.ui
 class TestAtrChartOpening(unittest.TestCase):
     def _table(self, atr=True):
         from ui.universe_columns import COL_ATR, COL_PRICE
@@ -427,6 +433,7 @@ def _close(dlg):
 class TestAtrChartReviewCodex(unittest.TestCase):
     """code review/codex.md 2026-12-16 (docs/ui.md 8.177)."""
 
+    @pytest.mark.ui
     def test_1_a_closed_windows_late_answer_does_not_overwrite_the_new_one(self):
         host, made = _host(), []
         _open(host, "005930", made)
@@ -439,6 +446,7 @@ class TestAtrChartReviewCodex(unittest.TestCase):
         self.assertIsInstance(dlg.chart._drawn, dict)
         _close(dlg)
 
+    @pytest.mark.ui
     def test_2_a_moved_table_figure_asks_again_and_a_mismatch_is_named(self):
         data = TestAtrChart()._data()                    # ends 2025-12-31
         host, made = _host(atr_date="2025-12-30"), []
@@ -478,6 +486,7 @@ class TestAtrChartReviewCodex(unittest.TestCase):
         self.assertIsNone(rank_level([2.0] * 30))
         self.assertIsNone(rank_level([1.0] * 5 + [2.0] * 95))   # the top value shared: no figure reaches 80%
 
+    @pytest.mark.ui
     def test_5_closed_windows_leave_the_registry(self):
         host, made = _host(), []
         host.all_data.append({"ticker": "000660", "name": "SK하이닉스", "changes": {}})

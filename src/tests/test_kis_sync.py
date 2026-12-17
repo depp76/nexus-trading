@@ -3,6 +3,7 @@ KIS executed orders -> Trading History rows (portfolio/kis_sync.py), the executi
 query's parsing and TR split (data/collectors/kis.py), the one-transaction save
 (trade_db.apply_kis_import) and the tab flow with the preview dialog.
 No network: the KIS calls are patched."""
+import pytest
 import datetime as dt
 import sqlite3
 import unittest
@@ -363,6 +364,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         return {"deposit": deposit, "holdings": holdings or [], "executions": executions,
                 "markets": {e["ticker"]: "KOSPI" for e in executions}, "exec_error": ""}
 
+    @pytest.mark.ui
     def test_tab_applies_after_the_preview_is_accepted(self):
         tab = self._tab()
         msgs = []
@@ -381,6 +383,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         self.assertIn("새 체결 없음", msgs[-1])
         self.assertEqual(tab._kis_query_start(), dt.date(2026, 11, 20))
 
+    @pytest.mark.ui
     def test_tab_cancel_saves_nothing_and_first_query_looks_back(self):
         tab = self._tab()
         self.assertEqual(tab._kis_query_start(), dt.date.today() - dt.timedelta(days=89))
@@ -389,6 +392,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         self.assertEqual(trade_db.load_all_trades(), [])
         self.assertEqual(trade_db.load_kis_imports(), {})
 
+    @pytest.mark.ui
     def test_execution_failure_still_fills_the_deposit(self):
         tab = self._tab()
         with patch("ui.history_tab.QMessageBox.warning") as warn:
@@ -396,6 +400,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         self.assertEqual(tab._deposit_lbl.text(), "5")
         self.assertIn("boom", warn.call_args.args[2])
 
+    @pytest.mark.ui
     def test_auto_sync_saves_without_the_preview_and_fills_the_deposit(self):
         # Review fable 2026-12-13 money #1: the deposit stayed while the lots
         # moved, so 주식 계좌 was off by every auto-imported trade.
@@ -412,12 +417,14 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         self.assertEqual([(r["company"], r["buy_amount"]) for r in tab._open_data], [("삼성전자", 301.0)])
         self.assertIn("KIS 자동 반영: 체결 1건", msgs[-1])
 
+    @pytest.mark.ui
     def test_auto_sync_keeps_the_deposit_when_kis_sent_none(self):
         tab = self._tab()
         tab._deposit_lbl.setText("7")
         tab._on_kis_account_fetched(dict(self._result([], deposit=float("nan")), auto=True), "")
         self.assertEqual(tab._deposit_lbl.text(), "7")
 
+    @pytest.mark.ui
     def test_auto_sync_tick_is_rate_limited_and_stays_out_of_an_open_preview(self):
         tab = self._tab()
         started = []
@@ -437,6 +444,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             tab.auto_kis_sync_tick()
             self.assertEqual(len(started), 2)
 
+    @pytest.mark.ui
     def test_startup_sync_runs_the_manual_query_and_reports_failures_without_a_modal(self):
         # User direction 2026-12-02 (docs/ui.md 8.28): KIS 조회 once at app start.
         tab = self._tab()
@@ -466,6 +474,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             tab._on_kis_account_fetched({}, "no keys")
         crit.assert_called_once()
 
+    @pytest.mark.ui
     def test_failed_startup_sync_is_retried_every_minute_up_to_the_limit(self):
         # User direction 2026-12-03: a failed KIS 조회 at start is tried again a minute later.
         from ui import history_tab as ht
@@ -487,6 +496,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
         self.assertFalse(tab._kis_retry_timer.isActive())    # the 30-minute cycle takes over
         self.assertIn("KIS 조회 버튼으로 다시 시도", msgs[-1])
 
+    @pytest.mark.ui
     def test_manual_query_cancels_a_pending_startup_retry(self):
         tab = self._tab()
         with patch("ui.history_tab.KisAccountThread") as thread_cls:
@@ -497,6 +507,7 @@ class TestSaveAndTab(TempDBMixin, unittest.TestCase):
             tab._fetch_kis_account()
         self.assertFalse(tab._kis_retry_timer.isActive())
 
+    @pytest.mark.ui
     def test_button_label(self):
         tab = self._tab()
         self.assertEqual(tab._fetch_dep_btn.text(), "KIS 조회")

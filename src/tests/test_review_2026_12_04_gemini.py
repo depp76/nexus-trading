@@ -4,6 +4,7 @@ tests for the modules the review found without one (P2-6): ui/json_store.py,
 ui/table_items.py, ui/field_inputs.py, threads/dart_threads.py. Group 2 (P0):
 no import cycle inside strategy/trend_following (runner.run_backtest) or
 data/dart (migrations / readonly out of store)."""
+import pytest
 import ast
 import json
 import os
@@ -170,6 +171,7 @@ class TestJsonStore(unittest.TestCase):
 
 
 class TestNumericItem(unittest.TestCase):
+    @pytest.mark.ui
     def test_sorts_by_its_key_not_its_text(self):
         from ui.table_items import NumericItem
         t = QTableWidget(3, 1)
@@ -213,6 +215,7 @@ class TestFieldInputs(unittest.TestCase):
         for bad in ("", "0", "-1", "abc", "inf", "nan", "1e309"):
             self.assertFalse(_validate_positive_number(bad), bad)
 
+    @pytest.mark.ui
     def test_edit_gets_commas_and_keeps_the_cursor_at_the_end(self):
         from ui.field_inputs import _fmt_num_edit
         e = QLineEdit()
@@ -228,6 +231,7 @@ class TestFieldInputs(unittest.TestCase):
         _fmt_num_edit(e, e.text())
         self.assertEqual(e.text(), "abc")                   # left as typed
 
+    @pytest.mark.ui
     def test_validator_marks_and_clears_the_field(self):
         from ui.field_inputs import _mk_field_validator, _validate_positive_number
         e = QLineEdit()
@@ -256,6 +260,7 @@ class TestFinancialsLoadThread(unittest.TestCase):
         self.assertEqual(len(got), 1)
         return got[0]
 
+    @pytest.mark.ui
     def test_the_data_and_the_ticker_come_back(self):
         self.assertEqual(self._run(return_value={"q": []}), ({"q": []}, "", "005930"))
 

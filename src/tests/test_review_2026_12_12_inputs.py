@@ -2,6 +2,7 @@
 what the user types and what a reload keeps: Trading History's quotes across
 `load_from_db`, the cash check's edited rows, and the trade entry dialog's
 quantity, date and last confirmation. No network; temporary DB and files."""
+import pytest
 import datetime as dt
 import unittest
 from unittest.mock import MagicMock, patch
@@ -18,6 +19,7 @@ app = QApplication.instance() or QApplication([])
 
 
 # ---1. Trading History: a reload keeps the quotes ---
+@pytest.mark.ui
 class TestReloadKeepsQuotes(TempDBMixin, unittest.TestCase):
 
     def _tab(self):
@@ -113,6 +115,7 @@ class TestEditedProposalIdentity(unittest.TestCase):
         row = edited_proposal(edited_proposal(self.ROW, {"amount": 1.0}), {"kind": "other"})
         self.assertEqual(proposal_ident(row), ("deposit", 5_000_000, ""))
 
+    @pytest.mark.ui
     def test_an_edited_row_the_ledger_explains_is_dropped(self):
         row = edited_proposal(self.ROW, {"amount": 3_000_000.0})
         self.assertEqual(still_proposed([row], []), [])
@@ -120,6 +123,7 @@ class TestEditedProposalIdentity(unittest.TestCase):
         self.assertEqual(still_proposed([row], [dict(self.ROW, amount=3_000_000)]), [])
 
 
+@pytest.mark.ui
 class TestCashCheckEditedRows(TempDBMixin, unittest.TestCase):
 
     RESULT = {"deposit": 6_000_000.0, "cma": 0.0, "cma_error": "", "rights": [], "schedule": {},
@@ -204,6 +208,7 @@ class TestCashCheckEditedRows(TempDBMixin, unittest.TestCase):
 
 
 # ---3. the trade entry dialog ---
+@pytest.mark.ui
 class TestTradeEntryInputs(unittest.TestCase):
 
     def _dlg(self, date="2026-01-05"):

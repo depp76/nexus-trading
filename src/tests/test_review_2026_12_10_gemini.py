@@ -1,6 +1,7 @@
 """tests/test_review_2026_12_10_gemini.py — the Universe findings of code
 review/gemini.md 2026-12-10 that were taken up, and the S&P 500's class shares
 found while checking them (docs/ui.md 8.129)."""
+import pytest
 import unittest
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
@@ -185,6 +186,7 @@ class TestSessionSettled(unittest.TestCase):
         self.assertTrue(at("AAPL", 16, 45, tz=NY))
 
 
+@pytest.mark.ui
 class TestCapCell(unittest.TestCase):
     def test_no_cap_is_a_dash_and_no_match(self):
         table = StockTable()
@@ -241,6 +243,7 @@ class TestIndexPer(unittest.TestCase):
         self.assertIsNone(self._index([self._stock(eps=-1.0) for _ in range(60)])["trailing_per"])
         self.assertIsNone(self._index([self._stock() for _ in range(49)])["trailing_per"])
 
+    @pytest.mark.ui
     def test_the_cell_says_what_it_is_summed_from(self):
         from ui.universe_columns import COL_FPER, COL_TPER
         index = self._index([self._stock() for _ in range(50)])
@@ -252,6 +255,7 @@ class TestIndexPer(unittest.TestCase):
 
 
 class TestTrendPath(unittest.TestCase):
+    @pytest.mark.ui
     def test_oldest_to_now(self):
         """3D -5 %, 20D -15 %, 120D +30 %: up, then down into the present."""
         path = trend_path([-5.0, -10.0, -15.0, 10.0, 30.0], "pct")

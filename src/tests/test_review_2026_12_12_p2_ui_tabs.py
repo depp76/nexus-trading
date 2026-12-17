@@ -5,6 +5,7 @@ carries the sorts / sub-tab / KIS retry, the Strategy date bound follows the
 day, the saved report header is English, benchmark labels and the progress
 line's width follow the UI language, 종목 거래 이력 groups by ticker and a
 chart still loading is not requested twice."""
+import pytest
 import datetime as dt
 import unittest
 from types import SimpleNamespace
@@ -34,6 +35,7 @@ def _universe():
     return tab
 
 
+@pytest.mark.ui
 class TestFailedMarketFetchIsRetried(unittest.TestCase):
 
     def _tab(self):
@@ -85,6 +87,7 @@ class TestFailedMarketFetchIsRetried(unittest.TestCase):
         self.assertEqual(tab._market_retry, set())
 
 
+@pytest.mark.ui
 class TestIndexRowsAreNotRemovable(unittest.TestCase):
 
     def test_deleted_index_ticker_is_ignored(self):
@@ -125,6 +128,7 @@ class TestIndexRowsAreNotRemovable(unittest.TestCase):
         self.assertIn("유니버스에서 제거...", self._menu_labels(_stock("005930")))
 
 
+@pytest.mark.ui
 class TestColumnFilterRestoresRepaints(unittest.TestCase):
 
     def test_updates_and_sorting_come_back_when_a_row_test_raises(self):
@@ -138,6 +142,7 @@ class TestColumnFilterRestoresRepaints(unittest.TestCase):
         self.assertTrue(table.isSortingEnabled())
 
 
+@pytest.mark.ui
 class TestLanguageSwitchState(unittest.TestCase):
 
     def test_universe_sort_is_carried(self):
@@ -186,6 +191,7 @@ class TestLanguageSwitchState(unittest.TestCase):
         self.assertFalse(new._kis_retry_timer.isActive())
 
 
+@pytest.mark.ui
 class TestStrategyDateBound(unittest.TestCase):
 
     def test_upper_bound_moves_to_today(self):
@@ -207,6 +213,7 @@ class TestLabelsFollowTheLanguage(unittest.TestCase):
         run = SimpleNamespace(kind="benchmark", id="BM1", label="BM1: KOSPI 200 TR buy & hold")
         self.assertEqual(entry_label(run), "BM1: KOSPI 200 TR 매수 후 보유")
 
+    @pytest.mark.ui
     def test_progress_line_fits_the_english_sample(self):
         from ui.common import ProgressLabel
         i18n.set_language("en")
@@ -218,6 +225,7 @@ class TestLabelsFollowTheLanguage(unittest.TestCase):
         self.assertGreaterEqual(label.width(), needed)
 
 
+@pytest.mark.ui
 class TestStockHistoryByTicker(unittest.TestCase):
 
     def test_trades_are_grouped_by_ticker_not_name(self):
@@ -236,6 +244,7 @@ class TestStockHistoryByTicker(unittest.TestCase):
         self.assertEqual([m["ticker"] for m in matches], ["005930", "999999"])
 
 
+@pytest.mark.ui
 class TestMaChartRequestedOnce(unittest.TestCase):
 
     def test_second_request_while_loading_starts_no_thread(self):
@@ -251,6 +260,7 @@ class TestMaChartRequestedOnce(unittest.TestCase):
             self.assertEqual(thread_cls.call_count, 2)
 
 
+@pytest.mark.ui
 class TestOpenMaChartIsRaised(unittest.TestCase):
     """User decision 2026-12-12: the same chart requested again brings the
     open window to the front instead of opening a second one."""

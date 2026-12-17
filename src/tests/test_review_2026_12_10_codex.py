@@ -1,6 +1,7 @@
 """tests/test_review_2026_12_10_codex.py — the seven Universe findings of code
 review/codex.md 2026-12-10 (docs/ui.md 8.128): price, PER, changes and market of
 a row on one basis, and a missing figure never shown as 0."""
+import pytest
 import threading
 import unittest
 from datetime import date, datetime, timedelta
@@ -210,6 +211,7 @@ class TestMissingChanges(_Clock):
         for key in ("1w", "2w", "1m", "3m", "6m"):
             self.assertIsNone(ch[key], key)
 
+    @pytest.mark.ui
     def test_table_and_filter_tell_missing_from_flat(self):
         from ui.universe_columns import COL_CHG, COL_M6, COL_TREND
         periods = ("1d", "1w", "2w", "1m", "3m", "6m")
@@ -228,6 +230,7 @@ class TestMissingChanges(_Clock):
         flat = {"market": "ALL", "ranges": {"m6": [-1, 1]}}
         self.assertEqual([t for t in at if matches(table.row_values(at[t]), flat)], ["HALT"])
 
+    @pytest.mark.ui
     def test_trend_cells_with_gaps_paint(self):
         from ui.universe_columns import COL_TREND
         table, _ = self._table({"ticker": "A", "changes": {"1w": 2.0, "2w": -1.0}},
@@ -244,6 +247,7 @@ class TestMissingChanges(_Clock):
             self.assertEqual(PositionPriceFetchThread._trend_changes(thread, 0, "A", "005930", 100.0), (1.0, 0.0, 0.0))
 
 
+@pytest.mark.ui
 class TestRangeEnds(unittest.TestCase):
     def _ends(self, low, high, price, **item):
         from ui.universe_columns import COL_RANGE52W

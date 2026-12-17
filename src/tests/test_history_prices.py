@@ -7,6 +7,7 @@ C11: company/ticker/buy edits reach the record only after the DB write
 succeeded. C12: a realtime answer that is only partly there keeps the
 failure indicator on.
 """
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -49,6 +50,7 @@ class _TabCase(unittest.TestCase):
         return cls.call_args.kwargs["request_id"]
 
 
+@pytest.mark.ui
 class TestPriceResultsFollowTheRecord(_TabCase):
     """C10."""
 
@@ -122,6 +124,7 @@ class TestPriceResultsFollowTheRecord(_TabCase):
         self.assertEqual(got, [(1, 7)])
 
 
+@pytest.mark.ui
 class TestTradesAreReadOnly(_TabCase):
     """docs/ui.md 8.54 (user decision 2026-12-03): a double-click or Enter on a
     trade edits nothing; no menu entry or key deletes a trade. 8.138 (user
@@ -245,6 +248,7 @@ class TestRealtimePartialFailure(unittest.TestCase):
             t.run()
         self.assertEqual((failures, fetched), ([], [True]))
 
+    @pytest.mark.ui
     def test_partial_answer_is_applied_but_does_not_clear_the_failure(self):
         from ui.history_tab import TradingHistoryTab
         tab = TradingHistoryTab()

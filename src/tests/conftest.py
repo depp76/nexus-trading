@@ -43,6 +43,13 @@ from ui.common import apply_matplotlib_font  # noqa: E402
 apply_matplotlib_font()
 
 
+def pytest_configure(config):
+    # `ui`: the test builds Qt widgets (tabs, dialogs, tables, Qt chart canvases) on the
+    # offscreen platform. `pytest -m "not ui"` runs the rest -- the server's deployment
+    # check (TESTING.md 1); the full suite, ui tests included, stays the verification standard.
+    config.addinivalue_line("markers", "ui: builds Qt widgets (deselect with -m \"not ui\"; TESTING.md 1)")
+
+
 # No test may write the real hold-out ledger (paths.HOLDOUT_LEDGER_FILE, trend_following.md
 # 10-7): a test that runs TrendFollowingResearchThread with an end date past DEV_END would
 # record a false "hold-out opened" line. Every test gets its own temporary file.

@@ -1,5 +1,6 @@
 """The auto refresh on the minute, at xx:00 (docs/ui.md 8.178): ui.common.ms_to_next_minute
 and MainWindow re-arming its single-shot timer at each tick."""
+import pytest
 import unittest
 from datetime import datetime
 from unittest.mock import patch
@@ -30,6 +31,7 @@ class TestMsToNextMinute(unittest.TestCase):
             self.assertEqual(at.minute, 1 if second == 59 else 0)     # past midnight; under 1 s skips a turn
 
 
+@pytest.mark.ui
 class TestMainWindowMinuteTimer(unittest.TestCase):
     def test_tick_rearms_for_the_next_turn_before_running(self):
         import main
@@ -56,6 +58,7 @@ class TestMainWindowMinuteTimer(unittest.TestCase):
         self.assertTrue(w.global_auto_timer.isActive())
 
 
+@pytest.mark.ui
 class TestLastSyncLabel(unittest.TestCase):
     """docs/ui.md 8.179: the header's last-update time to the minute."""
 
@@ -74,6 +77,7 @@ class TestLastSyncLabel(unittest.TestCase):
         self.assertEqual(w.update_time_label.text(), "최근 갱신 10:05")
 
 
+@pytest.mark.ui
 class TestRefreshStatusStaysPut(unittest.TestCase):
     """docs/ui.md 8.180: the DART label has a fixed width, so the refresh time
     and progress line left of it do not move with DART's state."""

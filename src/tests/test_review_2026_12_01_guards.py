@@ -2,6 +2,7 @@
 (reviews/gemini.md P1): a 0 / NaN quote for a recently closed position, "nan" / "inf" in the
 Trading History money fields, a dart.db connection left open by a failed migration, and an
 all-null USD/KRW history. The DART as_of format is in test_dart.TestSyncAndQuery."""
+import pytest
 import math
 import os
 import sqlite3
@@ -29,6 +30,7 @@ class _TabMixin(TempDBMixin):
         return tab
 
 
+@pytest.mark.ui
 class TestClosedPositionQuote(_TabMixin, unittest.TestCase):
     def test_a_missing_quote_keeps_the_last_price_and_pl(self):
         tab = self._tab()
@@ -52,6 +54,7 @@ class TestClosedPositionQuote(_TabMixin, unittest.TestCase):
         self.assertEqual(held["curr_price"], 110.0)
 
 
+@pytest.mark.ui
 class TestMoneyFields(_TabMixin, unittest.TestCase):
     def test_non_finite_text_counts_as_zero(self):
         tab = self._tab()
@@ -92,6 +95,7 @@ class TestDartConnectClosesOnFailure(unittest.TestCase):
                 opened[0].execute("SELECT 1")
 
 
+@pytest.mark.ui
 class TestFxAllNull(unittest.TestCase):
     def test_an_all_null_history_is_the_intended_runtime_error(self):
         import strategy.trend_following.dataset as dsmod

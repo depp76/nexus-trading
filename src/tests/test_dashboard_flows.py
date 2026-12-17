@@ -1,6 +1,7 @@
 """tests/test_dashboard_flows.py — the Dashboard's Korea strip of docs/ui.md
 8.114: institutional, KOSPI 200 futures and program trading cells beside the
 foreign flows, and the US indices on their own strip."""
+import pytest
 import unittest
 
 from PyQt6.QtWidgets import QApplication
@@ -37,6 +38,7 @@ class TestCalc(unittest.TestCase):
         self.assertEqual(program_tip(None), "")
 
 
+@pytest.mark.ui
 class TestStrip(unittest.TestCase):
 
     def setUp(self):

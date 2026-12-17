@@ -4,6 +4,7 @@ the stock chart and the L1 regime shading on the index window must equal the
 signals.py arrays the backtest uses; provisional (intraday / unfinished-week)
 values are flagged; providers without the optional methods give nothing.
 Synthetic prices only; no network."""
+import pytest
 import unittest
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -227,6 +228,7 @@ class TestThreads(unittest.TestCase):
         self.assertEqual(stock_chart_overlays("X", "KOSPI", None), [])
 
 
+@pytest.mark.ui
 class TestStockChartChannel(unittest.TestCase):
 
     @classmethod

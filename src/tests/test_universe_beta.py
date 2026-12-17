@@ -1,5 +1,6 @@
 """Trading Universe's Beta column (docs/ui.md 8.166): data.indicators.market_beta,
 data.market.attach_betas and its two callers, and the StockTable cell / range filter."""
+import pytest
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -211,6 +212,7 @@ class TestBetaPerMarket(unittest.TestCase):
             row = market.attach_betas([{"ticker": "AAPL"}], "S&P500")[0]
         self.assertEqual(row["betas"], {"S&P500": [row["beta"], row["beta_n"]]})
 
+    @pytest.mark.ui
     def test_switching_off_nasdaq_shows_the_sp500_beta(self):
         from types import SimpleNamespace
         from threads.universe_threads import _merge_market_rows
@@ -257,6 +259,7 @@ class TestBetaPerMarket(unittest.TestCase):
         self.assertEqual(nasdaq["beta"], 0.8)
 
 
+@pytest.mark.ui
 class TestBetaCell(unittest.TestCase):
     def test_text_tooltip_and_empty_cells(self):
         from ui.universe_columns import COL_BETA

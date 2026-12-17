@@ -1,12 +1,16 @@
 """tests/test_footer_bar.py — the one footer row per tab (docs/ui.md 8.47):
 the window status bar is gone, its short-lived messages sit beside the tab's
 lasting status line, and an empty row takes no height."""
+import pytest
 import unittest
 from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from ui.common import FooterBar
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 app = QApplication.instance() or QApplication([])
 

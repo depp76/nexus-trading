@@ -5,6 +5,7 @@ interest bound, stale proposals, a check asked for while one runs), the
 Universe's user-added tickers, start-up cache and status filter, Trading
 History's exact ticker filter and hand-added trade, the language-switch state
 and the TWR of an emptied account. No network; temporary DB and files."""
+import pytest
 import datetime as dt
 import json
 import unittest
@@ -94,6 +95,7 @@ class TestKisImportOnAGuessedFactor(unittest.TestCase):
         self.assertEqual(plan.skipped, [("2026-03-09:1", "2026-03-09")])
 
 
+@pytest.mark.ui
 class TestHistoryImportOnAGuessedFactor(TempDBMixin, unittest.TestCase):
 
     def test_the_tab_passes_the_price_tests_factor_as_unsettled(self):
@@ -171,6 +173,7 @@ class TestStaleCashProposals(TempDBMixin, unittest.TestCase):
         from ui.assets_tab import TradingRecordTab
         return TradingRecordTab()
 
+    @pytest.mark.ui
     def test_rows_the_ledger_explains_by_now_are_not_saved(self):
         trade_db.add_cash_flows([{"date": "2026-11-01", "kind": "deposit", "amount": 1_000_000.0}])
         tab = self._tab()
@@ -186,6 +189,7 @@ class TestStaleCashProposals(TempDBMixin, unittest.TestCase):
         self.assertEqual(len(deposits), 2)                            # not a second 5,000,000
         self.assertEqual(tab._cash_pending, [])
 
+    @pytest.mark.ui
     def test_the_same_check_row_saved_twice_is_one_row(self):
         # Spec changed by user decision 2026-12-12 ("KIS 입금은 모두 처리"): a
         # row saved without reconciliation keeps its key and is added once; a
@@ -206,6 +210,7 @@ class TestStaleCashProposals(TempDBMixin, unittest.TestCase):
         fresh = [{"date": "b", "kind": "deposit", "amount": 5}]
         self.assertEqual(still_proposed(rows, fresh), rows[:1])
 
+    @pytest.mark.ui
     def test_a_check_asked_for_while_one_runs_runs_after_it(self):
         tab = self._tab()
         tab._cash_thread = MagicMock()
@@ -237,6 +242,7 @@ class _UniverseMixin:
         return [x["ticker"] for x in tab.custom_settings.get("added", [])]
 
 
+@pytest.mark.ui
 class TestUserAddedTickers(_UniverseMixin, unittest.TestCase):
 
     def test_a_network_error_keeps_the_ticker_and_its_row(self):
@@ -259,6 +265,7 @@ class TestUserAddedTickers(_UniverseMixin, unittest.TestCase):
         self.assertEqual(self._added(tab), [])
 
 
+@pytest.mark.ui
 class TestUniverseStatusAndState(_UniverseMixin, unittest.TestCase):
 
     def test_status_change_reapplies_an_active_status_filter(self):
@@ -282,6 +289,7 @@ class TestUniverseStatusAndState(_UniverseMixin, unittest.TestCase):
         self.assertEqual((new._full_ok_day, new._full_started_at), (tab._full_ok_day, tab._full_started_at))
 
 
+@pytest.mark.ui
 class TestUniverseStartupCache(_UniverseMixin, unittest.TestCase):
     ROWS = [{"ticker": "000660", "market": "KOSPI", "name": "SK", "market_cap": 100.0},
             {"ticker": "005930", "market": "KOSPI", "name": "Samsung", "market_cap": 500.0,
@@ -307,6 +315,7 @@ class TestUniverseStartupCache(_UniverseMixin, unittest.TestCase):
 
 
 # ---5, 6, 8: Trading History ---
+@pytest.mark.ui
 class TestHistoryTab(TempDBMixin, unittest.TestCase):
 
     def _tab(self):
@@ -356,6 +365,7 @@ class TestHistoryTab(TempDBMixin, unittest.TestCase):
 
 
 # ---10. the TWR of an emptied account ---
+@pytest.mark.ui
 class TestTwrAfterAFullWithdrawal(unittest.TestCase):
 
     def test_accruing_interest_does_not_compound(self):

@@ -11,6 +11,7 @@ border-radius shorthand Qt does not support.
 Nothing here touches the network or the repo's runtime JSON/DB files: the
 tabs' disk loads and background warm-up threads are patched out.
 """
+import pytest
 import contextlib
 import unittest
 from unittest.mock import patch
@@ -23,6 +24,9 @@ app = QApplication.instance() or QApplication([])
 
 from ui.common import FONT_FAMILY_CSS  # noqa: E402
 from ui.theme import app_qss  # noqa: E402
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 
 def _no_disk(_path, default=None):

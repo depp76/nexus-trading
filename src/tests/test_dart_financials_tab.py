@@ -1,5 +1,6 @@
 """The MA chart's 재무 tab (docs/dart_db_plan_2026-11-26.md 13, stage 5;
 docs/ui.md 8.34): the pure view model and the tab built on a small dart.db."""
+import pytest
 import datetime as dt
 import os
 import tempfile
@@ -329,6 +330,7 @@ class TestTab(unittest.TestCase):
             self.assertTrue(_pump(lambda: bool(handled)), "the tab never handled the load result")
         return t
 
+    @pytest.mark.ui
     def test_a_failed_read_shows_the_error_instead_of_the_loading_text(self):
         """The load thread reports a failure through its signal; the tab must say
         so (a different state from "no data yet") and stop saying it is loading."""
@@ -340,6 +342,7 @@ class TestTab(unittest.TestCase):
         self.assertNotIn("불러오는 중", text)
         self.assertIsNone(t._data)
 
+    @pytest.mark.ui
     def test_check_row_names_another_axis_and_an_unsettled_period(self):
         """review_agy 2: regions stored as the segments say so, and a period
         whose table names no period is not shown as a plain "ok"."""
@@ -357,6 +360,7 @@ class TestTab(unittest.TestCase):
         self.assertIn("지역", cells[0].toolTip())
         self.assertIn("3개월", cells[1].toolTip())
 
+    @pytest.mark.ui
     def test_tab_shows_kpis_results_and_segments(self):
         t = self._tab()
         self.assertEqual([c.value.text() for c in t.kpi_cards], ["0", "0 (10.0%)", "0", "0"])   # 억원 of tiny values
@@ -446,6 +450,7 @@ class TestTab(unittest.TestCase):
         self.assertEqual({i.column() for i in st.selectedIndexes()}, {6})
         self.assertEqual(t.level_buttons, {})                                 # segments only: no switch
 
+    @pytest.mark.ui
     def test_products_first_with_a_switch_to_segments(self):
         conn = connect(self.db)
         c = seg.Candidate("biz_product", [("메모리", 300.0), ("스마트폰", 150.0)])
@@ -464,6 +469,7 @@ class TestTab(unittest.TestCase):
         t.set_segment_level("segment")
         self.assertEqual({st.verticalHeaderItem(i).text() for i in range(2)}, {"DX 부문", "DS 부문"})
 
+    @pytest.mark.ui
     def test_switching_views_moves_no_chart_or_table(self):
         """User direction 2026-11-27: 분기 | 연간 and 제품별 | 부문별 change the
         content, never where the charts and tables sit; no caption or notes
@@ -503,6 +509,7 @@ class TestTab(unittest.TestCase):
         labels = [w.text() for w in t._seg_canvas.parentWidget().findChildren(QLabel)]
         self.assertFalse([x for x in labels if "누적 차이" in x or "검산" in x])
 
+    @pytest.mark.ui
     def test_top_line_is_the_basis_only_and_no_footnotes(self):
         """User direction 2026-12-07 (docs/ui.md 8.98): the top line shows the
         basis report alone -- no period, unit or DART time chip -- and nothing
@@ -529,6 +536,7 @@ class TestTab(unittest.TestCase):
         self.assertEqual(tb.horizontalHeaderItem(6).toolTip(), "")
         self.assertIn("정정보고서", tb.item(7, 5).toolTip())                   # ⓡ
 
+    @pytest.mark.ui
     def test_legends_sit_above_the_plot_area_and_the_unit_is_on_the_axis(self):
         """8.98: the legend lay over the bars (SK스퀘어) and the y label with
         the unit fell off the canvas; both charts keep the legend in the band
@@ -597,6 +605,7 @@ class TestTab(unittest.TestCase):
         self.assertEqual(legend_entries(entries, 4, 8), [("아주 긴 이름…", "c0"), ("B", "c1"), ("C", "c2"), ("D", "c3")])
         self.assertEqual(legend_entries(entries, 3, 8), [("아주 긴 이름…", "c0"), ("B", "c1"), ("외 2개", None)])
 
+    @pytest.mark.ui
     def test_a_long_segment_list_is_drawn_as_eight_bars_and_the_rest(self):
         conn = connect(self.db)
         items = [(f"아주 긴 이름의 제품 품목 {i:02d}번", float(60 - i)) for i in range(12)]
@@ -637,10 +646,12 @@ class TestTab(unittest.TestCase):
                          ["Q3\n2024", "Q4", "Q1\n2025", "Q2"])
         self.assertEqual(quarter_tick_labels([]), [])
 
+    @pytest.mark.ui
     def test_unknown_stock_shows_a_message(self):
         t = self._tab("999999")
         self.assertIn("DART 재무 데이터가 아직 없습니다", t._scroll.widget().text())
 
+    @pytest.mark.ui
     def test_only_korean_stocks_get_the_tab(self):
         import polars as pl
         from ui.dialogs.stock_ma import StockMaDialog
@@ -672,6 +683,7 @@ class TestDerivedQuarterLook(unittest.TestCase):
         self.assertIsNone(fm.derived_issue(dict(self.BASE, revenue=0.0)))
 
 
+@pytest.mark.ui
 class TestDerivedQuarterChart(unittest.TestCase):
     """The chart side of 8.125, on the Samsung fixture (Q4 2024 = 460 - 330)."""
 
@@ -751,6 +763,7 @@ class TestAnnualRestated(unittest.TestCase):
     setUp = TestTab.setUp
     _tab = TestTab._tab
 
+    @pytest.mark.ui
     def test_the_empty_bar_is_labelled(self):
         t = self._tab()
         rows = [dict(r) for r in t._marker_rows]
@@ -912,6 +925,7 @@ class TestUnitSuspectGap(unittest.TestCase):
         self.assertFalse(years[2024]["unit_suspect"])
         self.assertFalse(years[2024]["basis_changed"])
 
+    @pytest.mark.ui
     def test_the_note_cell(self):
         from ui.dialogs.stock_financials import StockFinancialsTab
         self.assertIn("단위 오류", StockFinancialsTab._note({"unit_suspect": True})[0])

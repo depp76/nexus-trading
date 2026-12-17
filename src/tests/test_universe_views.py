@@ -1,6 +1,7 @@
 """tests/test_universe_views.py — Trading Universe filters (docs/ui.md 2.6 /
 8.9): the pure matcher, the table's row values and filtering, and the 신호 포착
 panel's per-condition check boxes (2026-11-19, replacing the quick picks)."""
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -96,6 +97,7 @@ class _TabCase(unittest.TestCase):
         return sorted(t.row_values(r)["ticker"] for r in range(t.rowCount()) if not t.isRowHidden(r))
 
 
+@pytest.mark.ui
 class TestTableFiltering(_TabCase):
     def test_row_values_and_range_filter(self):
         tab = self._tab([_stock("A", price=95, low=50, high=100), _stock("B", price=60, low=50, high=100),
@@ -134,6 +136,7 @@ class _FakeConditionsDialog:
         return self.result
 
 
+@pytest.mark.ui
 class TestSignalScan(_TabCase):
     """The 전략 신호 panel's 조건 part (docs/ui.md 8.9, 2026-11-19; the 신호 포착
     panel until 8.95): the added signals as check boxes; "추가" opens the
@@ -232,6 +235,7 @@ class TestSignalScan(_TabCase):
         self.assertEqual((other._ranges, other._ranges_off), ({"cap": [100.0, None]}, {"tper": [0.0, 12.0]}))
 
 
+@pytest.mark.ui
 class TestSignalConditionsDialog(unittest.TestCase):
     def test_prefill_parse_and_invalid_blocks_save(self):
         from ui.dialogs import SignalConditionsDialog
@@ -292,6 +296,7 @@ class _Sig:
         pass
 
 
+@pytest.mark.ui
 class TestMarketToggles(_TabCase):
     def setUp(self):
         _FakeFetch.instances = []

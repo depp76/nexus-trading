@@ -1,5 +1,6 @@
 """tests/test_universe_tab.py — UniverseTab behaviour that does not need the
 network: the startup re-fetch of user-added tickers renders once per batch."""
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ def _stock(ticker, cap):
     return {"ticker": ticker, "name": f"S{ticker}", "market": "KOSPI", "market_cap": cap, "price": 1.0, "changes": {}}
 
 
+@pytest.mark.ui
 class TestStartupAddedTickersRenderOnce(unittest.TestCase):
 
     def _tab(self):
@@ -65,6 +67,7 @@ class TestStartupAddedTickersRenderOnce(unittest.TestCase):
         self.assertEqual([d["ticker"] for d in self.save_json.call_args.args[1]], ["100009"])
 
 
+@pytest.mark.ui
 class TestAddTickerRow(unittest.TestCase):
     """2026-11-15: no "추가할 시장" caption; NASDAQ / NYSE can be added; the
     input hint follows the market."""
@@ -146,6 +149,7 @@ class TestAddTickerRow(unittest.TestCase):
             self.assertGreaterEqual(b.width(), b.sizeHint().width())
 
 
+@pytest.mark.ui
 class TestStatusFilterButton(unittest.TestCase):
     """The toolbar's status filter is one button cycling 종목(전체) -> 종목(보유)
     -> 종목(관심) (user direction 2026-11-16) at a fixed size and drives the
@@ -217,6 +221,7 @@ class TestStatusFilterButton(unittest.TestCase):
                 self.assertEqual(shown, visible, status)
 
 
+@pytest.mark.ui
 class TestHeldTickersSync(unittest.TestCase):
     """docs/ui.md 8.48: Trading History's open positions are 보유 ("On") in
     Trading Universe; a sell restores the status they had before."""
@@ -264,6 +269,7 @@ class TestHeldTickersSync(unittest.TestCase):
         self.assertEqual(tab.custom_settings["highlights"]["AAA"], "Tg")
 
 
+@pytest.mark.ui
 class TestHistoryHeldTickers(unittest.TestCase):
     def test_held_tickers_are_the_open_positions_deduplicated(self):
         from ui.history_tab import TradingHistoryTab
@@ -288,6 +294,7 @@ class TestRowStatusButton(unittest.TestCase):
         table.load_data(rows, highlights={"000002": "On"})
         return table
 
+    @pytest.mark.ui
     def test_click_on_the_button_emits_toggle_for_that_row_only(self):
         from PyQt6.QtCore import QPoint, QRect, Qt
         from PyQt6.QtTest import QTest
@@ -306,6 +313,7 @@ class TestRowStatusButton(unittest.TestCase):
         self.assertEqual(seen, ["000001", "000002"])
         table.close()
 
+    @pytest.mark.ui
     def test_button_click_leaves_focus_selection_and_current_cell_alone(self):
         """User report 2026-11-20: the click moved focus to the table and the
         swallowed press left a stale drag-select origin for the move/release."""
@@ -397,6 +405,7 @@ class _FakeSignal:
             s(*a)
 
 
+@pytest.mark.ui
 class TestSignalButton(unittest.TestCase):
     """The "전략 신호" button runs the picked variant over the rows of its
     markets on a tracked worker and pins the lists when the worker finishes."""
@@ -623,6 +632,7 @@ class TestSignalButton(unittest.TestCase):
         self.assertEqual(cleared, [])
 
 
+@pytest.mark.ui
 class TestStrategySignalMenu(unittest.TestCase):
     """"전략 신호" (2026-11-16; one panel with the conditions since 2026-12-06,
     docs/ui.md 8.95): the panel's 전략 part is "선택 안 함" and one radio per
@@ -738,6 +748,7 @@ class TestStrategySignalMenu(unittest.TestCase):
                            n_top_candidates=1, n_bottom_candidates=0)
 
 
+@pytest.mark.ui
 class TestNasdaqDisplayName(unittest.TestCase):
     """2026-12-10 (user direction, docs/ui.md 8.133): one name everywhere -- the key,
     the toggle, the row meta and the status lines (it showed as "NASDAQ" before)."""
@@ -772,6 +783,7 @@ class TestNasdaqKeyMigration(unittest.TestCase):
         self.assertEqual(INDEX_TICKERS[MARKET_INDEX_LABELS["NASDAQ 100"]][0], "^NDX")
 
 
+@pytest.mark.ui
 class TestAutoTickWithoutRefreshButton(unittest.TestCase):
     """User direction 2026-12-02: no refresh button; the 60 s tick runs the
     full refresh when there are no rows, the last one failed or the day moved,
@@ -822,6 +834,7 @@ class TestAutoTickWithoutRefreshButton(unittest.TestCase):
         full.assert_not_called()
 
 
+@pytest.mark.ui
 class TestIndexRowsCarryTheMarketPulse(unittest.TestCase):
     """docs/ui.md 8.108: the pulse / HY OAS on the Universe index rows reach the
     Dashboard -- index_rows() dropped them, and the 60-second tick did not copy

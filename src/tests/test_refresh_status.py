@@ -6,6 +6,7 @@ UniverseLightweightFetchThread imports its fetch functions from the
 (the project's usual rule is to patch the implementation modules; here the
 facade binding is the one the thread actually calls).
 """
+import pytest
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -49,6 +50,7 @@ class TestLightweightFailure(unittest.TestCase):
         self.assertEqual(len(finished), 1)
 
 
+@pytest.mark.ui
 class TestUniverseForwardsFailure(unittest.TestCase):
     def test_failed_tick_keeps_sync_time_and_reports_reason(self):
         from ui.universe_tab import UniverseTab
@@ -88,6 +90,7 @@ class TestRefreshState(unittest.TestCase):
         self.assertEqual(self.state(sync_ago=1, fail_ago=60), "failed")
         self.assertEqual(self.state(fail_ago=5), "failed")
 
+    @pytest.mark.ui
     def test_failed_tooltip_has_time_and_reason(self):
         _, tip = refresh_state(None, (self.NOW, "boom"), self.NOW, 60000)
         self.assertEqual(tip, "10:00:00 갱신 실패: boom")
@@ -103,6 +106,7 @@ class TestHeatLegend(unittest.TestCase):
         self.assertIn(f"±{scale['w1']:g}%", text)
         self.assertIn(f"MA Div 100 ±{scale['ma20div']:g}", text)
 
+    @pytest.mark.ui
     def test_universe_footer_shows_legend(self):
         from ui.universe_tab import UniverseTab
         with patch.object(UniverseTab, "refresh_data"), \
@@ -139,6 +143,7 @@ class TestRealtimePriceFailure(unittest.TestCase):
             t.run()
         return failures, fetched
 
+    @pytest.mark.ui
     def test_no_quotes(self):
         failures, fetched = self._run(return_value={})
         self.assertEqual(failures, ["시세를 받지 못함 (Naver/KIS/Yahoo)"])
@@ -164,6 +169,7 @@ class TestFullRefreshFailure(unittest.TestCase):
     def _row(self, ticker, market):
         return {"ticker": ticker, "name": ticker, "market": market, "price": 1.0, "changes": {}}
 
+    @pytest.mark.ui
     def test_failed_market_keeps_previous_rows_and_reports(self):
         tab = self._tab()
         tab._prev_data = [self._row("A", "KOSPI"), self._row("B", "KOSDAQ"), self._row("^KS11", "Index")]
@@ -181,6 +187,7 @@ class TestFullRefreshFailure(unittest.TestCase):
         self.assertEqual(syncs, [])
         save.assert_called_once()
 
+    @pytest.mark.ui
     def test_rows_stay_while_a_full_refresh_runs(self):
         # Code review fable 2026-12-08 ui 3: refresh_data emptied all_data and
         # each market refilled it, so a double-click or a market switched off
@@ -196,6 +203,7 @@ class TestFullRefreshFailure(unittest.TestCase):
             tab.on_market_loaded("KOSPI", [self._row("A2", "KOSPI")])
         self.assertEqual(tab.all_data, rows)
 
+    @pytest.mark.ui
     def test_empty_table_never_overwrites_the_cache(self):
         tab = self._tab()
         tab.all_data = []
@@ -203,6 +211,7 @@ class TestFullRefreshFailure(unittest.TestCase):
             tab._save_universe_cache()
         save.assert_not_called()
 
+    @pytest.mark.ui
     def test_thread_reports_failed_parts(self):
         from threads.universe_threads import AllDataFetchThread
         t = AllDataFetchThread()
