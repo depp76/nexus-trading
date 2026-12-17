@@ -394,6 +394,14 @@ def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
             _f_annual = _bg_exe.submit(fetch_naver_annual_consensus_batch, all_codes)
             naver_quotes = _f_prices.result()
             hist_data = _fetch_kr_rows(results_list, naver_quotes, progress_callback)
+            if not any(fields[2] > 0 for fields in hist_data.values()):
+                # The listing was read and then neither a quote nor a daily bar came for
+                # any stock (the network went, or was not up yet): rows at price 0 are
+                # no rows. The market counts as failed, so the screen keeps its previous
+                # rows and the load is tried again (code review/codex.md 2026-12-17).
+                logger.error("fetch_kr_market_data: no price for any of %d %s stocks; the market counts as failed",
+                             len(results_list), market)
+                return []
             per_by_code = _f_per.result()
             annual_by_code = _f_annual.result()
         finally:
@@ -1032,17 +1040,21 @@ def refresh_close_only_rows(rows: list) -> bool:
     return moved
 
 
-def fetch_major_indices_as_stocks():
-    n = len(INDEX_TICKERS)
+def fetch_major_indices_as_stocks(labels=None):
+    """The index rows, in display order. `labels`: only these INDEX_TICKERS keys (the
+    web server's retry of the indices a load brought no row for), None for all."""
+    wanted = [item for item in INDEX_TICKERS.items() if labels is None or item[0] in set(labels)]
+    n = len(wanted)
     results = []
     # KOSPI / KOSDAQ breadth and foreign net buying ride on their index rows (8.108).
     # They are asked beside the indices, on stand-ins for those rows, and copied onto
     # them afterwards (code review/gemini.md 2026-12-12 P0: they used to wait for the
     # whole index pool).
-    stand_ins = [{"ticker": t, "is_index": True} for t in (*PULSE_INDEX_TICKER.values(), "^TNX")]
+    asked = {ticker for _label, (ticker, _color) in wanted}
+    stand_ins = [{"ticker": t, "is_index": True} for t in (*PULSE_INDEX_TICKER.values(), "^TNX") if t in asked]
     with ThreadPoolExecutor(max_workers=n + 1) as executor:
         pulse = executor.submit(attach_market_pulse, stand_ins)
-        futures = {executor.submit(fetch_indice_as_stock, item): item for item in INDEX_TICKERS.items()}
+        futures = {executor.submit(fetch_indice_as_stock, item): item for item in wanted}
         for future in as_completed(futures):
             res = future.result()
             if res:

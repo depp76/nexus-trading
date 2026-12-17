@@ -194,13 +194,15 @@ class TestFullLoadSchedule(unittest.TestCase):
         return loader.call_count, refresh.call_count
 
     def test_a_missed_part_is_loaded_again_after_the_retry_time(self):
+        # The retry's time is RETRY_FIRST_S since 2026-12-17 (600 s before: a boot before the
+        # network waited ten minutes and more for KOSPI / KOSDAQ); the quotes go on before it.
         self.assertEqual(self._tick(load=(list(INDEX), ["KOSPI", "KOSDAQ"])), (1, 0))
         self.assertTrue(self.state.loaded)
         self.assertIn("KOSPI", self.state.error)
-        self.clock.add(minutes=1)
+        self.clock.add(seconds=UniverseState.RETRY_FIRST_S - 1)
         self.assertEqual(self._tick(), (0, 1))                       # the quotes meanwhile ...
         self.assertIn("KOSPI", self.state.error)                     # ... and the load's error stays
-        self.clock.add(seconds=UniverseState.FULL_RETRY_S)
+        self.clock.add(seconds=1)
         full = list(INDEX) + _market("KOSPI") + _market("KOSDAQ")
         self.assertEqual(self._tick(load=(full, [])), (1, 0))
         self.assertEqual(self.state.error, "")
@@ -226,9 +228,9 @@ class TestFullLoadSchedule(unittest.TestCase):
         self.assertEqual(self._tick(load=([], ["Indices", "KOSPI", "KOSDAQ"])), (1, 0))
         self.assertEqual((len(self.state.rows), self.state.version, self.state.updated_at), (8, version, updated))
         self.assertIn("KOSDAQ", self.state.error)
-        self.clock.add(minutes=1)
-        self.assertEqual(self._tick(), (0, 1))                       # not a full load every minute
-        self.clock.add(seconds=UniverseState.FULL_RETRY_S)
+        self.clock.add(seconds=UniverseState.RETRY_FIRST_S - 1)
+        self.assertEqual(self._tick(), (0, 1))                       # not a full load at every tick
+        self.clock.add(seconds=1)
         self.assertEqual(self._tick(load=(full, [])), (1, 0))
         self.assertEqual(self.state.error, "")
 
@@ -416,7 +418,8 @@ class TestNotices(unittest.TestCase):
         self.assertTrue(stuck.closed)
 
     def test_failure_and_recovery_are_announced(self):
-        state = UniverseState(("KOSPI",))
+        clock = _Clock(dt.datetime(2026, 12, 17, 9, 0, 0))
+        state = UniverseState(("KOSPI",), clock=clock)
         app = create_app(state, Auth(password="pw", secret="s"), start_loop=False)
         socket = _Socket()
         app.state.hub.sockets.add(socket)
@@ -432,6 +435,7 @@ class TestNotices(unittest.TestCase):
         self.assertEqual(len(heard), 1)
         self.assertEqual((heard[0][0], heard[0][1], updated), (0, error, None))
         self.assertIn("KOSPI", error)
+        clock.add(seconds=UniverseState.RETRY_FIRST_S)                          # the retry's time (2026-12-17)
         heard, error, loaded_at = step(load=(_rows(), []))                       # ... then comes
         self.assertEqual((heard[1], error), ((1, ""), ""))
         self.assertIsNotNone(loaded_at)

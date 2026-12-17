@@ -1,19 +1,24 @@
 """server/app.py — create_app(): the web server's routes, WebSocket and minute loop.
 
-- GET  /api/health             no login: is the server up, has the Universe loaded
+- GET  /api/health             no login: is the server up, has the Universe loaded, the error
+                               text and the retry status (waiting for the network, failed loads
+                               in a row, the parts missing, the next try)
 - POST /api/login {password}   sets the session cookie; POST /api/logout clears it
 - GET  /api/session            200 with a valid session, else 401 (what the page asks when its
                                WebSocket drops: log in again, or just reconnect)
 - GET  /api/universe           the rows, their version and when they changed
 - GET  /api/chart?ticker=&market=[&variant=]   one stock's MA chart (services.chart)
-- WS   /ws                     {"type": "universe", "version": n, "error": text} at the connect and
-                               whenever either changes (new rows, a failure, a recovery)
+- WS   /ws                     {"type": "universe", "version": n, "error": text, "status": text} at
+                               the connect and whenever one changes (new rows, a failure, a
+                               recovery, a retry, the wait for the network)
 - /                            the built frontend (web/dist) when it exists
 
-The minute loop (start_loop=True) runs the full load at start, then a quote
-refresh at every minute's :00, whether or not a browser is connected (user
-decision 2026-12-17, roadmap 4-1), each in a worker thread so the server keeps
-answering; beside it the members of the switched-off index markets are fetched when
+The minute loop (start_loop=True) waits for DNS first (at most
+services.network.DNS_WAIT_S: a LaunchDaemon starts before the Mac's network), runs
+the full load, then a quote refresh at every minute's :00, whether or not a browser
+is connected (user decision 2026-12-17, roadmap 4-1), and wakes between the minutes
+when a load that missed a part is due again (UniverseState: 30 s, doubling, at most
+5 minutes); each step in a worker thread so the server keeps answering; beside it the members of the switched-off index markets are fetched when
 due (UniverseState.refresh_index_members). The backup loop beside it copies
 portfolio.db and the settings files once a day (services.backup.DailyBackup: at the
 minute tick of 04:30, and at the start only when the newest backup is older than 24
@@ -97,6 +102,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             # boundary: services never raise; a bug must not end the loop.
             logger.exception("Universe update failed")
             return
+        await announce()
+
+    async def announce() -> None:
         notice = state.notice()
         if notice != announced[0]:
             announced[0] = notice
@@ -105,16 +113,31 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     async def minute_loop() -> None:
         members: asyncio.Task | None = None
         try:
+            # Said before the wait, not after it: a browser sees "waiting for the network".
+            state.set_network_wait(state.now())
+            await announce()
+            await run_and_announce(state.wait_for_network)
             await run_and_announce(state.full_load)
             while True:
                 # Beside the tick, not in it: the members of two markets take longer than a minute's refresh may.
                 if members is None or members.done():
                     members = asyncio.create_task(run_and_announce(state.refresh_index_members))
-                await asyncio.sleep(seconds_to_next_minute(_dt.datetime.now()))
+                # The state's clock, which set the retry's time: the wall clock beside a
+                # state on another one made every wake a retry that was not due.
+                now = state.now()
+                wait, retry = seconds_to_next_minute(now), state.seconds_to_retry(now)
+                if retry is not None and retry < wait:
+                    # A retry before the next :00: wake for it (a hair late, so it is due then).
+                    await asyncio.sleep(retry + 0.05)
+                    await run_and_announce(state.retry)
+                    continue
+                await asyncio.sleep(wait)
                 await run_and_announce(state.tick)
         finally:
             if members is not None:
                 members.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await members
 
     async def backup_loop() -> None:
         """The daily backup (04:30), asked at every minute's :00 like the Universe tick but
@@ -141,7 +164,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             yield
         finally:
             # SIGTERM (launchd's stop, `launchctl kickstart -k`) ends here through uvicorn:
-            # both loops are cancelled and awaited before the process goes.
+            # both loops are cancelled and awaited before the process goes. The wait for
+            # DNS is in a worker thread a cancel does not reach: it is told to end first.
+            state.stop()
             for t in (task, backup_task):
                 if t is not None:
                     t.cancel()
@@ -175,7 +200,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "loaded": state.loaded, "version": state.version}
+        snap = state.snapshot()
+        return JSONResponse(to_jsonable({"ok": True, "loaded": snap["loaded"], "version": snap["version"],
+                                         "error": snap["error"], "retry": snap["retry"]}))
 
     @app.post("/api/login")
     def login(body: _Login, response: Response):

@@ -220,8 +220,16 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/server/`** (since 2026-12-17, roadmap 4-1): the FastAPI web server, `python -m server` from `src/`
   (127.0.0.1:8765; `NEXUS_WEB_*` in `.env.example`). `state.py` `UniverseState` is the one copy of the Universe rows
   (full load at start, `refresh_quotes` at every minute's :00 whether or not a browser is connected; a tick still
-  running is skipped; the full load again while there are no rows, `FULL_RETRY_S` after one that missed a part and at
-  the first tick of a new day, as `UniverseTab.auto_update_tick`; the index rows' PER / PBR summed after every load and
+  running is skipped; the full load again after one that missed a part or gave nothing -- 30 s, doubling to 5 minutes,
+  for as long as it takes (`RETRY_FIRST_S` / `RETRY_MAX_S`; the loop wakes between the minutes for it, `retry()`) --
+  and at the first tick of a new day; the start waits for DNS first, at most 180 s (`services/network.py`
+  `wait_for_dns`: a LaunchDaemon starts before the Mac's network), and a retry after a load that failed without the
+  network first forgets the data layer's remembered failures (`data/recovery.py` `forget_network_failures`);
+  "without the network" is asked before the load and after it, each DNS check waiting `DNS_CHECK_S` (10 s) at most in a
+  daemon thread, and `UniverseState.stop()` ends the start's wait at shutdown; index rows a load did not bring keep their
+  previous row, and those with no row at all are asked again alone on the same schedule (`services/universe.py`
+  `missing_indices` / `load_indices`, `retry.missing_indices`; code review/codex.md, gemini.md 2026-12-17);
+  `retry_status()` is in `/api/health`, `/api/universe` and the notice's `status`, shown in the page's footer; the index rows' PER / PBR summed after every load and
   tick, a switched-off market's from `refresh_index_members`, hourly; `_lock` over a load or tick, `_state_lock` over
   the fields `snapshot()` reads), `app.py` `create_app()` the routes (`/api/health`, `/api/login`, `/api/logout`,
   `/api/session`, `/api/universe`, `/api/chart` -- identical chart requests under way share one load), the `/ws`

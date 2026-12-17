@@ -178,6 +178,7 @@ tailscale serve reset                  # (원하면) serve 설정도 제거
 | `status`에서 `runs`가 계속 늘고 응답 없음 | `tail -n 50 ~/nexus/logs/server.stderr.log`. 흔한 원인: `.env` 오타(`NEXUS_*_DIR`가 가리키는 변수가 없으면 시작을 멈춤), 가상환경에 패키지 누락(`.venv/bin/python -m pip install -r requirements.txt`) |
 | 로그인 화면에서 비밀번호가 안 먹힘 | `.env`의 `NEXUS_WEB_PASSWORD` 확인 → `install.sh restart`. 설정이 없으면 아무도 로그인할 수 없음(`server.log`에 경고) |
 | 맥미니에서는 되는데 노트북에서 안 열림 | `tailscale status`(맥미니가 online인지), `tailscale serve status`(8765로 연결돼 있는지). 재부팅 직후라면 3-2(로그인 전에는 Tailscale 앱이 꺼져 있음) |
+| 재부팅 직후 지수 2개만 보이고 하단에 "네트워크 연결 대기 중" · "불러오기 실패 … 다음 시도 hh:mm:ss" | 서버가 Wi-Fi · DNS보다 먼저 떴을 때입니다. 시작 시 DNS를 최대 3분 기다리고, 그 뒤에도 빠진 시장은 30초 → 1 · 2 · 4 · 5분 간격으로 될 때까지 다시 받습니다(네트워크가 돌아오면 저절로 채워짐). 지수 몇 개만 빠졌으면 "지수 일부 없음 … · 다음 시도 hh:mm:ss"로 표시되고 그 지수만 같은 간격으로 다시 받습니다. 상태: `curl -s localhost:8765/api/health`의 `retry`. 계속 실패하면 `server.log`의 `Universe load missed …` 줄과 `scutil --dns` · `ping -c1 m.stock.naver.com` |
 | 화면은 뜨는데 시세가 비어 있음 | `server.log`에서 KIS · Naver 오류 확인. KIS 키 폴더(`~/.config/nexus-trading/kis`)와 권한(`chmod 600 kis_*.txt`) |
 | "Operation not permitted"로 파일을 못 읽음 | 데이터를 `~/Documents` · `~/Desktop` · `~/Downloads` · iCloud 폴더에 두면 macOS 개인정보 보호(TCC)가 백그라운드 프로세스를 막습니다. `~/nexus`처럼 홈 바로 아래에 둡니다 |
 | 재부팅 후 서버가 안 뜸 | `fdesetup status`(FileVault가 켜져 있으면 잠금 해제 전에는 뜨지 않음), `ls -l /Library/LaunchDaemons/com.nexus-trading.server.plist`(root:wheel, 644인지), `launchctl print-disabled system \| grep nexus`(disabled면 `sudo launchctl enable system/com.nexus-trading.server` 후 재설치) |

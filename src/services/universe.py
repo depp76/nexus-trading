@@ -208,6 +208,31 @@ def load_universe(markets=DEFAULT_UNIVERSE_MARKETS, include_indices: bool = True
     return all_data, list(dict.fromkeys(failed_parts))
 
 
+def missing_indices(rows: list) -> list:
+    """The INDEX_TICKERS labels with no index row in `rows`. One index failing is no
+    failed part of a load (docs/ui.md 8.136): its row is simply not there."""
+    have = {r.get("ticker") for r in rows if r.get("is_index")}
+    return [label for label, (ticker, _color) in INDEX_TICKERS.items() if ticker not in have]
+
+
+def load_indices(labels) -> list:
+    """The index rows of `labels` (INDEX_TICKERS keys) alone: what the web server asks
+    again for the indices a full load brought no row for, without loading the markets
+    again. [] when none came. Never raises."""
+    from data_fetcher import fetch_major_indices_as_stocks
+    try:
+        return fetch_major_indices_as_stocks(list(labels))
+    except Exception:
+        # boundary: the caller always gets a list.
+        logger.warning("Index rows failed for %s", ", ".join(labels), exc_info=True)
+        return []
+
+
+def missing_indices_text(labels: list) -> str:
+    """The footer's text for the indices that have no row."""
+    return tr(f"지수 없음: {', '.join(labels)}", f"no index row for {', '.join(labels)}")
+
+
 def failed_parts_text(parts: list) -> str:
     """The footer's text for the parts load_universe could not get."""
     return tr(f"데이터 없음: {', '.join(parts)}", f"no data for {', '.join(parts)}")

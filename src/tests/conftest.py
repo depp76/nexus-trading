@@ -204,6 +204,10 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     market_pulse.reset()
     from data import yield_curve
     yield_curve.reset()
+    # No DNS lookup from a test: the web server's network check (services.network) sees a
+    # network that is there; tests of it pass their own resolver.
+    from services import network
+    monkeypatch.setattr(network, "_resolve", lambda host, port: [("fake",)])
 
 
 # Close and delete the top-level widgets a test module leaves open (2026-11-20). Many UI tests
