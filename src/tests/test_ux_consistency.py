@@ -194,6 +194,28 @@ class TestBadgesAndKpiCard(unittest.TestCase):
         self.assertTrue(card.badge.isHidden())
         self.assertIn(TEXT, card.value.styleSheet())
 
+    @pytest.mark.ui
+    def test_card_height_does_not_follow_the_badge(self):
+        """A card is as tall before a result, with any badge and after a reset
+        (user direction 2026-11-16). On macOS (Apple SD Gothic Neo has no ✓ / ✕,
+        so a fallback face set the badge's line) the Strategy cards grew 3 px when
+        the badges came (2026-12-17); here an empty badge measured taller than a
+        written one. Checked bare and under the app QSS set after construction."""
+        from ui.common import KpiCard, FONT_FAMILY_CSS
+        from ui.theme import app_qss
+        badges = [("ok", "✓ 목표 충족"), ("fail", "✕ 1.0 미만"), ("ok", "✓ 15% 이내"),
+                  ("fail", "✕ 15% 초과"), ("na", "값 없음"), ("na", "No value")]
+        for qss in ("", app_qss(FONT_FAMILY_CSS)):
+            card = KpiCard("Sharpe", "help line")
+            if qss:
+                card.setStyleSheet(qss)
+            before = card.sizeHint().height()
+            for badge in badges:
+                card.set("1.62", badge=badge)
+                self.assertEqual(card.sizeHint().height(), before, (bool(qss), badge))
+                card.set("-")
+                self.assertEqual(card.sizeHint().height(), before, (bool(qss), badge))
+
 
 @pytest.mark.ui
 class TestDialogTables(unittest.TestCase):
