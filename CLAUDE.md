@@ -207,10 +207,18 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/services/`** (since 2026-12-17, web migration step 1, roadmap 4-1): the app's work without Qt, shared by
   the desktop threads and the coming FastAPI server (the desktop app is to be removed once every screen is on the
   web). `universe.py` holds what `threads/universe_threads.py` did (`load_universe`, `index_members`,
-  `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`); progress goes through plain callbacks, and the
-  thread there only calls the function and emits its result. Like the thread modules it imports data access from
+  `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`), `chart.py` what `StockMaThread` did
+  (`load_stock_chart` -> `StockChart`); progress goes through plain callbacks, and the thread only calls the function
+  and emits its result. Like the thread modules it imports data access from
   `data_fetcher` only, and nothing from PyQt, matplotlib, `ui` or `threads` (`tests/test_services_qt_free.py`). Move a
   thread's `run()` body here when its screen goes to the web; patch targets in tests follow the code.
+- **`src/server/`** (since 2026-12-17, roadmap 4-1): the FastAPI web server, `python -m server` from `src/`
+  (127.0.0.1:8765; `NEXUS_WEB_*` in `.env.example`). `state.py` `UniverseState` is the one copy of the Universe rows
+  (full load at start, `refresh_quotes` at every minute's :00 whether or not a browser is connected; a tick still
+  running is skipped), `app.py` `create_app()` the routes (`/api/health`, `/api/login`, `/api/universe`,
+  `/api/chart`), the `/ws` notice and the minute loop, `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an
+  HMAC-signed session cookie, `jsonable.py` NaN-free JSON. It imports no Qt (`tests/test_server.py`); logs to
+  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built.
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `IndexMembersThread` (a switched-off market's members for the index PER / PBR, docs/ui.md 8.131), `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
   `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and
