@@ -219,6 +219,11 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `/api/chart`), the `/ws` notice and the minute loop, `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an
   HMAC-signed session cookie, `jsonable.py` NaN-free JSON. It imports no Qt (`tests/test_server.py`); logs to
   `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built.
+- **`web/`** (repo root, since 2026-12-17): the browser frontend, React + TypeScript + Vite with AG Grid (tables) and
+  ECharts (charts), versions pinned in `package-lock.json`. `npm run dev` (5173, `/api` and `/ws` proxied to 8765) or
+  `npm run build` -> `web/dist`. `src/theme.ts` copies `ui/theme.py` / `ui/colors.py` value for value and
+  `src/universe/format.ts` / `cells.tsx` port the Universe cell rules; when a desktop rule changes before its screen
+  is retired, change the port with it. `npm run typecheck` must pass.
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `IndexMembersThread` (a switched-off market's members for the index PER / PBR, docs/ui.md 8.131), `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
   `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and

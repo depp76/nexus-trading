@@ -1,0 +1,89 @@
+// The Trading Universe's cell texts and colors, ported from src/ui/universe_table.py and
+// src/ui/universe_columns.py (same rules, same numbers).
+import type { Row } from "../api";
+import { OK, TEXT, WARN, heatmapBg } from "../theme";
+
+export type Mode = "pct" | "bp" | "abs";
+const BP_HEAT_SCALE = 25;
+
+export function modeOf(row: Row): Mode {
+  return (row.change_mode as Mode) || "pct";
+}
+
+export function isUsd(row: Row): boolean {
+  return row.currency === "$" && row.usd_price !== undefined && row.usd_price !== null;
+}
+
+/** _price_value_and_text */
+export function priceValue(row: Row): number {
+  return Number(isUsd(row) ? row.usd_price : row.price) || 0;
+}
+
+export function priceText(row: Row): string {
+  const v = priceValue(row);
+  const mode = modeOf(row);
+  if (mode === "bp") return `${v.toFixed(2)}%`;
+  if (isUsd(row)) return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (row.is_index || mode === "abs")
+    return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Math.trunc(v).toLocaleString("en-US");
+}
+
+/** _fmt_change */
+export function changeText(v: number, mode: Mode): string {
+  const sign = v > 0 ? "+" : v < 0 ? "-" : "+";
+  const a = Math.abs(v);
+  if (mode === "bp") return `${sign}${a.toFixed(0)}bp`;
+  if (mode === "abs") return `${sign}${a.toFixed(2)}`;
+  return `${sign}${a.toFixed(1)}%`;
+}
+
+/** _change_bg */
+export function changeBg(v: number, scale: number | null, mode: Mode): string | undefined {
+  if (mode === "abs" || scale === null) return undefined;
+  return heatmapBg(v, mode === "bp" ? BP_HEAT_SCALE : scale);
+}
+
+/** Market cap: whole 억 for KRW rows, $ billions for US rows (docs/ui.md 8.31); null for none. */
+export function capEok(row: Row): number | null {
+  if (row.is_index) return null;
+  const cap = Number(row.market_cap) || 0;
+  return cap > 0 ? Math.floor(cap / 100_000_000) : null;
+}
+
+export function capText(row: Row): string {
+  const eok = capEok(row);
+  if (eok === null) return "-";
+  if (isUsd(row) && row.price && row.usd_price) {
+    const usd = (Number(row.market_cap) * Number(row.usd_price)) / Number(row.price);
+    if (usd > 0) return `$${(usd / 1e9).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}B`;
+  }
+  return eok.toLocaleString("en-US");
+}
+
+/** _fmt_pbr */
+export function pbrText(v: number): string {
+  const a = Math.abs(v);
+  return a < 10 ? v.toFixed(2) : a < 100 ? v.toFixed(1) : v.toFixed(0);
+}
+
+/** tPER color: green below 12x, warning above 60x or negative (stocks only). */
+export function perColor(v: number): string {
+  return v < 0 || v > 60 ? WARN : v < 12 ? OK : TEXT;
+}
+
+/** tPBR color: green below 1x, warning above 5x or negative. */
+export function pbrColor(v: number): string {
+  return v < 0 || v > 5 ? WARN : v < 1 ? OK : TEXT;
+}
+
+/** _fmt_range_end */
+export function rangeEndText(v: number, row: Row): string {
+  const inWon = modeOf(row) === "pct" && !row.is_index && row.currency !== "$";
+  const digits = inWon || v >= 1000 ? 0 : v >= 100 ? 1 : 2;
+  return v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+export function marketLabel(market: string | undefined): string {
+  return market === "Index" ? "지수" : market || "";
+}

@@ -1,0 +1,98 @@
+// The Python server's API (src/server/app.py). Every call sends the session cookie;
+// a 401 means "log in again".
+
+export class LoginRequired extends Error {}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, { credentials: "same-origin", ...init });
+  if (res.status === 401) throw new LoginRequired();
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return (await res.json()) as T;
+}
+
+export type Changes = Record<string, unknown> & {
+  "1d"?: number; "1w"?: number; "2w"?: number; "1m"?: number; "3m"?: number; "6m"?: number;
+  "52w_high"?: number; "52w_low"?: number; ma20_div?: number; ma60_div?: number;
+};
+
+export type Row = Record<string, unknown> & {
+  ticker: string;
+  name?: string;
+  market?: string;
+  price?: number;
+  usd_price?: number;
+  market_cap?: number;
+  currency?: string;
+  is_index?: boolean;
+  change_mode?: "pct" | "bp" | "abs";
+  trailing_per?: number | null;
+  forward_per?: number | null;
+  trailing_pbr?: number | null;
+  forward_pbr?: number | null;
+  beta?: number | null;
+  changes?: Changes;
+};
+
+export interface Universe {
+  rows: Row[];
+  version: number;
+  loaded: boolean;
+  updated_at: string | null;
+  error: string;
+  markets: string[];
+  progress: Record<string, [number, number]>;
+}
+
+export interface ChartLine { key: string; label: string; dates: string[]; values: (number | null)[]; style: string }
+export interface ChartBuy { date: string; price: number; qty: number }
+
+export interface StockChart {
+  ticker: string;
+  market: string;
+  error: string;
+  frame: Record<string, (number | string | null)[]> | null;
+  side: Record<string, unknown>[];
+  overlays: ChartLine[];
+  buys: ChartBuy[];
+}
+
+export const api = {
+  health: () => call<{ ok: boolean; loaded: boolean; version: number }>("/api/health"),
+  login: (password: string) =>
+    call<{ ok: boolean }>("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    }),
+  logout: () => call<{ ok: boolean }>("/api/logout", { method: "POST" }),
+  universe: () => call<Universe>("/api/universe"),
+  chart: (ticker: string, market: string) =>
+    call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),
+};
+
+/** Calls `onVersion` with every {"type": "universe", "version": n} the server pushes; reconnects
+ *  after a drop. Returns the function that stops it. */
+export function watchUniverse(onVersion: (version: number) => void, onDenied: () => void): () => void {
+  let socket: WebSocket | null = null;
+  let stopped = false;
+  let retry: number | undefined;
+  const open = () => {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${proto}://${location.host}/ws`);
+    socket.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "universe") onVersion(msg.version);
+    };
+    socket.onclose = (ev) => {
+      if (stopped) return;
+      if (ev.code === 4401) { onDenied(); return; }
+      retry = window.setTimeout(open, 5000);
+    };
+  };
+  open();
+  return () => {
+    stopped = true;
+    window.clearTimeout(retry);
+    socket?.close();
+  };
+}
