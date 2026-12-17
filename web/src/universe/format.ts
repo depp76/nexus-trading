@@ -51,11 +51,20 @@ export function capEok(row: Row): number | null {
   return cap > 0 ? Math.floor(cap / 100_000_000) : null;
 }
 
+/** _usd_market_cap: a US row's cap in USD -- `usd_market_cap`, else (rows cached before
+ *  2026-11-18) the KRW cap converted back at the row's own price ratio. */
+export function usdMarketCap(row: Row): number {
+  if (row.usd_market_cap !== undefined && row.usd_market_cap !== null) return Number(row.usd_market_cap) || 0;
+  const price = Number(row.price) || 0;
+  const usdPrice = Number(row.usd_price) || 0;
+  return price > 0 && usdPrice > 0 ? ((Number(row.market_cap) || 0) * usdPrice) / price : 0;
+}
+
 export function capText(row: Row): string {
   const eok = capEok(row);
   if (eok === null) return "-";
-  if (isUsd(row) && row.price && row.usd_price) {
-    const usd = (Number(row.market_cap) * Number(row.usd_price)) / Number(row.price);
+  if (isUsd(row)) {
+    const usd = usdMarketCap(row);
     if (usd > 0) return `$${(usd / 1e9).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}B`;
   }
   return eok.toLocaleString("en-US");
@@ -86,4 +95,10 @@ export function rangeEndText(v: number, row: Row): string {
 
 export function marketLabel(market: string | undefined): string {
   return market === "Index" ? "지수" : market || "";
+}
+
+/** What the search box matches on the identity column: the name and the code. The cell's value
+ *  is the name alone (it sorts by it), so "005930" found no row (code review/codex.md 2026-12-17). */
+export function identitySearchText(row: Row): string {
+  return [row.name, row.ticker].filter(Boolean).join(" ");
 }

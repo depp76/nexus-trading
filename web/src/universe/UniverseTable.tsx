@@ -18,7 +18,7 @@ import type { Row } from "../api";
 import * as T from "../theme";
 import { atrBar, BarCell, IdentityCell, rangeBar, TrendCell } from "./cells";
 import {
-  capEok, capText, changeBg, changeText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
+  capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
 } from "./format";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -124,6 +124,7 @@ export function columnDefs(atrPeriod: number): ColDef<Row>[] {
       flex: 2.4,
       pinned: "left",
       valueGetter: (p) => p.data?.name || p.data?.ticker,
+      getQuickFilterText: (p) => identitySearchText(p.data),
       cellRenderer: IdentityCell,
     },
     groupStart({

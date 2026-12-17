@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts";
 import { api, LoginRequired, type Row, type StockChart } from "../api";
 import * as T from "../theme";
+import { startIndex } from "./period";
 
 const PERIODS: [string, number | null][] = [
   ["1개월", 1], ["3개월", 3], ["6개월", 6], ["1년", 12], ["3년", 36], ["5년", 60], ["10년", 120], ["전체", null],
@@ -22,17 +23,6 @@ type Col = (number | string | null)[];
 
 function numbers(col: Col | undefined): (number | null)[] | null {
   return col ? col.map((v) => (v === null || v === "" ? null : Number(v))) : null;
-}
-
-/** The index of the first date within `months` of the last one (0 for all). */
-function startIndex(dates: string[], months: number | null): number {
-  if (!months || dates.length === 0) return 0;
-  const last = new Date(dates[dates.length - 1]);
-  const from = new Date(last);
-  from.setMonth(from.getMonth() - months);
-  const iso = from.toISOString().slice(0, 10);
-  const i = dates.findIndex((d) => d >= iso);
-  return i < 0 ? 0 : i;
 }
 
 /** The market index rebased onto the close at the view's first bar (stock_ma_plot._rescale_price_lines). */
@@ -146,7 +136,7 @@ export default function MaChart({ row, onClose, onLoginRequired }: {
     let live = true;
     api.chart(row.ticker, row.market || "").then(
       (c) => { if (live) { setChart(c); setError(c.error || (c.frame ? "" : "데이터 없음")); } },
-      (e) => { if (e instanceof LoginRequired) onLoginRequired(); else if (live) setError(String(e)); },
+      (e) => { if (!live) return; if (e instanceof LoginRequired) onLoginRequired(); else setError(String(e)); },
     );
     return () => { live = false; };
   }, [row.ticker, row.market, onLoginRequired]);

@@ -1,11 +1,18 @@
 // The web app's shell: the login, then the Trading Universe with its MA chart window.
 // The rows come from GET /api/universe; the server's WebSocket says when they changed
 // (every minute's refresh), and the page fetches them again.
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, LoginRequired, watchUniverse, type Row, type Universe } from "./api";
+import { createGate } from "./requests";
 import UniverseTable from "./universe/UniverseTable";
 // The chart (ECharts) is loaded the first time a chart opens, not with the table.
 const MaChart = lazy(() => import("./chart/MaChart"));
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+const RETRY_MS = 5000;
 
 function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
@@ -15,8 +22,9 @@ function Login({ onDone }: { onDone: () => void }) {
     try {
       await api.login(password);
       onDone();
-    } catch {
-      setError("비밀번호가 맞지 않습니다");
+    } catch (e) {
+      // A 401 is the password; anything else (the server down, a proxy's 502) is not.
+      setError(e instanceof LoginRequired ? "비밀번호가 맞지 않습니다" : `서버에 연결하지 못했습니다 (${errorText(e)})`);
     }
   };
   return (
@@ -40,27 +48,80 @@ export default function App() {
   const [atrPeriod, setAtrPeriod] = useState(20);
   const [chartRow, setChartRow] = useState<Row | null>(null);
 
+  // Why the last request for the rows failed ("" when it did not), and how many have in a row.
+  const [loadError, setLoadError] = useState("");
+  const [failures, setFailures] = useState(0);
+  // Answers are taken in the order the requests were sent, and never across a logout
+  // (requests.ts): a GET still under way when the user logged out brought the table back,
+  // and a slow answer could put older rows over newer ones.
+  const gate = useRef(createGate()).current;
+  const version = useRef<number | null>(null);    // of the rows shown; null: fetch at the next notice
+
+  const signOut = useCallback(() => {
+    gate.reset();
+    version.current = null;
+    setData(null);
+    setChartRow(null);
+    setLoadError("");
+    setFailures(0);
+    setAuthed(false);
+  }, [gate]);
+
   const load = useCallback(async () => {
+    const ticket = gate.begin();
     try {
-      setData(await api.universe());
+      const got = await api.universe();
+      if (!ticket.take()) return;
+      version.current = got.version;
+      setData(got);
+      setLoadError("");
+      setFailures(0);
       setAuthed(true);
     } catch (e) {
-      if (e instanceof LoginRequired) setAuthed(false);
+      if (!ticket.live()) return;
+      if (e instanceof LoginRequired) { signOut(); return; }
+      if (!ticket.take()) return;
+      version.current = null;
+      setLoadError(errorText(e));
+      setFailures((n) => n + 1);
     }
-  }, []);
+  }, [gate, signOut]);
 
   useEffect(() => { void load(); }, [load]);
 
+  // Until the first answer there is no WebSocket to say "ask again": ask every few seconds.
+  useEffect(() => {
+    if (authed !== null || !loadError) return;
+    const timer = window.setTimeout(() => void load(), RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [authed, loadError, failures, load]);
+
   useEffect(() => {
     if (!authed) return;
-    return watchUniverse((version) => {
-      setData((cur) => { if (!cur || cur.version !== version) void load(); return cur; });
-    }, () => setAuthed(false));
-  }, [authed, load]);
+    return watchUniverse((v) => { if (version.current !== v) void load(); }, signOut);
+  }, [authed, load, signOut]);
 
-  const loginRequired = useCallback(() => setAuthed(false), []);
+  const logout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // The page forgets the rows either way; the cookie then ends with its 30 days.
+    }
+    signOut();
+  };
 
-  if (authed === null) return <div className="center">연결 중...</div>;
+  if (authed === null) {
+    if (!loadError) return <div className="center">연결 중...</div>;
+    return (
+      <div className="center">
+        <div className="connect-error">
+          <div>서버에 연결하지 못했습니다 ({loadError})</div>
+          <div className="muted">{RETRY_MS / 1000}초마다 다시 시도합니다</div>
+          <button className="primary" onClick={() => void load()}>다시 시도</button>
+        </div>
+      </div>
+    );
+  }
   if (!authed) return <Login onDone={() => void load()} />;
 
   const stocks = data?.rows.filter((r) => !r.is_index).length ?? 0;
@@ -70,7 +131,7 @@ export default function App() {
         <span className="app-title">Nexus Trading</span>
         <nav className="tabs"><span className="tab on">Trading Universe</span></nav>
         <span className="spacer" />
-        <button onClick={async () => { await api.logout(); setAuthed(false); }}>로그아웃</button>
+        <button onClick={() => void logout()}>로그아웃</button>
       </header>
       <div className="toolbar">
         <input className="search" placeholder="종목명 · 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -85,7 +146,9 @@ export default function App() {
         <span className="muted">{data?.markets.join(" · ")}</span>
       </div>
       {data && !data.loaded ? (
-        <div className="center">서버가 Universe를 불러오는 중입니다...</div>
+        <div className="center">
+          {data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다..."}
+        </div>
       ) : (
         <UniverseTable rows={data?.rows ?? []} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={setChartRow} />
       )}
@@ -93,12 +156,13 @@ export default function App() {
         <span>종목 {stocks.toLocaleString()}개</span>
         <span>최근 갱신 {timeText(data?.updated_at ?? null)}</span>
         {data?.error && <span className="footer-error">{data.error}</span>}
+        {loadError && <span className="footer-error">서버 연결 끊김 ({loadError})</span>}
         <span className="spacer" />
         <span className="muted">행을 두 번 누르면 MA 차트</span>
       </footer>
       {chartRow && (
         <Suspense fallback={null}>
-          <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={loginRequired} />
+          <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut} />
         </Suspense>
       )}
     </div>

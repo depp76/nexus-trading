@@ -22,6 +22,7 @@ export type Row = Record<string, unknown> & {
   price?: number;
   usd_price?: number;
   market_cap?: number;
+  usd_market_cap?: number | null;
   currency?: string;
   is_index?: boolean;
   change_mode?: "pct" | "bp" | "abs";
@@ -64,6 +65,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password }),
     }),
+  /** Resolves with a valid session, throws LoginRequired without one. */
+  session: () => call<{ ok: boolean }>("/api/session"),
   logout: () => call<{ ok: boolean }>("/api/logout", { method: "POST" }),
   universe: () => call<Universe>("/api/universe"),
   chart: (ticker: string, market: string) =>
@@ -71,7 +74,9 @@ export const api = {
 };
 
 /** Calls `onVersion` with every {"type": "universe", "version": n} the server pushes; reconnects
- *  after a drop. Returns the function that stops it. */
+ *  after a drop. A refused session -- the server's close code 4401, or a 401 from /api/session when
+ *  the connection dropped without one (a proxy answering the handshake itself) -- calls `onDenied`
+ *  and ends the reconnecting. Returns the function that stops it. */
 export function watchUniverse(onVersion: (version: number) => void, onDenied: () => void): () => void {
   let socket: WebSocket | null = null;
   let stopped = false;
@@ -85,8 +90,12 @@ export function watchUniverse(onVersion: (version: number) => void, onDenied: ()
     };
     socket.onclose = (ev) => {
       if (stopped) return;
-      if (ev.code === 4401) { onDenied(); return; }
-      retry = window.setTimeout(open, 5000);
+      if (ev.code === 4401) { stopped = true; onDenied(); return; }
+      const again = () => { if (!stopped) retry = window.setTimeout(open, 5000); };
+      api.session().then(again, (e) => {
+        if (stopped) return;
+        if (e instanceof LoginRequired) { stopped = true; onDenied(); } else again();
+      });
     };
   };
   open();
