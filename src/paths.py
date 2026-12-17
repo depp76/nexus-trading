@@ -17,20 +17,30 @@ variables can move them out of the checkout, e.g. on the Mac mini server:
 Each is read from the process environment first, then from the repo's `.env`
 (only these four names are taken from the file here; main.py loads the rest).
 `~` and environment variables are expanded; a relative value is taken from the
-repo root. `.env` itself always stays at the repo root. The folders are not
-created on import: `ensure_runtime_dirs()` does that at start-up.
+repo root. One of the four may name another (`${NEXUS_DATA_DIR}/ledger`): the
+reference is the value in effect, the environment's before the file's. A
+reference to a variable that is not set stops the start-up (`ValueError`) rather
+than create a folder called `${NAME}`. `.env` itself always stays at the repo root.
+The folders are not created on import: `ensure_runtime_dirs()` does that at
+start-up.
 """
 import os
+import re
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 ENV_FILE = os.path.join(BASE_DIR, ".env")
 
 _DIR_VARS = ("NEXUS_DATA_DIR", "NEXUS_CACHE_DIR", "NEXUS_LOG_DIR", "NEXUS_HOLDOUT_DIR")
+_VAR_REF = re.compile(r"\$\{(\w+)\}|\$(\w+)")
+_VAR_LEFT = re.compile(r"\$\{[^}]*\}|\$\w+")          # what expansion left: unset, or a form not supported
 
 
 def _env_file_values() -> dict:
-    """The NEXUS_*_DIR entries of the repo's .env ({} without the file or python-dotenv)."""
+    """The NEXUS_*_DIR entries of the repo's .env as written ({} without the file or
+    python-dotenv). Not interpolated by dotenv:
+    it would resolve `${NEXUS_DATA_DIR}` from the file even when the environment
+    sets another one (code review/codex.md 2026-12-17 P0 2); `_dir_setting` does it."""
     if not os.path.isfile(ENV_FILE):
         return {}
     try:
@@ -38,7 +48,7 @@ def _env_file_values() -> dict:
     except ImportError:
         return {}
     try:
-        values = dotenv_values(ENV_FILE)
+        values = dotenv_values(ENV_FILE, interpolate=False)
     except (OSError, UnicodeDecodeError):
         return {}
     return {k: v for k, v in values.items() if k in _DIR_VARS and v}
@@ -47,13 +57,37 @@ def _env_file_values() -> dict:
 _ENV_FILE_VALUES = _env_file_values()
 
 
+def _raw_setting(name: str) -> str:
+    """`name` as set: the process environment first, then .env."""
+    return (os.environ.get(name) or _ENV_FILE_VALUES.get(name) or "").strip()
+
+
+def _expand(name: str, raw: str) -> str:
+    """`raw` with `~`, `${VAR}` / `$VAR` (and %VAR% on Windows) resolved. One of the four
+    folder variables resolves to the value in effect (environment, then .env), anything
+    else to the process environment. A variable that is not set raises ValueError."""
+    def own(match):
+        ref = match.group(1) or match.group(2)
+        return _raw_setting(ref) if ref in _DIR_VARS and ref != name and _raw_setting(ref) else match.group(0)
+
+    for _ in _DIR_VARS:                       # a folder variable may name one that names another
+        raw, before = _VAR_REF.sub(own, raw), raw
+        if raw == before:
+            break
+    raw = os.path.expandvars(os.path.expanduser(raw))
+    left = _VAR_LEFT.search(raw)
+    if left:
+        raise ValueError(f"{name}: the variable {left.group(0)} in {raw!r} is not set "
+                         f"(environment or {ENV_FILE})")
+    return raw
+
+
 def _dir_setting(name: str, default: str) -> str:
     """Absolute folder from the environment variable `name` (then .env), else `default`."""
-    raw = (os.environ.get(name) or _ENV_FILE_VALUES.get(name) or "").strip()
+    raw = _raw_setting(name)
     if not raw:
         return default
-    raw = os.path.expandvars(os.path.expanduser(raw))
-    return os.path.normpath(os.path.join(BASE_DIR, raw))     # an absolute raw ignores BASE_DIR
+    return os.path.normpath(os.path.join(BASE_DIR, _expand(name, raw)))     # an absolute raw ignores BASE_DIR
 
 
 DATA_DIR = _dir_setting("NEXUS_DATA_DIR", BASE_DIR)
