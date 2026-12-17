@@ -20,6 +20,8 @@ module: tr() is called inside functions only.
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import json
 import logging
 import math
 import re
@@ -118,20 +120,38 @@ def snapshot_changes(result: dict) -> list[tuple]:
     return [(k, diffs[k], rows[k]) for k in sorted(diffs) if k in rows]
 
 
-def accept_snapshot_diffs(result: dict, weeks: list[str] | None = None) -> int:
+def snapshot_token(result: dict | None) -> str:
+    """What the 마감 갱신 window showed, as one short text: every differing week with its
+    saved and current values. The page sends it back, and a result whose differences
+    changed meanwhile is refused (code review/codex.md 2026-12-17 P0: a week recomputed
+    while the window was open was closed at a value the user never saw)."""
+    if result is None:
+        return ""
+    shown = [[k, snap, snapshot_of(now)] for k, snap, now in snapshot_changes(result)]
+    text = json.dumps(shown, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def accept_snapshot_diffs(result: dict, weeks: list[str] | None = None,
+                          token: str | None = None) -> tuple[int, dict | None]:
     """Save the current values of the closed weeks that differ as their snapshots
     (the 마감 갱신 button, after the user confirmed); `weeks` limits it to the ones
-    the user was shown. Returns how many were saved; sqlite3.Error when the write failed."""
+    the user was shown, `token` (snapshot_token of what was shown) refuses a result
+    that changed since (LookupError, nothing saved). `result` is not changed: returns
+    (how many were saved, {"snapshots", "snapshot_diffs"} -- new dicts for the caller
+    to put in place, None when nothing was saved); sqlite3.Error when the write failed."""
+    if token is not None and token != snapshot_token(result):
+        raise LookupError("the closed weeks' differences changed")
     changed = [c for c in snapshot_changes(result) if weeks is None or c[0] in weeks]
     if not changed:
-        return 0
+        return 0, None
     saved_at = trade_db.save_weekly_snapshots([snapshot_of(now) for _k, _s, now in changed])
-    snapshots = result.setdefault("snapshots", {})
-    diffs = result.get("snapshot_diffs") or {}
+    snapshots = dict(result.get("snapshots") or {})
+    diffs = dict(result.get("snapshot_diffs") or {})
     for k, _snap, now in changed:
         snapshots[k] = dict(snapshot_of(now), saved_at=saved_at)
         diffs.pop(k, None)
-    return len(changed)
+    return len(changed), {"snapshots": snapshots, "snapshot_diffs": diffs}
 
 
 # --- the screen -------------------------------------------------------------------
@@ -222,6 +242,7 @@ def assets_view(result: dict | None) -> dict | None:
             f"Earlier records, if any, are one '{before}' row. In KRW."),
         "diffs": [{"week": k, "date": now["date"], "saved": snap["total"], "now": now["total"]}
                   for k, snap, now in snapshot_changes(result)],
+        "diffs_token": snapshot_token(result),
         "missing": missing,
         "note": " · ".join(t for t in (
             tr(f"시세 · 환율 없는 보유 종목 {len(missing)}개는 매입가로 평가 ({', '.join(missing)})",

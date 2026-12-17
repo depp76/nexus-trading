@@ -2,7 +2,7 @@
 // the US) from the Universe's index rows, the asset KPI strips, the invested money's donut,
 // the weekly wealth and the TWR / MWR / KOSPI chart from the Total Asset result. Read-only:
 // the server builds every text (services/dashboard.py), the page draws them.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
 import { call, type Notice } from "../api";
 import { fixed, fmtPct, namedColor, signed, signOf } from "../numbers";
@@ -59,13 +59,18 @@ const tooltip = {
 const axisLine = { lineStyle: { color: T.LINE } };
 const split = { lineStyle: { color: T.LINE_GRID } };
 
-function marketCells(groups: MarketCell[][], onCurve: () => void): KpiCell[][] {
+// What a click opens, as on the desktop (src/ui/dashboard_tab.py eventFilter): an index cell its
+// MA chart (docs/ui.md 8.119), the curve cell the yield curve (8.172), 원금 / 출금 the ledger
+// (8.77); the other market cells and the strips' gaps the Trading Universe, the other asset
+// cells Total Asset.
+function marketCells(groups: MarketCell[][], onCurve: () => void, onIndex: (ticker: string) => void): KpiCell[][] {
   return groups.map((group) => group.map((c): KpiCell => {
     if (c.kind === "blank") return { key: "", caption: "", value: "", blank: true };
     if (c.kind === "index")
       return {
         key: c.key, caption: c.caption ?? "", value: c.value, sub: c.sub, subColor: signOf(c.sub_sign ?? 0),
-        title: c.tip, valueTitle: c.value_tip, subTitle: c.sub_tip,
+        title: c.tip,
+        valueTitle: c.value_tip, subTitle: c.sub_tip, onClick: () => onIndex(c.key),
       };
     const parts = c.parts ?? [];
     return {
@@ -195,18 +200,30 @@ function CompositionCard({ comp }: { comp: Composition | null }) {
   );
 }
 
-export default function DashboardPage({ notices, onLoginRequired, onOpenLedger }: {
+export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, onOpenIndex, onOpenTab }: {
   notices: Record<string, Notice>; onLoginRequired: () => void; onOpenLedger: () => void;
+  /** Opens the index row's MA chart; false when the Universe has no such row yet. */
+  onOpenIndex: (ticker: string) => boolean;
+  onOpenTab: (tab: "universe" | "assets") => void;
 }) {
   const key = noticeKey([notices.universe, notices.assets]);
   const { data, error } = useServerData<Dashboard>(() => call("/api/dashboard"), key, onLoginRequired);
   const [curveOpen, setCurveOpen] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   const assets = data?.assets;
   const assetOpt = useMemo(() => (assets?.assets?.dates.length ? assetOption(assets.assets) : null), [assets?.assets]);
   const returnOpt = useMemo(() => (assets?.returns?.dates.length ? returnOption(assets.returns) : null), [assets?.returns]);
   const curveOpt = useMemo(() => (data?.market.curve ? curveOption(data.market.curve) : null), [data?.market.curve]);
   if (!data) return <div className="center">{error ? `Dashboard를 불러오지 못했습니다 (${error})` : "불러오는 중..."}</div>;
   const openCurve = () => data.market.curve && setCurveOpen(true);
+  const openIndex = (ticker: string) => {
+    if (!onOpenIndex(ticker)) setMessage("시세를 아직 받지 못해 차트를 열 수 없습니다");
+  };
   const waiting = assets && !assets.loaded
     ? (assets.error ? `총자산을 계산하지 못했습니다 (${assets.error}). 서버가 다시 시도합니다.` : "서버가 총자산을 계산하는 중입니다...")
     : "";
@@ -217,10 +234,12 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger }
         <span className="status">
           {data.market.loaded ? `최근 갱신 ${data.market.updated_at?.slice(11, 16) ?? "-"}` : "서버가 Universe를 불러오는 중입니다..."}
           {data.market.error && <span className="page-error"> · {data.market.error}</span>}
+          {message && <span className="page-error"> · {message}</span>}
         </span>
       </div>
       {data.market.strips.map((groups, i) => (
-        <KpiStrip key={i} groups={marketCells(groups, openCurve)} cellWidth={132} className="market-strip" />
+        <KpiStrip key={i} groups={marketCells(groups, openCurve, openIndex)} cellWidth={132} className="market-strip"
+                  title="Trading Universe에서 보기" onClick={() => onOpenTab("universe")} />
       ))}
       <div className="section-head">
         <span className="section-title">자산</span>
@@ -230,8 +249,10 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger }
           {error && <span className="page-error"> · 서버 연결 끊김 ({error})</span>}
         </span>
       </div>
-      {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={118} />}
-      {assets && <KpiStrip groups={assetCells(assets.perf, onOpenLedger)} cellWidth={118} />}
+      {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={118}
+                           title="Total Asset에서 보기" onClick={() => onOpenTab("assets")} />}
+      {assets && <KpiStrip groups={assetCells(assets.perf, onOpenLedger)} cellWidth={118}
+                           title="Total Asset에서 보기" onClick={() => onOpenTab("assets")} />}
       <div className="dash-charts">
         <div className="chart-card narrow">
           <div className="chart-card-title">투자 자산 구성</div>

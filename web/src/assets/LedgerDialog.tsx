@@ -21,6 +21,12 @@ const TOTALS: [string, string][][] = [
   [["dividend", "배당"], ["interest", "예탁금 이자"], ["cma_interest", "CMA 이자"]],
 ];
 
+/** A row as this window read it: the server changes or deletes it only while it still holds
+ *  these (409 otherwise -- another window changed it first). */
+function readOf(r: LedgerRow) {
+  return { date: r.date, kind: r.kind, amount: r.amount, name: r.name ?? "", memo: r.memo ?? "" };
+}
+
 function reason(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -71,9 +77,13 @@ export default function LedgerDialog({ onClose, onLoginRequired, onChanged }: {
   const save = async (values: EntryValues): Promise<string> => {
     try {
       if (editing === "new") await send("/api/ledger", values);
-      else if (editing) await send(`/api/ledger/${editing.id}`, values, "PUT");
+      else if (editing) await send(`/api/ledger/${editing.id}`, { ...values, read: readOf(editing) }, "PUT");
     } catch (e) {
       if (e instanceof LoginRequired) { onLoginRequired(); return "로그인이 필요합니다"; }
+      if (e instanceof ApiError && e.status === 409) {
+        await load(true);
+        return "그사이 다른 곳에서 이 기록이 바뀌었거나 삭제되었습니다. 장부를 다시 읽었으니 확인 후 다시 수정하세요";
+      }
       return e instanceof ApiError && e.status === 422 ? e.message : `기록을 저장하지 못했습니다 (${reason(e)})`;
     }
     setMessage("");
@@ -83,11 +93,17 @@ export default function LedgerDialog({ onClose, onLoginRequired, onChanged }: {
   };
 
   const remove = async () => {
-    const ids = [...selected].map(Number);
-    if (!ids.length || !window.confirm(`선택한 기록 ${ids.length}건을 삭제할까요?`)) return;
+    const rows = (ledger?.rows ?? []).filter((r) => selected.has(r.id));
+    if (!rows.length || !window.confirm(`선택한 기록 ${rows.length}건을 삭제할까요?`)) return;
     try {
-      await send("/api/ledger/delete", { ids });
+      await send("/api/ledger/delete", { ids: rows.map((r) => r.id), read: rows.map(readOf) });
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        setSelected(new Set());
+        await load(true);
+        setMessage("그사이 다른 곳에서 바뀌었거나 삭제된 기록이 있어 삭제하지 않았습니다. 다시 확인하세요");
+        return;
+      }
       fail("기록을 삭제하지 못했습니다", e);
       return;
     }

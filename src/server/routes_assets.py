@@ -3,14 +3,16 @@
 - GET  /api/dashboard               the market strips (from the Universe's index rows) and the
                                     asset KPIs and charts (from the Total Asset result)
 - GET  /api/assets                  the weekly table, the P/L breakdown, by stock
-- POST /api/assets/snapshots {weeks}   마감 갱신: the closed weeks that differ take the current values
+- POST /api/assets/snapshots {weeks, token}   마감 갱신: the closed weeks that differ take the current values
+                                    (409 when they changed since the page showed them: token = diffs_token)
 - GET  /api/ledger[?details=1]      the 입출금 장부 (details: with the KIS dividend schedules)
 - POST /api/ledger {date, kind, amount, name, memo}      add an entry (source "manual")
-- PUT  /api/ledger/{id}             replace an entry's editable fields
-- POST /api/ledger/delete {ids}     delete entries, all or none
+- PUT  /api/ledger/{id} {..., read}   replace an entry's editable fields; 409 when the row no longer
+                                    holds `read` (what the editor showed) or is gone
+- POST /api/ledger/delete {ids, read}   delete entries, all or none; 409 as above
 - GET  /api/cash-check              the rows a KIS cash check left for the user
 - POST /api/cash-check/run          read the KIS balances and check them against the ledger now
-- POST /api/cash-check/record {generation, picks}   save the ticked rows
+- POST /api/cash-check/record {token, picks}   save the ticked rows (409: another list by now)
 
 Every route needs the session; reads and writes run in a worker thread; a write goes
 through trade_db (services.assets checks a typed entry as CashFlowDialog does) and is
@@ -22,7 +24,7 @@ import sqlite3
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictFloat, StrictInt, StrictStr
 
 import trade_db
 from server.deps import Deps
@@ -36,17 +38,33 @@ logger = logging.getLogger(__name__)
 class _Entry(BaseModel):
     date: str
     kind: str
-    amount: float | str
+    # Strict: a JSON true is no amount (lax mode made it 1.0; code review/codex.md 2026-12-17 P1).
+    amount: StrictFloat | StrictInt | StrictStr
     name: str = ""
     memo: str = ""
 
 
+class _Read(BaseModel):
+    """A ledger row as the editor read it (GET /api/ledger), for the conflict check."""
+    date: str
+    kind: str
+    amount: StrictFloat | StrictInt
+    name: str = ""
+    memo: str = ""
+
+
+class _Edit(_Entry):
+    read: _Read | None = None         # without it (an older page) the row is replaced as before
+
+
 class _Ids(BaseModel):
     ids: list[int]
+    read: list[_Read] | None = None   # one per id, in the same order
 
 
 class _Weeks(BaseModel):
     weeks: list[str] | None = None
+    token: str | None = None          # the view's diffs_token: what the confirmation showed
 
 
 class _Pick(BaseModel):
@@ -55,7 +73,7 @@ class _Pick(BaseModel):
 
 
 class _Record(BaseModel):
-    generation: int
+    token: str
     picks: list[_Pick]
 
 
@@ -68,7 +86,8 @@ def register(app: FastAPI, deps: Deps) -> None:
     assets, universe = deps.assets, deps.universe
 
     def checked_entry(body: _Entry) -> dict:
-        values, why = svc.check_cash_flow(body.model_dump(), assets.now().date().isoformat())
+        values, why = svc.check_cash_flow(body.model_dump(include=set(_Entry.model_fields)),
+                                          assets.now().date().isoformat())
         if values is None:
             raise HTTPException(status_code=422, detail=why)
         return values
@@ -94,7 +113,9 @@ def register(app: FastAPI, deps: Deps) -> None:
     async def accept_snapshots(request: Request, body: _Weeks):
         deps.require_session(request)
         try:
-            n = await asyncio.to_thread(assets.accept_snapshot_diffs, body.weeks)
+            n = await asyncio.to_thread(assets.accept_snapshot_diffs, body.weeks, body.token)
+        except LookupError:
+            raise HTTPException(status_code=409, detail="the closed weeks changed: look again") from None
         except sqlite3.Error as e:
             raise _db_error(e) from None
         await deps.announce()
@@ -122,11 +143,14 @@ def register(app: FastAPI, deps: Deps) -> None:
         return {"ok": True}
 
     @app.put("/api/ledger/{row_id}")
-    async def update_entry(request: Request, row_id: int, body: _Entry):
+    async def update_entry(request: Request, row_id: int, body: _Edit):
         deps.require_session(request)
         row = checked_entry(body)
+        read = body.read.model_dump() if body.read else None
         try:
-            await asyncio.to_thread(trade_db.update_cash_flow, row_id, row)
+            await asyncio.to_thread(trade_db.update_cash_flow, row_id, row, read)
+        except trade_db.CashFlowConflict:
+            raise HTTPException(status_code=409, detail="the entry was changed or deleted meanwhile") from None
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
         except sqlite3.Error as e:
@@ -138,7 +162,12 @@ def register(app: FastAPI, deps: Deps) -> None:
     async def delete_entries(request: Request, body: _Ids):
         deps.require_session(request)
         try:
-            n = await asyncio.to_thread(trade_db.delete_cash_flows, body.ids)     # one transaction: all or none
+            read = [r.model_dump() for r in body.read] if body.read is not None else None
+            n = await asyncio.to_thread(trade_db.delete_cash_flows, body.ids, read)     # one transaction: all or none
+        except trade_db.CashFlowConflict:
+            raise HTTPException(status_code=409, detail="an entry was changed or deleted meanwhile") from None
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from None
         except sqlite3.Error as e:
             raise _db_error(e) from None
         deps.background(assets.refresh)
@@ -172,7 +201,7 @@ def register(app: FastAPI, deps: Deps) -> None:
         deps.require_session(request)
         picks = [{"checked": p.checked, "values": p.values.model_dump() if p.values else None} for p in body.picks]
         try:
-            out = await asyncio.to_thread(assets.record_cash, body.generation, picks)
+            out = await asyncio.to_thread(assets.record_cash, body.token, picks)
         except LookupError:
             raise HTTPException(status_code=409, detail="pending rows changed") from None
         except ValueError as e:

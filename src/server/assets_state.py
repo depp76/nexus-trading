@@ -19,6 +19,7 @@ Two locks, as UniverseState: `_lock` over a whole refresh (network inside), and
 """
 import datetime as _dt
 import logging
+import secrets
 import sqlite3
 import threading
 
@@ -48,7 +49,10 @@ class AssetState:
         self._cash_summary = ""
         self._cash_result: dict | None = None
         self._cash_lock = threading.Lock()
-        self._cash_generation = 0         # +1 whenever the pending rows are replaced
+        # Names the pending list: a new random token whenever the rows are replaced, so a
+        # window opened before a restart cannot record into the new list (code review/codex.md
+        # 2026-12-17 P0: a count from 0 named a different list after a restart).
+        self._cash_token = secrets.token_hex(8)
         self._schedule: dict = {}         # ticker -> KIS dividend schedule rows, for the ledger's memos (8.50)
 
     def now(self) -> _dt.datetime:
@@ -129,16 +133,24 @@ class AssetState:
             self.version += 1
             return True
 
-    def accept_snapshot_diffs(self, weeks: list[str] | None = None) -> int:
-        """The 마감 갱신 button: the closed weeks that differ take the current values."""
+    def accept_snapshot_diffs(self, weeks: list[str] | None = None, token: str | None = None) -> int:
+        """The 마감 갱신 button: the closed weeks that differ take the current values.
+        `token` is the diffs_token the page showed: LookupError when the differences
+        changed since (nothing saved). The result's snapshot dicts are replaced, never
+        changed in place, under _state_lock: a reader may be going through them (code
+        review/gemini.md 2026-12-17 P1)."""
         with self._lock:                  # not while a refresh replaces the result
             with self._state_lock:
                 result = self.result
             if result is None:
+                if token:
+                    raise LookupError("no result")
                 return 0
-            n = svc.accept_snapshot_diffs(result, weeks)
-            if n:
+            n, fields = svc.accept_snapshot_diffs(result, weeks, token)
+            if fields:
                 with self._state_lock:
+                    if self.result is result:
+                        self.result = dict(result, **fields)
                     self.version += 1
             return n
 
@@ -148,13 +160,13 @@ class AssetState:
         labels = svc.kind_labels()
         with self._state_lock:
             return {"rows": [dict(r, kind_label=labels.get(r["kind"], r["kind"])) for r in self._cash_pending],
-                    "summary": self._cash_summary, "generation": self._cash_generation,
+                    "summary": self._cash_summary, "token": self._cash_token,
                     "kinds": [{"key": k, "label": labels[k], "move": k in trade_db.CASH_FLOW_MOVES}
                               for k in trade_db.CASH_FLOW_KINDS]}
 
     def _set_pending(self, rows: list) -> None:      # under _state_lock
         self._cash_pending = list(rows)
-        self._cash_generation += 1
+        self._cash_token = secrets.token_hex(8)
 
     def ledger(self, details: bool = False) -> dict:
         """The 입출금 장부 (services.assets.ledger_view). With `details`, the KIS
@@ -199,18 +211,21 @@ class AssetState:
                 self._cash_result = result
             return {"error": "", "summary": out["summary"], "pending": len(out["pending"]), "saved": out["saved"]}
 
-    def record_cash(self, generation: int, picks: list[dict]) -> dict:
+    def record_cash(self, token: str, picks: list[dict]) -> dict:
         """The 입출금 확인 window's 기록 (TradingRecordTab.review_cash_pending). `picks`
         has one {"checked", "values" (the edited fields or None)} per pending row of
-        list `generation`. The ticked rows that a check on the ledger as it is now
+        list `token`. The ticked rows that a check on the ledger as it is now
         still proposes are saved; the others stay pending unless the ledger explains
-        them by now. Returns {"saved", "dropped"}; LookupError when the list is no
-        longer the one the page showed, ValueError for an edit the ledger cannot
-        hold, sqlite3.Error when the save failed (nothing is changed then)."""
+        them by now. Returns {"saved", "dropped", "recheck"}; LookupError when the list
+        is no longer the one the page showed, ValueError for an edit the ledger cannot
+        hold, sqlite3.Error when the save failed (nothing is changed then). After the
+        save, a failure to work out the rows left is no failure of the save: the list
+        is emptied and "recheck" is True -- the next check finds those rows again
+        (code review/codex.md 2026-12-17 P1)."""
         from portfolio.cash_flow_calc import edited_proposal
         with self._cash_lock:
             with self._state_lock:
-                if generation != self._cash_generation or len(picks) != len(self._cash_pending):
+                if token != self._cash_token or len(picks) != len(self._cash_pending):
                     raise LookupError("the pending rows changed")
                 rows = [dict(r) for r in self._cash_pending]
                 kis_result = self._cash_result
@@ -225,7 +240,12 @@ class AssetState:
                 (chosen if pick.get("checked") else left).append(row)
             keep = svc.cash_rows_still_proposed(chosen, kis_result, today)
             saved = svc.save_cash_rows(keep, checked=kis_result is not None)
-            rest = svc.cash_rows_still_proposed(left, kis_result, today)
+            recheck = False
+            try:
+                rest = svc.cash_rows_still_proposed(left, kis_result, today)
+            except (sqlite3.Error, ValueError):
+                logger.error("Cash check: the rows left could not be worked out after the save", exc_info=True)
+                rest, recheck = [], True
             with self._state_lock:
                 self._set_pending(rest)
-            return {"saved": saved, "dropped": len(chosen) - len(keep)}
+            return {"saved": saved, "dropped": len(chosen) - len(keep), "recheck": recheck}

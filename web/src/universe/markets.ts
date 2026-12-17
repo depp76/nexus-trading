@@ -26,8 +26,9 @@ export function rowsForMarkets(rows: readonly Row[], markets: readonly string[])
     || (r.also_in ?? []).some((m) => on.has(m)));
 }
 
-/** The markets switched on that have no row yet: the server is loading them. */
-export function loadingMarkets(rows: readonly Row[], markets: readonly string[]): string[] {
+/** The markets switched on that have no row yet: the server is loading them -- but not one
+ *  whose load failed (`failed`, the retry status' failed parts): it waits for the retry. */
+export function loadingMarkets(rows: readonly Row[], markets: readonly string[], failed: readonly string[] = []): string[] {
   const present = new Set(rows.filter((r) => !r.is_index).map((r) => r.market));
-  return markets.filter((m) => !present.has(m));
+  return markets.filter((m) => !present.has(m) && !failed.includes(m));
 }

@@ -250,6 +250,16 @@ def init_db() -> None:
                 accrued     REAL
             )
         """)
+        # The web's 거래 추가 requests already saved (code review/codex.md 2026-12-17 P0):
+        # a confirmed buy sent again after a lost answer finds its trade here instead
+        # of saving a second one. Written with the trade in one transaction.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS trade_requests (
+                request_id  TEXT PRIMARY KEY,
+                orig_key    TEXT NOT NULL,
+                created_at  TEXT DEFAULT (datetime('now','localtime'))
+            )
+        """)
         # accrued (code review 2026-12-12): the deposit interest in the row's
         # total. NULL in a snapshot saved before the column existed
         # (assets_calc.snapshot_differs handles both).
@@ -401,14 +411,42 @@ def add_cash_flows(rows: list[dict]) -> int:
             return conn.total_changes - before
 
 
+class CashFlowConflict(LookupError):
+    """A ledger row is gone or no longer holds what the editor read (another window
+    changed it first); nothing was written."""
+
+
+# A row as an editor read it: the editable fields compared, NULL name / memo as "".
+_CASH_FLOW_MATCH = ("id = ? AND date = ? AND kind = ? AND amount = ? AND IFNULL(name, '') = ? "
+                    "AND IFNULL(memo, '') = ?")
+
+
+def _expected_values(row_id: int, expected: dict) -> tuple:
+    try:
+        amount = float(expected.get("amount"))
+    except (TypeError, ValueError):
+        raise CashFlowConflict(f"cash flow {row_id}: no amount to compare") from None
+    return (int(row_id), str(expected.get("date", "")), str(expected.get("kind", "")), amount,
+            expected.get("name") or "", expected.get("memo") or "")
+
+
 @_writes
-def update_cash_flow(row_id: int, row: dict) -> None:
-    """Replace the editable fields of ledger row `row_id` (source and ext_key stay)."""
+def update_cash_flow(row_id: int, row: dict, expected: dict | None = None) -> None:
+    """Replace the editable fields of ledger row `row_id` (source and ext_key stay).
+    With `expected` (the row as the editor read it: date, kind, amount, name, memo)
+    the row is changed only while it still holds those (code review/codex.md
+    2026-12-17 P0: two windows on one row put an old amount back). Raises
+    CashFlowConflict when the row is gone or was changed meanwhile."""
     date, kind, amount, name, memo, _source, _key = _check_cash_flow(row)
+    sql = "UPDATE cash_flows SET date = ?, kind = ?, amount = ?, name = ?, memo = ? WHERE "
+    if expected is None:
+        sql, args = sql + "id = ?", (int(row_id),)
+    else:
+        sql, args = sql + _CASH_FLOW_MATCH, _expected_values(row_id, expected)
     with _open() as conn:
         with conn:
-            conn.execute("UPDATE cash_flows SET date = ?, kind = ?, amount = ?, name = ?, memo = ? WHERE id = ?",
-                         (date, kind, amount, name, memo, row_id))
+            if conn.execute(sql, (date, kind, amount, name, memo, *args)).rowcount != 1:
+                raise CashFlowConflict(f"cash flow {row_id} is gone or was changed")
 
 
 @_writes
@@ -419,16 +457,27 @@ def delete_cash_flow(row_id: int) -> bool:
 
 
 @_writes
-def delete_cash_flows(row_ids) -> int:
+def delete_cash_flows(row_ids, expected: list[dict] | None = None) -> int:
     """Delete ledger rows `row_ids` in one transaction (all or none); returns
     how many were deleted (code review 2026-12-12 P2: one transaction per row
-    left part of a selection deleted after a failure)."""
-    ids = [(int(i),) for i in row_ids]
+    left part of a selection deleted after a failure). With `expected` (one row
+    as the editor read it per id, in the same order) every row must still hold
+    what was read, else CashFlowConflict and nothing is deleted (code review/codex.md
+    2026-12-17 P0)."""
+    ids = [int(i) for i in row_ids]
+    if expected is not None and len(expected) != len(ids):
+        raise ValueError("one expected row per id")
     with _open() as conn:
         with conn:
-            before = conn.total_changes
-            conn.executemany("DELETE FROM cash_flows WHERE id = ?", ids)
-            return conn.total_changes - before
+            if expected is None:
+                before = conn.total_changes
+                conn.executemany("DELETE FROM cash_flows WHERE id = ?", [(i,) for i in ids])
+                return conn.total_changes - before
+            for i, row in zip(ids, expected):
+                if conn.execute(f"DELETE FROM cash_flows WHERE {_CASH_FLOW_MATCH}",
+                                _expected_values(i, row)).rowcount != 1:
+                    raise CashFlowConflict(f"cash flow {i} is gone or was changed")     # rolls the others back
+            return len(ids)
 
 
 # ── CRUD helpers ───────────────────────────────────────────────────────────────
@@ -565,6 +614,28 @@ def upsert_trade(record: dict) -> str:
         # reserved, so retrying that record could overwrite another trade.
         record["orig_key"] = key
         return key
+
+
+@_writes
+def add_trade_once(record: dict, request_id: str) -> tuple[str, bool]:
+    """Save a new trade for the web's 거래 추가 request `request_id` and remember the
+    request, in one transaction; a request already saved saves nothing and returns
+    its trade's key (code review/codex.md 2026-12-17 P0: a confirmed buy sent again
+    after a lost answer was saved twice). Returns (orig_key, saved now)."""
+    if not request_id:
+        raise ValueError("request_id is required")
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    values_tail = _values_tail(record, now)
+    co, buy_date, qty = values_tail[0], values_tail[3], values_tail[5]
+    with _open() as conn:
+        with conn:
+            got = conn.execute("SELECT orig_key FROM trade_requests WHERE request_id = ?", (request_id,)).fetchone()
+            if got is not None:
+                return got["orig_key"], False
+            key = _insert_with_generated_key(conn, f"{co}_{buy_date}_{qty}", values_tail)
+            conn.execute("INSERT INTO trade_requests (request_id, orig_key) VALUES (?, ?)", (request_id, key))
+    record["orig_key"] = key
+    return key, True
 
 
 def _kis_import_rows(kis_imports: list, now: str) -> list:

@@ -209,6 +209,14 @@ export default function App() {
     }, signOut);
   }, [authed, load, signOut, loadHighlights]);
 
+  // A Dashboard index cell: that index row's MA chart, as a double-click on it in the Universe (docs/ui.md 8.119).
+  const openIndexChart = (ticker: string): boolean => {
+    const row = data?.rows.find((r) => r.is_index && r.ticker === ticker);
+    if (!row) return false;
+    setChartRow(row);
+    return true;
+  };
+
   const markets = pickedMarkets ?? data?.markets ?? [];
 
   const toggle = async (market: string) => {
@@ -255,7 +263,8 @@ export default function App() {
 
   const shownRows = rowsForMarkets(data?.rows ?? [], markets);
   const stocks = shownRows.filter((r) => !r.is_index).length;
-  const loading = data?.loaded ? loadingMarkets(data.rows, markets) : [];
+  // A market whose load failed waits for the retry (the footer says so): not "loading".
+  const loading = data?.loaded ? loadingMarkets(data.rows, markets, data.retry?.failed_parts) : [];
   const retry = retryText(data?.retry);
   return (
     <div className="app">
@@ -271,7 +280,8 @@ export default function App() {
       </nav>
       {opened.has("dashboard") && (
         <TabPage on={tab === "dashboard"}>
-          <DashboardPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)} />
+          <DashboardPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)}
+                         onOpenIndex={openIndexChart} onOpenTab={openTab} />
         </TabPage>
       )}
       {opened.has("assets") && (

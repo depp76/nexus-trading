@@ -3,7 +3,7 @@
 // summary rows, the KIS 조회 (a preview of the new executions, saved only on 추가) and
 // 거래 추가. Trades are read-only (docs/ui.md 8.54): a double-click on a stock still held
 // opens its MA chart.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ApiError, call, LoginRequired, send, type Notice, type Row } from "../api";
 import { fixed, namedColor, signColor, signed } from "../numbers";
 import * as T from "../theme";
@@ -144,12 +144,20 @@ function KisDialog({ preview, onApply, onCancel, busy }: {
   );
 }
 
+function newRequestId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
   markets: string[]; onClose: () => void; onLoginRequired: () => void; onSaved: (text: string) => void;
 }) {
   const [values, setValues] = useState({ market: markets[0] ?? "KOSPI", ticker: "", buy_date: todayIso(), buy_price: "", qty: "", buy_amount: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The confirmed request whose answer did not come: the same fields sent again reuse its id,
+  // so the server saves the buy once (code review/codex.md 2026-12-17 P0).
+  const unanswered = useRef<{ fields: string; id: string } | null>(null);
   const set = (key: keyof typeof values) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setValues((v) => ({ ...v, [key]: e.target.value }));
   const submit = async (e: React.FormEvent) => {
@@ -160,7 +168,10 @@ function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
       // The server checks the fields and looks the ticker up; nothing is saved without the confirmation.
       const check = await send<{ summary: string }>("/api/history/trades", { ...values, confirm: false });
       if (!window.confirm(check.summary)) return;
-      await send("/api/history/trades", { ...values, confirm: true });
+      const fields = JSON.stringify(values);
+      if (unanswered.current?.fields !== fields) unanswered.current = { fields, id: newRequestId() };
+      await send("/api/history/trades", { ...values, confirm: true, request_id: unanswered.current.id });
+      unanswered.current = null;
       onSaved(`거래 추가: ${values.ticker.toUpperCase()}`);
       onClose();
     } catch (err) {

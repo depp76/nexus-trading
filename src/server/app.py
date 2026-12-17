@@ -78,17 +78,35 @@ class Hub:
     that fail or do not take the message within `send_timeout` seconds: one stalled
     connection used to hold back the others' notice and the next minute's refresh
     (code review/codex.md 2026-12-17). A dropped browser reconnects and is told the
-    version then, so it misses nothing but the notices in between."""
+    version then, so it misses nothing but the notices in between.
+
+    One send at a time per socket (`lock(ws)`): the connect's first notices and a
+    broadcast used to overlap on one socket (code review/gemini.md 2026-12-17 P1)."""
     def __init__(self, send_timeout: float = 5.0):
         self.sockets: set[WebSocket] = set()
         self.send_timeout = send_timeout
+        self._locks: dict[WebSocket, asyncio.Lock] = {}
+
+    def add(self, ws: WebSocket) -> None:
+        self._locks.setdefault(ws, asyncio.Lock())
+        self.sockets.add(ws)
+
+    def discard(self, ws: WebSocket) -> None:
+        self.sockets.discard(ws)
+        self._locks.pop(ws, None)
+
+    def lock(self, ws: WebSocket) -> asyncio.Lock:
+        return self._locks.setdefault(ws, asyncio.Lock())
 
     async def _send(self, ws: WebSocket, message: dict) -> None:
         try:
-            await asyncio.wait_for(ws.send_json(message), self.send_timeout)
+            async def send() -> None:
+                async with self.lock(ws):
+                    await ws.send_json(message)
+            await asyncio.wait_for(send(), self.send_timeout)
         except Exception:
             # boundary: a closed or stalled browser must not stop the others' notice.
-            self.sockets.discard(ws)
+            self.discard(ws)
             with contextlib.suppress(Exception):     # kept broad: the socket is given up either way
                 await asyncio.wait_for(ws.close(), 1.0)
 
@@ -198,7 +216,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         await network_ready.wait()
         await run_and_announce(history.reload)
         while True:
-            await asyncio.sleep(seconds_to_next_minute(assets.now()))
+            await asyncio.sleep(seconds_to_next_minute(history.now()))
             await run_and_announce(history.tick)
 
     async def backup_loop() -> None:
@@ -253,6 +271,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     app.state.background_tasks = tasks
 
     charts: dict[tuple, asyncio.Future] = {}
+    markets_lock = asyncio.Lock()
 
     async def load_chart(key: tuple):
         """services.chart.load_stock_chart(*key); requests for the same stock, market and
@@ -335,12 +354,15 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         require_session(request)
         if not clean_markets(body.markets):
             raise HTTPException(status_code=400, detail="at least one known market")
-        try:
-            markets = await asyncio.to_thread(save_markets, body.markets)
-        except (OSError, ValueError) as e:
-            logger.warning("Universe markets not saved: %s", e)
-            raise HTTPException(status_code=500, detail="custom_settings.json could not be saved") from e
-        state.set_markets(markets)
+        # The file and the state in one order: two requests at once used to finish their
+        # save and their set_markets in different orders (code review/gemini.md 2026-12-17 P1).
+        async with markets_lock:
+            try:
+                markets = await asyncio.to_thread(save_markets, body.markets)
+            except (OSError, ValueError) as e:
+                logger.warning("Universe markets not saved: %s", e)
+                raise HTTPException(status_code=500, detail="custom_settings.json could not be saved") from e
+            state.set_markets(markets)
         await announce()
         background(state.apply_markets)
         return {"markets": list(markets)}
@@ -353,16 +375,17 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             # the browser sees code 1006, not this one (code review 2026-12-17).
             await socket.close(code=4401)
             return
-        hub.sockets.add(socket)
+        hub.add(socket)
         try:
-            for source in sources:
-                await socket.send_json(source())
+            async with hub.lock(socket):         # a broadcast meanwhile waits for these
+                for source in sources:
+                    await socket.send_json(source())
             while True:
                 await socket.receive_text()          # the browser sends nothing; this waits for its close
         except WebSocketDisconnect:
             pass
         finally:
-            hub.sockets.discard(socket)
+            hub.discard(socket)
 
     deps = Deps(require_session=require_session, announce=announce, run_and_announce=run_and_announce,
                 background=background, universe=state, assets=assets, history=history,

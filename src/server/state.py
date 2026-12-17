@@ -172,18 +172,22 @@ class UniverseState:
             self.version += 1
 
     def apply_markets(self) -> bool:
-        """After set_markets: the rows of a market switched off go (a name also in a market
-        that is on moves there) and the markets switched on with no rows are loaded alone
-        (no indices). Waits for a load or tick under way; True when the rows changed. A
-        market that failed is a failed part: the full load's retry brings it."""
+        """After set_markets: the rows of a market switched off go (a name also in a
+        market that is on moves there) and the markets switched on with no rows are loaded
+        alone (no indices). Waits for a load or tick under way; True when the rows changed.
+        A market that failed is a failed part: the full load's retry brings it, after the
+        network check a full load makes. A switched-off market's failure is no longer one
+        (code review/gemini.md 2026-12-17 P1)."""
         with self._lock:
             with self._state_lock:
-                markets = self.markets
-                rows = svc.rows_for_markets(self.rows, markets)
+                markets, before = self.markets, self.rows
+                rows = svc.rows_for_markets(before, markets)
                 missing = svc.missing_markets(rows, markets) if self.loaded else []
-            changed = len(rows) != len(self.rows) or any(a is not b for a, b in zip(rows, self.rows))
+            changed = len(rows) != len(before) or any(a is not b for a, b in zip(rows, before))
             failed: list = []
+            network_down = False
             if missing:
+                up_before = self._network_before_load()
                 try:
                     got, failed = svc.load_universe(missing, include_indices=False, on_progress=self._on_progress)
                 finally:
@@ -192,14 +196,33 @@ class UniverseState:
                 if got:
                     rows = svc.add_market_rows(rows, got, markets)
                     changed = True
+                network_down = bool(failed) and not (up_before and self._network_ok())
             with self._state_lock:
                 if self.markets != markets:      # switched again meanwhile: the next apply_markets moves them
                     return False
+                # The failed parts: the indices' and the markets' still on and not loaded now.
+                loaded_now = [m for m in missing if m not in failed]
+                kept = [p for p in self._failed_parts
+                        if (p == "Indices" or p in markets) and p not in loaded_now]
+                parts = list(dict.fromkeys([*kept, *failed]))
                 if failed:
-                    self._failed_parts = list(dict.fromkeys([*self._failed_parts, *failed]))
-                    self._schedule(network_down=False)
+                    self._failed_parts = parts
+                    self._schedule(network_down)
+                elif parts != self._failed_parts:
+                    self._failed_parts = parts
+                    if parts or self._missing_indices:
+                        self._load_error = "; ".join(text for text in (
+                            svc.failed_parts_text(parts) if parts else "",
+                            svc.missing_indices_text(self._missing_indices) if self._missing_indices else "")
+                            if text)
+                        self._join_errors()
+                    else:
+                        self._schedule(False)    # nothing left to retry: the retry and its error end
+                    self.version += 1            # the error text changed
                 if not changed:
                     return False
+                # A members refresh may have replaced the rows meanwhile: only the index
+                # rows' sums, which _valued works out again.
                 self.rows = self._valued(rows)
                 self._changed()
                 return True
