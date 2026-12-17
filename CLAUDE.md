@@ -64,7 +64,11 @@ files, `app.log`, `archive/`) live at the repo root and are resolved through `sr
 (absolute paths derived from the module location), so the app behaves the same from any
 working directory. Since 2026-12-17 `NEXUS_DATA_DIR` / `NEXUS_CACHE_DIR` / `NEXUS_LOG_DIR` / `NEXUS_HOLDOUT_DIR`
 (environment or `.env`; see `.env.example`) can move them out of the checkout, e.g. on the Mac mini server;
-unset, everything stays at the repo root (the test isolation moves those folders too). Run:
+unset, everything stays at the repo root (the test isolation moves those folders too). One of the four may name
+another (`${NEXUS_DATA_DIR}/ledger`: the value in effect, environment before `.env`), a variable that is not set
+stops the start-up with a `ValueError`, and a test run never opens `.env` (`NEXUS_SKIP_ENV_FILE=1`, set by conftest
+and the child-process isolation). Outside Windows `ensure_runtime_dirs()` makes the folders 0700 and the KIS token
+file is written 0600 (`save_json_cache(private=True)`); Windows is unchanged (code review/codex.md 2026-12-17). Run:
 
 ```powershell
 .\.venv\Scripts\python.exe src\main.py
@@ -277,7 +281,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   imported at start-up -- from loading the segment readers). Split out of `store.py` on 2026-12-04 (code review/gemini.md P0:
   the package had one import cycle; `tests/test_review_2026_12_04_gemini.py` checks there is none), `query.py` (`get_financials(code,
   as_of=)`: only filings received by then -- the one read entry point for screens and strategies; also
-  the growth table and issue reports), `lock.py` (`cache/dart/sync.lock`), `sync.py` (`run_sync(mode,
+  the growth table and issue reports), `lock.py` (`cache/dart/sync.lock` in dart.db's own folder, `lock_path_for(db_path)` -- by the database, not `NEXUS_CACHE_DIR`, so every collector of one dart.db meets at one lock, 2026-12-17), `sync.py` (`run_sync(mode,
   trigger, ...)`: the only collection logic, no Qt; records `sync_run`; `last_run` is the evening auto run's only; auto and backfill end with
   `fill_originals`, the first receipt's document for quarters corrected before they were collected, docs/ui.md 8.146; `vacuum()`). `tools/dart_sync.py`
   (`--init/--daily/--backfill [--tickers]/--auto/--segments/--vacuum`, read-only `--show CODE`/`--issues`/
@@ -383,7 +387,7 @@ the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `cd91.jso
 Treasury par yield curve, this year and last, for the Dashboard's curve chart, docs/ui.md 8.171), and
 `jp10y.json`, the last MOF JP 10Y series, served when the download fails), and `dart.db`
 (DART filings and financials collected over days within the API's daily limit -- rebuildable only
-slowly, so treat it as data, not a cache) with its raw replies and lock under `cache/dart/`.
+slowly, so treat it as data, not a cache) with its raw replies under `cache/dart/` and its lock at `cache/dart/sync.lock` beside the DB.
 All of these paths come from `src/paths.py`. They are runtime data,
 not fixtures. Trading History principal/deposit/withdrawal live in `QSettings`
 (scope "PortfolioManagement"/"PortfolioManagement"; migrated once from the old
