@@ -13,8 +13,10 @@ const MaChart = lazy(() => import("./chart/MaChart"));
 const DashboardPage = lazy(() => import("./dashboard/DashboardPage"));
 const AssetsPage = lazy(() => import("./assets/AssetsPage"));
 const LedgerDialog = lazy(() => import("./assets/LedgerDialog"));
+const HistoryPage = lazy(() => import("./history/HistoryPage"));
 
-const TABS = [["dashboard", "Dashboard"], ["universe", "Trading Universe"], ["assets", "Total Asset"]] as const;
+const TABS = [["dashboard", "Dashboard"], ["universe", "Trading Universe"], ["history", "Trading History"],
+              ["assets", "Total Asset"]] as const;
 type TabKey = (typeof TABS)[number][0];
 
 function errorText(e: unknown): string {
@@ -60,6 +62,8 @@ export default function App() {
   // The last notice of each type the server sent ("universe", "assets", ...): the pages' cue to fetch.
   const [notices, setNotices] = useState<Record<string, Notice>>({});
   const [ledgerOpen, setLedgerOpen] = useState(false);
+  // Total Asset's 종목별 double-click: Trading History shows that ticker's trades only.
+  const [stockFilter, setStockFilter] = useState("");
 
   // Why the last request for the rows failed ("" when it did not), and how many have in a row.
   const [loadError, setLoadError] = useState("");
@@ -173,7 +177,11 @@ export default function App() {
         )}
         {tab === "assets" && (
           <AssetsPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)}
-                      onShowStock={() => undefined} />
+                      onShowStock={(ticker) => { setStockFilter(ticker); setTab("history"); }} />
+        )}
+        {tab === "history" && (
+          <HistoryPage notices={notices} onLoginRequired={signOut} onOpenChart={setChartRow} stockFilter={stockFilter}
+                       onClearFilter={() => setStockFilter("")} />
         )}
         {ledgerOpen && <LedgerDialog onClose={() => setLedgerOpen(false)} onLoginRequired={signOut} />}
       </Suspense>

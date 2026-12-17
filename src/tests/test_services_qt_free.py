@@ -42,7 +42,7 @@ class TestServicesLayer(unittest.TestCase):
 
     def test_importing_the_services_loads_no_qt(self):
         code = ("import sys, services.universe, services.chart, services.account, services.position_calc, "
-                "services.assets, services.asset_kpis, services.dashboard; "
+                "services.assets, services.asset_kpis, services.dashboard, services.history; "
                 "print(sorted({m.split('.')[0] for m in sys.modules} & {'PyQt6', 'ui', 'threads'}))")
         with tempfile.TemporaryDirectory() as tmp:
             out = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=child_env(tmp),

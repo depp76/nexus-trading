@@ -36,10 +36,11 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from server import routes_assets
+from server import routes_assets, routes_history
 from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
 from server.deps import Deps
+from server.history_state import HistoryState
 from server.jsonable import frame_columns, to_jsonable
 from server.state import UniverseState
 from services.backup import DailyBackup
@@ -83,12 +84,15 @@ class Hub:
 def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                start_loop: bool = True, static_dir: str | None = None,
                secure_cookie: bool | None = None, backup: DailyBackup | None = None,
-               clock=_dt.datetime.now, assets: AssetState | None = None) -> FastAPI:
+               clock=_dt.datetime.now, assets: AssetState | None = None,
+               history: HistoryState | None = None) -> FastAPI:
     """`backup` is the daily backup's schedule (a DailyBackup by default; it runs only
     with start_loop) and `clock` the time its loop reads -- the tests pass their own.
-    `assets` is the Total Asset result's state (server/assets_state.py)."""
+    `assets` is the Total Asset result's state (server/assets_state.py), `history`
+    Trading History's (server/history_state.py)."""
     state = state or UniverseState()
     assets = assets or AssetState()
+    history = history or HistoryState(assets)
     backup = backup or DailyBackup()
     auth = auth or Auth()
     hub = Hub()
@@ -96,7 +100,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         secure_cookie = os.environ.get("NEXUS_WEB_SECURE_COOKIE", "") == "1"
 
     # What each state last told the browsers, by notice type; `sources` are the states' notice().
-    sources: list = [state.notice, assets.notice]
+    sources: list = [state.notice, assets.notice, history.notice]
     # The states beside the Universe start as told: a connecting browser hears their
     # notice anyway, and only a change is worth a broadcast.
     announced: dict = {n["type"]: n for n in (source() for source in sources[1:])}
@@ -170,6 +174,16 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             await run_and_announce(assets.refresh)
             await asyncio.sleep(seconds_to_next_minute(assets.now()))
 
+    async def history_loop() -> None:
+        """Trading History (server/history_state.py): the lots and their prices once the
+        network is there, then HistoryState.tick at every minute's :00 -- the live
+        quotes, and every 30 minutes the unattended KIS import."""
+        await network_ready.wait()
+        await run_and_announce(history.reload)
+        while True:
+            await asyncio.sleep(seconds_to_next_minute(assets.now()))
+            await run_and_announce(history.tick)
+
     async def backup_loop() -> None:
         """The daily backup (04:30), asked at every minute's :00 like the Universe tick but
         in a task of its own: a slow load or tick does not delay it, nor it them. The copy runs in a worker
@@ -183,7 +197,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             # the two is then seen at the next minute's :00, not a minute after it.
             await asyncio.sleep(seconds_to_next_minute(now))
 
-    loops: list = [assets_loop]       # started with start_loop, beside the minute and backup loops
+    loops: list = [assets_loop, history_loop]       # started with start_loop, beside the minute and backup loops
     stops: list = []                  # called at the shutdown, before the loops are cancelled
 
     @asynccontextmanager
@@ -214,6 +228,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     app = FastAPI(title="Nexus Trading", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.universe = state
     app.state.assets = assets
+    app.state.history = history
     app.state.hub = hub
     app.state.run_and_announce = run_and_announce
     app.state.announce = announce
@@ -295,8 +310,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             hub.sockets.discard(socket)
 
     deps = Deps(require_session=require_session, announce=announce, run_and_announce=run_and_announce,
-                background=background, universe=state, assets=assets)
+                background=background, universe=state, assets=assets, history=history)
     routes_assets.register(app, deps)
+    routes_history.register(app, deps)
 
     if static_dir and os.path.isdir(static_dir):
         from fastapi.staticfiles import StaticFiles

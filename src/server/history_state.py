@@ -1,0 +1,391 @@
+"""server/history_state.py — the server's one copy of Trading History (the stock account).
+
+What TradingHistoryTab keeps and does, without its widgets (services/history.py
+HistoryBook): the lots from the trades table, their prices (the full fetch after
+every load, the live quotes at every minute's :00), the stock account's KPIs, and
+the KIS 조회:
+
+- a browser's KIS 조회 reads the account, fills 예수금 (app_settings.json), and when
+  there are new executions keeps the import plan under a token and returns its
+  preview; 추가 applies exactly that plan (`kis_apply(token)`), one transaction in
+  trade_db.apply_kis_import. A plan made before another write to the trades is
+  refused (LookupError), as is one older than PREVIEW_TTL_S.
+- every KIS_AUTO_INTERVAL_S the minute loop imports new executions without the
+  preview, as the desktop's unattended sync does (docs/ui.md 8.28) -- never while
+  a preview waits or another KIS query runs.
+- after either, the cash check goes to AssetState (docs/ui.md 8.43, 8.66) and the
+  Total Asset result is computed again.
+
+Idempotency is trade_db's (`kis_imports`: an order already imported only brings
+its difference). Trades are never edited or deleted (docs/ui.md 8.54); 거래 추가
+adds a buy the KIS 조회 cannot bring.
+
+Locks: `_lock` over the book and the fields the readers take (no network inside),
+`_kis_lock` over one KIS query or import, `_price_lock` over one price fetch.
+"""
+import datetime as _dt
+import logging
+import math
+import secrets
+import sqlite3
+import threading
+import time
+
+import app_settings
+import trade_db
+from i18n import tr
+from services import account
+from services import history as svc
+from services import universe as universe_svc
+
+logger = logging.getLogger(__name__)
+
+
+def kpi_groups() -> tuple:
+    """The KPI strip's cells (TradingHistoryTab._build_kpi_strip): ((key, label), ...) per group."""
+    return (
+        (("stock_account", tr("주식 계좌", "Stock Account")), ("deposit", tr("예수금", "Deposit"))),
+        (("cost_basis", tr("매입 원가", "Cost Basis")), ("eval_total", tr("평가액", "Valuation")),
+         ("pos_pl", tr("주식 손익", "Stock P/L")), ("pos_pl_pct", tr("주식 손익률", "Stock P/L %"))),
+    )
+
+
+class HistoryState:
+    KIS_AUTO_INTERVAL_S = 30 * 60     # the unattended import's interval (docs/ui.md 8.28)
+    PREVIEW_TTL_S = 15 * 60           # a preview nobody answered stops blocking the unattended import
+
+    def __init__(self, assets=None, clock=_dt.datetime.now, monotonic=time.monotonic):
+        self.book = svc.HistoryBook()
+        self.version = 0                  # +1 whenever what the page shows changes
+        self.updated_at: _dt.datetime | None = None     # the last price update that succeeded
+        self.error = ""                   # why the last price update failed
+        self.message = ""                 # the footer's last line (a KIS 조회's result)
+        self.loaded = False
+        self._assets = assets
+        self._clock = clock
+        self._monotonic = monotonic
+        self._lock = threading.RLock()
+        self._kis_lock = threading.Lock()
+        self._price_lock = threading.Lock()
+        self._generation = 0              # +1 at every write to the trades made here
+        self._preview: dict | None = None
+        self._kis_auto_last: float | None = None
+        self._loaded_day: _dt.date | None = None
+
+    # --- readers ---
+    def notice(self) -> dict:
+        with self._lock:
+            return {"type": "history", "version": self.version, "error": self.error}
+
+    def deposit(self) -> float | None:
+        """예수금 as the last KIS 조회 saved it (app_settings.json); None when never read."""
+        raw = str(app_settings.get(app_settings.KEY_DEPOSIT, "") or "").replace(",", "").strip()
+        try:
+            value = float(raw) if raw and raw != "-" else None
+        except ValueError:
+            return None
+        return value if value is None or math.isfinite(value) else None
+
+    def view(self) -> dict:
+        """GET /api/history (before to_jsonable)."""
+        deposit = self.deposit()
+        with self._lock:
+            values = self.book.summary(deposit, self._clock().date())
+            kpis = [[dict(values[key], key=key, label=label.upper()) for key, label in group]
+                    for group in kpi_groups()]
+            return {"version": self.version, "updated_at": self.updated_at, "error": self.error,
+                    "message": self.message, "loaded": self.loaded, "kpis": kpis, "rows": self.book.rows(),
+                    "held": self.book.held_tickers(), "kis_busy": self._kis_lock.locked(),
+                    "preview_waiting": self._live_preview() is not None, "markets": list(svc.MARKETS)}
+
+    def _live_preview(self) -> dict | None:      # under _lock
+        p = self._preview
+        if p is not None and self._monotonic() - p["at"] > self.PREVIEW_TTL_S:
+            self._preview = p = None
+        return p
+
+    # --- loading and prices ---
+    def reload(self) -> bool:
+        """The trades table again, then every lot's price (TradingHistoryTab.load_from_db).
+        False when the table could not be read (the old lots stay)."""
+        try:
+            trades = trade_db.load_all_trades()
+        except sqlite3.Error as e:
+            logger.error("Trading History: trades unreadable", exc_info=True)
+            with self._lock:
+                self.error = f"portfolio.db: {e}"
+            return False
+        try:
+            splits = trade_db.load_split_factors()
+        except sqlite3.Error:
+            logger.error("trade_splits read failed; the last split factors stay", exc_info=True)
+            splits = None
+        with self._lock:
+            self.book.load(trades, splits)
+            # The day counts at once (the tab's _refresh_summary): the minute's quotes
+            # go by them (a lot sold within 30 days).
+            self.book.summary(None, self._clock().date())
+            self.loaded = True
+            self._loaded_day = self._clock().date()
+            self.version += 1
+        self.fetch_prices()
+        return True
+
+    def fetch_prices(self) -> bool:
+        """The full price fetch (services.account.PositionPriceJob): names, markets,
+        current prices, the period returns and the split test. True when applied."""
+        with self._price_lock:
+            with self._lock:
+                job, request = self.book.price_job(self._clock().date())
+            if job is None:
+                return False
+            results = job.run_job()
+            with self._lock:
+                if not self.book.apply_prices(results, request):
+                    return False
+                self.updated_at = self._clock()
+                self.version += 1
+                return True
+
+    def tick(self) -> bool:
+        """Every minute's :00: the live quotes of the open lots and the lots sold within
+        30 days (TradingHistoryTab._start_realtime_price_update); on a new day, or
+        before the first load, the whole load. Then the unattended KIS import when
+        its interval has passed. True when the shown figures changed."""
+        with self._lock:
+            stale = not self.loaded or self._loaded_day != self._clock().date()
+        if stale:
+            changed = self.reload()
+        else:
+            changed = self.tick_quotes()
+        return self.auto_sync() or changed
+
+    def tick_quotes(self) -> bool:
+        """The minute's live quotes alone; True when a price or the error text changed."""
+        if not self._price_lock.acquire(blocking=False):
+            return False                  # a full fetch is running: it brings the same quotes
+        try:
+            with self._lock:
+                kr, us = self.book.realtime_tickers()
+            if not kr and not us:
+                return False
+            prices, error = account.fetch_realtime_prices(kr, us)
+            with self._lock:
+                changed = self.error != error
+                self.error = error
+                if prices and self.book.apply_realtime(prices):
+                    changed = True
+                if prices:
+                    self.updated_at = self._clock()
+                if changed:
+                    self.version += 1
+                return changed
+        finally:
+            self._price_lock.release()
+
+    # --- KIS 조회 ---
+    def _set_deposit(self, value) -> str:
+        """Save a readable deposit; the footer text that says what happened."""
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            app_settings.set_value(app_settings.KEY_DEPOSIT, f"{int(value):,}")
+            return tr(f"계좌 예수금: {int(value):,} KRW (추정) -- 예수금에 입력했습니다",
+                      f"Account deposit: {int(value):,} KRW (estimate) -- filled into Deposit")
+        return tr("계좌 예수금을 읽지 못해 예수금 칸은 그대로 두었습니다",
+                  "The account deposit was unreadable; Deposit was left as it was")
+
+    def _say(self, text: str) -> None:
+        with self._lock:
+            self.message = text
+            self.version += 1
+
+    def _cash_check(self, balances: dict | None, unattended: bool) -> int:
+        """Hand the balances to Total Asset's check; how many rows wait for the user."""
+        if self._assets is None:
+            return 0
+        with self._lock:
+            tickers = self.book.cash_tickers()
+        return self._assets.run_cash_check(balances, tickers, unattended).get("pending", 0)
+
+    def _after_import(self) -> None:
+        """The trades changed: the lots again, and Total Asset's result from them."""
+        with self._lock:
+            self._generation += 1
+            self._preview = None
+        self.reload()
+        if self._assets is not None:
+            self._assets.refresh()
+
+    def kis_preview(self) -> dict:
+        """A browser's KIS 조회 (TradingHistoryTab._on_kis_account_fetched). Returns
+        {"status": "busy" | "error" | "none" | "preview", "message", ...}: "preview"
+        carries the token and the KIS 체결 반영 window's content; nothing is saved to
+        the trades until kis_apply(token)."""
+        if not self._kis_lock.acquire(blocking=False):
+            return {"status": "busy", "message": tr("KIS 조회가 진행 중입니다", "A KIS query is already running")}
+        try:
+            self._kis_auto_last = self._monotonic()       # the unattended import waits a full interval after this
+            with self._lock:
+                self._preview = None                      # a new query replaces a preview left open
+                blanks = self.book.blank_market_tickers()
+            try:
+                start = svc.kis_query_start(self._clock().date())
+            except sqlite3.Error as e:
+                return self._kis_error(tr(f"DB를 읽지 못했습니다:\n{e}", f"Could not read the DB:\n{e}"))
+            result, err = account.fetch_kis_account(start, blank_markets=blanks)
+            if err:
+                self._say(tr("KIS 조회 실패", "KIS fetch failed"))
+                return {"status": "error", "message": tr(f"KIS 계좌를 조회하지 못했습니다:\n{err}",
+                                                         f"Failed to query the KIS account:\n{err}")}
+            with self._lock:
+                self.book.fill_blank_markets(result.get("markets") or {})
+            deposit = result.get("deposit")
+            deposit_msg = self._set_deposit(deposit)
+            if result.get("exec_error"):
+                self._say(deposit_msg)
+                return {"status": "error", "message": tr(
+                    f"체결 내역을 조회하지 못했습니다:\n{result['exec_error']}",
+                    f"The executions could not be fetched:\n{result['exec_error']}")}
+            try:
+                with self._lock:
+                    plan, split_msg = self.book.plan(result)
+            except sqlite3.Error as e:
+                logger.error("kis_imports / trade_splits access failed", exc_info=True)
+                return self._kis_error(tr(f"DB를 읽지 못했습니다:\n{e}", f"Could not read the DB:\n{e}"))
+            if not plan.rows and not plan.warnings:
+                text = " · ".join(t for t in (deposit_msg + tr(" · 새 체결 없음", " · no new executions"), split_msg) if t)
+                self._say(text)
+                return {"status": "none", "message": text, "cash_pending": self._cash_check(result, False)}
+            token = secrets.token_hex(8)
+            with self._lock:
+                self._preview = {"token": token, "plan": plan, "result": result, "deposit_msg": deposit_msg,
+                                 "generation": self._generation, "at": self._monotonic()}
+                self.message = " · ".join(t for t in (deposit_msg, split_msg) if t)
+                self.version += 1
+            return dict(svc.plan_view(plan, deposit), status="preview", token=token, message=deposit_msg)
+        finally:
+            self._kis_lock.release()
+
+    def _kis_error(self, text: str) -> dict:
+        self._say(tr("KIS 조회 실패", "KIS fetch failed"))
+        return {"status": "error", "message": text}
+
+    def kis_cancel(self, token: str) -> None:
+        """취소: the preview is dropped; the next KIS 조회 brings the same fills back."""
+        with self._lock:
+            if self._preview is not None and self._preview["token"] == token:
+                self._preview = None
+                self.version += 1
+
+    def kis_apply(self, token: str) -> dict:
+        """추가: save the previewed plan. LookupError when the preview is gone, too old
+        or made before another write to the trades (ask KIS again); ValueError when it
+        has nothing to save; sqlite3.Error / ValueError from the save itself."""
+        with self._kis_lock:
+            with self._lock:
+                p = self._live_preview()
+                if p is None or p["token"] != token or p["generation"] != self._generation:
+                    self._preview = None
+                    raise LookupError("preview is no longer current")
+                plan, result, deposit_msg = p["plan"], p["result"], p["deposit_msg"]
+            if not plan.applicable:
+                raise ValueError(tr("반영할 체결이 없습니다", "Nothing to apply"))
+            trade_db.apply_kis_import(plan.records, plan.imports, plan.skipped)
+            n = sum(1 for r in plan.rows if r.applied)
+            self._after_import()
+            text = deposit_msg + tr(f" · 체결 {n}건 반영", f" · {n} execution(s) applied")
+            self._say(text)
+            pending = self._cash_check(result, False) if all(r.applied for r in plan.rows) else 0
+            return {"applied": n, "message": text, "cash_pending": pending}
+
+    def auto_sync(self) -> bool:
+        """The unattended import (TradingHistoryTab.auto_kis_sync_tick /
+        _on_kis_auto_fetched): at most every KIS_AUTO_INTERVAL_S, never while a
+        preview waits or a KIS query runs. True when trades were imported."""
+        now = self._monotonic()
+        with self._lock:
+            if self._live_preview() is not None:
+                return False
+            if self._kis_auto_last is not None and now - self._kis_auto_last < self.KIS_AUTO_INTERVAL_S:
+                return False
+        if not self._kis_lock.acquire(blocking=False):
+            return False
+        try:
+            self._kis_auto_last = now
+            with self._lock:
+                blanks = self.book.blank_market_tickers()
+            try:
+                start = svc.kis_query_start(self._clock().date())
+            except sqlite3.Error:
+                logger.error("KIS auto sync: kis_imports unreadable", exc_info=True)
+                return False
+            result, err = account.fetch_kis_account(start, auto=True, blank_markets=blanks)
+            if err or result.get("exec_error"):
+                logger.warning("KIS auto sync failed: %s", err or result.get("exec_error"))
+                self._say(tr("KIS 자동 반영 실패 (다음 주기에 다시 시도)", "KIS auto sync failed (retrying next cycle)"))
+                return False
+            with self._lock:
+                self.book.fill_blank_markets(result.get("markets") or {})
+            # The deposit follows the account as the lots do (review fable 2026-12-13 money #1).
+            if isinstance(result.get("deposit"), (int, float)) and math.isfinite(result["deposit"]):
+                self._set_deposit(result["deposit"])
+            try:
+                with self._lock:
+                    plan, _split_msg = self.book.plan(result)
+            except sqlite3.Error:
+                logger.error("KIS auto sync: kis_imports / trade_splits access failed", exc_info=True)
+                return False
+            for w in plan.warnings:
+                logger.warning("KIS auto sync: %s", w)
+            held = sum(1 for r in plan.rows if not r.applied)
+            if not plan.applicable:
+                if held:
+                    self._say(tr(f"KIS 자동 반영: 보류 {held}건 (다음 주기에 다시 확인)",
+                                 f"KIS auto sync: {held} held (checked again next cycle)"))
+                else:
+                    with self._lock:
+                        self.version += 1          # the deposit may have changed
+                    self._cash_check(None, True)
+                return False
+            try:
+                trade_db.apply_kis_import(plan.records, plan.imports, plan.skipped)
+            except (sqlite3.Error, ValueError):
+                logger.error("KIS auto sync save failed", exc_info=True)
+                self._say(tr("KIS 자동 반영: 저장 실패", "KIS auto sync: save failed"))
+                return False
+            n = sum(1 for r in plan.rows if r.applied)
+            logger.info("KIS auto sync: %d execution row(s) applied, %d held", n, held)
+            self._after_import()
+            msg = tr(f"KIS 자동 반영: 체결 {n}건", f"KIS auto sync: {n} execution(s) applied")
+            if held:
+                msg += tr(f" · 보류 {held}건", f" · {held} held")
+            if plan.warnings:
+                msg += tr(f" · 경고 {len(plan.warnings)}건 (server.log)", f" · {len(plan.warnings)} warning(s) (server.log)")
+            self._say(msg)
+            if not held:
+                self._cash_check(None, True)
+            return True
+        finally:
+            self._kis_lock.release()
+
+    # --- 거래 추가 ---
+    def add_trade(self, values: dict, confirm: bool) -> dict:
+        """거래 추가 (TradeEntryDialog): the fields are checked, the ticker looked up
+        (its company name), and with `confirm` the buy is saved -- without, the one
+        line to confirm is returned ({"status": "confirm", "company", "summary"}).
+        ValueError with the dialog's text for a bad field or an unknown ticker;
+        sqlite3.Error when the save failed."""
+        trade, why = svc.check_new_trade(values, self._clock().date().isoformat())
+        if trade is None:
+            raise ValueError(why)
+        ok, company, err = universe_svc.validate_ticker(trade["market"], trade["ticker"])
+        if not ok:
+            raise ValueError(tr(f"종목 정보를 찾을 수 없는 종목코드입니다:\n{trade['ticker']}\n\n상세: {err or ''}",
+                                f"Ticker is not valid (Could not find stock information):\n{trade['ticker']}\n\n"
+                                f"Details: {err or ''}"))
+        if not confirm:
+            return {"status": "confirm", "company": company, "summary": svc.new_trade_summary(trade, company)}
+        with self._kis_lock:              # not between a KIS plan and its save
+            key = trade_db.upsert_trade(svc.new_trade_record(trade, company))
+            self._after_import()
+        self._say(tr(f"거래 추가: {company} ({trade['ticker']})", f"Trade added: {company} ({trade['ticker']})"))
+        return {"status": "saved", "orig_key": key}

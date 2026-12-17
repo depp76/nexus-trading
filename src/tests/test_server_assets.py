@@ -377,14 +377,18 @@ class TestAssetRoutes(unittest.TestCase):
     def test_ledger_add_edit_delete_and_the_recomputation(self):
         self._login()
         with self.client.websocket_connect("/ws") as ws:
-            self.assertEqual(ws.receive_json()["type"], "universe")
-            self.assertEqual(ws.receive_json(), {"type": "assets", "version": 0, "error": "", "pending": 0})
+            # At the connect every state says where it stands.
+            first = {}
+            while "assets" not in first:
+                heard = ws.receive_json()
+                first[heard["type"]] = heard
+            self.assertEqual(first["assets"], {"type": "assets", "version": 0, "error": "", "pending": 0})
             res = self.client.post("/api/ledger", json={"date": "2026-12-01", "kind": "deposit",
                                                         "amount": "10,000,000", "memo": "첫 입금"})
             self.assertEqual(res.status_code, 200)
             # The write is followed by a recomputation, announced when it is done.
             heard = ws.receive_json()
-            if heard["type"] == "universe":          # the first announce also says where the Universe stands
+            while heard["type"] != "assets":
                 heard = ws.receive_json()
             self.assertEqual(heard, {"type": "assets", "version": 1, "error": "", "pending": 0})
         _wait(self.app)
