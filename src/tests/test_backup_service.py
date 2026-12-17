@@ -100,54 +100,104 @@ class TestRunBackup(unittest.TestCase):
         self.assertTrue(heard[0].startswith("자동 백업 완료"))
 
 
+def _at(day, hour, minute, second=0):
+    return _dt.datetime(2026, 12, day, hour, minute, second)
+
+
 class TestDailyBackup(unittest.TestCase):
-    def test_once_a_day_with_a_fake_clock(self):
+    """User decision 2026-12-17: once a day at 04:30; at the start only when the newest
+    backup is older than 24 hours (or there is none); the last 7 kept."""
+
+    def _daily(self, calls):
+        return backup.DailyBackup(backup=lambda now, keep: calls.append((now, keep)))
+
+    def _started(self, calls, last, now):
+        """A schedule whose start (at `now`) found the newest backup made at `last`."""
+        if last is not None:
+            os.makedirs(os.path.join(backup.ARCHIVE_DIR, last.strftime("auto_%Y%m%d_%H%M%S")))
+        daily = self._daily(calls)
+        return daily, daily.due(now)
+
+    def test_the_time_and_the_kept_count(self):
+        self.assertEqual(backup.BACKUP_TIME, _dt.time(4, 30))
+        self.assertEqual(backup.START_MAX_AGE, _dt.timedelta(hours=24))
+        self.assertEqual(backup.DailyBackup().keep, 7)
+
+    def test_start_without_any_backup_makes_one(self):
         calls = []
-        daily = backup.DailyBackup(keep=5, backup=lambda now, keep: calls.append((now, keep)))
-        t = _dt.datetime(2026, 12, 17, 8, 0, 0)
-        self.assertTrue(daily.due(t))                                  # the start: no backup yet
-        daily.run(t)
-        self.assertEqual(calls, [(t, 5)])
-        for minute in (1, 2, 900):
-            self.assertFalse(daily.due(t + _dt.timedelta(minutes=minute)))
-        midnight = _dt.datetime(2026, 12, 18, 0, 0, 0)
-        self.assertFalse(daily.due(midnight - _dt.timedelta(seconds=1)))
-        self.assertTrue(daily.due(midnight))                           # the first tick of the new day
-        daily.run(midnight)
-        self.assertFalse(daily.due(midnight + _dt.timedelta(minutes=1)))
-        self.assertEqual(len(calls), 2)
+        daily, due = self._started(calls, None, _at(17, 1, 0))
+        self.assertTrue(due)
+        daily.run(_at(17, 1, 0))
+        self.assertEqual(calls, [(_at(17, 1, 0), 7)])
+        self.assertFalse(daily.due(_at(17, 1, 1)))
 
-    def test_a_restart_on_a_day_with_a_backup_makes_no_other(self):
-        _prepare()
-        backup.run_backup(_dt.datetime(2026, 12, 17, 0, 0, 0))
-        restarted = backup.DailyBackup()                               # a new process the same day
-        self.assertFalse(restarted.due(_dt.datetime(2026, 12, 17, 13, 0, 0)))
-        self.assertTrue(restarted.due(_dt.datetime(2026, 12, 18, 0, 0, 0)))
+    def test_start_with_a_recent_backup_makes_none(self):
+        for last, now in ((_at(17, 4, 30), _at(17, 10, 0)),            # today's, a restart later in the day
+                          (_at(16, 4, 30, 1), _at(17, 4, 29)),         # yesterday's, 23 h 59 min old
+                          (_at(17, 9, 59), _at(17, 10, 0))):           # a minute old: a crash loop
+            with self.subTest(last=last, now=now):
+                import shutil
+                shutil.rmtree(backup.ARCHIVE_DIR, ignore_errors=True)
+                _daily, due = self._started([], last, now)
+                self.assertFalse(due)
 
-    def test_a_folder_named_by_hand_is_not_a_day(self):
+    def test_start_with_a_backup_older_than_a_day_makes_one(self):
+        calls = []
+        daily, due = self._started(calls, _at(15, 4, 30), _at(17, 2, 0))
+        self.assertTrue(due)                                           # 45.5 h old, before today's 04:30
+        daily.run(_at(17, 2, 0))
+        self.assertFalse(daily.due(_at(17, 2, 1)))
+        self.assertFalse(daily.due(_at(17, 4, 29, 59)))
+        self.assertTrue(daily.due(_at(17, 4, 30)))                     # ... and the morning's is still made
+
+    def test_before_the_time_nothing_then_once_a_day(self):
+        calls = []
+        daily, due = self._started(calls, _at(16, 4, 30), _at(16, 20, 0))
+        self.assertFalse(due)
+        now = _at(16, 20, 0)
+        while now < _at(19, 12, 0):                                    # every minute tick for three days
+            if daily.due(now):
+                daily.run(now)
+            now += _dt.timedelta(minutes=1)
+        self.assertEqual([t for t, _keep in calls], [_at(17, 4, 30), _at(18, 4, 30), _at(19, 4, 30)])
+
+    def test_a_server_that_was_down_at_the_time_makes_it_when_it_is_back(self):
+        calls = []
+        daily, due = self._started(calls, _at(16, 4, 30, 2), _at(17, 5, 0))    # 24.5 h old
+        self.assertTrue(due)
+        daily.run(_at(17, 5, 0))
+        self.assertFalse(daily.due(_at(17, 5, 1)))
+        # 23 h old at a start after today's 04:30: the start rule says no, the day's rule yes.
+        import shutil
+        shutil.rmtree(backup.ARCHIVE_DIR)
+        _daily, due = self._started([], _at(16, 12, 0), _at(17, 11, 0))
+        self.assertTrue(due)
+
+    def test_a_folder_named_by_hand_is_no_time(self):
         os.makedirs(os.path.join(backup.ARCHIVE_DIR, "auto_before_import"))
-        self.assertIsNone(backup.last_backup_day())
+        self.assertIsNone(backup.last_backup_time())
         os.makedirs(os.path.join(backup.ARCHIVE_DIR, "auto_20261216_235900"))
-        self.assertEqual(backup.last_backup_day(), _dt.date(2026, 12, 16))
+        self.assertEqual(backup.last_backup_time(), _at(16, 23, 59))
 
-    def test_a_failure_is_logged_and_waits_for_the_next_day(self):
+    def test_a_failure_is_logged_and_waits_for_the_next_morning(self):
         def boom(now, keep):
             raise OSError("disk full")
         daily = backup.DailyBackup(backup=boom)
-        t = _dt.datetime(2026, 12, 17, 8, 0, 0)
+        self.assertTrue(daily.due(_at(17, 4, 30)))
         with self.assertLogs("services.backup", level="WARNING") as logs:
-            self.assertIsNone(daily.run(t))
+            self.assertIsNone(daily.run(_at(17, 4, 30)))
         self.assertIn("Auto-backup failed", logs.output[0])
-        self.assertFalse(daily.due(t + _dt.timedelta(minutes=1)))
-        self.assertTrue(daily.due(t + _dt.timedelta(days=1)))
+        self.assertFalse(daily.due(_at(17, 4, 31)))
+        self.assertFalse(daily.due(_at(18, 4, 29)))
+        self.assertTrue(daily.due(_at(18, 4, 30)))
 
-    def test_the_server_keeps_more_days_than_the_desktop(self):
+    def test_the_real_backup_keeps_the_last_seven(self):
         _prepare(with_settings=False)
         daily = backup.DailyBackup()
-        for day in range(1, 10):
-            daily.run(_dt.datetime(2026, 12, day, 0, 0, 0))
-        self.assertEqual(len(_archive()), 9)                           # the desktop's 7 would have pruned two
-        self.assertGreater(backup.SERVER_BACKUP_MAX_KEEP, backup.AUTO_BACKUP_MAX_KEEP)
+        for day in range(1, 11):
+            self.assertTrue(daily.due(_at(day, 4, 30)))
+            daily.run(_at(day, 4, 30))
+        self.assertEqual(_archive(), [f"auto_202612{day:02d}_043000" for day in range(4, 11)])
 
 
 class _Blocking(backup.DailyBackup):
@@ -192,17 +242,17 @@ class TestServerBackupLoop(unittest.TestCase):
         self.assertFalse(daily.started.is_set())
 
     def test_the_loop_follows_the_clock_and_ends_with_the_app(self):
-        """One backup at the start, none in the same day, one after midnight; the
+        """One backup at the start (none on disk), the next at 04:30, no third; the
         cancelled task is awaited when the app stops (what SIGTERM does through uvicorn)."""
         # The loop's readings in order: the start's check, the one after its copy (10 ms to
-        # the minute), then the new day's -- scripted, so nothing depends on the test's timing.
-        late, midnight = _dt.datetime(2026, 12, 17, 23, 59, 59, 990000), _dt.datetime(2026, 12, 18, 0, 0, 0)
+        # the minute), then 04:30 -- scripted, so nothing depends on the test's timing.
+        late, morning = _dt.datetime(2026, 12, 17, 4, 29, 59, 990000), _dt.datetime(2026, 12, 17, 4, 30, 0)
         readings = [late, late]
         ran = []
         daily = backup.DailyBackup(backup=lambda now, keep: ran.append(now))
 
         def clock():
-            return readings.pop(0) if readings else midnight
+            return readings.pop(0) if readings else morning
         app = create_app(_state(), Auth(password="pw", secret="s"), start_loop=True, backup=daily, clock=clock)
 
         async def run():
@@ -212,11 +262,11 @@ class TestServerBackupLoop(unittest.TestCase):
                     if len(ran) == 2:
                         break
                     await asyncio.sleep(0.01)
-                await asyncio.sleep(0.05)                              # no third one in the same day
+                await asyncio.sleep(0.05)                              # no third one
                 self.assertFalse(task.done())
             return task.done(), app.state.loop_task.done()
         self.assertEqual(asyncio.run(run()), (True, True))
-        self.assertEqual([t.date() for t in ran], [_dt.date(2026, 12, 17), _dt.date(2026, 12, 18)])
+        self.assertEqual(ran, [late, morning])
 
 
 if __name__ == "__main__":

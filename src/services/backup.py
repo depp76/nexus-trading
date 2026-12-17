@@ -11,12 +11,14 @@ process stopped half-way (launchd's SIGKILL after a SIGTERM that took too long) 
 `auto_*` folder with a torn file in it; a `.tmp_auto_*` left behind is removed by the
 next run.
 
-`DailyBackup` is the server's schedule (server/app.py): one backup a day, due when the
-newest `auto_*` folder is not of today -- at the server's start and then at the first
-minute tick after midnight, which keeps the day just ended. A restart (launchd's
-KeepAlive, a deploy) on a day that has its backup makes no other one, so a crash loop
-cannot push the good days out of the kept ones. The desktop keeps its rule: one at
-every start, the last 7.
+`DailyBackup` is the server's schedule (server/app.py; user decision 2026-12-17: once a
+day, early in the morning): a backup at `BACKUP_TIME` (04:30 local time) every day --
+due at a minute tick when none has been made since that day's 04:30, so a server that
+was down at 04:30 makes it when it is back. At the server's start one is made only when
+the newest `auto_*` folder is older than 24 hours or there is none: a restart (launchd's
+KeepAlive, a deploy) makes no other, so a crash loop cannot push the good days out of
+the kept ones. The last 7 are kept, as on the desktop, which keeps its own rule: one at
+every start.
 
 dart.db is not in it (decision 2026-12-17): ~110 MB, nothing typed by hand -- it can be
 collected again from OpenDART -- and a copy in every kept folder would be gigabytes.
@@ -35,8 +37,9 @@ logger = logging.getLogger(__name__)
 
 AUTO_PREFIX = "auto_"
 TMP_PREFIX = ".tmp_auto_"
-AUTO_BACKUP_MAX_KEEP = 7            # the desktop: one per start, the last 7
-SERVER_BACKUP_MAX_KEEP = 30         # the server: one per day, the last 30 days
+AUTO_BACKUP_MAX_KEEP = 7            # the newest kept: the desktop's (one per start) and the server's (one per day)
+BACKUP_TIME = _dt.time(4, 30)       # the server's daily backup, local time (user decision 2026-12-17)
+START_MAX_AGE = _dt.timedelta(hours=24)   # at the server's start: only when the newest backup is older
 _STAMP = "%Y%m%d_%H%M%S"
 
 
@@ -80,11 +83,12 @@ def prune_old_backups(keep: int = AUTO_BACKUP_MAX_KEEP, archive_dir: str | None 
             logger.warning("Failed to remove old auto-backup dir=%s", old_dir, exc_info=True)
 
 
-def last_backup_day(archive_dir: str | None = None) -> _dt.date | None:
-    """The day of the newest archive/auto_<YYYYMMDD_HHMMSS> folder (None without one)."""
+def last_backup_time(archive_dir: str | None = None) -> _dt.datetime | None:
+    """When the newest archive/auto_<YYYYMMDD_HHMMSS> folder was made, from its name
+    (None without one)."""
     for name in reversed(_auto_dirs(archive_dir or ARCHIVE_DIR)):
         try:
-            return _dt.datetime.strptime(name[len(AUTO_PREFIX):], _STAMP).date()
+            return _dt.datetime.strptime(name[len(AUTO_PREFIX):], _STAMP)
         except ValueError:
             continue                      # an auto_* folder somebody named by hand
     return None
@@ -130,30 +134,36 @@ def run_backup(now: _dt.datetime | None = None, keep: int = AUTO_BACKUP_MAX_KEEP
 
 
 class DailyBackup:
-    """The server's schedule: `due(now)` is True when no backup has been made on
-    `now`'s day -- by this process or, at its start, by an earlier one (the newest
-    auto_* folder's day). `run(now)` makes one and never raises."""
+    """The server's schedule (module docstring). `due(now)` is asked at the start and at
+    every minute tick; `run(now)` makes the backup and never raises."""
 
-    def __init__(self, keep: int = SERVER_BACKUP_MAX_KEEP, backup=None):
+    def __init__(self, keep: int = AUTO_BACKUP_MAX_KEEP, backup=None, at: _dt.time = BACKUP_TIME,
+                 start_max_age: _dt.timedelta = START_MAX_AGE):
         self.keep = keep
+        self.at = at
+        self.start_max_age = start_max_age
         self._backup = backup or run_backup
-        self._day: _dt.date | None = None        # the day of the last attempt that ended
-        self._seeded = False
+        self._last: _dt.datetime | None = None   # the newest backup, or the last attempt
+        self._started = False
 
     def due(self, now: _dt.datetime) -> bool:
-        if not self._seeded:
-            self._seeded = True
+        if not self._started:
+            # The start: the newest folder on disk, and a backup when it is too old.
+            self._started = True
             try:
-                self._day = last_backup_day()
+                self._last = last_backup_time()
             except OSError:
                 logger.warning("The archive folder could not be listed", exc_info=True)
-        return self._day != now.date()
+            if self._last is None or now - self._last >= self.start_max_age:
+                return True
+        mark = _dt.datetime.combine(now.date(), self.at)
+        return now >= mark and (self._last is None or self._last < mark)
 
     def run(self, now: _dt.datetime) -> BackupResult | None:
-        """One backup for `now`'s day. A failure is logged and the day still counts as
-        tried -- a broken disk is not hammered every minute; the next day tries again."""
-        self._seeded = True
-        self._day = now.date()
+        """One backup. A failure is logged and still counts as the attempt -- a broken
+        disk is not hammered every minute; the next 04:30 tries again."""
+        self._started = True
+        self._last = now
         try:
             return self._backup(now, self.keep)
         except Exception:

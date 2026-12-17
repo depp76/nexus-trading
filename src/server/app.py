@@ -16,8 +16,8 @@ decision 2026-12-17, roadmap 4-1), each in a worker thread so the server keeps
 answering; beside it the members of the switched-off index markets are fetched when
 due (UniverseState.refresh_index_members). The backup loop beside it copies
 portfolio.db and the settings files once a day (services.backup.DailyBackup: at the
-start when today has no backup yet, then at the first minute tick after midnight), in
-a worker thread too. Everything but /api/health and /api/login
+minute tick of 04:30, and at the start only when the newest backup is older than 24
+hours; user decision 2026-12-17), in a worker thread too. Everything but /api/health and /api/login
 needs the session cookie. Identical chart requests under way at once share one load.
 """
 import asyncio
@@ -117,8 +117,8 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 members.cancel()
 
     async def backup_loop() -> None:
-        """The daily backup, apart from the minute loop: the first full load can take
-        minutes and the start's backup does not wait for it. The copy runs in a worker
+        """The daily backup (04:30), asked at every minute's :00 like the Universe tick but
+        in a task of its own: a slow load or tick does not delay it, nor it them. The copy runs in a worker
         thread, so the server keeps answering; DailyBackup.run never raises."""
         while True:
             now = clock()
