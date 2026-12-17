@@ -1,0 +1,46 @@
+// The desktop's KpiStrip (src/ui/common.py): a framed row of figures in groups divided by a
+// line, each cell a small upper-case caption over its value, with an optional second figure
+// right of the value (the market cells' change).
+import type { ReactNode } from "react";
+
+export interface KpiCell {
+  key: string;
+  caption: string;
+  value: ReactNode;
+  color?: string;
+  sub?: ReactNode;
+  subColor?: string;
+  title?: string;
+  valueTitle?: string;
+  subTitle?: string;
+  blank?: boolean;
+  onClick?: () => void;
+}
+
+export default function KpiStrip({ groups, cellWidth, title, onClick, className = "" }: {
+  groups: KpiCell[][]; cellWidth?: number; title?: string; onClick?: () => void; className?: string;
+}) {
+  return (
+    <div className={`kpi-strip ${onClick ? "clickable" : ""} ${className}`} title={title} onClick={onClick}>
+      {groups.map((group, g) => (
+        <div className="kpi-group" key={g}>
+          {group.map((cell, i) => cell.blank ? (
+            <div className="kpi-cell" key={`blank${i}`} style={{ width: cellWidth }} />
+          ) : (
+            <div className={`kpi-cell ${cell.onClick ? "clickable" : ""}`} key={cell.key} style={{ width: cellWidth }}
+                 title={cell.title}
+                 onClick={cell.onClick && ((e) => { e.stopPropagation(); cell.onClick!(); })}>
+              <div className="kpi-caption">{cell.caption}</div>
+              <div className="kpi-line">
+                <span className="kpi-value" style={{ color: cell.color }} title={cell.valueTitle}>{cell.value}</span>
+                {cell.sub !== undefined && (
+                  <span className="kpi-sub" style={{ color: cell.subColor }} title={cell.subTitle}>{cell.sub}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
