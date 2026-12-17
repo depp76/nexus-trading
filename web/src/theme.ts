@@ -18,6 +18,7 @@ export const LINE_GRID = "#47535f";
 export const LINE_GROUP = "#5d6b7d";
 export const ACCENT = "#c4b8f1";
 export const ACCENT_BG = "#514b69";
+export const ACCENT_TEXT = "#d6cdf8";   // accent-colored text on the dark surfaces (theme.py ACCENT_TEXT)
 export const PRIMARY_BG = "#675a94";
 
 export const PROFIT = "#a5c9ff";

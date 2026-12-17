@@ -82,6 +82,15 @@ export const api = {
   session: () => call<{ ok: boolean }>("/api/session"),
   logout: () => call<{ ok: boolean }>("/api/logout", { method: "POST" }),
   universe: () => call<Universe>("/api/universe"),
+  /** The rows' status {ticker: "On" | "Tg"} (custom_settings.json highlights, docs/ui.md 1.7). */
+  highlights: () => call<Record<string, "On" | "Tg">>("/api/highlights"),
+  /** The status button: the ticker's next state, saved by the server ("-" for none). */
+  cycleHighlight: (ticker: string) =>
+    call<{ ticker: string; status: "-" | "On" | "Tg" }>("/api/highlights/cycle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticker }),
+    }),
   chart: (ticker: string, market: string) =>
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),
 };
@@ -92,7 +101,7 @@ export const api = {
  *  the connection dropped without one (a proxy answering the handshake itself) -- calls `onDenied`
  *  and ends the reconnecting. Returns the function that stops it. */
 export function watchUniverse(onNotice: (version: number, error: string, status: string) => void,
-                              onDenied: () => void): () => void {
+                              onDenied: () => void, onHighlights?: () => void): () => void {
   let socket: WebSocket | null = null;
   let stopped = false;
   let retry: number | undefined;
@@ -102,6 +111,7 @@ export function watchUniverse(onNotice: (version: number, error: string, status:
     socket.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === "universe") onNotice(msg.version, msg.error ?? "", msg.status ?? "");
+      else if (msg.type === "highlights") onHighlights?.();   // another browser pressed a status button
     };
     socket.onclose = (ev) => {
       if (stopped) return;
