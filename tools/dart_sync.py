@@ -22,6 +22,7 @@ import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
+import paths  # noqa: E402
 from data.dart.sync import run_sync, vacuum  # noqa: E402
 
 
@@ -45,6 +46,7 @@ def main(argv=None) -> int:
     ap.add_argument("--budget", type=int, help="stop after this many API calls")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
+    paths.ensure_runtime_dirs()     # NEXUS_DATA_DIR / NEXUS_CACHE_DIR may be new folders
 
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")

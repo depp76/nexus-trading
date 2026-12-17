@@ -1,22 +1,98 @@
 """paths.py — Single source of truth for runtime file locations.
 
-Every state/cache/log file the app reads or writes lives at the repository
-root (one level above src/). Resolving them from this module's own location
-rather than the current working directory means the app behaves identically
-no matter which folder it is launched from (roadmap 6-1d).
+Every state/cache/log file the app reads or writes is resolved here from this
+module's own location rather than the current working directory, so the app
+behaves identically no matter which folder it is launched from (roadmap 6-1d).
+
+By default they all live at the repository root (one level above src/), as
+they always have. Since 2026-12-17 (server migration prep) four environment
+variables can move them out of the checkout, e.g. on the Mac mini server:
+
+    NEXUS_DATA_DIR     the databases, settings / state JSON files, archive/,
+                       reports/ and cd91.csv            (default: the repo root)
+    NEXUS_CACHE_DIR    the rebuildable caches            (default: <data>/cache)
+    NEXUS_LOG_DIR      app.log and its rotations         (default: <data>)
+    NEXUS_HOLDOUT_DIR  holdout_ledger.jsonl              (default: <data>)
+
+Each is read from the process environment first, then from the repo's `.env`
+(only these four names are taken from the file here; main.py loads the rest).
+`~` and environment variables are expanded; a relative value is taken from the
+repo root. `.env` itself always stays at the repo root. The folders are not
+created on import: `ensure_runtime_dirs()` does that at start-up.
 """
 import os
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+ENV_FILE = os.path.join(BASE_DIR, ".env")
+
+_DIR_VARS = ("NEXUS_DATA_DIR", "NEXUS_CACHE_DIR", "NEXUS_LOG_DIR", "NEXUS_HOLDOUT_DIR")
+
+
+def _env_file_values() -> dict:
+    """The NEXUS_*_DIR entries of the repo's .env ({} without the file or python-dotenv)."""
+    if not os.path.isfile(ENV_FILE):
+        return {}
+    try:
+        from dotenv import dotenv_values
+    except ImportError:
+        return {}
+    try:
+        values = dotenv_values(ENV_FILE)
+    except (OSError, UnicodeDecodeError):
+        return {}
+    return {k: v for k, v in values.items() if k in _DIR_VARS and v}
+
+
+_ENV_FILE_VALUES = _env_file_values()
+
+
+def _dir_setting(name: str, default: str) -> str:
+    """Absolute folder from the environment variable `name` (then .env), else `default`."""
+    raw = (os.environ.get(name) or _ENV_FILE_VALUES.get(name) or "").strip()
+    if not raw:
+        return default
+    raw = os.path.expandvars(os.path.expanduser(raw))
+    return os.path.normpath(os.path.join(BASE_DIR, raw))     # an absolute raw ignores BASE_DIR
+
+
+DATA_DIR = _dir_setting("NEXUS_DATA_DIR", BASE_DIR)
+CACHE_DIR = _dir_setting("NEXUS_CACHE_DIR", os.path.join(DATA_DIR, "cache"))
+LOG_DIR = _dir_setting("NEXUS_LOG_DIR", DATA_DIR)
+HOLDOUT_DIR = _dir_setting("NEXUS_HOLDOUT_DIR", DATA_DIR)
+
 
 def root_path(*parts: str) -> str:
-    """Absolute path of a file/folder under the repository root."""
-    return os.path.join(BASE_DIR, *parts)
+    """Absolute path of a file/folder in the data folder (the repo root by default)."""
+    return os.path.join(DATA_DIR, *parts)
 
 
-ENV_FILE = root_path(".env")
-APP_LOG_FILE = root_path("app.log")
+def cache_path(*parts: str) -> str:
+    """Absolute path of a file/folder in the cache folder."""
+    return os.path.join(CACHE_DIR, *parts)
+
+
+def runtime_roots() -> list:
+    """The folders that hold runtime files, repo root first, each one once and none
+    inside an earlier one (the cache folder under the data folder is no root of its own).
+    The test isolation (tests/subprocess_isolation.py) moves every path under one of them
+    to a temporary folder."""
+    out = []
+    for d in (BASE_DIR, DATA_DIR, CACHE_DIR, LOG_DIR, HOLDOUT_DIR):
+        low = os.path.normcase(os.path.abspath(d))
+        if not any(low == o or low.startswith(o + os.sep)
+                   for o in (os.path.normcase(os.path.abspath(r)) for r in out)):
+            out.append(d)
+    return out
+
+
+def ensure_runtime_dirs() -> None:
+    """Create the data / cache / log / hold-out folders when missing (app and tool start-up)."""
+    for d in (DATA_DIR, CACHE_DIR, LOG_DIR, HOLDOUT_DIR):
+        os.makedirs(d, exist_ok=True)
+
+
+APP_LOG_FILE = os.path.join(LOG_DIR, "app.log")
 
 # Trade log (SQLite, source of truth)
 DB_FILE = root_path("portfolio.db")
@@ -33,36 +109,41 @@ ARCHIVE_DIR = root_path("archive")
 
 # Research data caches for the strategy layer (gitignored, rebuildable):
 # per-ticker investor-flow history (data/flows.py) and the CD 91-day rate
-# series (data/rates.py). An optional hand-made cd91.csv (Date,Rate in %) at
-# the repo root is the offline source for the risk-free rate.
-CACHE_DIR = root_path("cache")
-FLOWS_CACHE_DIR = root_path("cache", "investor_flows")
-CD91_CACHE_FILE = root_path("cache", "cd91.json")
+# series (data/rates.py). An optional hand-made cd91.csv (Date,Rate in %) in
+# the data folder is the offline source for the risk-free rate.
+FLOWS_CACHE_DIR = cache_path("investor_flows")
+CD91_CACHE_FILE = cache_path("cd91.json")
 CD91_CSV_FILE = root_path("cd91.csv")
 # Last downloaded JP 10Y JGB yield series (data/collectors/krx.py), served when the
 # MOF download fails.
-JP10Y_CACHE_FILE = root_path("cache", "jp10y.json")
+JP10Y_CACHE_FILE = cache_path("jp10y.json")
 # KRX open/closed days from the KIS holiday API (data/krx_calendar.py).
-KRX_CALENDAR_CACHE_FILE = root_path("cache", "krx_calendar.json")
+KRX_CALENDAR_CACHE_FILE = cache_path("krx_calendar.json")
 # Daily USD/KRW 매매기준율 (data/fx.py get_usd_krw_base_history; Total Assets).
-USD_KRW_BASE_CACHE_FILE = root_path("cache", "usd_krw_base.json")
+USD_KRW_BASE_CACHE_FILE = cache_path("usd_krw_base.json")
 # KIS dividend schedules per stock (data/dividend_schedule.py; the 입출금 장부's dividend memo).
-KSD_DIVIDEND_CACHE_FILE = root_path("cache", "ksd_dividends.json")
+KSD_DIVIDEND_CACHE_FILE = cache_path("ksd_dividends.json")
 # The Nasdaq-100's constituents, last list received (data/listing.py get_nasdaq100).
-NASDAQ100_CACHE_FILE = root_path("cache", "nasdaq100.json")
+NASDAQ100_CACHE_FILE = cache_path("nasdaq100.json")
 # The US Treasury par yield curve, this year and last (data/yield_curve.py; the
 # Dashboard's curve chart, docs/ui.md 8.171), served when the request fails.
-US_YIELD_CURVE_CACHE_FILE = root_path("cache", "us_yield_curve.json")
+US_YIELD_CURVE_CACHE_FILE = cache_path("us_yield_curve.json")
 
 # DART financial statements (src/data/dart/, docs/dart_db_plan_2026-11-26.md):
-# the SQLite DB at the root (not a cache: it holds years of collected filings),
+# the SQLite DB in the data folder (not a cache: it holds years of collected filings),
 # and the raw API replies + the collector's lock file under cache/dart/.
 DART_DB_FILE = root_path("dart.db")
-DART_CACHE_DIR = root_path("cache", "dart")
+DART_CACHE_DIR = cache_path("dart")
 
 # Backtest reports written by the Strategy tab ("Save Report").
 REPORTS_DIR = root_path("reports")
 # One JSON line per Strategy-tab research run whose dates reach past the
 # development window (trend_following.md 6-5 / 9-23 / 10-7): the record of
 # when the hold-out was opened. Not a cache -- never delete it to "clean up".
-HOLDOUT_LEDGER_FILE = root_path("holdout_ledger.jsonl")
+HOLDOUT_LEDGER_FILE = os.path.join(HOLDOUT_DIR, "holdout_ledger.jsonl")
+
+# The KIS (Korea Investment & Securities) key folder when KIS_KEY_PATH is not set
+# (data/collectors/kis.py): the Windows PC's long-standing folder there, a
+# per-user config folder elsewhere. The key files never live in the repo.
+KIS_KEY_DIR_DEFAULT = (r"D:\Source Code\Trading MCP" if os.name == "nt"
+                       else os.path.join(os.path.expanduser("~"), ".config", "nexus-trading", "kis"))

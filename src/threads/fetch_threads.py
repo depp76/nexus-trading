@@ -14,7 +14,7 @@ import logging
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from i18n import tr
-from paths import BASE_DIR, DB_FILE, CUSTOM_SETTINGS_FILE, ARCHIVE_DIR
+from paths import DATA_DIR, DB_FILE, CUSTOM_SETTINGS_FILE, ARCHIVE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,11 @@ class AutoBackupThread(QThread):
                     shutil.copy2(fpath, dest)
 
             self._prune_old_backups()
-            rel_dest = os.path.relpath(dest_dir, BASE_DIR)
+            # Relative to the data folder (NEXUS_DATA_DIR, the repo root by default).
+            try:
+                rel_dest = os.path.relpath(dest_dir, DATA_DIR)
+            except ValueError:          # another drive (Windows)
+                rel_dest = dest_dir
             logger.info("Auto-backup completed: %s (%s)", rel_dest,
                         ", ".join(os.path.basename(f) for f in existing))
             self.backup_done.emit(tr(f"자동 백업 완료: {rel_dest}", f"Auto-backup complete: {rel_dest}"))

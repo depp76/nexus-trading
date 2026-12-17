@@ -20,6 +20,7 @@ import i18n
 i18n.load_language()
 from i18n import tr
 
+import paths
 from paths import ENV_FILE, APP_LOG_FILE
 from ui.common import (
     create_font,
@@ -682,6 +683,8 @@ class MainWindow(QMainWindow):
 
 
 if __name__ == "__main__":
+    # The data / cache / log / hold-out folders (NEXUS_*_DIR, paths.py) may be new on a server.
+    paths.ensure_runtime_dirs()
     setup_logging()
     install_exception_hooks()
     print("Starting Nexus Trading...")

@@ -59,16 +59,26 @@ import strategy.trend_following.snapshot  # noqa: E402,F401
 import ui.trend_following_tab  # noqa: E402,F401
 
 
-def _module_runtime_paths(base_dir: str, root: str):
+# The runtime folders before any test moves them: the repo root, plus NEXUS_DATA_DIR /
+# NEXUS_CACHE_DIR / NEXUS_LOG_DIR / NEXUS_HOLDOUT_DIR when the machine's environment or .env
+# puts them elsewhere (the Mac mini server, 2026-12-17). Everything under them is redirected.
+import paths as _paths  # noqa: E402
+from tests.subprocess_isolation import original_roots as _original_roots, relocate as _relocate  # noqa: E402
+
+RUNTIME_ROOTS = _original_roots(_paths)
+
+
+def _module_runtime_paths(roots, root: str):
     """(module, name, path under `root`) for every upper-case str / Path constant of a
-    loaded app module (under src/, tests excepted) that points under the repo root
-    outside src/ -- a runtime file or folder."""
+    loaded app module (under src/, tests excepted) that points into one of `roots`
+    (a folder or a list of them: the repo root and the NEXUS_*_DIR folders) outside
+    src/ -- a runtime file or folder."""
     from pathlib import PurePath
-    base = os.path.abspath(base_dir)
-    base_l, src_l = base.lower(), _SRC_DIR.lower()
+    roots = [roots] if isinstance(roots, (str, PurePath)) else list(roots)
+    src_l = os.path.normcase(_SRC_DIR)
     out = []
     for mod_name, mod in list(sys.modules.items()):
-        f = os.path.abspath(getattr(mod, "__file__", None) or "").lower()
+        f = os.path.normcase(os.path.abspath(getattr(mod, "__file__", None) or ""))
         if not f.startswith(src_l + os.sep) or mod_name == "tests" or mod_name.startswith(("tests.", "conftest")):
             continue
         for name, value in list(vars(mod).items()):
@@ -77,10 +87,11 @@ def _module_runtime_paths(base_dir: str, root: str):
             text = str(value)
             if "\n" in text or not os.path.isabs(text):     # URLs and relative names are no runtime paths
                 continue
-            full = os.path.abspath(text)
-            low = full.lower()
-            if low.startswith(base_l + os.sep) and not low.startswith(src_l + os.sep):
-                new = os.path.join(root, os.path.relpath(full, base))
+            low = os.path.normcase(os.path.abspath(text))
+            if low == src_l or low.startswith(src_l + os.sep) or low == os.path.normcase(str(roots[0])):
+                continue                                       # source files, and the repo root itself
+            new = _relocate(text, [str(r) for r in roots], root)
+            if new is not None and os.path.normcase(new) != low:
                 out.append((mod, name, type(value)(new) if isinstance(value, PurePath) else new))
     return out
 
@@ -106,7 +117,7 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # ... and the module copies of them (`from paths import X`, or a path built from one at
     # import, str or Path): KIS token, VKOSPI / JP10Y / CD91 / KRX calendar caches, flows,
     # snapshots, reports (PR #106 review). Every loaded app module is swept, not a fixed list.
-    for mod, name, value in _module_runtime_paths(paths.BASE_DIR, str(tmp_path / "runtime")):
+    for mod, name, value in _module_runtime_paths(RUNTIME_ROOTS, str(tmp_path / "runtime")):
         monkeypatch.setattr(mod, name, value)
     for key in SECRET_ENV:
         monkeypatch.delenv(key, raising=False)

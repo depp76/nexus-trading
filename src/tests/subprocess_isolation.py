@@ -14,17 +14,49 @@ SECRET_ENV = ("DART_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL", "KRX_AUTH_KEY", 
               "KIS_KEY_PATH", "KIS_CMA_PRDT_CD")
 
 
+_ORIGINAL_ROOTS: list = []
+
+
+def original_roots(paths_module) -> list:
+    """The runtime folders (`paths.runtime_roots()`: the repo root plus any NEXUS_*_DIR
+    folder outside it) as they were the first time this was asked -- before conftest or
+    `isolate` moved them -- so a check made after the move still knows the real ones."""
+    if not _ORIGINAL_ROOTS:
+        _ORIGINAL_ROOTS.extend(os.path.abspath(r) for r in paths_module.runtime_roots())
+    return list(_ORIGINAL_ROOTS)
+
+
+def relocate(path: str, roots, root: str):
+    """`path` moved under `root` when it is one of `roots` or lies inside one, else None.
+
+    A path in the repo (roots[0]) keeps its place relative to the repo root, as it always
+    has; one in an outside folder (NEXUS_DATA_DIR=~/nexus/data, ...) goes under
+    `root/_ext<i>/`, i the outermost such folder's index, so a folder nested in another
+    keeps its relative place too."""
+    full = os.path.abspath(path)
+    low = os.path.normcase(full)
+    roots = [os.path.abspath(r) for r in ([roots] if isinstance(roots, str) else roots)]
+    order = [0] + sorted(range(1, len(roots)), key=lambda i: len(roots[i]))
+    for i in order:
+        base = os.path.normcase(roots[i])
+        if low == base or low.startswith(base + os.sep):
+            rel = os.path.relpath(full, roots[i])
+            dest = root if i == 0 else os.path.join(root, f"_ext{i}")
+            return os.path.normpath(os.path.join(dest, rel))
+    return None
+
+
 def redirected_paths(paths_module, root: str) -> dict:
-    """name -> new path for every runtime path `paths` puts under the repo root
-    (BASE_DIR itself excepted), moved to the same relative place under `root`."""
-    base = os.path.abspath(paths_module.BASE_DIR)
+    """name -> new path for every runtime path `paths` puts in the repo or a NEXUS_*_DIR
+    folder (BASE_DIR itself excepted), moved to the same relative place under `root`."""
+    roots = original_roots(paths_module)
     out = {}
     for name, value in vars(paths_module).items():
         if not name.isupper() or name == "BASE_DIR" or not isinstance(value, str):
             continue
-        full = os.path.abspath(value)
-        if full.lower().startswith(base.lower() + os.sep):
-            out[name] = os.path.join(root, os.path.relpath(full, base))
+        new = relocate(value, roots, root)
+        if new is not None and os.path.normcase(new) != os.path.normcase(os.path.abspath(value)):
+            out[name] = new
     return out
 
 
@@ -62,7 +94,8 @@ def isolate(tmp: str) -> str:
     root = os.path.join(tmp, "runtime")
     for name, value in redirected_paths(paths, root).items():
         setattr(paths, name, value)
-    paths.root_path = lambda *parts: os.path.join(root, *parts)
+    paths.root_path = lambda *parts: os.path.join(paths.DATA_DIR, *parts)
+    paths.cache_path = lambda *parts: os.path.join(paths.CACHE_DIR, *parts)
     import trade_db                           # copies paths at import; set in case it was imported already
     trade_db._DB_FILE = paths.DB_FILE
     trade_db._ASSET_JSON = paths.TRADING_RECORD_FILE
