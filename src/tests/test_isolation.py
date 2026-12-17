@@ -20,13 +20,15 @@ def _inside_repo(path: str) -> bool:
 class TestRuntimeFilesAreTemporary(unittest.TestCase):
     def test_the_names_the_code_reads_point_outside_the_repo(self):
         import trade_db
-        import threads.fetch_threads as ft
+        import services.backup as backup
         import ui.universe_tab as universe_tab
         for name, value in [
             ("trade_db._DB_FILE", trade_db._DB_FILE), ("trade_db._ASSET_JSON", trade_db._ASSET_JSON),
             ("universe_tab.CUSTOM_SETTINGS_FILE", universe_tab.CUSTOM_SETTINGS_FILE),
-            ("fetch_threads.DB_FILE", ft.DB_FILE), ("fetch_threads.CUSTOM_SETTINGS_FILE", ft.CUSTOM_SETTINGS_FILE),
-            ("fetch_threads.ARCHIVE_DIR", ft.ARCHIVE_DIR), *[("_AUTO_BACKUP_FILES", p) for p in ft._AUTO_BACKUP_FILES],
+            # The backup's paths: services.backup since 2026-12-17 (threads.fetch_threads before).
+            ("backup.DB_FILE", backup.DB_FILE), ("backup.CUSTOM_SETTINGS_FILE", backup.CUSTOM_SETTINGS_FILE),
+            ("backup.ARCHIVE_DIR", backup.ARCHIVE_DIR), ("backup.DATA_DIR", backup.DATA_DIR),
+            *[("backup_files()", p) for p in backup.backup_files()],
             ("paths.UNIVERSE_CACHE_FILE", paths.UNIVERSE_CACHE_FILE), ("paths.DART_DB_FILE", paths.DART_DB_FILE),
             ("paths.DART_CACHE_DIR", paths.DART_CACHE_DIR), ("paths.HOLDOUT_LEDGER_FILE", paths.HOLDOUT_LEDGER_FILE),
         ]:

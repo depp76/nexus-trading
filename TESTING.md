@@ -69,7 +69,7 @@ A change is verified when **all** of these hold:
 - Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`, ...),
   never names on the `data_fetcher` facade.
 - `tests/conftest.py` gives every test temporary runtime files: it patches the names the code actually reads
-  (`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `threads.fetch_threads` backup
+  (`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `services.backup` backup
   paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)
   and replaces `QSettings` so `QSettings(org, app)` is a per-test INI file, not the registry
   (`tests/test_isolation.py` checks all of it). **A module that gets a new runtime file adds its name there.**

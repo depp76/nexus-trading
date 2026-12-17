@@ -106,9 +106,10 @@ class TestSignalSlotArity(unittest.TestCase):
         # Everything typed in by hand lives in portfolio.db (trades + asset
         # snapshots) and custom_settings.json; both must be in the list.
         # (the test session points these names at temporary files, conftest)
-        import threads.fetch_threads as ft
-        self.assertEqual(set(ft._AUTO_BACKUP_FILES), {ft.DB_FILE, ft.CUSTOM_SETTINGS_FILE})
-        self.assertEqual({os.path.basename(p) for p in ft._AUTO_BACKUP_FILES},
+        # The list is services.backup's since 2026-12-17 (threads.fetch_threads before).
+        import services.backup as backup
+        self.assertEqual(set(backup.backup_files()), {backup.DB_FILE, backup.CUSTOM_SETTINGS_FILE})
+        self.assertEqual({os.path.basename(p) for p in backup.backup_files()},
                          {"portfolio.db", "custom_settings.json"})
 
     @pytest.mark.ui
