@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Nexus Trading web server as a macOS LaunchDaemon (roadmap 4-1).
+  A template: deploy/macos/install.sh fills the placeholders (at-sign NAME at-sign) and installs the
+  result as /Library/LaunchDaemons/@LABEL@.plist. Do not edit or install it by hand.
+
+  A LaunchDaemon (system domain) starts at boot with nobody logged in; UserName makes it
+  run as the user's own account, not root, so it reads the same ~/nexus folders and KIS
+  key folder as a run from the terminal. The server reads .env from the repo root itself
+  (python-dotenv), so no secret is in this file.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@LABEL@</string>
+
+    <key>UserName</key>
+    <string>@USER@</string>
+
+    <key>WorkingDirectory</key>
+    <string>@REPO@/src</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@REPO@/.venv/bin/python</string>
+        <string>-m</string>
+        <string>server</string>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@HOME@</string>
+        <key>USER</key>
+        <string>@USER@</string>
+        <key>LOGNAME</key>
+        <string>@USER@</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>LANG</key>
+        <string>en_US.UTF-8</string>
+        <key>LC_ALL</key>
+        <string>en_US.UTF-8</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+        <key>PYTHONIOENCODING</key>
+        <string>utf-8</string>
+    </dict>
+
+    <!-- Start at boot (and when installed); start again whenever the process ends,
+         but not more often than every 30 seconds. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <!-- A stop sends SIGTERM (uvicorn ends its loops cleanly); SIGKILL after this many
+         seconds if a network call in a worker thread has not returned by then. -->
+    <key>ExitTimeOut</key>
+    <integer>30</integer>
+
+    <!-- Files the server creates are the user's alone (0077). -->
+    <key>Umask</key>
+    <integer>63</integer>
+
+    <!-- Only what is printed before logging is set up, warnings and tracebacks: the
+         server's own log is server.log in the same folder (rotated by the server). -->
+    <key>StandardOutPath</key>
+    <string>@LOG_DIR@/server.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>@LOG_DIR@/server.stderr.log</string>
+</dict>
+</plist>

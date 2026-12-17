@@ -1,0 +1,189 @@
+# 맥미니 서버 운영 (launchd · Tailscale)
+
+웹 서버(`python -m server`)를 맥미니에서 **로그인 없이, 부팅하면 자동으로** 띄우고 관리하는 방법입니다(roadmap 4-1).
+명령은 모두 맥미니의 터미널에서 **본인 계정으로** 실행합니다(`sudo`가 필요한 단계는 스크립트가 암호를 묻습니다).
+
+전제(이미 해 둔 것): 저장소 `~/nexus/prod`, 가상환경 `~/nexus/prod/.venv`, 데이터 `~/nexus/data`,
+로그 `~/nexus/logs`, KIS 키 `~/.config/nexus-trading/kis`, 저장소 루트의 `.env`(`NEXUS_*_DIR`, `NEXUS_WEB_PASSWORD` 등),
+`web/dist` 빌드, 터미널에서 직접 띄웠을 때 노트북에서 접속되는 것까지 확인.
+
+| 파일 | 역할 |
+|---|---|
+| `com.nexus-trading.server.plist.template` | LaunchDaemon 틀. 직접 고치거나 설치하지 않습니다 |
+| `install.sh` | 설치 · 제거 · 상태 · 재시작 (`install` / `uninstall` / `status` / `restart` / `render`) |
+| `deploy.sh` | 업데이트: `git pull` → `pip install` → 웹 빌드 → 재시작 |
+
+> 이 스크립트들은 Windows 개발 PC에서 launchd로 실행해 볼 수 없어, 문법 검사와 plist 렌더링 테스트까지만 확인된 상태입니다.
+> 처음 설치할 때 아래 순서대로 하나씩 실행하면서 결과를 확인해 주세요.
+
+---
+
+## 1. 설치
+
+```sh
+# 1) 터미널에서 직접 띄운 서버가 있으면 먼저 끕니다 (Ctrl+C). 포트 8765를 쓰고 있으면 설치가 멈춥니다.
+
+# 2) 설치 — plist를 만들어 /Library/LaunchDaemons/에 넣고 서버를 시작합니다.
+cd ~/nexus/prod
+deploy/macos/install.sh install
+
+# 3) 확인
+deploy/macos/install.sh status
+curl -s http://127.0.0.1:8765/api/health        # {"ok":true,"loaded":...}
+```
+
+`install.sh`가 하는 일:
+
+- 실행 계정(지금 로그인한 계정), 홈 폴더, 저장소 경로, 로그 폴더(`paths.py`가 `.env`에서 읽은 `NEXUS_LOG_DIR`)를 알아내
+  틀을 채웁니다. **plist를 손으로 고칠 필요가 없습니다.**
+- `plutil -lint`로 검사한 뒤 `/Library/LaunchDaemons/com.nexus-trading.server.plist`(root 소유, 644)로 설치하고
+  `launchctl bootstrap system`으로 등록합니다. 이미 설치돼 있으면 내리고 다시 올립니다(여러 번 실행해도 됩니다).
+- 30초 안에 `/api/health`가 응답하는지 확인합니다.
+
+설치된 서비스의 동작:
+
+- **LaunchDaemon**(시스템 영역)이라 부팅하면 아무도 로그인하지 않아도 시작합니다. `UserName`이 본인 계정이라
+  root가 아니라 본인 권한으로 돌고, 터미널에서 띄울 때와 같은 `~/nexus` 폴더와 KIS 키를 씁니다.
+- 프로세스가 죽으면 launchd가 다시 띄웁니다(`KeepAlive`, 최소 30초 간격 `ThrottleInterval`).
+- 비밀번호 · API 키는 plist에 없습니다. 서버가 저장소 루트의 `.env`를 직접 읽습니다. **`.env`를 바꾼 뒤에는
+  `deploy/macos/install.sh restart`** 로 다시 시작해야 반영됩니다.
+- 매분 :00에 시세를 갱신하고(접속자가 없어도), **매일 04:30에** `portfolio.db` · `custom_settings.json` ·
+  `app_settings.json`을 `~/nexus/data/archive/auto_<시각>/`에 백업합니다(최근 7개 보관, 수동 백업 폴더는 지우지 않음).
+  서버를 시작할 때는 가장 새 백업이 24시간보다 오래됐을 때만 하나 만듭니다. `dart.db`(약 110 MB)는 백업하지 않습니다.
+  이 백업은 **같은 디스크 안의 사본**입니다 — 디스크 고장에 대비하려면 Time Machine이나 외부 복사가 따로 필요합니다.
+
+## 2. 전원 설정 (`pmset`)
+
+서버가 잠들지 않고, 정전 뒤 전기가 돌아오면 스스로 켜지게 합니다.
+
+```sh
+sudo pmset -a sleep 0 disksleep 0      # 시스템 · 디스크 잠자기 끔 (화면은 꺼져도 됩니다)
+sudo pmset -a autorestart 1            # 정전 후 전원이 돌아오면 자동으로 켜짐
+sudo pmset -a womp 1                   # 네트워크 접근 시 깨우기
+sudo pmset -a powernap 0               # (선택) Power Nap 끔
+
+pmset -g                               # 확인: sleep 0, autorestart 1, womp 1
+```
+
+- 시스템 설정 > 에너지(에너지 절약)의 "정전 후 자동으로 시작", "네트워크 접근 시 깨우기"와 같은 설정입니다.
+- **FileVault는 꺼 둡니다**(결정 사항). 켜져 있으면 재부팅 후 디스크 잠금 해제 화면에서 멈춰 서버가 뜨지 않습니다.
+  확인: `fdesetup status` → `FileVault is Off.`
+- macOS 자동 업데이트가 밤에 재부팅해도 서버는 부팅과 함께 다시 뜹니다.
+
+## 3. Tailscale
+
+서버는 `127.0.0.1:8765`만 듣고, Tailscale이 그 앞에서 HTTPS로 내 기기들에게만 열어 줍니다(포트 포워딩 · Funnel 없음).
+
+### 3-1. `tailscale serve` 고정
+
+```sh
+tailscale serve --bg 8765              # 백그라운드로 계속 유지 (재부팅 후에도 자동 복구)
+tailscale serve status                 # https://<맥미니이름>.<tailnet>.ts.net → http://127.0.0.1:8765 인지 확인
+```
+
+- `--bg`로 설정한 serve는 끌 때까지 유지되고, 재부팅하거나 Tailscale을 다시 시작해도 자동으로 이어집니다
+  (Tailscale 문서 "Tailscale Serve"). `--bg` 없이 실행한 것은 터미널을 닫으면 끝납니다.
+- 끄기: `tailscale serve reset`(전체 초기화) 또는 `tailscale serve --https=443 off`.
+- `.env`에 `NEXUS_WEB_SECURE_COOKIE=1`을 두면 로그인 쿠키가 HTTPS에서만 전송됩니다(권장).
+- 노트북에서 확인: `curl -s https://<맥미니이름>.<tailnet>.ts.net/api/health`
+
+### 3-2. 로그인 없이 Tailscale이 떠야 합니다 — 설치 종류 확인
+
+서버는 로그인 없이 뜨지만, **Tailscale도 로그인 없이 떠야** 재부팅 직후 노트북에서 접속됩니다. macOS용 Tailscale은
+세 종류이고, Tailscale 문서(kb/1065 "macOS variants")의 표는 이렇게 적고 있습니다.
+
+| 종류 | 로그인 전 실행 | `tailscale` 명령 위치 |
+|---|---|---|
+| Mac App Store 앱 | **안 됨**(샌드박스) | `/Applications/Tailscale.app/Contents/MacOS/Tailscale` |
+| Standalone 앱(tailscale.com에서 받은 pkg) | **안 됨** | 앱 설정 > CLI integration에서 설치 → `/usr/local/bin/tailscale` |
+| 오픈소스 `tailscaled`(CLI만) | **됨** | Homebrew 설치 시 `tailscale` |
+
+즉 앱(두 종류 모두)을 쓰고 있다면 **재부팅 뒤 누군가 맥미니에 로그인하기 전까지는 Tailscale이 꺼져 있어** 접속이 안 됩니다.
+선택지는 둘입니다.
+
+**(가) 자동 로그인 + 지금 쓰는 앱 유지** — 가장 간단합니다. 시스템 설정 > 사용자 및 그룹 > "다음 사용자로 자동 로그인"에
+본인 계정을 지정하고(FileVault가 꺼져 있어야 선택 가능), Tailscale 앱의 "로그인 시 실행"을 켭니다. 부팅 → 자동 로그인 →
+Tailscale 시작. 단점: 맥미니 앞에 앉은 사람은 암호 없이 로그인된 화면을 보게 됩니다(화면 잠금을 짧게 설정해 두면 완화).
+
+**(나) 오픈소스 `tailscaled`로 교체** — 진짜로 로그인 없이 뜹니다. Tailscale 문서는 이 종류를 "숙련된 macOS 관리자의
+무인 설치에만 권장"한다고 적고, 자동 업데이트와 GUI가 없으며 "테스트가 덜 됐다"고 합니다.
+
+```sh
+# 기존 앱 제거: Tailscale.app 삭제 → 휴지통 비우기 → 재부팅 (문서가 종류를 바꿀 때 안내하는 절차)
+brew install --formula tailscale
+sudo brew services start tailscale     # 시스템 데몬으로 등록 (부팅 시 시작)
+sudo tailscale up                      # 브라우저로 인증
+sudo tailscale set --operator=$USER    # 이후 sudo 없이 tailscale 명령 사용
+tailscale serve --bg 8765
+tailscale serve status
+```
+
+- 이 종류는 MagicDNS가 동작은 하지만 맥미니 자신의 DNS 설정은 바꾸지 않습니다(위키 "Tailscaled on macOS").
+  노트북에서 맥미니로 들어오는 접속에는 영향이 없습니다.
+- 기기가 바뀐 것으로 등록되면 `ts.net` 주소(기기 이름)가 달라질 수 있으니, 관리 콘솔에서 이름을 확인하고
+  옛 기기는 지웁니다. 키 만료(기본 180일)가 오면 접속이 끊기므로 관리 콘솔에서 이 기기의 "Disable key expiry"를
+  켜 두는 것이 좋습니다.
+
+> 확인하지 못한 것: 앱과 `tailscaled`를 함께 설치했을 때의 동작, 앱에서 `tailscaled`로 바꾸는 공식 절차는 문서에
+> 명시돼 있지 않습니다(위 제거 절차는 App Store ↔ Standalone 전환용 안내입니다). 또 이 절차는 이 맥미니에서
+> 실행해 본 것이 아닙니다. 먼저 (가)로 운영하고, 자동 로그인이 꺼림칙하면 (나)로 옮기는 것을 권합니다.
+
+**어느 쪽이든 마지막에 꼭 재부팅 시험을 합니다**: 맥미니를 재시동하고 **로그인하지 않은 채**(가의 경우 자동 로그인에 맡긴 채)
+2~3분 뒤 노트북에서 `https://<맥미니이름>.<tailnet>.ts.net`이 열리는지 확인합니다.
+
+## 4. 상태 · 로그 보기
+
+```sh
+deploy/macos/install.sh status                         # launchd 상태(state, pid, 마지막 종료 코드)와 /api/health
+launchctl print system/com.nexus-trading.server        # 자세히
+
+tail -f ~/nexus/logs/server.log                        # 서버 로그 (5 MB마다 교체, 5개 보관)
+tail -n 50 ~/nexus/logs/server.stderr.log              # 시작 실패 · 경고 · 예외 (launchd가 받는 출력)
+ls -lt ~/nexus/data/archive | head                     # 자동 백업
+```
+
+- `state = running`과 `pid`가 보이면 정상입니다. `last exit code`가 0이 아니고 `runs`가 계속 늘면
+  시작하자마자 죽는 것이니 `server.stderr.log`를 봅니다.
+- `server.stdout.log` / `server.stderr.log`는 자동으로 잘리지 않습니다. 평소에는 거의 쌓이지 않지만,
+  커졌으면 `: > ~/nexus/logs/server.stderr.log`로 비웁니다.
+
+## 5. 업데이트
+
+Windows PC에서 `master`에 push한 뒤 맥미니에서:
+
+```sh
+cd ~/nexus/prod
+deploy/macos/deploy.sh            # git pull --ff-only → pip install → npm ci && npm run build → 재시작
+deploy/macos/deploy.sh --test     # 재시작 전에 서버 쪽 테스트(pytest -m "not ui")까지
+```
+
+- 어느 단계든 실패하면 거기서 멈추고 **재시작하지 않습니다**. 돌고 있던 서버는 그대로 계속 돕니다.
+- `--test`는 `requirements-dev.txt`가 설치돼 있어야 합니다(`.venv/bin/python -m pip install -r requirements-dev.txt`).
+- `deploy/macos/`의 틀이 바뀐 업데이트라면 `deploy/macos/install.sh install`을 한 번 더 실행합니다(다시 설치).
+- 재시작 중 10~30초쯤 접속이 끊기고, 브라우저는 자동으로 다시 연결합니다. `.env`에 `NEXUS_WEB_SECRET`이 없으면
+  재시작할 때마다 로그인이 풀리니 값을 정해 둡니다.
+
+## 6. 제거
+
+```sh
+deploy/macos/install.sh uninstall      # 서버를 멈추고 plist 삭제. 데이터 · 로그 · 저장소는 그대로
+tailscale serve reset                  # (원하면) serve 설정도 제거
+```
+
+## 7. 문제 해결
+
+| 증상 | 확인 · 조치 |
+|---|---|
+| `install`이 "port 8765 is in use"로 멈춤 | 터미널에서 띄운 서버가 남아 있음 → 그 터미널에서 Ctrl+C. 무엇이 쓰는지: `lsof -nP -iTCP:8765 -sTCP:LISTEN` |
+| `status`에서 `runs`가 계속 늘고 응답 없음 | `tail -n 50 ~/nexus/logs/server.stderr.log`. 흔한 원인: `.env` 오타(`NEXUS_*_DIR`가 가리키는 변수가 없으면 시작을 멈춤), 가상환경에 패키지 누락(`.venv/bin/python -m pip install -r requirements.txt`) |
+| 로그인 화면에서 비밀번호가 안 먹힘 | `.env`의 `NEXUS_WEB_PASSWORD` 확인 → `install.sh restart`. 설정이 없으면 아무도 로그인할 수 없음(`server.log`에 경고) |
+| 맥미니에서는 되는데 노트북에서 안 열림 | `tailscale status`(맥미니가 online인지), `tailscale serve status`(8765로 연결돼 있는지). 재부팅 직후라면 3-2(로그인 전에는 Tailscale 앱이 꺼져 있음) |
+| 화면은 뜨는데 시세가 비어 있음 | `server.log`에서 KIS · Naver 오류 확인. KIS 키 폴더(`~/.config/nexus-trading/kis`)와 권한(`chmod 600 kis_*.txt`) |
+| "Operation not permitted"로 파일을 못 읽음 | 데이터를 `~/Documents` · `~/Desktop` · `~/Downloads` · iCloud 폴더에 두면 macOS 개인정보 보호(TCC)가 백그라운드 프로세스를 막습니다. `~/nexus`처럼 홈 바로 아래에 둡니다 |
+| 재부팅 후 서버가 안 뜸 | `fdesetup status`(FileVault가 켜져 있으면 잠금 해제 전에는 뜨지 않음), `ls -l /Library/LaunchDaemons/com.nexus-trading.server.plist`(root:wheel, 644인지), `launchctl print-disabled system \| grep nexus`(disabled면 `sudo launchctl enable system/com.nexus-trading.server` 후 재설치) |
+| 저장소 폴더를 옮겼거나 계정 이름을 바꿈 | plist에 옛 경로가 들어 있음 → 새 위치에서 `deploy/macos/install.sh install` |
+| 직접 띄워서 오류를 보고 싶음 | `install.sh uninstall` 후 `cd ~/nexus/prod/src && ../.venv/bin/python -m server`. 끝나면 다시 `install` |
+
+멈출 때의 동작: launchd가 SIGTERM을 보내면 서버(uvicorn)는 분 단위 갱신 · 백업 루프를 취소하고 끝냅니다. 그때 진행 중이던
+네트워크 호출이 30초(`ExitTimeOut`) 안에 끝나지 않으면 launchd가 강제 종료합니다. 백업은 임시 폴더에 만든 뒤 이름을
+바꾸므로 도중에 꺼져도 반쯤 쓴 백업이 남지 않습니다.
