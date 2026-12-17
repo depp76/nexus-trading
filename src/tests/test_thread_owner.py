@@ -85,7 +85,7 @@ class TestSignalSlotArity(unittest.TestCase):
         got = []
         t = SingleStockFetchThread("KOSPI", "005930")
         t.finished.connect(lambda r, e, tk: got.append((r, e, tk)))
-        with patch("threads.universe_threads.fetch_single_stock", return_value=({"ticker": "005930"}, None)):
+        with patch("services.universe.fetch_single_stock", return_value=({"ticker": "005930"}, None)):
             t.run()
         self.assertEqual(got, [({"ticker": "005930"}, "", "005930")])
 

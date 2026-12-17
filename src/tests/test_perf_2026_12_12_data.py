@@ -260,7 +260,7 @@ class TestIndexMembersAtOnce(unittest.TestCase):
         got = {}
         t = ut.IndexMembersThread(["NASDAQ 100", "S&P500"])
         t.finished_all.connect(got.update)
-        with patch.object(ut, "fetch_index_members", side_effect=members):
+        with patch("services.universe.fetch_index_members", side_effect=members):
             t.run()
         self.assertEqual(got, {"NASDAQ 100": [{"ticker": "AAPL"}], "S&P500": []})
 
@@ -351,7 +351,7 @@ class TestLightweightTickAtOnce(unittest.TestCase):
         def pulse(rows):
             next(r for r in rows if r["ticker"] == "^KS11")["pulse"] = {"part": 1}
             raise RuntimeError("bug")
-        with self.assertLogs("threads.universe_threads", "WARNING") as logs:
+        with self.assertLogs("services.universe", "WARNING") as logs:
             got = self._run(_lightweight_rows(), attach_market_pulse=pulse)
         self.assertNotIn("error", got)
         self.assertEqual({r["ticker"]: r for r in got["data"]}["^KS11"]["pulse"], {"part": 1})

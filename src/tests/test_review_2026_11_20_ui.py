@@ -105,7 +105,7 @@ class TestThreadsAlwaysEmit(unittest.TestCase):
         from threads.universe_threads import SingleStockFetchThread
         t, got = SingleStockFetchThread("KOSPI", "005930"), []
         t.finished.connect(lambda *a: got.append(a))
-        with patch("threads.universe_threads.fetch_single_stock", side_effect=ValueError("boom")):
+        with patch("services.universe.fetch_single_stock", side_effect=ValueError("boom")):
             t.run()
         self.assertEqual(got, [(None, "boom", "005930")])
 

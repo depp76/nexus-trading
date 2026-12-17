@@ -204,6 +204,13 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   and labels that are `tr()` constants stay with their screen (`tests/test_review_2026_12_04_gemini.py` checks
   all three rules). `ui/dart_financials_model.py` and `ui/index_valuation.py` are Qt-free too but no portfolio maths,
   and no worker uses them: they stay in `ui/`.
+- **`src/services/`** (since 2026-12-17, web migration step 1, roadmap 4-1): the app's work without Qt, shared by
+  the desktop threads and the coming FastAPI server (the desktop app is to be removed once every screen is on the
+  web). `universe.py` holds what `threads/universe_threads.py` did (`load_universe`, `index_members`,
+  `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`); progress goes through plain callbacks, and the
+  thread there only calls the function and emits its result. Like the thread modules it imports data access from
+  `data_fetcher` only, and nothing from PyQt, matplotlib, `ui` or `threads` (`tests/test_services_qt_free.py`). Move a
+  thread's `run()` body here when its screen goes to the web; patch targets in tests follow the code.
 - **`src/threads/`**: every network call the UI triggers runs in a `QThread` subclass here
   (`AllDataFetchThread`, `IndexMembersThread` (a switched-off market's members for the index PER / PBR, docs/ui.md 8.131), `UniverseLightweightFetchThread`, `PositionPriceFetchThread`,
   `RealtimePriceThread`, `KisCashThread` (Total Asset's cash check after History's KIS 조회 (8.66): deposit + CMA balance, the account's rights and
