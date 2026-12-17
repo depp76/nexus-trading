@@ -133,7 +133,11 @@ class TestRoutes(unittest.TestCase):
         self.assertIn(COOKIE, r.cookies)
 
     def test_health_needs_no_login(self):
-        self.assertEqual(self.client.get("/api/health").json(), {"ok": True, "loaded": True, "version": 4})
+        # The error text and the retry status too since 2026-12-17 (a boot before the network).
+        self.assertEqual(self.client.get("/api/health").json(), {
+            "ok": True, "loaded": True, "version": 4, "error": "",
+            "retry": {"waiting_for_network": False, "waiting_since": None, "failures": 0, "failed_parts": [],
+                      "network_down": False, "next_retry_at": None}})
 
     def test_universe_needs_the_login_and_gives_plain_json(self):
         self.assertEqual(self.client.get("/api/universe").status_code, 401)
@@ -162,7 +166,7 @@ class TestRoutes(unittest.TestCase):
                 ws.receive_json()
         self._login()
         with self.client.websocket_connect("/ws") as ws:
-            self.assertEqual(ws.receive_json(), {"type": "universe", "version": 4, "error": ""})
+            self.assertEqual(ws.receive_json(), {"type": "universe", "version": 4, "error": "", "status": ""})
 
 
 class TestServerLayer(unittest.TestCase):

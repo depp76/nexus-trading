@@ -54,6 +54,8 @@ from data.flows import fetch_investor_trend
 from data.listing import _get_listing_with_norm, kr_markets_of
 
 from data.market_pulse import attach_market_pulse
+# The web server's retry after a time without the network (services.network).
+from data.recovery import forget_network_failures
 from data.history import (
     COMBINED_BARS_FROM, get_historical_data, get_valuation_history, kis_history_fallback, krx_fallback_codes,
 )

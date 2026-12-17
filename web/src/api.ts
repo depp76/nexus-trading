@@ -34,6 +34,16 @@ export type Row = Record<string, unknown> & {
   changes?: Changes;
 };
 
+/** The server's start and retries (server/state.py retry_status). */
+export interface RetryStatus {
+  waiting_for_network: boolean;
+  waiting_since: string | null;
+  failures: number;
+  failed_parts: string[];
+  network_down: boolean;
+  next_retry_at: string | null;
+}
+
 export interface Universe {
   rows: Row[];
   version: number;
@@ -42,6 +52,7 @@ export interface Universe {
   error: string;
   markets: string[];
   progress: Record<string, [number, number]>;
+  retry?: RetryStatus;
 }
 
 export interface ChartLine { key: string; label: string; dates: string[]; values: (number | null)[]; style: string }
@@ -58,7 +69,7 @@ export interface StockChart {
 }
 
 export const api = {
-  health: () => call<{ ok: boolean; loaded: boolean; version: number }>("/api/health"),
+  health: () => call<{ ok: boolean; loaded: boolean; version: number; error: string; retry: RetryStatus }>("/api/health"),
   login: (password: string) =>
     call<{ ok: boolean }>("/api/login", {
       method: "POST",
@@ -73,11 +84,13 @@ export const api = {
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),
 };
 
-/** Calls `onNotice` with the version and the error text of every {"type": "universe", "version": n,
- *  "error": text} the server pushes (at the connect, and when either changes); reconnects after a drop. A refused session -- the server's close code 4401, or a 401 from /api/session when
+/** Calls `onNotice` with the version, the error text and the status of every {"type": "universe",
+ *  "version": n, "error": text, "status": text} the server pushes (at the connect, and when one
+ *  changes; the status changes with the network wait and every retry); reconnects after a drop. A refused session -- the server's close code 4401, or a 401 from /api/session when
  *  the connection dropped without one (a proxy answering the handshake itself) -- calls `onDenied`
  *  and ends the reconnecting. Returns the function that stops it. */
-export function watchUniverse(onNotice: (version: number, error: string) => void, onDenied: () => void): () => void {
+export function watchUniverse(onNotice: (version: number, error: string, status: string) => void,
+                              onDenied: () => void): () => void {
   let socket: WebSocket | null = null;
   let stopped = false;
   let retry: number | undefined;
@@ -86,7 +99,7 @@ export function watchUniverse(onNotice: (version: number, error: string) => void
     socket = new WebSocket(`${proto}://${location.host}/ws`);
     socket.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
-      if (msg.type === "universe") onNotice(msg.version, msg.error ?? "");
+      if (msg.type === "universe") onNotice(msg.version, msg.error ?? "", msg.status ?? "");
     };
     socket.onclose = (ev) => {
       if (stopped) return;

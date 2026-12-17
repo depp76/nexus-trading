@@ -31,12 +31,15 @@ afterEach(() => {
 
 describe("watchUniverse", () => {
   it("passes the versions on", () => {
-    const seen: [number, string][] = [];
-    watchUniverse((v, error) => seen.push([v, error]), () => {});
+    const seen: [number, string, string][] = [];
+    watchUniverse((v, error, status) => seen.push([v, error, status]), () => {});
     expect(FakeSocket.made[0].url).toBe("wss://nexus.test/ws");
     FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "universe", version: 7, error: "" }) });
     FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "universe", version: 7, error: "no quotes" }) });
-    expect(seen).toEqual([[7, ""], [7, "no quotes"]]);
+    // The retry status since 2026-12-17 (a server started before the network).
+    FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "universe", version: 7, error: "no quotes",
+      status: "retry 2 2026-12-17T07:01:30" }) });
+    expect(seen).toEqual([[7, "", ""], [7, "no quotes", ""], [7, "no quotes", "retry 2 2026-12-17T07:01:30"]]);
   });
 
   it("stops at the server's 4401 without asking again", async () => {

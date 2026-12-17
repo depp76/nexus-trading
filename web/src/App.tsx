@@ -5,6 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { api, LoginRequired, watchUniverse, type Row, type Universe } from "./api";
 import { createGate } from "./requests";
 import UniverseTable from "./universe/UniverseTable";
+import { retryText } from "./universe/retry";
 // The chart (ECharts) is loaded the first time a chart opens, not with the table.
 const MaChart = lazy(() => import("./chart/MaChart"));
 
@@ -55,8 +56,10 @@ export default function App() {
   // (requests.ts): a GET still under way when the user logged out brought the table back,
   // and a slow answer could put older rows over newer ones.
   const gate = useRef(createGate()).current;
-  // The version and the server's error text of the rows shown; null: fetch at the next notice.
-  const shown = useRef<{ version: number; error: string } | null>(null);
+  // The version, the server's error text and its retry status of the rows shown; null: fetch at the next notice.
+  const shown = useRef<{ version: number; error: string; status: string } | null>(null);
+  // The notice's status as last heard: the answer to the GET it caused is shown under it.
+  const heardStatus = useRef("");
 
   const signOut = useCallback(() => {
     gate.reset();
@@ -73,7 +76,7 @@ export default function App() {
     try {
       const got = await api.universe();
       if (!ticket.take()) return;
-      shown.current = { version: got.version, error: got.error };
+      shown.current = { version: got.version, error: got.error, status: heardStatus.current };
       setData(got);
       setLoadError("");
       setFailures(0);
@@ -99,9 +102,12 @@ export default function App() {
 
   useEffect(() => {
     if (!authed) return;
-    // A failure or a recovery changes the error text without new rows: fetch for that too.
-    return watchUniverse((version, error) => {
-      if (shown.current?.version !== version || shown.current.error !== error) void load();
+    // A failure, a recovery or a retry changes the error text or the status without new rows: fetch for those too.
+    return watchUniverse((version, error, status) => {
+      heardStatus.current = status;
+      if (shown.current?.version !== version || shown.current.error !== error || shown.current.status !== status) {
+        void load();
+      }
     }, signOut);
   }, [authed, load, signOut]);
 
@@ -129,6 +135,7 @@ export default function App() {
   if (!authed) return <Login onDone={() => void load()} />;
 
   const stocks = data?.rows.filter((r) => !r.is_index).length ?? 0;
+  const retry = retryText(data?.retry);
   return (
     <div className="app">
       <header className="app-header">
@@ -151,7 +158,7 @@ export default function App() {
       </div>
       {data && !data.loaded ? (
         <div className="center">
-          {data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다..."}
+          {retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
         </div>
       ) : (
         <UniverseTable rows={data?.rows ?? []} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={setChartRow} />
@@ -159,7 +166,8 @@ export default function App() {
       <footer className="footer">
         <span>종목 {stocks.toLocaleString()}개</span>
         <span>최근 갱신 {timeText(data?.updated_at ?? null)}</span>
-        {data?.error && <span className="footer-error">{data.error}</span>}
+        {retry ? <span className="footer-error">{retry}</span>
+          : data?.error && <span className="footer-error">{data.error}</span>}
         {loadError && <span className="footer-error">서버 연결 끊김 ({loadError})</span>}
         <span className="spacer" />
         <span className="muted">행을 두 번 누르면 MA 차트</span>
