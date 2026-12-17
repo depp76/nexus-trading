@@ -1,6 +1,7 @@
 """tests/test_dashboard_indicators.py — the Dashboard indicators of docs/ui.md
 8.110: institutional flows, index PBRs, the KR 3Y yield, the dollar index and
 the S&P 500 equal-weight gap, and the routing of their Yahoo symbols."""
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -76,6 +77,7 @@ class TestYahooRouting(unittest.TestCase):
         self.assertEqual(got, {"DX-Y.NYB": 104.7, "BRK.B": 500.0})
 
 
+@pytest.mark.ui
 class TestDashboardTooltips(unittest.TestCase):
 
     def setUp(self):
@@ -98,6 +100,7 @@ class TestDashboardTooltips(unittest.TestCase):
         self.assertEqual(cells["DX-Y.NYB"][0].text(), "104.68")
 
 
+@pytest.mark.ui
 class TestUniverseHandsThePbr(unittest.TestCase):
 
     def test_index_rows_carry_the_pbr(self):

@@ -3,6 +3,7 @@ dialog fixes: the app-wide exception hooks (main.py), the AI report's HTML
 escaping, the MA chart's wheel-zoom floor and index price decimals, the signal
 condition bounds' text, the cash check's unticked rows, the bond Y-zoom
 without data and the DART read parked past its dialog. Synthetic data only."""
+import pytest
 import logging
 import sys
 import threading
@@ -99,6 +100,7 @@ class TestStockReportHtml(unittest.TestCase):
         out = report_html("**밸류**: PER<10 이고 ROE>15% 인 종목\n다음 줄 & 끝")
         self.assertEqual(out, "<b>밸류</b>: PER&lt;10 이고 ROE&gt;15% 인 종목<br>다음 줄 &amp; 끝")
 
+    @pytest.mark.ui
     def test_shown_text_keeps_the_comparison(self):
         from PyQt6.QtWidgets import QTextEdit
         from ui.dialogs.stock_report import report_html
@@ -107,6 +109,7 @@ class TestStockReportHtml(unittest.TestCase):
         self.assertEqual(edit.toPlainText(), "PER<10 ... ROE>15%")
 
 
+@pytest.mark.ui
 class TestWheelZoomFloor(unittest.TestCase):
     """3. Wheel zoom stops at a few bars and follows event.step."""
 
@@ -162,6 +165,7 @@ def _scaled(level):
     return df.with_columns(pl.col("Close") * k)
 
 
+@pytest.mark.ui
 class TestIndexPriceDecimals(unittest.TestCase):
     """4. An index below 1,000 (the dollar index) keeps two decimals."""
 
@@ -181,6 +185,7 @@ class TestIndexPriceDecimals(unittest.TestCase):
         self.assertEqual(d._fmt_price(95.165), "95")
 
 
+@pytest.mark.ui
 class TestSignalBoundText(unittest.TestCase):
     """5. Saved bounds are written back without scientific notation and
     read back unchanged."""
@@ -205,6 +210,7 @@ class TestSignalBoundText(unittest.TestCase):
         self.assertEqual(out["tper"], [12.0, 1234567.0])
 
 
+@pytest.mark.ui
 class TestCashCheckLeft(unittest.TestCase):
     """6. An unticked row identical to a ticked one is still left over."""
 
@@ -218,6 +224,7 @@ class TestCashCheckLeft(unittest.TestCase):
         self.assertEqual(len(dlg.chosen()) + len(dlg.left()), 3)
 
 
+@pytest.mark.ui
 class TestBondZoomWithoutData(unittest.TestCase):
     """7. No Y-zoom buttons without data; a call to _zoom_y does not raise;
     a load with no frame never opens the dialog."""
@@ -255,6 +262,7 @@ class TestBondZoomWithoutData(unittest.TestCase):
             warn.assert_called_once()
 
 
+@pytest.mark.ui
 class TestFinancialsReadParked(unittest.TestCase):
     """8. A DART read still running when its dialog closes is kept referenced
     until it ends."""

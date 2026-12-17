@@ -3,6 +3,7 @@
 "no total valued at cost before the first quotes" part went with the total
 History sent to Total Assets (2026-12-04, docs/ui.md 8.66). #1 (the D+2
 deposit) is in test_review_2026_11_20_history.TestDepositUnreadable."""
+import pytest
 import os
 import unittest
 
@@ -12,6 +13,9 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 import trade_db  # noqa: E402
 from tests.test_review_2026_11_20_history import _TabMixin, lot  # noqa: E402
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 app = QApplication.instance() or QApplication([])
 

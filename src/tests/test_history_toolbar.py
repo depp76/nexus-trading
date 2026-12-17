@@ -2,11 +2,15 @@
 (user direction 2026-11-16, modelled on Trading Universe; docs/ui.md 8.17):
 live search over open and closed rows, three cycle buttons, one shared
 button width, and the stock trade history moved to the right-click menu."""
+import pytest
 import datetime as dt
 import unittest
 from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 app = QApplication.instance() or QApplication([])
 

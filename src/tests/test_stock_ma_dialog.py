@@ -3,6 +3,7 @@ Redesign" (2026-09-19): PROFIT/LOSS volume, accent MA ramp, right-edge value
 labels instead of a legend, independent series toggles (2026-10-15), period
 buttons, panel toggles and the shared crosshair with on-chart value and date
 badges. Synthetic data only."""
+import pytest
 import unittest
 from datetime import date, timedelta
 
@@ -60,6 +61,7 @@ def _show(d, keys):
         d._set_series(key, key in keys)
 
 
+@pytest.mark.ui
 class TestStockChart(unittest.TestCase):
 
     @classmethod
@@ -442,6 +444,7 @@ class TestStockChart(unittest.TestCase):
         d.render(pm)
 
 
+@pytest.mark.ui
 class TestInvestorTableFitsItsNumbers(unittest.TestCase):
 
     def test_columns_are_wide_enough_for_share_counts(self):
@@ -461,6 +464,7 @@ class TestInvestorTableFitsItsNumbers(unittest.TestCase):
         self.assertGreaterEqual(table.minimumWidth(), sum(needed))
 
 
+@pytest.mark.ui
 class TestWtiTitleOnTable(unittest.TestCase):
     """docs/ui.md 8.147: WTI's futures title sits just above its table (a small gap), whose top stays on the chart's."""
 
@@ -494,6 +498,7 @@ class TestWtiTitleOnTable(unittest.TestCase):
         d.close()
 
 
+@pytest.mark.ui
 class TestSimpleAndEmptyCharts(unittest.TestCase):
 
     def test_bond_yield_is_a_single_panel_without_views(self):
@@ -532,6 +537,7 @@ def _ctx(picks=None, items=None, default=""):
     return SignalContext(items=items or [], cache=cache, default_variant=default)
 
 
+@pytest.mark.ui
 class TestStrategyCheckSection(unittest.TestCase):
     """docs/ui.md 8.22 (2026-11-16): the right panel's "전략 점검" -- a
     strategy check-box menu and this stock's check under it, drawn from the generic
@@ -649,6 +655,7 @@ class TestStrategyCheckSection(unittest.TestCase):
         self.assertEqual(ctx.default_variant, "C3")
 
 
+@pytest.mark.ui
 class TestStrategyCheckKeepsItsSize(unittest.TestCase):
     """2026-11-16: picking another strategy never resizes the block (height
     from the tallest layout template, width from the widest)."""

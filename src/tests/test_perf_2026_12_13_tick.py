@@ -1,6 +1,7 @@
 """tests/test_perf_2026_12_13_tick.py -- the 60-second tick's UI-thread cost
 (review fable 2026-12-13, docs/ui.md 8.160): the Dashboard's charts and the
 Universe table's changed rows are not drawn while another tab is in front."""
+import pytest
 import copy
 import unittest
 from unittest.mock import patch
@@ -8,6 +9,9 @@ from unittest.mock import patch
 from PyQt6.QtWidgets import QApplication, QTabWidget, QWidget
 
 from tests.test_dashboard import _result
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 app = QApplication.instance() or QApplication([])
 

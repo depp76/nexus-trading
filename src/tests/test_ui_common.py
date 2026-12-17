@@ -31,7 +31,12 @@ class TestOneAppFont(unittest.TestCase):
         f = create_font()
         self.assertEqual(f.families(), FONT_FAMILIES)
         self.assertEqual(f.pointSize(), FONT_BODY)
-        self.assertEqual(f.styleName(), "Semilight")
+        if os.name == "nt":                    # Malgun Gothic Semilight on Windows (fonts.py)
+            self.assertEqual(f.styleName(), "Semilight")
+            self.assertEqual(f.weight(), QFont.Weight.Light)
+        else:                                  # Apple SD Gothic Neo has no Semilight style
+            self.assertEqual(f.styleName(), "")
+            self.assertEqual(create_font(style_name="Semilight").styleName(), "")
 
     def test_numeric_cells_use_the_same_family(self):
         from ui.history_table import ni, pi, wi

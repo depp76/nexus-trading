@@ -23,8 +23,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PY = ROOT / ".venv" / "Scripts" / "python.exe"
-RUFF = ROOT / ".venv" / "Scripts" / "ruff.exe"
+# The repo's venv: Scripts/*.exe on Windows, bin/* on macOS / Linux (the Mac mini server).
+_VENV_BIN, _EXE = (("Scripts", ".exe") if os.name == "nt" else ("bin", ""))
+PY = ROOT / ".venv" / _VENV_BIN / f"python{_EXE}"
+RUFF = ROOT / ".venv" / _VENV_BIN / f"ruff{_EXE}"
 COMMIT_RE = re.compile(r"\bgit\b(?:\s+-\S+(?:\s+\S+)?)*\s+commit(?![-\w])")
 TAIL_LINES = 40
 

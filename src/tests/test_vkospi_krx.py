@@ -2,6 +2,7 @@
 code review/codex.md P1): the right endpoint, an old cache brought up to the
 newest published session, recent empty replies asked again, and the session
 date carried to the Dashboard card."""
+import pytest
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -274,6 +275,7 @@ class TestDashboardSession(unittest.TestCase):
         cards = {c["ticker"]: c for c in market_cards([{"ticker": "VKOSPI", "price": 0, "as_of": "2026-12-08"}])}
         self.assertIsNone(cards["VKOSPI"]["as_of"])
 
+    @pytest.mark.ui
     def test_caption_and_tooltips_name_the_session(self):
         import trade_db
         trade_db.init_db()

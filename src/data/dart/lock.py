@@ -1,7 +1,7 @@
 """Inter-process lock for DART collection (docs/dart_db_plan_2026-11-26.md 6, 11-5).
 
-The lock is a file (``cache/dart/sync.lock``) created with O_EXCL and holding
-the owner's pid and start time. A second collector (app, CLI or scheduler) that
+The lock is a file (``cache/dart/sync.lock`` beside the database, see
+``lock_path_for``) created with O_EXCL and holding the owner's pid and start time. A second collector (app, CLI or scheduler) that
 finds it skips its run. A lock whose process is gone, or whose owner has not
 renewed it for ``STALE_AFTER`` seconds, is taken over (plan 8: stale-lock
 recovery). The owner renews it (``refresh``, the ``beat`` time) at most every
@@ -66,6 +66,16 @@ def pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def lock_path_for(db_path: str) -> str:
+    """The lock file of the collectors that write `db_path`: ``cache/dart/sync.lock``
+    in the database's own folder. It depends on the database alone, so every process
+    that writes one dart.db meets at one lock wherever its cache folder is (code
+    review/codex.md 2026-12-17 P0 1: the lock used to be in NEXUS_CACHE_DIR, and two
+    collectors with the same data folder but different cache folders each got one).
+    With no NEXUS_*_DIR set this is the place it always was, <repo>/cache/dart/sync.lock."""
+    return os.path.join(os.path.dirname(os.path.abspath(db_path)), "cache", "dart", "sync.lock")
 
 
 class LockLost(Exception):

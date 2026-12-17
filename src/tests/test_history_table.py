@@ -1,5 +1,6 @@
 """tests/test_history_table.py — ui.history_table cell factories and
 fill_table_rows() column layout for the Trading History grid."""
+import pytest
 import unittest
 
 from PyQt6.QtWidgets import QApplication, QTableWidget, QLabel
@@ -53,6 +54,7 @@ class TestCellFactories(unittest.TestCase):
         self.assertEqual(loading_item().text(), "조회 중")
 
 
+@pytest.mark.ui
 class TestFillTableRows(unittest.TestCase):
 
     def setUp(self):

@@ -66,7 +66,7 @@ from data.dart.client import (
     DAILY_LIMIT, DartApiError, DartBudgetExceeded, DartCancelled, DartClient, api_key_from_env, calls_today,
     is_fatal, kst_today,
 )
-from data.dart.lock import LockLost, SyncLock
+from data.dart.lock import LockLost, SyncLock, lock_path_for
 from data.dart.migrations import SchemaTooNew, connect
 from data.dart.readonly import open_readonly
 from data.dart.store import get_state, now_iso, set_state
@@ -288,7 +288,7 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
     run_id = f"{_dt.datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}"
     db_path = db_path or paths.DART_DB_FILE
     cache_dir = cache_dir or paths.DART_CACHE_DIR
-    lock_path = lock_path or os.path.join(cache_dir, "sync.lock")
+    lock_path = lock_path or lock_path_for(db_path)      # the database's lock, not the cache folder's
     today = today or _dt.date.fromisoformat(kst_today())
     key = api_key_from_env() if api_key is _KEY_FROM_ENV else api_key
 
@@ -394,7 +394,7 @@ def vacuum(db_path: str | None = None, lock_path: str | None = None) -> tuple[in
     path = db_path or paths.DART_DB_FILE
     if not os.path.exists(path):
         return None
-    lock = SyncLock(lock_path or os.path.join(paths.DART_CACHE_DIR, "sync.lock"))
+    lock = SyncLock(lock_path or lock_path_for(path))
     if not lock.acquire():
         return None
     try:

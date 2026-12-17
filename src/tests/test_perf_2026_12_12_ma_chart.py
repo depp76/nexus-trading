@@ -2,6 +2,7 @@
 from the 2026-12-12 performance reviews (codex P1, gemini P0/P1/P2): what a
 hover move, pan frame or resize used to work out again is kept per chart, and
 every result equals the one the old path gives. Synthetic data only."""
+import pytest
 import itertools
 import unittest
 from datetime import date, timedelta
@@ -22,6 +23,9 @@ from ui.dialogs.stock_ma import StockMaDialog  # noqa: E402
 from ui.dialogs.stock_ma_consts import _SERIES, _TICK_PT  # noqa: E402
 from ui.dialogs.stock_ma_helpers import volume_up  # noqa: E402
 from ui.dialogs.stock_ma_view import _MIN_VIEW_BARS  # noqa: E402
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 
 def _df(n=2600, seed=3, open_col=True, null_opens=True, ew=True, index=True):

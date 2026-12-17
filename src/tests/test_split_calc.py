@@ -2,6 +2,7 @@
 prices in both Trading History and Total Assets (docs/ui.md 8.57, 8.58):
 the price test, the KIS balance as the deciding count, the trade_splits table
 and the History tab in current shares. No network; a temporary DB."""
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -163,6 +164,7 @@ class TestStoreAndTotalAssets(TempDBMixin, unittest.TestCase):
         self.assertAlmostEqual(d["2025-10-22"]["stocks"], 10 * 66000.0)              # KIS wins
 
 
+@pytest.mark.ui
 class TestHistoryTab(TempDBMixin, unittest.TestCase):
 
     def _tab(self):
@@ -263,6 +265,7 @@ class TestHistoryTab(TempDBMixin, unittest.TestCase):
         save.assert_not_called()
 
 
+@pytest.mark.ui
 class TestPriceThreadSplitCheck(unittest.TestCase):
     """PositionPriceFetchThread._split_of: the recorded buy price against the
     buy day's close (a US close in won at that day's base rate)."""

@@ -13,6 +13,8 @@ import urllib3
 import requests
 from requests.adapters import HTTPAdapter
 
+import paths
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,22 +43,43 @@ def load_json_cache(path: str, parse=None, default=dict, *, log: logging.Logger,
         return default()
 
 
-def save_json_cache(path: str, payload, *, log: logging.Logger, what: str, ensure_ascii: bool = True) -> bool:
+def save_json_cache(path: str, payload, *, log: logging.Logger, what: str, ensure_ascii: bool = True,
+                    private: bool = False) -> bool:
     """Write `payload` to `path` atomically (a .tmp file then os.replace), the
     folder made first. A failure is logged as a warning, never raised: a cache
-    that cannot be written only costs a refetch. True when written."""
+    that cannot be written only costs a refetch. True when written.
+
+    `private` (the KIS access token): outside Windows the file is the user's alone
+    (0600) from the moment it is created, whatever the umask, and a file left
+    readable by others is replaced by one that is not (code review/codex.md
+    2026-12-17 P0 4). Windows is unchanged."""
     try:
         folder = os.path.dirname(path)
         if folder:
             os.makedirs(folder, exist_ok=True)
         tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        with _open_for_write(tmp, private and paths.POSIX_PRIVATE) as f:
             json.dump(payload, f, ensure_ascii=ensure_ascii)
         os.replace(tmp, path)
         return True
     except OSError:
         log.warning("%s cache save failed", what, exc_info=True)
         return False
+
+
+def _open_for_write(path: str, private: bool):
+    """`path` opened for writing as UTF-8 text; `private` creates it with mode 0600
+    and sets that mode on a file that was already there (O_CREAT's mode is not applied
+    to an existing file), before anything is written to it."""
+    if not private:
+        return open(path, "w", encoding="utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, "w", encoding="utf-8")
 
 
 class LazyModule:

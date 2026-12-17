@@ -1,5 +1,6 @@
 """ATR period choice, 14 or 20 sessions (docs/ui.md 8.181): both figures in a row's
 changes, the Universe toolbar combo, the column / filter / chart following it."""
+import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -66,6 +67,7 @@ def _row(ticker, rank20, rank14):
                         "atr14": {**base, "rank": rank14, "period": 14}}}
 
 
+@pytest.mark.ui
 class TestTableFollowsThePeriod(unittest.TestCase):
     def test_header_cell_and_filter(self):
         from ui.universe_columns import COL_ATR
@@ -98,6 +100,7 @@ class TestTableFollowsThePeriod(unittest.TestCase):
         self.assertIsNone(table.item(0, COL_ATR).data(Qt.ItemDataRole.UserRole))
 
 
+@pytest.mark.ui
 class TestToolbarCombo(unittest.TestCase):
     def test_combo_restores_saves_and_redraws(self):
         from PyQt6.QtWidgets import QHBoxLayout
@@ -124,6 +127,7 @@ class TestToolbarCombo(unittest.TestCase):
         tab._reload_table.assert_called_once()
 
 
+@pytest.mark.ui
 class TestChartFollowsThePeriod(unittest.TestCase):
     def _open(self, host, made):
         from ui import universe_tab
@@ -230,6 +234,7 @@ class TestReviewCodex(unittest.TestCase):
     def _open(self, host, made):
         TestChartFollowsThePeriod._open(None, host, made)
 
+    @pytest.mark.ui
     def test_4_a_failed_answer_can_be_asked_again(self):
         host, made = self._chart_host(14)
         self._open(host, made)
@@ -242,6 +247,7 @@ class TestReviewCodex(unittest.TestCase):
         self.assertEqual(len(made), 2)
         _close(dlg)
 
+    @pytest.mark.ui
     def test_5_the_loading_line_names_the_period(self):
         host, made = self._chart_host(14)
         self._open(host, made)
@@ -255,6 +261,7 @@ class TestReviewCodex(unittest.TestCase):
         self.assertEqual(dlg.chart._drawn, "ATR%(20) 불러오는 중")
         _close(dlg)
 
+    @pytest.mark.ui
     def test_6_a_saved_float_period_is_the_integer_one(self):
         from PyQt6.QtWidgets import QHBoxLayout
         from ui import universe_tab

@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import QFont, QPainter, QColor, QKeySequence
 
+import fonts
 from i18n import tr
 from ui.theme import TEXT, TEXT_FAINT, TEXT_MUTED
 from ui.colors import OK, DANGER
@@ -41,11 +42,12 @@ logger = logging.getLogger(__name__)
 # Font creation & typography
 # ---------------------------------------------------------------------------
 # One family for the whole app -- every widget, numeric table cells included,
-# and matplotlib charts (apply_matplotlib_font). The three names are the same
-# face under Qt's English/Korean family names plus the plain family as a
-# fallback (user direction 2026-09-19; the docs/ui.md 1.3 "numbers in a
-# monospace face" rule was dropped for this).
-FONT_FAMILIES = ["Malgun Gothic Semilight", "맑은 고딕 Semilight", "Malgun Gothic"]
+# and matplotlib charts (apply_matplotlib_font) (user direction 2026-09-19; the
+# docs/ui.md 1.3 "numbers in a monospace face" rule was dropped for this). Which
+# family is chosen in src/fonts.py, by operating system (2026-12-17): Malgun Gothic
+# Semilight on Windows, Apple SD Gothic Neo on macOS -- change it there, not here.
+FONT_FAMILIES = fonts.font_families()
+_FONT_WEIGHT, _FONT_STYLE_NAME = fonts.font_style()
 
 # Point-size scale. Anything not on it is a one-off to justify. Soft Slate
 # (docs/ui.md 8.16, proposal 2026-11-14): a larger title, a smaller body --
@@ -65,15 +67,21 @@ def create_font(
     weight: QFont.Weight = QFont.Weight.Normal,
     style_name: str = None,
 ) -> QFont:
-    """The app font at `size`: Malgun Gothic Semilight, or its Bold face."""
+    """The app font at `size` (fonts.py: Malgun Gothic Semilight on Windows, Apple SD
+    Gothic Neo on macOS), or its Bold face."""
     font = QFont()
     font.setFamilies(FONT_FAMILIES)
     font.setPointSize(size)
     if weight == QFont.Weight.Bold:
         font.setWeight(QFont.Weight.Bold)
     else:
-        font.setWeight(QFont.Weight.Light)
-        font.setStyleName(style_name or "Semilight")
+        font.setWeight(QFont.Weight.Light if _FONT_WEIGHT == "light" else QFont.Weight.Normal)
+        # "Semilight" (what the callers ask for) means the body face: Malgun Gothic's own
+        # style name on Windows, none on a system whose face has no such style -- Qt would
+        # otherwise pass over the family for the missing style.
+        name = _FONT_STYLE_NAME if style_name in (None, "Semilight") else style_name
+        if name:
+            font.setStyleName(name)
     return font
 
 
@@ -84,7 +92,7 @@ def apply_matplotlib_font() -> None:
     in a chart title rendered as boxes. Called once at startup."""
     from matplotlib import rcParams
     rcParams["font.family"] = FONT_FAMILIES + ["sans-serif"]
-    rcParams["axes.unicode_minus"] = False  # DejaVu's U+2212 minus is not in Malgun Gothic
+    rcParams["axes.unicode_minus"] = False  # U+2212 minus is not in Malgun Gothic / Apple SD Gothic Neo
 
 
 # ---------------------------------------------------------------------------

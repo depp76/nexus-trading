@@ -9,6 +9,7 @@ findings of review_codex.md (2026-11-18, base 5cbb2ca):
    shared SignalCache or pin old ranks (SignalCache.generation);
 4. reports finishing in the same second are kept side by side (run.write_report).
 """
+import pytest
 import tempfile
 import threading
 import time
@@ -137,6 +138,7 @@ class TestSignalCacheGeneration(unittest.TestCase):
         self.addCleanup(p.stop)
         return TestSignalButton._tab(self)
 
+    @pytest.mark.ui
     def test_universe_tab_drops_a_run_that_lands_after_a_refresh(self):
         from threads.strategy_threads import SignalPicksThread
         tab = self._universe_tab()
@@ -159,6 +161,7 @@ class TestSignalCacheGeneration(unittest.TestCase):
         self.assertIs(tab._signal_cache.get("C2"), picks)
         self.assertTrue(tab.signal_btn.isChecked())
 
+    @pytest.mark.ui
     def test_chart_calc_on_old_rows_is_not_cached(self):
         from threads.strategy_threads import SignalPicksThread
         from ui.strategy_check_section import SignalContext, StrategyCheckSection
@@ -202,6 +205,7 @@ class _FakeWindow:
 
 
 class TestRetireWhenIdle(unittest.TestCase):
+    @pytest.mark.ui
     def test_old_window_waits_for_its_worker_without_blocking_the_ui(self):
         from ui.common import retire_when_idle
         worker = _SlowWorker()

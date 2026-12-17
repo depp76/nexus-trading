@@ -10,6 +10,10 @@ yahooquery==2.4.1
 finance-datareader==0.9.202
 PyQt6==6.11.0
 requests==2.34.2
+# Imported directly (data/cache.py Retry, data/collectors/yahoo.py dateutil); were only
+# transitive pins via requests / pandas until 2026-12-17.
+urllib3==2.8.0
+python-dateutil==2.9.0.post0
 beautifulsoup4==4.15.0
 lxml==6.1.3
 python-dotenv==1.2.3

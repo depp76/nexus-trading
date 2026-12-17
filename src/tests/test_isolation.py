@@ -10,7 +10,11 @@ import paths
 
 
 def _inside_repo(path: str) -> bool:
-    return os.path.abspath(path).lower().startswith(os.path.abspath(paths.BASE_DIR).lower() + os.sep)
+    """In the repo or in one of the machine's NEXUS_*_DIR runtime folders (conftest.RUNTIME_ROOTS)."""
+    from tests.conftest import RUNTIME_ROOTS
+    low = os.path.normcase(os.path.abspath(path))
+    return any(low == os.path.normcase(r) or low.startswith(os.path.normcase(r) + os.sep)
+               for r in RUNTIME_ROOTS)
 
 
 class TestRuntimeFilesAreTemporary(unittest.TestCase):
@@ -40,11 +44,11 @@ class TestRuntimeFilesAreTemporary(unittest.TestCase):
         # `from paths import X` copies, str or Path (PR #106 review): the conftest sweep
         # leaves none of them under the repo root.
         import sys
-        from tests.conftest import _module_runtime_paths
+        from tests.conftest import RUNTIME_ROOTS, _module_runtime_paths
         import data.collectors.kis as kis
         import strategy.trend_following.snapshot as snapshot
         import ui.trend_following_tab as tft
-        left = [(getattr(m, "__name__", "?"), n) for m, n, _v in _module_runtime_paths(paths.BASE_DIR, "x")]
+        left = [(getattr(m, "__name__", "?"), n) for m, n, _v in _module_runtime_paths(RUNTIME_ROOTS, "x")]
         self.assertEqual(left, [])
         for value in (kis.KIS_TOKEN_CACHE_FILE, snapshot.SNAPSHOT_ROOT, tft.REPORTS_DIR,
                       sys.modules["data.rates"].CD91_CACHE_FILE, sys.modules["data.krx_calendar"].KRX_CALENDAR_CACHE_FILE):

@@ -1,5 +1,6 @@
 """The Dashboard tab (docs/ui.md 8.76): its figures are what Trading Universe
 and Total Asset computed, matched by ticker, each area failing on its own."""
+import pytest
 import math
 import unittest
 from unittest.mock import patch
@@ -178,6 +179,7 @@ class TestDashboardCalc(unittest.TestCase):
                         result, "2026-01-16")
         self.assertEqual(got["total_pl"], ("-1", LOSS))
 
+    @pytest.mark.ui
     def test_axis_from_january_2025_by_month(self):
         # 8.80: ticks every month from 2025-01, the year on January.
         import matplotlib.dates as mdates
@@ -197,6 +199,7 @@ class TestDashboardCalc(unittest.TestCase):
         self.assertEqual(_month_label(mdates.date2num(__import__("datetime").date(2026, 2, 1))), "02")
 
 
+@pytest.mark.ui
 class TestDashboardTab(unittest.TestCase):
 
     def setUp(self):
@@ -569,6 +572,7 @@ class TestDashboardTab(unittest.TestCase):
         self.assertEqual(again._kpi.cells["total"][0].text(), self.tab._kpi.cells["total"][0].text())
 
 
+@pytest.mark.ui
 class TestMainWindowWiring(unittest.TestCase):
 
     def test_dashboard_is_the_first_tab(self):

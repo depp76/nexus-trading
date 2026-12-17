@@ -1,6 +1,7 @@
 """DART financial DB (docs/dart_db_plan_2026-11-26.md 8): parsing, quarter
 maths, corrections, as-of queries, the client's limits and cache, and run_sync's
 lock / cancel / budget / no-key behaviour -- all on a fake OpenDART."""
+import pytest
 import datetime as dt
 import io
 import json
@@ -1673,6 +1674,7 @@ class TestUniverseOrder(_TmpMixin, unittest.TestCase):
         self.assertEqual(dsync.universe_priority(), ["005930", "000660", "247540"])
 
 
+@pytest.mark.ui
 class TestReviewCodex4(_TmpMixin, unittest.TestCase):
     """review_codex.md (2026-11-26, fourth review, base e4518f7)."""
 

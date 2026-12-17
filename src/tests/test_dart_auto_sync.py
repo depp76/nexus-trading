@@ -2,6 +2,7 @@
 docs/ui.md 8.33): the once-a-day rule, the collection status read, the
 DartSyncThread signals and cancel, DartAutoSync's start condition and label,
 and the main window stopping a running collection within 2 s when it closes."""
+import pytest
 import datetime as dt
 import os
 import subprocess
@@ -163,6 +164,7 @@ class _FakeThread(DartSyncThread):
         return self.result
 
 
+@pytest.mark.ui
 class TestAutoSync(unittest.TestCase):
     def setUp(self):
         _FakeThread.runs = []
@@ -392,6 +394,7 @@ class TestContinuousCollection(unittest.TestCase):
         self.addCleanup(lambda: [t.wait(3000) for t in s.threads()])
         return s
 
+    @pytest.mark.ui
     def test_a_run_that_got_something_is_followed_by_another(self):
         results = [SyncResult("done", "r", periods_fetched=40), SyncResult("done", "r", segments_done=3),
                    SyncResult("done", "r")]
@@ -406,6 +409,7 @@ class TestContinuousCollection(unittest.TestCase):
         finally:
             _FakeThread.result = SyncResult("done", "r", calls=7, filings_added=12)
 
+    @pytest.mark.ui
     def test_spent_limit_shows_the_status_bar_line_and_waits_for_midnight(self):
         s = self._sync(reset_ms=lambda: 200)
         s._on_done({"status": "partial", "error": "daily limit of 19000 calls reached (2026-11-26 KST)",
@@ -437,6 +441,7 @@ class TestContinuousCollection(unittest.TestCase):
         self.assertTrue(_pump(lambda: got))
         self.assertEqual((got[0]["status"], calls), ("limit", []))
 
+    @pytest.mark.ui
     def test_limit_survives_a_language_switch(self):
         old = self._sync(reset_ms=lambda: 60_000)
         old._on_done({"status": "limit", "info": dict(_INFO, calls_left=0, calls_today=19_000)})

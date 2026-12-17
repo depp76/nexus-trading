@@ -10,6 +10,7 @@
 - a second KIS deposit of the same amount on the same day is its own ledger
   row (user decision 2026-12-12, "KIS 입금은 모두 처리").
 """
+import pytest
 import datetime as dt
 import inspect
 import os
@@ -178,6 +179,7 @@ class TestSettledFactorOneStays(TempDBMixin, unittest.TestCase):
         self.assertEqual(trade_db.load_split_factors(), {"a": 1.0})
 
 
+@pytest.mark.ui
 class TestAssetResultBuiltInTheThread(unittest.TestCase):
 
     def test_the_thread_sends_the_built_result(self):
@@ -227,6 +229,7 @@ class TestAssetResultBuiltInTheThread(unittest.TestCase):
         self.assertEqual(show.call_args.args[0], {"fresh": 1})
 
 
+@pytest.mark.ui
 class TestSecondSameDeposit(TempDBMixin, unittest.TestCase):
     """The KIS check's ledger key (kind, day, amount, name) dropped a second
     deposit of the same amount on the same day without a word."""

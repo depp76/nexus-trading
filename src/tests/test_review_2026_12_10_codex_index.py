@@ -1,5 +1,6 @@
 """Regression tests for code review/codex.md of 2026-12-10, second file (docs/ui.md
 8.132): the forward EPS of Naver's annual table, and the index ratios' sums."""
+import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -66,6 +67,7 @@ class TestAnnualEps(unittest.TestCase):
         per, used = summed_ratio(members, "eps_forward", 1)
         self.assertEqual((per, used), (round(200_000 / (2761 - 982), 1), 50))
 
+    @pytest.mark.ui
     def test_the_cell_names_the_source(self):
         from ui.universe_columns import COL_FPER
         from ui.universe_table import StockTable
@@ -89,6 +91,7 @@ class TestIndexSums(unittest.TestCase):
         apply_index_valuation([index] + rows)
         return index
 
+    @pytest.mark.ui
     def test_the_comparison_is_hidden_when_it_covers_other_companies(self):
         rows = [_stock(i, eps_trailing=10.0, eps_forward=20.0) for i in range(MIN_MEMBERS)]
         self.assertEqual(self._index(rows)["per_basis"]["f_trailing"], 10.0)

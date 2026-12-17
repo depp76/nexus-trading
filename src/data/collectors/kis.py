@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone, time as dt_time
 
 import requests
 
-from paths import KIS_TOKEN_CACHE_FILE
+from paths import KIS_KEY_DIR_DEFAULT, KIS_TOKEN_CACHE_FILE
 from data.cache import PAYLOAD_ERRORS, _KIS_SESSION, load_json_cache, save_json_cache
 
 logger = logging.getLogger(__name__)
@@ -83,9 +83,16 @@ def _get_kis_keys():
         return keys
 
 
+def _kis_key_dir() -> str:
+    """The folder of kis_appkey.txt / kis_secretkey.txt / kis_account.txt: KIS_KEY_PATH,
+    else paths.KIS_KEY_DIR_DEFAULT (the Windows PC's folder there, ~/.config/nexus-trading/kis
+    elsewhere). `~` is expanded."""
+    return os.path.expanduser(os.environ.get("KIS_KEY_PATH") or KIS_KEY_DIR_DEFAULT)
+
+
 def _read_kis_keys():
     """(appkey, appsecret) from the key files; see _get_kis_keys."""
-    key_dir = os.environ.get("KIS_KEY_PATH", r"D:\Source Code\Trading MCP")
+    key_dir = _kis_key_dir()
     appkey_path = os.path.join(key_dir, "kis_appkey.txt")
     secret_path = os.path.join(key_dir, "kis_secretkey.txt")
     if not os.path.exists(appkey_path) or not os.path.exists(secret_path):
@@ -109,7 +116,7 @@ def _get_kis_account():
     to catch that — the file read itself is a few bytes and negligible overhead next
     to the network call each caller makes right after this.
     """
-    key_dir = os.environ.get("KIS_KEY_PATH", r"D:\Source Code\Trading MCP")
+    key_dir = _kis_key_dir()
     account_path = os.path.join(key_dir, "kis_account.txt")
     if not os.path.exists(account_path):
         raise FileNotFoundError(f"KIS account number file not found: {account_path}")
@@ -162,7 +169,8 @@ def _load_kis_token_cache() -> dict:
 
 
 def _save_kis_token_cache(cache: dict):
-    save_json_cache(_KIS_TOKEN_CACHE_PATH, cache, log=logger, what="KIS token", ensure_ascii=False)
+    save_json_cache(_KIS_TOKEN_CACHE_PATH, cache, log=logger, what="KIS token", ensure_ascii=False,
+                    private=True)
 
 
 def _get_kis_token():

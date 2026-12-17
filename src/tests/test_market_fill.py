@@ -1,6 +1,7 @@
 """tests/test_market_fill.py — a saved trade's blank market (docs/ui.md 8.55):
 data.listing.kr_markets_of (KRX listing -> ETF listing -> the Universe's saved
 list) and Trading History filling the blank markets after a KIS 조회."""
+import pytest
 import json
 import logging
 import unittest
@@ -47,6 +48,7 @@ class TestKrMarketsOf(unittest.TestCase):
             self.assertEqual(listing.kr_markets_of({"069500"}), {"069500": "ETF"})
 
 
+@pytest.mark.ui
 class TestHistoryFillsBlankMarkets(unittest.TestCase):
 
     def setUp(self):
@@ -96,6 +98,7 @@ class TestHistoryFillsBlankMarkets(unittest.TestCase):
         self.assertEqual(self._markets()["000660"], "KOSPI")
 
 
+@pytest.mark.ui
 class TestKisThreadLooksUpBlankMarkets(unittest.TestCase):
     def test_blank_tickers_join_the_executions_lookup(self):
         from threads.account_threads import KisAccountThread

@@ -10,7 +10,7 @@ the invariants below win.
 Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~1,470 tests, no network, ~75 s
+.\.venv\Scripts\python.exe -m pytest src\tests -q      # ~2,640 tests, no network, ~110 s
 .\.venv\Scripts\ruff.exe check src                      # pyflakes rules only (ruff.toml)
 ```
 
@@ -20,6 +20,23 @@ Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
   on every pull request and every push to `master`.
 - **Qt runs headless**: `tests/conftest.py` (since 2026-11-30) sets `QT_QPA_PLATFORM=offscreen` by default, so widgets
   can be built and driven without a display (the tests construct tabs and dialogs that way) -- but nothing can be looked at.
+- **The `ui` marker** (since 2026-12-17, registered in `tests/conftest.py`): a test that builds Qt widgets -- a tab,
+  a dialog, a table, a `FigureCanvasQTAgg` chart, any `QWidget` -- carries `@pytest.mark.ui` (on the test, on its class,
+  or `pytestmark = pytest.mark.ui` for a module where every test does). A test that only uses QtCore (`QThread`,
+  `QTimer`, signals) or draws matplotlib off-screen without Qt is not `ui`. Mark the class, not the method, when the
+  widgets are shared (`setUpClass`, a class- or module-scoped fixture), since the later tests use them too.
+  ```powershell
+  .\.venv\Scripts\python.exe -m pytest src\tests -q -m "not ui"   # Qt-widget tests left out (~1,990 tests)
+  .\.venv\Scripts\python.exe -m pytest src\tests -q -m ui         # only those (~650 tests)
+  ```
+  ```sh
+  .venv/bin/python -m pytest src/tests -q -m "not ui"            # macOS (the Mac mini server's deployment check)
+  ```
+  `-m "not ui"` is the server's deployment check, where offscreen widget geometry differs from Windows (e.g.
+  `test_strategy_tab.py::TestNothingMovesAfterARun` on macOS). It is **not** a way to get a change in: on Windows the
+  full suite, `ui` tests included, is still what section 2 means by "verified", and section 3 still holds -- a `ui`
+  test is never deleted, skipped or loosened. The markers were set on 2026-12-17 by recording, test by test, which
+  ones construct a `QWidget`; a `-m "not ui"` run built none.
 
 ## 2. What "verified" means
 
@@ -54,7 +71,10 @@ A change is verified when **all** of these hold:
   (`tests/test_isolation.py` checks all of it). **A module that gets a new runtime file adds its name there.**
   Since 2026-12-01 it also moves every `paths.*` runtime path (`.env` included) and every loaded app module's copy of one
   (an upper-case str / Path constant under the repo root outside `src/`, `_module_runtime_paths`) to the test's temporary folder, drops
-  the secret environment variables and points `KIS_KEY_PATH` at an empty folder.
+  the secret environment variables and points `KIS_KEY_PATH` at an empty folder. Since 2026-12-17 it also sets
+  `NEXUS_SKIP_ENV_FILE=1` before its first app import, so `paths.py` does not open the real `.env` to look for the
+  `NEXUS_*_DIR` lines (`child_env` / `isolate` do the same for a child process); a test of those settings writes its
+  own `.env` beside a copy of `paths.py` (`tests/test_review_2026_12_17_codex.py`).
 - A test that runs the app in a child process (`import main`) is outside conftest: the parent starts it with
   `tests.subprocess_isolation.child_env(tmp)`, the child script calls `isolate(tmp)` before any app import and prints
   `isolation_flag(tmp)`, which the parent asserts as `ISOLATED True`.

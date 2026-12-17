@@ -1,5 +1,6 @@
 """tests/test_thread_owner.py — ui.common.ThreadOwnerMixin bookkeeping and the
 bound-method slots that replaced the lambda connections on QThread.finished."""
+import pytest
 import os
 import unittest
 from unittest.mock import patch, MagicMock
@@ -88,6 +89,7 @@ class TestSignalSlotArity(unittest.TestCase):
             t.run()
         self.assertEqual(got, [({"ticker": "005930"}, "", "005930")])
 
+    @pytest.mark.ui
     def test_stock_ma_signal_carries_market_and_change_mode(self):
         from threads.chart_threads import StockMaThread
         got = []
@@ -109,6 +111,7 @@ class TestSignalSlotArity(unittest.TestCase):
         self.assertEqual({os.path.basename(p) for p in ft._AUTO_BACKUP_FILES},
                          {"portfolio.db", "custom_settings.json"})
 
+    @pytest.mark.ui
     def test_history_tab_kpi_strip_matches_its_own_labels(self):
         """The stock account's strip (docs/ui.md 8.66; review_agy.md #1 pinned
         the labels): 주식 계좌 = 평가액 + 예수금, 매입 원가 is the cost (not
@@ -159,6 +162,7 @@ class _Cancellable(_Worker):
 class TestCooperativeCancel(unittest.TestCase):
     """review_agy.md 2.3: retiring a running worker cancels its work too."""
 
+    @pytest.mark.ui
     def test_retiring_a_running_cancellable_thread_cancels_it(self):
         o = _Owner()
         with patch.object(_Cancellable, "isRunning", return_value=True):

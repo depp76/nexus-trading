@@ -3,6 +3,7 @@
 future-dated rows), the P/L breakdown's years and future sales, the USD principal and the
 weekly TWR at their edges, the ledger window on a failing DB, thread interruption, the account
 number in KIS error messages and the small guards in data/. Synthetic data, no network."""
+import pytest
 import datetime as dt
 import json
 import logging
@@ -75,6 +76,7 @@ class TestCashCheck(unittest.TestCase):
         self.assertEqual(reconcile(flows, trades, deposit=600.0, cma=0.0)["deposit_gap"], 600 - (6_000 - 700 - 700 + 900))
 
 
+@pytest.mark.ui
 class TestCashCheckInTheTab(TempDBMixin, unittest.TestCase):
     """The cash check runs on Total Asset since 2026-12-04 (docs/ui.md 8.66)."""
 
@@ -115,6 +117,7 @@ class TestCashCheckInTheTab(TempDBMixin, unittest.TestCase):
 
 class TestCashFlowRows(TempDBMixin, unittest.TestCase):
 
+    @pytest.mark.ui
     def test_a_basic_iso_date_is_stored_extended(self):
         trade_db.add_cash_flows([{"date": "20260105", "kind": "deposit", "amount": 10.0}])
         row = trade_db.load_cash_flows()[0]
@@ -129,6 +132,7 @@ class TestCashFlowRows(TempDBMixin, unittest.TestCase):
         self.assertEqual(trade_db.load_cash_flows(), [])
 
 
+@pytest.mark.ui
 class TestCashLedgerDbErrors(TempDBMixin, unittest.TestCase):
 
     def setUp(self):
@@ -315,6 +319,7 @@ class TestUsdPrincipalAndWeeklyRate(unittest.TestCase):
         rows = weekly_rows(lost, Series(kospi))
         self.assertTrue(all(w["week_twr"] is None and w["week_twr_usd"] is None for w in rows[1:]))
 
+    @pytest.mark.ui
     def test_the_tab_shows_that_week_and_clears_its_kpis_for_an_empty_result(self):
         from ui.assets_tab import COL, TradingRecordTab
         flows = [_f("2026-11-02", "deposit", 1_000.0, 1), _f("2026-11-04", "other", -1_000.0, 2)]
@@ -565,6 +570,7 @@ class TestDartGuards(unittest.TestCase):
         self.assertEqual([c.args[0]["stock_code"] for c in job._segment_step.call_args_list], ["000010", "000020"])
 
 
+@pytest.mark.ui
 class TestSavedLanguageLogs(unittest.TestCase):
 
     def test_a_failing_settings_backend_is_logged_with_its_traceback(self):

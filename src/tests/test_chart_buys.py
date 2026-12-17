@@ -1,6 +1,7 @@
 """tests/test_chart_buys.py — the MA chart's stars for the purchases still held
 (docs/ui.md 8.137): which lots, their price in the chart's units, and where the
 dialog draws them. Synthetic data only; no network."""
+import pytest
 import unittest
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -82,6 +83,7 @@ class TestHeldBuys(unittest.TestCase):
             self.assertEqual(held_buys("005930", df), [])
 
 
+@pytest.mark.ui
 class TestStars(unittest.TestCase):
     """_df(): 400 daily bars from 2025-01-01."""
 

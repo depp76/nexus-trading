@@ -1,5 +1,6 @@
 """tests/test_reversal_filter.py -- Livermore's one-day reversal as a 신호 포착
 condition (docs/ui.md 8.94, code review/codex.md 2026-12-06)."""
+import pytest
 import os
 import unittest
 from datetime import date, datetime
@@ -83,6 +84,7 @@ class TestReversalFilter(unittest.TestCase):
         self.assertEqual(uv.describe_ranges({"reversal": [1.0, None]}), "리버모어 반전 · 반전 패턴")
         self.assertEqual(uv.describe_ranges({"reversal": [2.0, None]}), "리버모어 반전 · 전일 저가 이탈까지")
 
+    @pytest.mark.ui
     def test_dialog_picks_a_level(self):
         from PyQt6.QtWidgets import QApplication
         from ui.dialogs.signal_conditions import SignalConditionsDialog

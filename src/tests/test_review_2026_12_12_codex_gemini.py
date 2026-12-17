@@ -17,6 +17,7 @@
    shares: the sale is tested for a split against its day's close, in the
    price thread, with one history per stock.
 No network; temporary DB."""
+import pytest
 import unittest
 from unittest.mock import patch
 
@@ -232,6 +233,7 @@ class TestWeeklyKospiBase(unittest.TestCase):
 
 
 # ---7. Trading History's P/L rate color ---
+@pytest.mark.ui
 class TestHistoryRateColor(TempDBMixin, unittest.TestCase):
 
     def _tab(self):
@@ -280,6 +282,7 @@ class TestSoldLotSplit(TempDBMixin, unittest.TestCase):
         return PositionPriceFetchThread(["LS"] * n, ["010120"] * n, ["KOSPI"] * n, prices, [0] * n, [0] * n,
                                         [False] * n, [True] * n, buy_dates=days, split_check=[True] * n)
 
+    @pytest.mark.ui
     def test_the_thread_tests_a_closed_lots_sale(self):
         import polars as pl
         frame = pl.DataFrame({"Date": ["2025-03-07", "2025-10-20"], "Close": [40_000.0, 62_200.0]})
@@ -324,6 +327,7 @@ class TestSoldLotSplit(TempDBMixin, unittest.TestCase):
                                "curr_pl_pct": 0.0, "wk1": 0.0, "wk2": 0.0, "mth1": 0.0, **result}], 1)
         return rec
 
+    @pytest.mark.ui
     def test_the_tab_corrects_the_closed_row_and_keeps_it(self):
         tab = self._tab()
         rec = self._answer(tab, curr_price=64_000.0)                      # no split answer: as recorded
@@ -339,6 +343,7 @@ class TestSoldLotSplit(TempDBMixin, unittest.TestCase):
         tab._on_realtime_prices_fetched({"010120": 70_400.0})
         self.assertAlmostEqual(again["curr_pl_pct"], 10.0)
 
+    @pytest.mark.ui
     def test_the_price_fetch_hands_the_sale_to_the_thread(self):
         tab = self._tab()
         with patch("ui.history_tab.PositionPriceFetchThread") as thread, patch.object(tab, "_track_thread",

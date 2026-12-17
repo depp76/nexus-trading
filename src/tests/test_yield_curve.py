@@ -1,6 +1,7 @@
 """The US Treasury yield curve on the Dashboard (docs/ui.md 8.171):
 data.yield_curve (CSV, comparisons, the ask schedule and the disk cache), its
 ride on the US 10Y index row, dashboard_calc.yield_curve and the chart."""
+import pytest
 import datetime as dt
 import os
 import unittest
@@ -390,6 +391,7 @@ class TestDashboardCalc(unittest.TestCase):
         self.assertIsNone(yield_curve([{"ticker": "^TNX", "yield_curve": [1, 2]}]))
 
 
+@pytest.mark.ui
 class TestChartOnTheDashboard(unittest.TestCase):
 
     def test_set_index_rows_survives_a_damaged_curve(self):

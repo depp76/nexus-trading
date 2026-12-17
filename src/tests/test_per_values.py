@@ -1,6 +1,7 @@
 """tPER / fPER sources keep a loss-making company's negative PER (2026-11-20):
 Naver's 추정PER sign, Naver's "N/A" PER filled from the negative EPS, Yahoo's
 missing trailingPE filled from epsTrailingTwelveMonths."""
+import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -208,6 +209,7 @@ class TestPerFollowsPrice(unittest.TestCase):
         self.assertEqual((out["trailing_per"], out["forward_per"]), (40.0, 33.7))
 
 
+@pytest.mark.ui
 class TestPerCellColor(unittest.TestCase):
     def test_negative_tper_is_warning_not_cheap(self):
         from PyQt6.QtGui import QColor

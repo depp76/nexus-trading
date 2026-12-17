@@ -1,5 +1,6 @@
 """Fable 5.2 review of the changes since 2c746cb (2026-12-15, docs/ui.md 8.176):
 the P2 findings fixed, one test or more each."""
+import pytest
 import datetime as dt
 import unittest
 from unittest.mock import patch
@@ -83,6 +84,7 @@ class TestYieldCurveScreen(unittest.TestCase):
         from ui.dashboard_charts import _signed_bp
         self.assertEqual([_signed_bp(v) for v in (-0.4, 0.4, 0.0, 13.6, -21.5)], ["0", "0", "0", "+14", "-22"])
 
+    @pytest.mark.ui
     def test_the_axis_shrinks_back_when_the_window_grows(self):
         # dashboard 4: the top stretched for the labels of a small window comes down again.
         from portfolio.dashboard_calc import yield_curve
@@ -107,6 +109,7 @@ class TestYieldCurveScreen(unittest.TestCase):
         settle(520, 300)
         self.assertLessEqual(settle(1300, 800), big + 1e-6)
 
+    @pytest.mark.ui
     def test_the_open_window_survives_a_language_switch(self):
         # dashboard 2: closed with the old Dashboard, reopened by the new one.
         import trade_db
@@ -128,6 +131,7 @@ class TestYieldCurveScreen(unittest.TestCase):
 
 class TestUniverse(unittest.TestCase):
 
+    @pytest.mark.ui
     def test_ctrl_c_copies_the_bar_cells(self):
         # UI 2: 52W Range and ATR%(20) have no text; their figures are copied.
         from ui.universe_table import StockTable
@@ -162,6 +166,7 @@ class TestDart(_Db):
     def store(self, year, reprt, rev, rcept):
         fin.store_period(self.conn, CORP, year, reprt, "OFS", _is_rows(rev, "1", "1", "", rcept))
 
+    @pytest.mark.ui
     def test_an_erroneous_original_before_its_correction_is_taken_out_live(self):
         # DART 4: the live path drops what the schema 24 rule would drop.
         self.store(2024, Q1, "3,000,000,000", "20240515000001")

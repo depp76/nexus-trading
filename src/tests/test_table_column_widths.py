@@ -3,11 +3,15 @@
 as-needed vertical scroll bar that width changed whenever a filter changed the
 row count, so Trading History's Company column and every Universe flex column
 jumped by the bar's width."""
+import pytest
 import datetime as dt
 import unittest
 from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication
+
+# Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
+pytestmark = pytest.mark.ui
 
 app = QApplication.instance() or QApplication([])
 

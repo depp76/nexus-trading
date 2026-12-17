@@ -8,6 +8,7 @@ tests/test_language_switch.py does: importing main loads the saved UI
 language and a switch re-imports every ui module, which must not leak into
 the other test modules.
 """
+import pytest
 import os
 import subprocess
 import sys
@@ -129,6 +130,7 @@ class TestThreadsAlwaysEmit(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # H6 / H8 / L4: Trading Universe
 # ---------------------------------------------------------------------------
+@pytest.mark.ui
 class TestUniverseTab(unittest.TestCase):
     def setUp(self):
         p = patch("ui.universe_tab.atomic_save_json")
@@ -230,6 +232,7 @@ class _FakeCheckThread(_FakeWorker):
         pass
 
 
+@pytest.mark.ui
 class TestStrategyCheckSectionLifecycle(unittest.TestCase):
     def setUp(self):
         _FakeCheckThread.instances.clear()
@@ -299,6 +302,7 @@ class TestGeminiModel(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # L4: Strategy tab view state across a language switch
 # ---------------------------------------------------------------------------
+@pytest.mark.ui
 class TestTrendTabState(unittest.TestCase):
     def test_show_all_and_result_tab_are_carried(self):
         from strategy.trend_following.research import ResearchRequest, run_research
@@ -404,6 +408,7 @@ _MAIN_SCRIPT = textwrap.dedent(r'''
 ''')
 
 
+@pytest.mark.ui
 class TestMainWindow(unittest.TestCase):
     def test_logging_switch_guard_and_shutdown(self):
         with tempfile.TemporaryDirectory() as tmp:

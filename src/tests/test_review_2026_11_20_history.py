@@ -2,6 +2,7 @@
 2026-11-20 reviews (review_codex.md #1-#4, review_agy.md C2/H6/H17/H18/M2/M4/
 M7/M12/M13) in the Trading History / KIS sync area. No network: every KIS and
 Yahoo call is patched; QSettings writes go to a temporary INI file."""
+import pytest
 import datetime as dt
 import json
 import math
@@ -65,6 +66,7 @@ class _TabMixin(TempDBMixin):
 # ── review_codex.md #1: a skipped sell keeps the next query range open ──────
 class TestSkippedSellIsQueriedAgain(_TabMixin, unittest.TestCase):
 
+    @pytest.mark.ui
     def test_skipped_sell_comes_back_once_the_buy_is_added(self):
         tab = self._tab()
         execs = [ex("2026-11-10", "1", "000660", "sell", 1, 300.0, name="A"),
@@ -140,6 +142,7 @@ class TestDepositUnreadable(_TabMixin, unittest.TestCase):
         self.assertEqual(self._balance([{"dnca_tot_amt": "1,000,000",
                                          "prvs_rcdl_excc_amt": ""}])["deposit"], 1000000.0)
 
+    @pytest.mark.ui
     def test_tab_keeps_the_existing_deposit(self):
         tab = self._tab()
         tab._deposit_lbl.setText("500,000")
@@ -190,6 +193,7 @@ class TestHoldingsReconciliation(unittest.TestCase):
         self.assertTrue(bal["holdings_complete"])
         self.assertEqual(calls, [("", ""), ("F", "N")])
 
+    @pytest.mark.ui
     def test_balance_paging_cut_off_is_flagged(self):
         with patch.object(kis, "_get_kis_account", return_value=("12345678", "01")), \
                 patch.object(kis, "_kis_get", side_effect=lambda *a, **k: self._page(["000001"], "M")), \
@@ -372,6 +376,7 @@ class TestRealtime(_TabMixin, unittest.TestCase):
         self.assertEqual(failures, ["KIS down"])
         self.assertEqual(fetched, [({"AAPL": 2800.0}, False)])
 
+    @pytest.mark.ui
     def test_reload_retires_the_running_realtime_thread(self):
         tab = self._tab()
         running = MagicMock()
@@ -388,6 +393,7 @@ class _Emitter(QObject):
 
 
 # ── review_agy H6: replies from retired threads ─────────────────────────────
+@pytest.mark.ui
 class TestStaleSignals(_TabMixin, unittest.TestCase):
 
     def test_reply_from_a_thread_that_is_not_current_is_dropped(self):
@@ -416,6 +422,7 @@ class TestStaleSignals(_TabMixin, unittest.TestCase):
 
 
 # ── review_agy H17: debounced settings flushed ──────────────────────────────
+@pytest.mark.ui
 class TestSettingsFlush(_TabMixin, unittest.TestCase):
 
     def test_export_state_writes_the_pending_edit(self):
@@ -434,6 +441,7 @@ class TestSettingsFlush(_TabMixin, unittest.TestCase):
 
 
 # ── review_agy H18 / M12-6: trade edit dialogs ──────────────────────────────
+@pytest.mark.ui
 class TestTradeDialogs(unittest.TestCase):
     # The sell / buy edit dialog checks went with those dialogs (2026-12-03,
     # docs/ui.md 8.54: trades are read-only); the entry dialog keeps the
@@ -465,6 +473,7 @@ class _Owner(QDialog):
         return thread
 
 
+@pytest.mark.ui
 class TestTradeEntryValidation(unittest.TestCase):
 
     def test_escape_is_ignored_and_the_owner_keeps_the_thread(self):
@@ -486,6 +495,7 @@ class TestTradeEntryValidation(unittest.TestCase):
 
 
 # ── review_agy M12-4 / M12-7: history tab numbers ───────────────────────────
+@pytest.mark.ui
 class TestHistoryNumbers(_TabMixin, unittest.TestCase):
 
     def test_unpriced_open_lot_adds_no_loss_to_the_total(self):
@@ -496,6 +506,7 @@ class TestHistoryNumbers(_TabMixin, unittest.TestCase):
         self.assertEqual((total_pl, total_buy, total_sell), (50.0, 300.0, 150.0))
 
 # ── review_agy M13: labels ──────────────────────────────────────────────────
+@pytest.mark.ui
 class TestLabels(unittest.TestCase):
 
     def test_loading_item_in_english(self):
@@ -518,6 +529,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@pytest.mark.ui
 class TestKisAccountThreadCarriesHoldingsComplete(unittest.TestCase):
     """review_codex #4: the balance collector's paging flag must reach the tab."""
 
