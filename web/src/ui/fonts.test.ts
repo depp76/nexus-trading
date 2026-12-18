@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FONT_FAMILY } from "../theme";
-import { chartFont, createFontGate, FONT_FACES, LATE_FONT_TAG, startFontGate, withChartFont } from "./fonts";
+import { chartFont, createFontGate, FONT_CHOICES, LATE_FONT_TAG, startFontGate, withChartFont } from "./fonts";
 
-function loader() {
+/** A FontFaceSet whose first choice (Windows' local faces) is `local`: present, or missing -- rejected at
+ *  once, as Chrome does for a local() that is not installed. The served font settles by hand. */
+function loader(local: "present" | "missing" = "missing") {
   let settle!: { ok: () => void; fail: () => void };
   const pending = new Promise<FontFace[]>((ok, fail) => { settle = { ok: () => ok([]), fail: () => fail(new Error("x")) }; });
-  const load = vi.fn(() => pending);
+  const load = vi.fn((face: string) => (face.includes("Nexus UI")
+    ? (local === "present" ? Promise.resolve([]) : Promise.reject(new DOMException("no local face", "NetworkError")))
+    : pending));
   return { fonts: { load }, settle };
 }
 
@@ -19,12 +23,22 @@ describe("font gate", () => {
     gate.subscribe(() => seen.push(gate.version()));
     const { fonts, settle } = loader();
     startFontGate(fonts, 3000, gate);
-    expect(fonts.load.mock.calls.map((c) => (c as unknown[])[0])).toEqual(FONT_FACES);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fonts.load.mock.calls.map((c) => (c as unknown[])[0])).toEqual([...FONT_CHOICES[0], ...FONT_CHOICES[1]]);
     expect(gate.version()).toBe(0);                      // charts do not draw yet
     settle.ok();
     await vi.runAllTimersAsync();
     expect(gate.outcome()).toBe("loaded");
     expect(seen).toEqual([1]);                           // once: the timeout no longer fires
+  });
+
+  it("uses Windows' Malgun Gothic when it is installed and never asks for the served font", async () => {
+    const gate = createFontGate();
+    const { fonts } = loader("present");
+    startFontGate(fonts, 3000, gate);
+    await vi.runAllTimersAsync();
+    expect([gate.outcome(), gate.version()]).toEqual(["loaded", 1]);
+    expect(fonts.load.mock.calls.map((c) => (c as unknown[])[0])).toEqual(FONT_CHOICES[0]);
   });
 
   it("opens on a failed load (the fallback font is drawn)", async () => {

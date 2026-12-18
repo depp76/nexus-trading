@@ -151,7 +151,7 @@ export default function MaChart({ row, onClose, onLoginRequired }: {
   const dates = useMemo(() => (chart?.frame?.Date as string[] | undefined)?.map((d) => String(d).slice(0, 10)) ?? [], [chart]);
   const start = useMemo(() => startIndex(dates, period), [dates, period]);
 
-  const fonts = useFontsVersion();          // ui/fonts.ts: draw once Pretendard is there (or the wait is over)
+  const fonts = useFontsVersion();          // ui/fonts.ts: draw once the font is there (or the wait is over)
   useEffect(() => {
     if (!box.current || !chart?.frame || !fonts) return;
     inst.current ??= echarts.init(box.current, undefined, { renderer: "canvas" });
