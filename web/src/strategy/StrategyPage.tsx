@@ -1,11 +1,11 @@
 // Strategy › Trend Following (ported from the desktop's ui/trend_following_tab.py TrendFollowingTab, docs/ui.md 8.10):
-// the run toolbar (전략 | 시장 | 기간 | 매매전략... | 중지 백테스트) with its status line (the
+// the run toolbar (전략: 추세추종 | 시장 | 기간 | 매매전략… | 중지 백테스트) with its status line (the
 // summary or what to fix | 홀드아웃 포함 · 개발 구간만), the result head (basis, "다음 실행에
-// 적용", 초기화, 리포트 저장), the 비교 대상 / 상세 기준 / 표시 비용 row, six KPI cards, the
+// 적용", 결과 지우기, 리포트 내려받기), the 비교 대상 / 상세 기준 / 표시 비용 row, six KPI cards, the
 // target check, the NAV + drawdown chart and the result tabs (변형 비교, 전체 지표, 월별 수익률,
 // 매매 내역, 경고). The run is the server's (src/server/strategy_state.py): one at a time, its
 // progress in the "strategy" notice, its result shown on every device until the next run or
-// 초기화. Picking a run or a cost redraws from the result already received; nothing re-runs.
+// 결과 지우기. Picking a run or a cost redraws from the result already received; nothing re-runs.
 // A run past DEV_END opens the hold-out (trend_following.md 6-5, 9-23): 백테스트 first asks in a window that names
 // the one-evaluation rule and the earlier openings (docs/ui.md 8.185), the server refuses it unconfirmed (428) and
 // its load writes the ledger with the settings. Research only: nothing here places orders.
@@ -425,7 +425,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       await reload();
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
-      else setStatus(`초기화 실패: ${errorText(e)}`);
+      else setStatus(`결과 지우기 실패: ${errorText(e)}`);
     }
   };
   const save = async () => {
@@ -441,9 +441,9 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       a.download = name;
       a.click();
       URL.revokeObjectURL(url);
-      setStatus(`리포트 저장됨: ${name}`);
+      setStatus(`리포트 내려받음: ${name}`);
     } catch (e) {
-      setStatus(`저장 실패: ${errorText(e)}`);
+      setStatus(`내려받기 실패: ${errorText(e)}`);
     }
   };
 
@@ -454,7 +454,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
     <div className="page strategy-page">
       <div className="card run-card">
         <div className="run-toolbar">
-          <select value="trend" title="백테스트할 전략" onChange={() => undefined}><option value="trend">추세추종</option></select>
+          {/* One strategy only: plain text until there are two to choose from (docs/ui.md 8.193, S1). */}
+          <span className="strategy-name" title="백테스트할 전략 (전략이 둘 이상이 되면 고르는 상자가 됩니다)">전략: 추세추종</span>
           <span className="group">
             {meta.markets.map((m) => (
               <button key={m} className={form.markets.includes(m) ? "toolbar-btn on" : "toolbar-btn"} disabled={running}
@@ -472,7 +473,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
                    onChange={(e) => setDates(form.start, e.target.value)} />
           </span>
           <button className={errors.rules ? "toolbar-btn invalid" : "toolbar-btn"} disabled={running} onClick={() => setDialog(true)}
-                  title="규칙(A0~A5, B, C1~C3)과 종목·보유·비용·평가 조건을 고릅니다">매매전략...</button>
+                  title="규칙(A0~A5, B, C1~C3)과 종목·보유·비용·평가 조건을 고릅니다">매매전략…</button>
           <span className="spacer" />
           <button className="toolbar-btn" disabled={!running} onClick={() => void stop()}>중지</button>
           <button className="toolbar-btn primary" disabled={!!Object.keys(errors).length || running || busy}
@@ -494,8 +495,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
         <span className="basis" title={basis}>{basis}</span>
         {pending && <span className="warn" title="실행 설정이 표시 중인 결과와 다릅니다">다음 실행에 적용</span>}
         <button className="toolbar-btn" disabled={!result || running} onClick={() => void reset()}
-                title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">초기화</button>
-        <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일로 내려받습니다">리포트 저장</button>
+                title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">결과 지우기</button>
+        <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일(.md)로 내려받습니다">리포트 내려받기</button>
       </div>
 
       <div className="selector-row" style={{ visibility: rows.length ? "visible" : "hidden" }}>

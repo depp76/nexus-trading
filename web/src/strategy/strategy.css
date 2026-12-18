@@ -82,3 +82,4 @@
 /* The hold-out confirmation window (docs/ui.md 8.185): its run button in the warning colour, not the primary fill. */
 .holdout-confirm { width: 560px; }
 .holdout-confirm .warn { color: #f2b866; }
+.strategy-name { color: var(--muted); white-space: nowrap; }

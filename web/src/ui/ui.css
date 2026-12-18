@@ -5,6 +5,9 @@
 /* The desktop's top-level tabs: 11pt semibold (theme.py QTabWidget#MainTabs QTabBar::tab); 12px was smaller. */
 .tab-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; }
 .refresh-status { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 2px; white-space: nowrap; }
+/* In the one header line (8.192) a long DART line gives way first: cut with … (the full text is its tooltip). */
+.tabs .refresh-status { min-width: 0; flex-shrink: 1; overflow: hidden; }
+.tabs .refresh-status > span { overflow: hidden; text-overflow: ellipsis; }
 .tabs .tab { cursor: pointer; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
   height: auto; font-size: 11pt; font-weight: 600; }
 .tabs .tab:hover { color: var(--text); border-color: transparent; border-bottom-color: var(--line-strong); }

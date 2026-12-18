@@ -269,10 +269,10 @@ export default function UniversePage(props: {
         )}
         <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
                 onClick={() => setMoversOpen(true)}>
-          주간 등락
+          주간 등락…
         </button>
         <button className="toolbar-btn primary" title="유니버스에 없는 종목을 시장과 코드로 하나 추가합니다" onClick={() => setAddOpen(true)}>
-          종목 추가
+          종목 추가…
         </button>
       </div>
       {data && !data.loaded ? (
