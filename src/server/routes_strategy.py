@@ -4,7 +4,9 @@
                                    the form's choices; the rules' descriptions quote those numbers
 - GET  /api/strategy               the run's state and the last result (runs, metrics, NAV, warnings)
 - GET  /api/strategy/run?id=&cost= one run's monthly returns and trades
-- POST /api/strategy/run {conditions, markets, start, end}   백테스트: 202, the run goes on in the background
+- GET  /api/strategy/holdout       the hold-out ledger's openings so far (the confirmation window, docs/ui.md 8.185)
+- POST /api/strategy/run {conditions, markets, start, end, holdout_confirmed}   백테스트: 202, the run goes on in
+                                   the background; 428 for an end past DEV_END without holdout_confirmed
 - POST /api/strategy/cancel        중지
 - POST /api/strategy/clear         초기화
 - GET  /api/strategy/report        리포트 저장: the markdown as a download
@@ -23,6 +25,7 @@ from pydantic import BaseModel
 
 from server.deps import Deps
 from server.jsonable import to_jsonable
+from server.strategy_state import HoldoutNotConfirmed
 from strategy.trend_following import StrategyParams
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,7 @@ class _Run(BaseModel):
     markets: list[str]
     start: _dt.date
     end: _dt.date
+    holdout_confirmed: bool = False
 
 
 def register(app: FastAPI, deps: Deps) -> None:
@@ -74,11 +78,23 @@ def register(app: FastAPI, deps: Deps) -> None:
             raise HTTPException(status_code=404, detail="no such run in the shown result")
         return JSONResponse(to_jsonable(out))
 
+    @app.get("/api/strategy/holdout")
+    async def holdout(request: Request):
+        deps.require_session(request)
+        try:
+            got = await asyncio.to_thread(state.holdout_history)
+        except OSError as e:
+            logger.warning("Could not read the hold-out ledger", exc_info=True)
+            raise HTTPException(status_code=503, detail=f"the hold-out ledger could not be read: {e}") from None
+        return JSONResponse(to_jsonable(got))
+
     @app.post("/api/strategy/run", status_code=202)
     async def start_run(request: Request, body: _Run):
         deps.require_session(request)
         try:
-            state.start(body.conditions, body.markets, body.start, body.end)
+            state.start(body.conditions, body.markets, body.start, body.end, body.holdout_confirmed)
+        except HoldoutNotConfirmed as e:
+            raise HTTPException(status_code=428, detail=str(e)) from None
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
         except RuntimeError:

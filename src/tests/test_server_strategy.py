@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from server.app import create_app
 from server.auth import Auth
 from server.state import UniverseState
-from server.strategy_state import HOLDOUT_SOURCE, StrategyState
+from server.strategy_state import HOLDOUT_SOURCE, HoldoutNotConfirmed, StrategyState
 from services import strategy as svc
 from strategy.common.prices import ResearchCancelled
 from strategy.trend_following import DEV_END, ResearchRequest, run_research
@@ -44,8 +44,8 @@ def _runner(result=None, before=None):
     """A run_research_job stand-in that records its call and gives `result`."""
     calls = []
 
-    def run(req, progress=None, should_stop=None, source=""):
-        calls.append({"req": req, "source": source})
+    def run(req, progress=None, should_stop=None, source="", settings=None):
+        calls.append({"req": req, "source": source, "settings": settings})
         if progress:
             progress("데이터 불러오는 중")
         if before:
@@ -100,6 +100,15 @@ class TestConditions(unittest.TestCase):
         self.assertIs(run.call_args.args[1], req)
 
 
+    def test_run_job_adds_the_settings(self):
+        req = svc.build_request(svc.TrendConditions(variant_ids=("A0",)), ["KOSPI"], dt.date(2021, 1, 1),
+                                dt.date(2025, 3, 31))
+        with patch("services.strategy.load_dataset", return_value="ds") as load, \
+                patch("services.strategy.run_research", return_value="res"):
+            svc.run_research_job(req, source=HOLDOUT_SOURCE, settings={"confirmed_at": "t"})
+        self.assertEqual(load.call_args.kwargs["holdout_record"]["settings"], {"confirmed_at": "t"})
+
+
 class TestResultValues(unittest.TestCase):
     def test_result_view(self):
         view = svc.result_view(_result())
@@ -150,13 +159,19 @@ class TestStrategyState(unittest.TestCase):
     def test_run_keeps_the_result_and_its_target(self):
         runner = _runner()
         st = self._state(runner)
-        st.start(COND, ["KOSPI"], dt.date(2021, 1, 1), dt.date(2025, 6, 30))
+        with self.assertRaises(HoldoutNotConfirmed):                 # docs/ui.md 8.185
+            st.start(COND, ["KOSPI"], dt.date(2021, 1, 1), dt.date(2025, 6, 30))
+        self.assertFalse(st.is_running())
+        st.start(COND, ["KOSPI"], dt.date(2021, 1, 1), dt.date(2025, 6, 30), holdout_confirmed=True)
         self.assertTrue(st.notice()["running"])
         with self.assertRaises(RuntimeError):
             st.start(COND, ["KOSPI"], dt.date(2021, 1, 1), DEV_END)
         st.run()
         self.assertEqual(runner.calls[0]["source"], HOLDOUT_SOURCE)
         self.assertTrue(runner.calls[0]["req"].allow_holdout)
+        settings = runner.calls[0]["settings"]
+        self.assertEqual(settings["confirmed_at"], "2026-12-17T10:00:00")
+        self.assertEqual(settings["conditions"]["variant_ids"], ("A0", "C1"))
         view = st.view()
         self.assertFalse(view["running"])
         self.assertEqual(view["target_sharpe"], 1.2)
@@ -166,6 +181,14 @@ class TestStrategyState(unittest.TestCase):
         name, text = st.report()
         self.assertTrue(name.startswith("trend_following_") and name.endswith(".md"))
         self.assertIn("A0", text)
+
+    def test_dev_window_run_needs_no_confirmation(self):
+        runner = _runner()
+        st = self._state(runner)
+        st.start(COND, ["KOSPI"], dt.date(2021, 1, 1), DEV_END)
+        st.run()
+        self.assertFalse(runner.calls[0]["req"].allow_holdout)
+        self.assertIsNone(runner.calls[0]["settings"])
 
     def test_failure_and_cancel_keep_the_last_result(self):
         st = self._state()
@@ -239,6 +262,18 @@ class TestRoutes(unittest.TestCase):
             self.assertEqual(self.client.post(path).status_code, 401, path)
         self.assertEqual(self.client.post("/api/strategy/run", json=self._body()).status_code, 401)
         self.assertFalse(self.strategy.is_running())
+
+    def test_holdout_run_needs_the_confirmation(self):
+        """docs/ui.md 8.185: 428 without it, the count from the ledger for the window."""
+        self.assertEqual(self.client.get("/api/strategy/holdout").status_code, 401)
+        self._login()
+        self.assertEqual(self.client.get("/api/strategy/holdout").json()["count"], 0)
+        past = self._body(end="2025-06-30")
+        self.assertEqual(self.client.post("/api/strategy/run", json=past).status_code, 428)
+        self.assertFalse(self.strategy.is_running())
+        self.assertEqual(self.client.post("/api/strategy/run", json={**past, "holdout_confirmed": True}).status_code, 202)
+        self.gate.set()
+        self._wait_done()
 
     def test_meta(self):
         self._login()

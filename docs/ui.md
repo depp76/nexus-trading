@@ -3600,3 +3600,11 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - **참고(두 문서의 무작위 가정 계산, 실측 아님)**: 이번 주 상승 20개 중 최근 4주 2회 이상 예상 KOSPI(316개) 약 3.6개, NASDAQ 100 약 10개. 2026-12-18 KOSPI 화면에서 상승 2회 18칸, 하락 2회 6칸 · 3회 이상 3칸.
 - 테스트: `web/src/universe/repeats.test.ts`(4주 · 2/3회, 방향 분리, 이번 주 빠진 연속, 열 없는 주, 진행 중 주, 모두 오른 주의 하위, 양쪽 목록 중복, 연도 경계).
 
+### 8.185 Strategy 홀드아웃 확인 창 (2026-12-18, 사용자 지시 — docs/Nexus_Trading_Tab_UX_Review.md S2)
+
+- 종료일이 개발 구간 끝(`meta.dev_end`, `DEV_END`)을 넘은 채 `백테스트`를 누르면 바로 실행하지 않고 확인 창 **홀드아웃 포함 실행**을 연다. 개발 구간 안의 실행은 그대로 바로 시작한다.
+- 창 내용: 실행 구간(`홀드아웃(2025-01-01 ~ 종료일)을 포함해 시작 ~ 종료를 실행합니다.`), 1회 평가 규칙(docs/nexus/README.md 3장 3번 · 5-1: 사용자 승인 뒤 최종 1회, 결과를 본 뒤 파라미터를 고치지 않음, 원장에 기록됨), 서버 원장에 적힌 이전 홀드아웃 실행 횟수와 마지막 시각(`GET /api/strategy/holdout`, `dataset.holdout_history`; 1회 이상이면 주의색). 원장을 읽지 못하면 그 사실을 적고 실행은 막지 않는다.
+- 버튼: `취소` → `홀드아웃 포함 실행`(주 버튼 색이 아니라 주의색 #f2b866 글자 · 테두리). Esc · 바깥 클릭은 취소.
+- **서버도 확인을 요구한다**: `POST /api/strategy/run`은 `DEV_END` 이후 종료일에 `holdout_confirmed: true`가 없으면 428(`HoldoutNotConfirmed`)로 거절한다. 화면을 거치지 않은 요청이 홀드아웃을 열 수 없다.
+- **기록 위치**: 기존 홀드아웃 원장 `holdout_ledger.jsonl`(`paths.HOLDOUT_LEDGER_FILE`, trend_following.md 10-7 · 10-17 · 10-19)을 그대로 쓴다 — 새 저장소를 만들지 않는 가장 단순한 방법. 로드 계층이 쓰는 줄(`opened_at` 실행 시각, source `web_strategy_tab`, 구간, 시장, 변형, 비용 배수, 스펙 버전)에 `settings`(보낸 조건 전체와 확인 창 승인 시각 `confirmed_at`)가 더해진다.
+- 테스트: `tests/test_server_strategy.py`(확인 없는 시작 거절 · 428, 승인 시 settings 기록, 개발 구간은 확인 불요), `tests/test_holdout_ledger.py`(`holdout_history` 횟수 · 마지막 · 깨진 줄), `web/src/strategy/model.test.ts`(`holdoutConfirmLines`).

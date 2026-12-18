@@ -16,7 +16,9 @@ from unittest.mock import patch
 import paths  # noqa: E402
 from strategy.trend_following import DEV_END, SPEC_VERSION, ResearchRequest  # noqa: E402
 from strategy.trend_following import dataset as dataset_mod  # noqa: E402
-from strategy.trend_following.dataset import HoldoutLedgerError, load_dataset, record_holdout_open  # noqa: E402
+from strategy.trend_following.dataset import (  # noqa: E402
+    HoldoutLedgerError, holdout_history, load_dataset, record_holdout_open,
+)
 from services.strategy import holdout_record
 
 
@@ -40,6 +42,16 @@ class TestHoldoutLedger(unittest.TestCase):
             return []
         with open(path, encoding="utf-8") as fh:
             return [json.loads(x) for x in fh if x.strip()]
+
+    def test_history_counts_the_openings(self):
+        """docs/ui.md 8.185: what the confirmation window shows."""
+        self.assertEqual(holdout_history(self.path), {"count": 0, "last": None, "unreadable": 0})
+        for day in (2, 1):
+            record_holdout_open(date(2021, 1, 4), date(2025, 6, 30), "x", ledger=self.path,
+                                now=datetime(2026, 12, day, 9, 0))
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write("not json\n\n")
+        self.assertEqual(holdout_history(self.path), {"count": 2, "last": "2026-12-02T09:00:00", "unreadable": 1})
 
     def test_dev_window_writes_nothing(self):
         self.assertIsNone(record_holdout_open(date(2021, 1, 4), DEV_END, "x", ledger=self.path))

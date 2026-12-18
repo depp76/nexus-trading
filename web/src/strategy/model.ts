@@ -213,6 +213,35 @@ export function includesHoldout(end: string, devEnd: string): boolean {
   return !!end && end > devEnd;
 }
 
+/** GET /api/strategy/holdout: the hold-out ledger's openings so far (docs/ui.md 8.185). */
+export interface HoldoutHistory { count: number; last: string | null; unreadable: number; dev_end: string }
+
+/** The day after `day` (YYYY-MM-DD). */
+function nextDay(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The hold-out confirmation window's lines (docs/ui.md 8.185): what runs, the one-evaluation rule
+ *  (docs/nexus/README.md 3, 5-1) and the earlier openings the server's ledger holds. `history` null:
+ *  the ledger could not be read (`error` says why); the window still lets the run go, said plainly. */
+export function holdoutConfirmLines(form: Form, devEnd: string, history: HoldoutHistory | null, error = ""): {
+  what: string; rule: string[]; past: string; pastWarn: boolean;
+} {
+  const what = `홀드아웃(${nextDay(devEnd)} ~ ${form.end})을 포함해 ${form.start} ~ ${form.end}를 실행합니다.`;
+  const rule = [
+    "운영 규칙(docs/nexus/README.md 3장 · 5-1): 홀드아웃 결과는 사용자 승인 뒤 최종 1회만 평가합니다.",
+    "결과를 본 뒤 파라미터를 고치지 않습니다. 이 실행은 홀드아웃 원장에 시각과 설정이 기록됩니다.",
+  ];
+  let past: string;
+  if (!history) past = `이전 홀드아웃 실행 횟수를 읽지 못했습니다${error ? ` (${error})` : ""}`;
+  else if (!history.count) past = "이전 홀드아웃 실행: 없음 (이번이 처음)";
+  else past = `이전 홀드아웃 실행: ${history.count}회${history.last ? ` · 마지막 ${history.last.replace("T", " ")}` : ""}`
+    + (history.unreadable ? ` · 읽지 못한 줄 ${history.unreadable}` : "");
+  return { what, rule, past, pastWarn: !history || history.count > 0 };
+}
+
 /** 개발 구간만: end on DEV_END; a start that leaves no window goes back to the default start. */
 export function devOnly(form: Form, devStart: string, devEnd: string): { form: Form; note: string } {
   const moved = form.start >= devEnd;

@@ -6,8 +6,9 @@
 // 매매 내역, 경고). The run is the server's (src/server/strategy_state.py): one at a time, its
 // progress in the "strategy" notice, its result shown on every device until the next run or
 // 초기화. Picking a run or a cost redraws from the result already received; nothing re-runs.
-// A run past DEV_END opens the hold-out (trend_following.md 6-5, 9-23): the server's load
-// writes the ledger. Research only: nothing here places orders.
+// A run past DEV_END opens the hold-out (trend_following.md 6-5, 9-23): 백테스트 first asks in a window that names
+// the one-evaluation rule and the earlier openings (docs/ui.md 8.185), the server refuses it unconfirmed (428) and
+// its load writes the ledger with the settings. Research only: nothing here places orders.
 import type { EChartsCoreOption } from "echarts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, call, errorText, LoginRequired, send, type Notice } from "../api";
@@ -19,10 +20,11 @@ import { noticeKey, useServerData } from "../useServerData";
 import ConditionsDialog from "./ConditionsDialog";
 import {
   ALL_COSTS, basisText, comparisonRows, devOnly, drawdown, firstCost, fmtNum, fmtPct, fmtPp, fmtTarget, formKey,
-  includesHoldout, mddBadge, mddOk, meetsTargets, resultKey, runCosts, selectionAt, seriesColors, sharpeBadge,
+  holdoutConfirmLines, includesHoldout, mddBadge, mddOk, meetsTargets, resultKey, runCosts, selectionAt, seriesColors, sharpeBadge,
   statusSummary, TARGET_MDD, targetText, toggled, validationErrors,
-  type BadgeKind, type Detail, type Form, type Meta, type Run, type Selection, type StrategyView,
+  type BadgeKind, type Detail, type Form, type HoldoutHistory, type Meta, type Run, type Selection, type StrategyView,
 } from "./model";
+import Modal from "../ui/Modal";
 import { TradesDialog, TradesView } from "./TradesView";
 import "./strategy.css";
 
@@ -269,6 +271,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [tradesOpen, setTradesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The hold-out confirmation window (docs/ui.md 8.185): the ledger's openings, or why they could not be read.
+  const [confirm, setConfirm] = useState<{ history: HoldoutHistory | null; error: string; loading: boolean } | null>(null);
 
   // Today in Seoul, read at every render (the tab may stay open for days; a notice re-renders it
   // every minute), not the server's meta.today of the day the tab opened.
@@ -375,15 +379,30 @@ export default function StrategyPage({ notices, onLoginRequired }: {
     setForm({ ...form, markets: meta.markets.filter((x) => next.includes(x)) });
   };
 
-  const run = async () => {
+  /** 백테스트: inside the development window it runs; past it the confirmation window opens first (8.185). */
+  const askRun = async () => {
     if (Object.keys(errors).length || running) return;
+    if (!holdout) { void run(false); return; }
+    setConfirm({ history: null, error: "", loading: true });
+    try {
+      setConfirm({ history: await call<HoldoutHistory>("/api/strategy/holdout"), error: "", loading: false });
+    } catch (e) {
+      if (e instanceof LoginRequired) { setConfirm(null); onLoginRequired(); return; }
+      setConfirm({ history: null, error: errorText(e), loading: false });
+    }
+  };
+  const run = async (holdoutConfirmed: boolean) => {
+    if (Object.keys(errors).length || running) return;
+    setConfirm(null);
     setBusy(true);
     try {
-      await send("/api/strategy/run", { conditions: form.conditions, markets: form.markets, start: form.start, end: form.end });
+      await send("/api/strategy/run", { conditions: form.conditions, markets: form.markets, start: form.start, end: form.end,
+                                        holdout_confirmed: holdoutConfirmed });
       setStatus("");
       setStopError("");
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
+      else if (e instanceof ApiError && e.status === 428) setStatus("홀드아웃 포함 실행은 확인 창에서 승인해야 합니다");
       else setStatus(e instanceof ApiError && e.status === 409 ? "다른 백테스트가 실행 중입니다" : `실행 실패: ${errorText(e)}`);
     } finally {
       setBusy(false);
@@ -458,7 +477,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
           <button className="toolbar-btn" disabled={!running} onClick={() => void stop()}>중지</button>
           <button className="toolbar-btn primary" disabled={!!Object.keys(errors).length || running || busy}
                   title={`${Object.keys(errors).length ? `${Object.values(errors).join(" · ")}\n\n` : ""}trend_following.md ${meta.spec_version} 기준 연구용 백테스트: 선택한 변형을 BM1–BM4와 비용 시나리오로 비교합니다.`}
-                  onClick={() => void run()}>백테스트</button>
+                  onClick={() => void askRun()}>백테스트</button>
         </div>
         <div className="status-line">
           <span className={`status-summary ${summaryRole}`} title={summary}>{summary}</span>
@@ -561,6 +580,20 @@ export default function StrategyPage({ notices, onLoginRequired }: {
         연구·백테스트용이며 투자 권유가 아닙니다. 현재 구성 종목(생존 편향)과 trend_following.md 4-1의 비용 가정을 쓰며, 주문은 내지 않습니다.
       </div>
 
+      {confirm && (() => {
+        const t = holdoutConfirmLines(form, meta.dev_end, confirm.history, confirm.error);
+        return (
+          <Modal title="홀드아웃 포함 실행" className="holdout-confirm" onClose={() => setConfirm(null)} footer={<>
+            <button onClick={() => setConfirm(null)}>취소</button>
+            <button className="warn" disabled={confirm.loading || running || busy} onClick={() => void run(true)}>
+              홀드아웃 포함 실행</button>
+          </>}>
+            <div>{t.what}</div>
+            {t.rule.map((line) => <div key={line} className="muted">{line}</div>)}
+            <div className={t.pastWarn ? "warn" : "muted"}>{confirm.loading ? "이전 실행 기록을 읽는 중..." : t.past}</div>
+          </Modal>
+        );
+      })()}
       {dialog && (
         <ConditionsDialog meta={meta} value={form.conditions} onClose={() => setDialog(false)} onLoginRequired={onLoginRequired}
                           onApply={(c) => { setForm({ ...form, conditions: c }); setDialog(false); }} />
