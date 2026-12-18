@@ -217,7 +217,8 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
         <div className="fit-wrap">
           <DataTable columns={stockCols} rows={view.stocks} rowKey={(s) => s.ticker + s.name} className="fit-content"
                      initialSort={{ key: "sum", desc: true }} onActivate={(s) => onShowStock(s.ticker)}
-                     rowTitle={() => "더블클릭: Trading History에서 이 종목의 거래 보기"} />
+                     rowTitle={() => "더블클릭: Trading History에서 이 종목의 거래 보기"}
+                     rowAction={{ label: "거래 보기 ›", run: (s) => onShowStock(s.ticker) }} />
         </div>
       )}
       <footer className="footer">

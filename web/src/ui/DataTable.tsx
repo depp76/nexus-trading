@@ -60,7 +60,7 @@ export function headerGroups<R>(columns: Column<R>[]): [string, number][] {
 
 export default function DataTable<R>({
   columns, rows, rowKey, initialSort = null, sortable = true, onActivate, empty, fullRow, rowTitle, className = "",
-  selected, onSelect,
+  selected, onSelect, rowAction,
 }: {
   columns: Column<R>[];
   rows: R[];
@@ -75,6 +75,9 @@ export default function DataTable<R>({
   className?: string;
   selected?: Set<string | number>;
   onSelect?: (key: string | number, e: React.MouseEvent) => void;
+  /** A link shown just right of the hovered row (docs/ui.md 8.194: Total Asset 종목별 `거래 보기 ›`), the same
+   *  action as its double-click, so it is not hidden. Outside the last cell: no column is added, nothing covered. */
+  rowAction?: { label: string; run: (row: R) => void };
 }) {
   const [sort, setSort] = useState<Sort | null>(initialSort);
   const shown = useMemo(() => (sortable ? sortRows(rows, columns, sort) : rows), [rows, columns, sort, sortable]);
@@ -92,7 +95,7 @@ export default function DataTable<R>({
   );
   let at = 0;
   return (
-    <div className={`data-table-wrap ${className}`}>
+    <div className={`data-table-wrap ${className}${rowAction ? " with-row-action" : ""}`}>
       <table className="data-table">
         <thead>
           {grouped && (
@@ -117,12 +120,17 @@ export default function DataTable<R>({
               <tr key={key} title={rowTitle?.(row)} className={selected?.has(key) ? "selected" : undefined}
                   onClick={onSelect && ((e) => onSelect(key, e))}
                   onDoubleClick={onActivate && (() => onActivate(row))}>
-                {columns.map((c) => {
+                {columns.map((c, ci) => {
                   const cell = c.cell(row);
+                  const last = rowAction && ci === columns.length - 1;
                   return (
-                    <td key={c.key} title={cell.title} className={cell.className}
+                    <td key={c.key} title={cell.title} className={`${cell.className ?? ""}${last ? " has-row-action" : ""}` || undefined}
                         style={{ textAlign: c.align ?? "right", color: cell.color, fontWeight: cell.bold ? 500 : undefined }}>
                       {cell.node ?? cell.text}
+                      {last && (
+                        <button className="link row-action" onDoubleClick={(e) => e.stopPropagation()}
+                                onClick={(e) => { e.stopPropagation(); rowAction.run(row); }}>{rowAction.label}</button>
+                      )}
                     </td>
                   );
                 })}

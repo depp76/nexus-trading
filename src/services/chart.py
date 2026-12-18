@@ -57,19 +57,16 @@ def stock_chart_overlays(ticker: str, market: str, df, variant: str | None = Non
         return []
 
 
-def held_buys(ticker: str, df) -> list:
-    """The buys of `ticker` still held, for the chart's stars
-    (portfolio.chart_buys.ChartBuy, docs/ui.md 8.137); [] when none is held
-    or on failure. A US lot is read against the dividend-unadjusted closes
-    (as in Total Asset) and its day's USD/KRW; both are fetched for a held
-    US stock only."""
+def _marks(ticker: str, df, pick, draw, what: str) -> list:
+    """`draw(lots, closes, fx, splits)` over the lots `pick(trades, ticker)` chooses; [] when
+    there are none or on failure. A US lot is read against the dividend-unadjusted closes
+    (as in Total Asset) and its day's USD/KRW; both are fetched for a US stock with lots only."""
     if df is None or df.is_empty():
         return []
     import trade_db
     from data_fetcher import get_usd_krw_base_history, get_valuation_history, is_us_market
-    from portfolio.chart_buys import chart_buys, open_lots
     try:
-        lots = open_lots(trade_db.load_all_trades(), ticker)
+        lots = pick(trade_db.load_all_trades(), ticker)
         if not lots:
             return []
         fx = {}
@@ -81,22 +78,38 @@ def held_buys(ticker: str, df) -> list:
         closes = {}
         if not df.is_empty():
             closes = {str(d)[:10]: float(c) for d, c in zip(df["Date"], df["Close"]) if c is not None}
-        return chart_buys(lots, closes, fx, trade_db.load_split_factors())
+        return draw(lots, closes, fx, trade_db.load_split_factors())
     except Exception:
-        # boundary: the DB and third-party history sources; the chart opens without the stars.
-        logger.warning("held buys failed for %s", ticker, exc_info=True)
+        # boundary: the DB and third-party history sources; the chart opens without the marks.
+        logger.warning("%s failed for %s", what, ticker, exc_info=True)
         return []
+
+
+def held_buys(ticker: str, df) -> list:
+    """The buys of `ticker` still held, for the chart's stars
+    (portfolio.chart_buys.ChartBuy, docs/ui.md 8.137); [] when none is held
+    or on failure."""
+    from portfolio.chart_buys import chart_buys, open_lots
+    return _marks(ticker, df, open_lots, chart_buys, "held buys")
+
+
+def sold_trades(ticker: str, df) -> list:
+    """The buy and sell points of the sold lots of `ticker` (portfolio.chart_buys.ChartTrade,
+    docs/ui.md 8.194); [] when none was sold or on failure."""
+    from portfolio.chart_buys import chart_sold, sold_lots
+    return _marks(ticker, df, sold_lots, chart_sold, "sold trades")
 
 
 class StockChart(NamedTuple):
     """One stock's MA chart: `df` (polars, None on failure), `error` ("" when none),
     `side` (the panel under the chart: investor flows, the WTI curve or []),
-    `overlays` (stock_chart_overlays) and `buys` (held_buys)."""
+    `overlays` (stock_chart_overlays), `buys` (held_buys) and `sold` (sold_trades, 8.194)."""
     df: object
     error: str
     side: list
     overlays: list
     buys: list
+    sold: list = []
 
 
 def side_data(ticker: str, market: str) -> list:
@@ -148,4 +161,4 @@ def _load(ticker: str, market: str, variant: str | None) -> StockChart:
 
         investor_data = side.result()
     overlays = stock_chart_overlays(ticker, market, df, variant)
-    return StockChart(df, err or "", investor_data, overlays, held_buys(ticker, df))
+    return StockChart(df, err or "", investor_data, overlays, held_buys(ticker, df), sold_trades(ticker, df))

@@ -14,7 +14,7 @@ import KpiStrip from "../ui/KpiStrip";
 import Modal from "../ui/Modal";
 import { noticeKey, useServerData } from "../useServerData";
 import { todayIso } from "../assets/EntryDialog";
-import { filterTrades, positionCells, withMonthRows, type TableRow, type Trade, type Value } from "./rows";
+import { filterTrades, positionCells, stockFilterLabel, withMonthRows, type TableRow, type Trade, type Value } from "./rows";
 import "./history.css";
 
 interface Kpi { key: string; label: string; text: string; color: string | null; tooltip: string }
@@ -70,7 +70,7 @@ function columns(hideStale: boolean): Column<TableRow>[] {
     { ...col("company", "종목", "거래", (tr) => ({
       node: <span className="trade-name"><span className={`state-dot ${tr.kind}`} />{tr.company}
         <span className={`state-badge ${tr.kind}`}>{tr.kind === "open" ? "보유" : "매도"}</span></span>,
-    }), "left", 190), headerTitle: "더블클릭: 보유 행은 이평 차트" },
+    }), "left", 190), headerTitle: "더블클릭: 이평 차트 (보유 매수 ★, 매도한 거래의 매수 ▲ · 매도 ▼)" },
     col("market", "시장", "거래", (tr) => ({ text: tr.market }), "center"),
     col("ticker", "코드", "거래", (tr) => ({ text: tr.ticker }), "center"),
     col("buy_date", "날짜", "매수", (tr) => ({ text: tr.buy_date }), "center"),
@@ -294,10 +294,12 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const activate = (row: TableRow) => {
     if (row.type !== "trade") return;
     const tr = row.trade;
-    if (tr.held && tr.ticker) onOpenChart({ ticker: tr.ticker, name: tr.company || tr.ticker, market: tr.market || "" } as Row);
+    // Held and sold rows alike open the MA chart; it marks the sold lots' buys and sells (docs/ui.md 8.194).
+    if (tr.ticker) onOpenChart({ ticker: tr.ticker, name: tr.company || tr.ticker, market: tr.market || "" } as Row);
     else setNote("거래 기록은 수정할 수 없습니다 (키움 거래내역 대조 완료 · 이후는 KIS 체결 조회로 기록)");
   };
 
+  const filterName = stockFilterLabel(data?.rows ?? [], stockFilter);
   if (!data) return <div className="center">{error ? `Trading History를 불러오지 못했습니다 (${error})` : "불러오는 중..."}</div>;
   const kpis = data.kpis.map((group) => group.map((c) => ({
     key: c.key, caption: c.label, value: c.text, color: namedColor(c.color), title: c.tooltip || undefined,
@@ -307,11 +309,6 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
       <div className="history-toolbar">
         <KpiStrip groups={kpis} cellWidth={112} />
         <span className="spacer" />
-        {stockFilter && (
-          <button className="toolbar-btn on" onClick={onClearFilter} title="이 종목의 거래만 표시 중 -- 누르면 전체">
-            {stockFilter} ✕
-          </button>
-        )}
         {/* One menu for the order and the sold lots' price (docs/ui.md 8.189; was 보기(…) and 시세(…)). */}
         <MenuButton label={menuLabel("보기")} on={byMonth || !hideStale} ariaLabel="보기"
                     title={"정렬 — 매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행"
@@ -332,6 +329,14 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
           {busy || data.kis_busy ? "조회 중…" : "KIS 체결 조회"}</button>
         <button className="toolbar-btn primary" onClick={() => setAdding(true)} title="거래 추가 창을 엽니다">거래 추가…</button>
       </div>
+      {stockFilter && (
+        // Right over the table it filters (docs/ui.md 8.194; was a "005930 ✕" button among the toolbar's).
+        <div className="filter-line" role="status" title={`코드 ${stockFilter}`}>
+          <span>{filterName} 거래만 표시 중</span>
+          <span className="faint">·</span>
+          <button className="link" onClick={onClearFilter}>전체 보기</button>
+        </div>
+      )}
       <DataTable columns={cols} rows={rows} sortable={false} onActivate={activate} className="history-table"
                  rowKey={(row, i) => (row.type === "trade" ? `t${row.trade.orig_key ?? row.trade.id ?? i}` : `m${row.summary.month}`)}
                  fullRow={(row) => (row.type === "month" ? <MonthLine row={row} /> : null)}

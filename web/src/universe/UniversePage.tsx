@@ -259,6 +259,14 @@ export default function UniversePage(props: {
               onAdd={() => { setPanelOpen(false); setConditionsOpen(true); }} onClose={() => setPanelOpen(false)} />
           )}
         </span>
+        {pinnedRun && (
+          // The order is pinned by 전략 신호 (docs/ui.md 8.195): said beside its button, ✕ gives it up; a column sort
+          // unpins too and the chip goes with it.
+          <span className="pin-chip" title={`${pinnedRun.variant} 전략 신호 순서로 고정 중 (Top / Bottom 종목이 표 맨 위). 열 머리를 누르거나 ✕로 풉니다.`}>
+            고정: {pinnedRun.variant}
+            <button className="pin-clear" aria-label="전략 신호 순서 고정 해제" onClick={() => void pick(null)}>✕</button>
+          </span>
+        )}
         <select value={atrPeriod} onChange={(e) => void chooseAtr(Number(e.target.value))}
                 title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다">
           {ATR_PERIODS.map((p) => <option key={p} value={p}>ATR {p}일</option>)}

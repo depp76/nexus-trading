@@ -463,7 +463,8 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         got = await load_chart((ticker, market, variant))
         return JSONResponse({"ticker": ticker, "market": market, "error": got.error,
                              "frame": frame_columns(got.df), "side": to_jsonable(got.side),
-                             "overlays": to_jsonable(got.overlays), "buys": to_jsonable(got.buys)})
+                             "overlays": to_jsonable(got.overlays), "buys": to_jsonable(got.buys),
+                             "sold": to_jsonable(got.sold)})
 
     @app.get("/api/company-info")
     async def company_info(request: Request, ticker: str):

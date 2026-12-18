@@ -64,6 +64,12 @@
 .data-table-empty { position: absolute; inset: 40px 0 0; display: grid; place-items: center; color: var(--empty);
   pointer-events: none; }
 .fit-content .data-table { width: auto; }
+/* DataTable rowAction (docs/ui.md 8.194): a link right of the hovered row's last cell, out of the table's columns. */
+.data-table td.has-row-action { position: relative; overflow: visible; }
+.data-table-wrap.with-row-action { padding-right: 96px; border-right: none; }
+.data-table .row-action { position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 6px;
+  white-space: nowrap; visibility: hidden; font-weight: 400; }
+.data-table tbody tr:hover .row-action, .data-table .row-action:focus-visible { visibility: visible; }
 
 /* --- sub-tabs (QTabWidget#SubTabs) and the toolbar beside them --- */
 .subtabs { display: flex; align-items: center; gap: 12px; min-height: 28px; }

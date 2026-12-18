@@ -102,6 +102,19 @@ function buildOption(chart: StockChart, on: Set<string>, start: number): echarts
       data: chart.buys.map((b) => [b.date, b.price, b.qty]),
       tooltip: { formatter: (p: { value: [string, number, number] }) => `${p.value[0]} 매수 ${p.value[2].toLocaleString()}주 @ ${p.value[1].toLocaleString()}` },
     });
+  // A sold lot's buy (▲) and sell (▼), for Trading History's sold rows (docs/ui.md 8.194).
+  for (const [side, name, symbol, color] of [["buy", "매도한 거래의 매수", "triangle", BUY_COLOR],
+                                             ["sell", "매도", "path://M0,0 L100,0 L50,90 Z", T.WARN]] as const) {
+    const marks = (chart.sold ?? []).filter((m) => m.side === side);
+    if (!marks.length) continue;
+    series.push({
+      name, type: "scatter", symbol, symbolSize: 11, z: 6,
+      itemStyle: { color: side === "buy" ? "transparent" : color, borderColor: color, borderWidth: 1.5 },
+      data: marks.map((m) => [m.date, m.price, m.qty]),
+      tooltip: { formatter: (p: { value: [string, number, number] }) =>
+        `${p.value[0]} ${side === "buy" ? "매수(매도 완료)" : "매도"} ${p.value[2].toLocaleString()}주 @ ${p.value[1].toLocaleString()}` },
+    });
+  }
   if (hasVol)
     series.push({
       name: "거래량", type: "bar", xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 6,

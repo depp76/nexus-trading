@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterTrades, positionCells, withMonthRows, type Trade } from "./rows";
+import { filterTrades, positionCells, stockFilterLabel, withMonthRows, type Trade } from "./rows";
 
 function trade(over: Partial<Trade>): Trade {
   return {
@@ -61,5 +61,13 @@ describe("positionCells", () => {
     const old = closed({ curr_days: 31 });
     expect(positionCells(old, true)).toEqual({ days: null, price: null, pl: null, plPct: null, w1: null, w2: null, m1: null });
     expect(positionCells(old, false).price).toBe(110000);
+  });
+});
+
+describe("stock filter line (docs/ui.md 8.194)", () => {
+  it("names the stock, else the code", () => {
+    expect(stockFilterLabel([trade({})], "005930")).toBe("삼성전자");
+    expect(stockFilterLabel([trade({})], "000660")).toBe("000660");
+    expect(stockFilterLabel([trade({})], "")).toBe("");
   });
 });

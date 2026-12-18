@@ -9,8 +9,8 @@ import polars as pl
 
 
 import trade_db  # noqa: E402
-from portfolio.chart_buys import ChartBuy, chart_buys, open_lots  # noqa: E402
-from services.chart import held_buys
+from portfolio.chart_buys import ChartBuy, ChartTrade, chart_buys, chart_sold, open_lots, sold_lots  # noqa: E402
+from services.chart import held_buys, sold_trades
 
 
 def _lot(day, price, qty=10.0, ticker="005930", market="KOSPI", key=None, **kw):
@@ -46,6 +46,29 @@ class TestChartBuys(unittest.TestCase):
         self.assertEqual(chart_buys([lot], {"2026-04-20": 258.0}, {"2026-04-20": 1500.0}),
                          [ChartBuy("2026-04-21", 260.0, 2)])
         self.assertEqual(chart_buys([lot], {"2026-04-20": 258.0}), [])        # no rate: no place on the axis
+
+
+class TestSoldLots(unittest.TestCase):
+    """docs/ui.md 8.194: Trading History's sold rows open the chart with their buy and sell."""
+
+    def test_only_the_sold_lots(self):
+        sold = _lot("2026-12-01", 100.0, sell_date="2026-12-04", sell_price=110.0, sell_qty=10.0)
+        self.assertEqual(sold_lots([_lot("2026-12-02", 100.0), sold, {**sold, "ticker": "000660"}], "005930"), [sold])
+
+    def test_buy_and_sell_points_in_the_charts_units(self):
+        lot = _lot("2025-10-01", 320000.0, 10, sell_date="2025-10-20", sell_price=330000.0, sell_qty=10.0)
+        self.assertEqual(chart_sold([lot], {"2025-10-01": 64000.0, "2025-10-20": 66000.0}),
+                         [ChartTrade("buy", "2025-10-01", 64000.0, 50), ChartTrade("sell", "2025-10-20", 66000.0, 50)])
+        plain = _lot("2026-12-01", 100.0, 3, sell_date="2026-12-04", sell_price=110.0, sell_qty=3.0)
+        self.assertEqual(chart_sold([plain, {**plain, "orig_key": "x"}], {"2026-12-01": 100.0}),
+                         [ChartTrade("buy", "2026-12-01", 100.0, 6), ChartTrade("sell", "2026-12-04", 110.0, 6)])
+
+    def test_reads_the_records(self):
+        trade_db.init_db()
+        df = pl.DataFrame({"Date": [date(2026, 12, 1)], "Close": [100.0]})
+        trade_db.upsert_trades([_lot("2026-12-01", 100.0, 3, sell_date="2026-12-04", sell_price=110.0, sell_qty=3.0)])
+        self.assertEqual([m.side for m in sold_trades("005930", df)], ["buy", "sell"])
+        self.assertEqual(held_buys("005930", df), [])
 
 
 class TestHeldBuys(unittest.TestCase):

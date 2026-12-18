@@ -84,7 +84,11 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .toolbar { display: flex; align-items: center; gap: 10px; }
 /* Between a toolbar's groups (docs/ui.md 8.187): search | markets | filters. */
 .toolbar-sep { width: 1px; height: 20px; background: var(--line); flex-shrink: 0; }
-.search { width: 220px; }
+.search { width: 220px; flex: 0 1 220px; min-width: 120px; }
+/* 전략 신호's pin, beside its button (docs/ui.md 8.195). */
+.pin-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 4px 0 8px; border: 1px solid var(--accent);
+  border-radius: 11px; color: var(--accent); font-size: 8pt; white-space: nowrap; flex-shrink: 0; }
+.pin-clear { height: 18px; width: 18px; padding: 0; border: none; background: none; color: var(--accent); font-size: 8pt; }
 /* A narrow window (1,280 px) keeps the Universe toolbar on one line: the search box gives way (docs/ui.md 8.193). */
 @media (max-width: 1360px) { .search { width: 150px; } }
 .check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
