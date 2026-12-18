@@ -394,7 +394,8 @@ export default function App() {
         <div className="tab-page" hidden={tab !== "universe"}>
           <ErrorBoundary label="Trading Universe">
             <UniversePage data={data} markets={markets} onToggleMarket={(m) => void toggle(m)} loading={loading} retry={retry}
-              errors={[retry || data?.error || "", loadError && `서버 연결 끊김 (${loadError})`, statusError, marketsError]
+              // The load's failure and retry are the page's alert line (docs/ui.md 8.200), not the footer's.
+              errors={[loadError && `서버 연결 끊김 (${loadError})`, statusError, marketsError]
                 .filter(Boolean)}
               highlights={highlights} onCycleStatus={cycleStatus} onOpenChart={setChartRow} notices={notices}
               onPinnedSignal={setPinnedSignal}

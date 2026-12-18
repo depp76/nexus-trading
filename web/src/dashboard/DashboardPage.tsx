@@ -13,7 +13,8 @@ import Modal from "../ui/Modal";
 import { noticeKey, useServerData } from "../useServerData";
 import { ACTION_HINT, assetCellAction, marketCellAction } from "./clicks";
 import { eokText, monthLabel, windowStart, withdrawn } from "./series";
-import "./dashboard.css";
+import "./dashboard.css";import AlertLine from "../ui/AlertLine";
+
 
 interface Part { text: string; sign: number }
 interface MarketCell {
@@ -245,8 +246,8 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
         <span className="status">
           {/* The last update is the tab row's (App RefreshStatus), the same place on every tab. */}
           {!data.market.loaded && "서버가 Universe를 불러오는 중입니다..."}
-          {data.market.error && <span className="page-error">{data.market.error}</span>}
-          {message && <span className="page-error"> · {message}</span>}
+          {/* In the alert line's shape (docs/ui.md 8.200), still in the section's head. */}
+          <AlertLine inline items={[{ key: "market", text: data.market.error }, { key: "message", text: message }]} />
         </span>
         <button className="link section-link" onClick={() => onOpenTab("universe")}>Trading Universe ›</button>
       </div>
@@ -259,8 +260,9 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
           {/* No time of its own: the server recomputes the assets at every minute's :00 with the
               Universe (server/app.py assets_loop), so the tab row's 최근 갱신 covers this section. */}
           {waiting}
-          {assets?.loaded && assets.error && <span className="page-error">{waiting && " · "}{assets.error}</span>}
-          {error && <span className="page-error">{(waiting || (assets?.loaded && assets.error)) && " · "}서버 연결 끊김 ({error})</span>}
+          {waiting && (assets?.loaded && assets.error || error) && " "}
+          <AlertLine inline items={[{ key: "assets", text: assets?.loaded ? assets.error : "" },
+                                    { key: "conn", text: error && `서버 연결 끊김 (${error})` }]} />
         </span>
         <button className="link section-link" onClick={() => onOpenTab("assets")}>Total Asset ›</button>
       </div>

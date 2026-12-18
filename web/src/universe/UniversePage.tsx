@@ -8,7 +8,7 @@ import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type
 import { createGate } from "../requests";
 import { menuLabel } from "../ui/menu";
 import MenuButton from "../ui/MenuButton";
-import Modal from "../ui/Modal";
+import ConfirmDialog from "../ui/ConfirmDialog";
 import AddTickerDialog from "./AddTickerDialog";
 import ConditionsDialog from "./ConditionsDialog";
 import { conditionCounts, describeRanges, rowPasses, STATUS_FILTERS } from "./filters";
@@ -19,7 +19,9 @@ import SignalPanel from "./SignalPanel";
 import StockReport from "./StockReport";
 import { statusOf, type Highlights } from "./status";
 import UniverseTable from "./UniverseTable";
-import { removeConfirmText, removedText, removeFailedText } from "./removal";
+import { removeConfirmText, removedText, removeFailedText } from "./removal";import AlertLine from "../ui/AlertLine";
+import FilterBar, { countText } from "../ui/FilterBar";
+
 
 // The ATR chart (ECharts) is loaded the first time one opens.
 const AtrChart = lazy(() => import("./AtrChart"));
@@ -80,6 +82,7 @@ export default function UniversePage(props: {
 }) {
   const { data, markets, highlights, onLoginRequired } = props;
   const [search, setSearch] = useState("");
+  const [gridStocks, setGridStocks] = useState<number | null>(null);     // the stocks the grid shows after the search
   const [statusIdx, setStatusIdx] = useState(0);
   const [atrPeriod, setAtrPeriod] = useState(20);
   const [on, setOn] = useState<Ranges>({});
@@ -259,18 +262,11 @@ export default function UniversePage(props: {
               onAdd={() => { setPanelOpen(false); setConditionsOpen(true); }} onClose={() => setPanelOpen(false)} />
           )}
         </span>
-        {pinnedRun && (
-          // The order is pinned by 전략 신호 (docs/ui.md 8.195): said beside its button, ✕ gives it up; a column sort
-          // unpins too and the chip goes with it.
-          <span className="pin-chip" title={`${pinnedRun.variant} 전략 신호 순서로 고정 중 (Top / Bottom 종목이 표 맨 위). 열 머리를 누르거나 ✕로 풉니다.`}>
-            고정: {pinnedRun.variant}
-            <button className="pin-clear" aria-label="전략 신호 순서 고정 해제" onClick={() => void pick(null)}>✕</button>
-          </span>
-        )}
-        <select value={atrPeriod} onChange={(e) => void chooseAtr(Number(e.target.value))}
-                title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다">
-          {ATR_PERIODS.map((p) => <option key={p} value={p}>ATR {p}일</option>)}
-        </select>
+        {/* The ATR period as a menu like 종목 (docs/ui.md 8.199): chosen, saved on the server as before. */}
+        <MenuButton label={menuLabel(`ATR ${atrPeriod}일`)} ariaLabel="ATR 기간"
+                    title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다"
+                    groups={[{ items: ATR_PERIODS.map((p) => ({ key: String(p), label: `${p}일`, checked: p === atrPeriod })) }]}
+                    onPick={(k) => { if (Number(k) !== atrPeriod) void chooseAtr(Number(k)); }} />
         <span className="spacer" />
         {props.loading.length > 0 && (
           <span className="muted">{props.loading.map((m) => MARKETS.find(([k]) => k === m)?.[1] ?? m).join(" · ")} 불러오는 중...</span>
@@ -283,12 +279,25 @@ export default function UniversePage(props: {
           종목 추가…
         </button>
       </div>
+      {/* The rows' load failing or retried, under the toolbar (docs/ui.md 8.200); the server retries by itself. */}
+      {data?.loaded && <AlertLine items={[{ key: "load", text: props.retry || (data.error ? `Universe 일부를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "") }]} />}
+      {/* What narrows the table, right over it (docs/ui.md 8.200): the pinned 전략 신호 order (was a chip in the
+          toolbar, 8.195) and the rows a search or the 종목 filter left. A column sort unpins too. */}
+      <FilterBar items={[
+        ...(pinnedRun ? [{ key: "pin", text: `${pinnedRun.variant} 전략 신호 순서로 고정 중`, action: "고정 해제",
+                           onAction: () => void pick(null),
+                           title: "Top / Bottom 종목이 표 맨 위에 있습니다. 열 머리를 눌러 정렬해도 풀립니다." }] : []),
+        ...(search || status ? [{ key: "count", text: countText(gridStocks ?? shownStocks, stocks), action: "조건 지우기",
+                                  onAction: () => { setSearch(""); setStatusIdx(0); },
+                                  title: "검색어와 종목 필터를 지웁니다 (시장 선택 · ATR 기간 · 전략 신호 조건은 그대로)" }] : []),
+      ]} />
       {data && !data.loaded ? (
         <div className="center">
           {props.retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
         </div>
       ) : (
         <UniverseTable rows={shownRows} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={props.onOpenChart}
+          onShownStocks={setGridStocks}
           highlights={highlights} onCycleStatus={props.onCycleStatus}
           onContextMenu={(row, x, y) => setMenu({ row, x, y })}
           onOpenAtr={setAtrRow}
@@ -296,7 +305,8 @@ export default function UniversePage(props: {
           onUserSorted={() => { if (pinned) { setPinned(null); setMessage("전략 신호 순서 해제 (열 정렬)."); } }} />
       )}
       <footer className="footer">
-        <span>종목 {shownStocks === stocks ? stocks.toLocaleString() : `${shownStocks.toLocaleString()} / ${stocks.toLocaleString()}`}개</span>
+        <span>종목 {(gridStocks ?? shownStocks) === stocks ? stocks.toLocaleString()
+          : `${(gridStocks ?? shownStocks).toLocaleString()} / ${stocks.toLocaleString()}`}개</span>
         {progress ? <span className="muted footer-msg">{progress}</span>
           : message && <span className="muted footer-msg" title={message}>{message}</span>}
         {[...props.errors, error].filter(Boolean).map((e) => <span key={e} className="footer-error">{e}</span>)}
@@ -309,12 +319,10 @@ export default function UniversePage(props: {
           onReport={() => setReportRow(menu.row)} onRemove={() => setRemoveRow(menu.row)} />
       )}
       {removeRow && (
-        <Modal title="목록에서 제거" onClose={() => setRemoveRow(null)} footer={<>
-          <button onClick={() => setRemoveRow(null)}>취소</button>
-          <button className="warn" onClick={() => void remove(removeRow)}>목록에서 제거</button>
-        </>}>
+        <ConfirmDialog title="목록에서 제거" action="목록에서 제거" danger onCancel={() => setRemoveRow(null)}
+                       onConfirm={() => void remove(removeRow)}>
           <div>{removeConfirmText(removeRow)}</div>
-        </Modal>
+        </ConfirmDialog>
       )}
       {addOpen && (
         <AddTickerDialog market={addMarket} onClose={() => setAddOpen(false)} onLoginRequired={onLoginRequired}

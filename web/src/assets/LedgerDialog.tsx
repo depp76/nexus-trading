@@ -9,6 +9,7 @@ import { createGate } from "../requests";
 import { amountColor, amountInput, fmtAmount } from "../numbers";
 import DataTable, { type Column } from "../ui/DataTable";
 import KpiStrip from "../ui/KpiStrip";
+import ConfirmDialog from "../ui/ConfirmDialog";
 import Modal from "../ui/Modal";
 import EntryDialog, { type EntryValues, type Kind } from "./EntryDialog";
 
@@ -118,10 +119,15 @@ export default function LedgerDialog({ onClose, onLoginRequired }: {
     return "";
   };
 
-  const remove = async () => {
-    if (removingRef.current) return;
+  // 삭제 asks in the app's window first (docs/ui.md 8.197): the rows as they were when it opened.
+  const [confirmRows, setConfirmRows] = useState<LedgerRow[] | null>(null);
+  const askRemove = () => {
     const rows = (ledger?.rows ?? []).filter((r) => selected.has(r.id));
-    if (!rows.length || !window.confirm(`선택한 기록 ${rows.length}건을 삭제할까요?`)) return;
+    if (rows.length && !removingRef.current) setConfirmRows(rows);
+  };
+  const remove = async (rows: LedgerRow[]) => {
+    setConfirmRows(null);
+    if (removingRef.current || !rows.length) return;
     removingRef.current = true;
     setRemoving(true);
     try {
@@ -154,7 +160,7 @@ export default function LedgerDialog({ onClose, onLoginRequired }: {
     <Modal title="입출금 장부" onClose={close} className="ledger-dialog" footer={<>
       <span className="lead">{message ? <span className="page-error">{message}</span> : `기록 ${ledger?.count ?? "-"}건 · 더블클릭: 수정 · Ctrl+클릭: 여러 줄 선택`}</span>
       <button disabled={!one} onClick={() => one && setEditing(one)}>수정</button>
-      <button className="danger" disabled={!selected.size || removing} onClick={() => void remove()}>삭제</button>
+      <button className="danger" disabled={!selected.size || removing} onClick={askRemove}>삭제</button>
       <button className="primary" onClick={() => setEditing("new")}>입출금 추가</button>
       <button disabled={removing} onClick={close}>닫기</button>
     </>}>
@@ -173,6 +179,12 @@ export default function LedgerDialog({ onClose, onLoginRequired }: {
                      onSave={save}
                      // A window closed ends the intent: an equal entry added later is a new one.
                      onClose={() => { unanswered.current = null; setEditing(null); }} />
+      )}
+      {confirmRows && (
+        <ConfirmDialog title="기록 삭제" action="삭제" danger onCancel={() => setConfirmRows(null)}
+                       onConfirm={() => void remove(confirmRows)}>
+          <div>선택한 기록 {confirmRows.length}건을 삭제합니다. 되돌릴 수 없습니다.</div>
+        </ConfirmDialog>
       )}
     </Modal>
   );
