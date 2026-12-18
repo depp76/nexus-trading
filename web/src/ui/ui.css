@@ -71,9 +71,13 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 /* --- dialogs --- */
 .dialog { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; max-width: 96vw; max-height: 92vh; }
 .dialog-title { font-size: 12pt; }
+.dialog-head { display: flex; align-items: center; gap: 8px; }
+.dialog-head button { min-width: 90px; }   /* as a .dialog-foot button */
 .dialog-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; }
 .dialog-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .dialog-foot .lead { margin-right: auto; color: var(--muted); }
+/* Every dialog's buttons one width: the longest label (입출금 추가) with room (docs/ui.md 8.183). */
+.dialog-foot button { min-width: 90px; }
 .form-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
 .form-grid label { text-align: right; color: var(--muted); }
 .form-grid input, .form-grid select { width: 100%; }

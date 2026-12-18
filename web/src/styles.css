@@ -127,6 +127,12 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .chart-tools .check { margin-left: 10px; }
 .seg { padding: 0 10px; }
 .seg.on { background: var(--accent-bg); border-color: var(--accent); }
+/* One width a button group, its widest label's with room (user direction 2026-12-18, docs/ui.md 8.183): the MA
+   chart's 차트 / 기업 정보 / 전략 점검 like the 주간 등락 window's markets and ETF 제외; the chart's periods; the
+   기업 정보 cards' 분기 / 연간 and 제품별 / 부문별. */
+.chart-pages .seg, .wm-head .seg { width: 84px; padding: 0 6px; text-align: center; }
+.chart-tools .seg { width: 52px; padding: 0; text-align: center; }
+.fin-head .seg { width: 56px; padding: 0; text-align: center; }
 .chart-canvas { flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 4px; }
 .chart-error { color: var(--danger); }
 .chart-loading { color: var(--muted); }
@@ -209,7 +215,6 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
    week row stay put while the table scrolls. */
 .wm-dialog { width: min(1400px, 96vw); height: min(860px, 92vh); }
 .wm-head { display: flex; align-items: center; gap: 4px; }
-.wm-caption { margin-left: 12px; font-size: 8pt; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-scroll { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
 .wm-table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .wm-table th, .wm-table td { border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
@@ -220,8 +225,6 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .wm-table thead th.wm-rank { z-index: 3; }
 .wm-partial { font-size: 7pt; color: var(--accent); }
 .wm-section td, .wm-section th { background: var(--surface); color: var(--muted); height: 20px; font-size: 8pt; }
-/* The market buttons and ETF 제외 one width, the widest label (NASDAQ 100) with room (user direction 2026-12-18). */
-.wm-head .seg { width: 84px; padding: 0 6px; text-align: center; }
 .wm-etf { margin-left: 12px; }
 .wm-cell { width: 150px; min-width: 150px; max-width: 150px; height: 24px; padding: 0 6px; background: var(--bg); cursor: pointer;
   white-space: nowrap; }
@@ -236,3 +239,16 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .wm-tip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; }
 .wm-tip dt { color: var(--muted); }
 .wm-tip dd { margin: 0; text-align: right; }
+/* Repeat marks (universe/repeats.ts, docs/ui.md 8.184): a tint and a left bar in PROFIT (up) / LOSS (down), stronger
+   from three times; no width taken from the name. The window's weeks get an accent line on their header; the
+   hovered stock is outlined in every week. */
+.wm-rep1.wm-up { background: rgba(165, 201, 255, 0.10); box-shadow: inset 2px 0 0 #a5c9ff; }
+.wm-rep2.wm-up { background: rgba(165, 201, 255, 0.20); box-shadow: inset 3px 0 0 #a5c9ff; }
+.wm-rep1.wm-down { background: rgba(255, 177, 168, 0.10); box-shadow: inset 2px 0 0 #ffb1a8; }
+.wm-rep2.wm-down { background: rgba(255, 177, 168, 0.20); box-shadow: inset 3px 0 0 #ffb1a8; }
+.wm-rep2 .wm-name { font-weight: 600; }
+.wm-same { outline: 1px solid var(--accent); outline-offset: -1px; }
+.wm-table thead th.wm-recent { box-shadow: inset 0 2px 0 var(--accent); }
+.wm-tip-reps { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
+.wm-tip-reps .wm-tip-week { margin: 0; }
+.wm-tip-hits { font-size: 8pt; color: var(--faint); }
