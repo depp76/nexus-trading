@@ -1,6 +1,6 @@
-// The Trading Universe tab (ported from the desktop's ui/universe_tab.py UniverseTab): the toolbar -- search, 종목 추가,
-// the market toggles, the status filter (종목(전체) -> 종목(보유) -> 종목(관심)), 전략 신호 (the
-// strategy pin and the range conditions, docs/ui.md 8.95) and the ATR period --, the table with
+// The Trading Universe tab (ported from the desktop's ui/universe_tab.py UniverseTab): the toolbar -- search | the
+// market toggles | the status filter, 전략 신호 (the strategy pin and the range conditions, docs/ui.md 8.95) and the
+// ATR period ····· 주간 등락, 종목 추가 (the primary action, right end; docs/ui.md 8.187) --, the table with
 // its right-click menu (docs/ui.md 1.8) and the footer with the heat legend. The rows, the market
 // toggles and the status are App's (the Dashboard reads them too); the rest is this page's.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -232,9 +232,7 @@ export default function UniversePage(props: {
     <>
       <div className="toolbar">
         <input className="search" placeholder="종목명 또는 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <button className="toolbar-btn" title="유니버스에 없는 종목을 시장과 코드로 하나 추가합니다" onClick={() => setAddOpen(true)}>
-          종목 추가
-        </button>
+        <span className="toolbar-sep" />
         <span className="market-toggles">
           {MARKETS.map(([key, label]) => (
             <button key={key} className={markets.includes(key) ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={markets.includes(key)}
@@ -243,6 +241,7 @@ export default function UniversePage(props: {
             </button>
           ))}
         </span>
+        <span className="toolbar-sep" />
         <button className={status ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={!!status} title="표시할 종목: 전체 → 보유 → 관심"
                 onClick={() => setStatusIdx((i) => (i + 1) % STATUS_FILTERS.length)}>
           {STATUS_FILTERS[statusIdx][1]}
@@ -258,10 +257,6 @@ export default function UniversePage(props: {
               onAdd={() => { setPanelOpen(false); setConditionsOpen(true); }} onClose={() => setPanelOpen(false)} />
           )}
         </span>
-        <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
-                onClick={() => setMoversOpen(true)}>
-          주간 등락
-        </button>
         <select value={atrPeriod} onChange={(e) => void chooseAtr(Number(e.target.value))}
                 title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다">
           {ATR_PERIODS.map((p) => <option key={p} value={p}>ATR {p}일</option>)}
@@ -270,6 +265,13 @@ export default function UniversePage(props: {
         {props.loading.length > 0 && (
           <span className="muted">{props.loading.map((m) => MARKETS.find(([k]) => k === m)?.[1] ?? m).join(" · ")} 불러오는 중...</span>
         )}
+        <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
+                onClick={() => setMoversOpen(true)}>
+          주간 등락
+        </button>
+        <button className="toolbar-btn primary" title="유니버스에 없는 종목을 시장과 코드로 하나 추가합니다" onClick={() => setAddOpen(true)}>
+          종목 추가
+        </button>
       </div>
       {data && !data.loaded ? (
         <div className="center">

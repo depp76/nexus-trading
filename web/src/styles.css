@@ -81,6 +81,8 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .tab { padding: 6px 18px; border-bottom: 2px solid transparent; color: var(--muted); }
 .tab.on { color: var(--text); border-bottom-color: var(--accent); }
 .toolbar { display: flex; align-items: center; gap: 10px; }
+/* Between a toolbar's groups (docs/ui.md 8.187): search | markets | filters. */
+.toolbar-sep { width: 1px; height: 20px; background: var(--line); flex-shrink: 0; }
 .search { width: 220px; }
 .check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .check select { margin-left: 4px; }
