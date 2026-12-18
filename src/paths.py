@@ -192,8 +192,6 @@ US_YIELD_CURVE_CACHE_FILE = cache_path("us_yield_curve.json")
 DART_DB_FILE = root_path("dart.db")
 DART_CACHE_DIR = cache_path("dart")
 
-# Backtest reports written by the Strategy tab ("Save Report").
-REPORTS_DIR = root_path("reports")
 # One JSON line per Strategy-tab research run whose dates reach past the
 # development window (trend_following.md 6-5 / 9-23 / 10-7): the record of
 # when the hold-out was opened. Not a cache -- never delete it to "clean up".
