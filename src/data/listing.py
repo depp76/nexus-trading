@@ -5,6 +5,7 @@ import io
 import threading
 import time
 from collections import OrderedDict
+from typing import NamedTuple
 from datetime import datetime, timedelta
 import logging
 import pandas as pd
@@ -273,6 +274,33 @@ def kr_markets_of(tickers) -> dict:
     if missing:
         logger.warning("market lookup: no source knows %s; left blank", ", ".join(missing))
     return out
+
+
+# ETN short codes start with 5, 6 or 7: no KRX stock and no ETF does (2,880 stocks and 1,199 ETFs
+# checked on 2026-12-18; the six ETNs in the Universe were 530031, 550082, 580058, 610063, 700026,
+# 760009). Told by the code, an ETN needs no listing, and a stock missing from a stale stock listing
+# (one listed today) is never taken for one (code review/codex.md 2026-12-18 P1).
+_ETN_FIRST_DIGITS = ("5", "6", "7")
+
+
+class FundCodes(NamedTuple):
+    """kr_fund_codes' answer: `codes` the ETFs / ETNs found, `complete` False when the ETF listing
+    could not be read -- ETFs may then be among the rest."""
+    codes: set
+    complete: bool
+
+
+def kr_fund_codes(tickers) -> FundCodes:
+    """The KR codes of `tickers` that are exchange-traded products, not stocks (docs/ui.md 8.182):
+    those in the ETF listing (`ETF/KR`) and the ETNs, by their code (_ETN_FIRST_DIGITS). The
+    Universe files both under KOSPI / KOSDAQ. A code in neither stays a stock: a stock listing
+    could be a day old and miss a stock listed today."""
+    wanted = {str(t) for t in tickers if t}
+    df = get_stock_listing("ETF/KR")
+    col = "Symbol" if "Symbol" in df.columns else "Code"
+    etfs = set() if df.empty or col not in df.columns else set(df[col].astype(str).str.zfill(6))
+    codes = {t for t in wanted if t in etfs or (len(t) == 6 and t.isdigit() and t[0] in _ETN_FIRST_DIGITS)}
+    return FundCodes(codes, bool(etfs))
 
 
 def _fetch_recent_marcaps(today=None) -> tuple:
