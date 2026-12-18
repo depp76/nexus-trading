@@ -1,24 +1,45 @@
 /* The desktop's Soft Slate look (src/ui/theme.py app_qss; docs/ui.md 8.16). Colors match
    web/src/theme.ts; 9 pt body text is 12 px here. */
 
-/* The web's one font (2026-12-18, user decision): Pretendard (SIL OFL 1.1, public/fonts/
-   Pretendard-LICENSE.txt), served with the page so every device draws the same face. It has real
-   faces for every weight 45-920 -- bold text is no longer the browser's synthetic emboldening of
-   Malgun Gothic Semilight, which smudged (user report 2026-12-18) -- and fixed-width digits
-   (tabular-nums, set for the whole page below), which Malgun Gothic does not have. */
+/* The font (user decision 2026-12-18): Malgun Gothic on Windows, Pretendard elsewhere (macOS).
+   "Nexus UI" is Windows' installed Malgun Gothic, Regular for weights up to 549 and the real Bold above
+   (local() only: the file is never sent -- it is Windows', not ours to serve). Hinted, it drew sharper
+   edges than Pretendard on Windows (46.7 % solid ink pixels against 41.8 %, measured on the Universe
+   table); its Regular has fixed-width digits (Semilight, the first try, had neither: proportional digits
+   and only a synthetic bold, which smudged). Where it is not installed the face fails and the next
+   family, Pretendard (SIL OFL 1.1, public/fonts/Pretendard-LICENSE.txt; downloaded only then), is used:
+   macOS ignores hinting, so Malgun Gothic would gain nothing there. theme.ts FONT_FAMILY is the same
+   list; ui/fonts.ts waits for whichever one this machine uses. */
+@font-face {
+  font-family: "Nexus UI"; font-weight: 100 549; font-style: normal;
+  src: local("Malgun Gothic"), local("MalgunGothic"), local("맑은 고딕");
+}
+@font-face {
+  font-family: "Nexus UI"; font-weight: 550 900; font-style: normal;
+  src: local("Malgun Gothic Bold"), local("MalgunGothicBold"), local("맑은 고딕 Bold");
+}
 @font-face {
   font-family: "Pretendard"; font-weight: 45 920; font-style: normal; font-display: swap;
   src: url("/fonts/PretendardVariable.woff2") format("woff2-variations"), url("/fonts/PretendardVariable.woff2") format("woff2");
+  /* What it covers -- Latin, symbols, Hangul -- and no Chinese characters (it has none): ECharts measures
+     "国" for every font it meets, and with no range declared Windows fetched the 2 MB file just to find
+     that out (measured 2026-12-18). */
+  unicode-range: U+0000-33FF, U+A960-A97F, U+AC00-D7FF, U+FB00-FFFF;
 }
 :root {
   --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #dce1e9; --header-font-size: 11px; --header-font-weight: 500; --muted: #c6ceda;
   --faint: #afb9c6; --empty: #8592a3; --line: #526071; --line-soft: #465263; --line-strong: #66768a;
   --line-group: #5d6b7d; --accent: #c4b8f1; --accent-bg: #514b69; --primary: #675a94;
   --primary-hover: #75689f; --primary-line: #b8a9e3; --danger: #ff9e94;
-  font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  /* Installed "Malgun Gothic" right after "Nexus UI": while the local() faces are being looked up the browser
+     draws with the next family, and with nothing installed there it fetched Pretendard on Windows too.
+     "Segoe UI" for the one character the app shows that Malgun Gothic lacks, U+2212 (the heat legend's
+     minus sign). On macOS neither is installed and both are skipped. Measured 2026-12-18: 285 characters
+     across the tabs, none fetched. */
+  font-family: "Nexus UI", "Malgun Gothic", "Segoe UI", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   font-size: 12px;
   font-variant-numeric: tabular-nums;     /* digits line up in every table, KPI and footer */
-  /* Never the browser's synthetic bold (a fallback face before Pretendard has loaded has no 600 / 700:
+  /* Never the browser's synthetic bold (a fallback face before the font has loaded has no 600 / 700:
      it is drawn at its own weight rather than smeared), and macOS's grayscale smoothing for light text on
      the dark theme (subpixel smoothing makes it look swollen there; Windows ignores both smoothing
      properties). code review/gemini.md 2026-12-18. */

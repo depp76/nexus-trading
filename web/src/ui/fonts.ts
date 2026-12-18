@@ -1,6 +1,10 @@
-// The web font's readiness, for what measures text in JavaScript (code review/codex.md 2026-12-18 P1).
+// The page font's readiness, for what measures text in JavaScript (code review/codex.md 2026-12-18 P1).
 //
-// The DOM redraws itself when Pretendard arrives, but a canvas does not: an ECharts chart drawn before
+// The font is Windows' Malgun Gothic where it is installed, else the served Pretendard (styles.css): the
+// wait asks for the first choice's faces and, when this machine has not got them (local() fails: the load
+// is rejected), for the next one's -- so Windows never downloads Pretendard.
+//
+// The DOM redraws itself when a font arrives, but a canvas does not: an ECharts chart drawn before
 // the font has loaded keeps the fallback face until its next redraw, and zrender keeps the text widths it
 // measured per font name in a cache that cannot be cleared -- a redraw alone would still lay labels out
 // with the fallback's widths. So charts (ui/EChart.tsx, chart/MaChart.tsx) wait for the font before their
@@ -13,7 +17,11 @@
 import { useSyncExternalStore } from "react";
 import { FONT_FAMILY } from "../theme";
 
-export const FONT_FACES = ["400 9pt Pretendard", "600 9pt Pretendard"];
+/** The faces to wait for, in the order styles.css names the families: the first set that loads is used. */
+export const FONT_CHOICES: string[][] = [
+  ['400 9pt "Nexus UI"', '700 9pt "Nexus UI"'],          // Windows: Malgun Gothic Regular / Bold
+  ["400 9pt Pretendard", "600 9pt Pretendard"],          // elsewhere: the served variable font
+];
 export const FONT_WAIT_MS = 3000;
 
 export type FontOutcome = "loaded" | "failed" | "timeout" | "unsupported";
@@ -61,10 +69,14 @@ export function startFontGate(fonts: FontLoader = globalThis.document?.fonts, wa
                               gate: FontGate = fontGate): void {
   if (!fonts) { gate.open("unsupported"); return; }
   const timer = setTimeout(() => gate.open("timeout"), waitMs);
-  Promise.all(FONT_FACES.map((face) => fonts.load(face))).then(
-    () => { clearTimeout(timer); gate.open("loaded"); },
-    () => { clearTimeout(timer); gate.open("failed"); },
-  );
+  const tryFrom = (i: number): void => {
+    if (i >= FONT_CHOICES.length) { clearTimeout(timer); gate.open("failed"); return; }
+    Promise.all(FONT_CHOICES[i].map((face) => fonts.load(face))).then(
+      () => { clearTimeout(timer); gate.open("loaded"); },
+      () => tryFrom(i + 1),
+    );
+  };
+  tryFrom(0);
 }
 
 /** The gate's version in a component: 0 means "do not draw text on a canvas yet". */

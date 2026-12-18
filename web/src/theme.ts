@@ -13,7 +13,8 @@ export const TEXT_MUTED = "#c6ceda";
 // Table header labels: TEXT_SUB, one step brighter than the desktop's TEXT_MUTED (QHeaderView), which
 // in the browser read as faint (user report 2026-12-17). styles.css --header-text is the same.
 export const HEADER_TEXT = "#dce1e9";
-// Table header labels one px under the cells (12 px = the desktop's 9 pt), Medium: Pretendard SemiBold at the
+// Table header labels one px under the cells (12 px = the desktop's 9 pt), weight 500 (Malgun Gothic Regular on
+// Windows, Pretendard Medium elsewhere): Pretendard SemiBold at the
 // cells' size read larger than the content (user report 2026-12-18), and 11 px SemiBold smudged in Korean
 // (code review/gemini.md 2026-12-18; 11/600, 11/500, 12/500, 12/600 compared on the Universe table).
 // styles.css --header-font-size / --header-font-weight are the same.
@@ -52,9 +53,11 @@ export const SERIES_TARGET = WARN;          // the -15% drawdown target line, da
 export const DRAWDOWN_ALPHA = 0.25;         // LOSS fill under the focused run's drawdown
 export const SERIES_PALETTE = ["#c4b8f1", "#6fd3c4", "#f5a863", "#a6d96a", "#f08cc8", "#e3c86a", "#9fb8d0", "#d2a894"];
 
-// One family app-wide: Pretendard, served from public/fonts (the @font-face of styles.css, 2026-12-18).
-// The grid and the charts take it from here; the fallbacks are for the moment before it has loaded.
-export const FONT_FAMILY = '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+// The page's font list (styles.css :root, 2026-12-18): "Nexus UI" is Windows' Malgun Gothic (local faces,
+// Regular / Bold), Pretendard -- served from public/fonts -- where that is not installed (macOS). The grid
+// and the charts take it from here.
+export const FONT_FAMILY =
+  '"Nexus UI", "Malgun Gothic", "Segoe UI", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
 export const FONT_BODY_PT = 9;
 export const TABLE_ROW_H = 24;
 

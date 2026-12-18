@@ -13,7 +13,7 @@ export default function EChart({ option, className = "", style, onAxis }: {
   const inst = useRef<echarts.ECharts | null>(null);
   const axisRef = useRef(onAxis);
   axisRef.current = onAxis;
-  const fonts = useFontsVersion();          // 0: Pretendard not there yet -- no text measured on the canvas
+  const fonts = useFontsVersion();          // 0: the font not there yet -- no text measured on the canvas
   useEffect(() => {
     if (!box.current || !fonts) return;
     if (!inst.current) {
