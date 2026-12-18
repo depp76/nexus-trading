@@ -52,7 +52,8 @@ cache/
 # Editor settings (uncomment if you don't want to share these across machines)
 # .vscode/
 
-# Saved Trend Following backtest reports (runtime output).
+# Trend Following backtest reports the desktop's Strategy tab saved (removed 2026-12-18;
+# the web hands the report over as a download).
 reports/
 
 # AI code-review notes (review_*.md), kept locally only.

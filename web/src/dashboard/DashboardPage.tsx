@@ -249,9 +249,11 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
       <div className="section-head">
         <span className="section-title">자산</span>
         <span className="status">
-          {waiting || (assets?.valued ? `${assets.valued} 기준 · 최근 계산 ${assets.updated_at?.slice(11, 16) ?? "-"}` : "")}
-          {assets?.loaded && assets.error && <span className="page-error"> · {assets.error}</span>}
-          {error && <span className="page-error"> · 서버 연결 끊김 ({error})</span>}
+          {/* No time of its own: the server recomputes the assets at every minute's :00 with the
+              Universe (server/app.py assets_loop), so the tab row's 최근 갱신 covers this section. */}
+          {waiting}
+          {assets?.loaded && assets.error && <span className="page-error">{waiting && " · "}{assets.error}</span>}
+          {error && <span className="page-error">{(waiting || (assets?.loaded && assets.error)) && " · "}서버 연결 끊김 ({error})</span>}
         </span>
       </div>
       {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={ASSET_CELL_W}

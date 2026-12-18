@@ -420,9 +420,10 @@ not fixtures. (The desktop's `QSettings` -- the Windows registry -- is no longer
   status/footer/progress messages (worker threads and the strategy package's progress lines
   included), empty-table hints and chart labels. Still English by design: the research
   warnings/markdown reports and CSV/Excel export headers.
-- **UI language:** the web is Korean only for now (user decision 2026-12-18). The desktop had a Korean / English
-  switch (docs/ui.md 8.20); Python strings shown on screen are still written `tr("한국어", "English")`
-  (`src/i18n.py`, `tr()` called inside functions in `services` / `portfolio`), and tests run in Korean. Never
+- **UI language:** the web is Korean only for now, and **English is to come later** (user decision 2026-12-18):
+  keep every `tr("한국어", "English")` (`src/i18n.py`, `tr()` called inside functions in `services` / `portfolio`)
+  and write new Python labels the same way; new web labels are Korean for now. The desktop had the Korean /
+  English switch (docs/ui.md 8.20); tests run in Korean. Never
   translate persisted values (saved view names, status codes, DB fields) -- only their display.
 - UI 변경은 `docs/ui.md` 의 전역 규칙을 따른다.
 - Fonts: the web's rule is in the `web/` entry above (Malgun Gothic on Windows, Pretendard elsewhere).
@@ -433,6 +434,8 @@ not fixtures. (The desktop's `QSettings` -- the Windows registry -- is no longer
   not reported as "no data". `except Exception` stays only at boundaries (a worker thread's body, a
   per-item loop, a function whose contract is "empty on any failure", a third-party call that
   raises arbitrary types, a server worker), marked `# boundary:` / `# kept broad:` and logged with a traceback.
+- Not ported to the web, by user decision (2026-12-18): Ctrl+C copy of the Universe table, the per-stock trade
+  history window. Do not add them back unasked.
 - KR-vs-US position labels go through `is_us_market()` (one set, shared by the price
   thread and the Trading History summary).
 - KR-vs-US ticker routing uses `is_kr_code()`; the daily-history lookback start is
