@@ -241,7 +241,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `/api/highlights/cycle` -- the rows' status button, `services/highlights.py` on custom_settings.json `highlights`; `/api/universe/markets` -- the market toggles, custom_settings.json `markets` as the desktop saves it, `UniverseState.set_markets` / `apply_markets`: a market switched off leaves the rows, one switched on is loaded alone after the load or tick under way), the `/ws`
   notice (`{"type": "universe", "version", "error"}`, sent when either changes, so failures and recoveries reach the
   page; a refused session is accepted then closed with 4401; a socket that does not take a notice in 5 s is dropped)
-  and the minute loop, beside which a second task asks `services.backup.DailyBackup` at every minute's :00 and runs
+  and the minute loop (every loop waits with `sleep_to_next_minute`, which sleeps on until the wall clock's :00 -- asyncio woke 3 ms early once and the step ran twice, 2026-12-18), beside which a second task asks `services.backup.DailyBackup` at every minute's :00 and runs
   the daily backup (04:30) in a worker thread; both are cancelled and awaited when the app stops (SIGTERM through
   uvicorn), `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an HMAC-signed session cookie whose key
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),

@@ -1,6 +1,7 @@
 """tests/test_server.py — the web server skeleton (src/server, roadmap 4-1, 2026-12-17):
 JSON conversion, the login, the routes, the WebSocket notice and the Universe state's
 full load / minute tick. No network: services are patched, the minute loop is off."""
+import asyncio
 import datetime as dt
 import math
 import unittest
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import polars as pl
 from fastapi.testclient import TestClient
 
-from server.app import create_app, seconds_to_next_minute
+from server.app import create_app, seconds_to_next_minute, sleep_to_next_minute
 from server.auth import COOKIE, Auth
 from server.jsonable import frame_columns, to_jsonable
 from server.state import UniverseState
@@ -65,6 +66,53 @@ class TestMinute(unittest.TestCase):
     def test_seconds_to_next_minute(self):
         self.assertEqual(seconds_to_next_minute(dt.datetime(2026, 12, 17, 9, 0, 45)), 15.0)
         self.assertEqual(seconds_to_next_minute(dt.datetime(2026, 12, 17, 9, 0, 0)), 60.0)
+
+    def _sleep(self, start, wake_early=0.003, now=None):
+        """sleep_to_next_minute on a fake wall clock whose sleeps end `wake_early` s too soon
+        (asyncio's timer against the wall clock, seen 2026-12-18); returns the time it ended and the sleeps."""
+        clock = [start]
+        slept = []
+
+        async def fake_sleep(seconds):
+            slept.append(seconds)
+            clock[0] += dt.timedelta(seconds=max(seconds - wake_early, 0.001))
+
+        with patch("server.app.asyncio.sleep", fake_sleep):
+            asyncio.run(sleep_to_next_minute(lambda: clock[0], now))
+        return clock[0], slept
+
+    def test_an_early_wake_sleeps_the_rest_of_the_minute(self):
+        # It ended a hair before 9:01 once; the next step's "next :00" was then 9:01 again and
+        # the minute's step ran twice, 1 ms apart.
+        end, slept = self._sleep(dt.datetime(2026, 12, 17, 9, 0, 45))
+        self.assertGreaterEqual(end, dt.datetime(2026, 12, 17, 9, 1))
+        self.assertLess(end, dt.datetime(2026, 12, 17, 9, 1, 1))
+        self.assertGreater(len(slept), 1)
+        # The step after it then aims at 9:02, not 9:01 again.
+        end2, _ = self._sleep(end)
+        self.assertGreaterEqual(end2, dt.datetime(2026, 12, 17, 9, 2))
+
+    def test_the_minute_after_the_time_given(self):
+        # The backup loop sleeps from the time it checked, not a later reading.
+        end, _ = self._sleep(dt.datetime(2026, 12, 17, 9, 1, 0, 500), wake_early=0,
+                             now=dt.datetime(2026, 12, 17, 9, 0, 59))
+        self.assertEqual(end, dt.datetime(2026, 12, 17, 9, 1, 0, 500))      # 9:01 already reached
+
+    def test_a_clock_set_back_aims_at_the_new_minute(self):
+        clock = [dt.datetime(2026, 12, 17, 9, 0, 30)]
+        slept = []
+
+        async def fake_sleep(seconds):
+            slept.append(seconds)
+            if len(slept) == 1:
+                clock[0] = dt.datetime(2026, 12, 17, 8, 0, 10)    # set back an hour while asleep
+            else:
+                clock[0] += dt.timedelta(seconds=seconds)
+
+        with patch("server.app.asyncio.sleep", fake_sleep):
+            asyncio.run(sleep_to_next_minute(lambda: clock[0]))
+        self.assertEqual(clock[0], dt.datetime(2026, 12, 17, 8, 1))
+        self.assertEqual(slept, [30.0, 50.0])
 
 
 def _rows(price=100.0):

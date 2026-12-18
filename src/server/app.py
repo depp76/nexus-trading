@@ -57,10 +57,34 @@ from services.backup import DailyBackup
 logger = logging.getLogger(__name__)
 
 
+def next_minute(now: _dt.datetime) -> _dt.datetime:
+    """The next minute's :00 after `now` (the desktop's tick, docs/ui.md 8.178)."""
+    return (now + _dt.timedelta(minutes=1)).replace(second=0, microsecond=0)
+
+
 def seconds_to_next_minute(now: _dt.datetime) -> float:
-    """Seconds until the next minute's :00 (the desktop's tick, docs/ui.md 8.178)."""
-    nxt = (now + _dt.timedelta(minutes=1)).replace(second=0, microsecond=0)
-    return max(0.0, (nxt - now).total_seconds())
+    """Seconds until the next minute's :00."""
+    return max(0.0, (next_minute(now) - now).total_seconds())
+
+
+async def sleep_to_next_minute(clock, now: _dt.datetime | None = None) -> None:
+    """Sleep until `clock()` has reached the :00 after `now` (default: clock()).
+
+    asyncio's timer runs on the monotonic clock and can wake a few ms before the wall
+    clock's :00 (seen 2026-12-18: 59.997). A loop that then ran its step and asked for
+    "the next :00" again got the same minute 3 ms later and ran the step twice in a row;
+    so the remainder is slept here instead. A wall clock set back (more than a minute
+    left) aims at the :00 after the new time rather than waiting out the jump."""
+    target = next_minute(clock() if now is None else now)
+    while True:
+        current = clock()
+        left = (target - current).total_seconds()
+        if left <= 0:
+            return
+        if left > 60:
+            target = next_minute(current)
+            left = (target - current).total_seconds()
+        await asyncio.sleep(left)
 
 
 class _Login(BaseModel):
@@ -193,7 +217,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                     await asyncio.sleep(retry + 0.05)
                     await run_and_announce(state.retry)
                     continue
-                await asyncio.sleep(wait)
+                await sleep_to_next_minute(state.now, now)
                 await run_and_announce(state.tick)
         finally:
             if members is not None:
@@ -210,7 +234,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         await network_ready.wait()
         while True:
             await run_and_announce(assets.refresh)
-            await asyncio.sleep(seconds_to_next_minute(assets.now()))
+            await sleep_to_next_minute(assets.now)
 
     async def history_loop() -> None:
         """Trading History (server/history_state.py): the lots and their prices once the
@@ -219,7 +243,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         await network_ready.wait()
         await run_and_announce(history.reload)
         while True:
-            await asyncio.sleep(seconds_to_next_minute(history.now()))
+            await sleep_to_next_minute(history.now)
             await run_and_announce(history.tick)
 
     async def backup_loop() -> None:
@@ -233,7 +257,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 now = clock()                # the copy took time
             # From the time that was checked, not a second reading: a day that turns between
             # the two is then seen at the next minute's :00, not a minute after it.
-            await asyncio.sleep(seconds_to_next_minute(now))
+            await sleep_to_next_minute(clock, now)
 
     loops: list = [assets_loop, history_loop]       # started with start_loop, beside the minute and backup loops
     stops: list = [strategy.stop]     # called at the shutdown, before the loops are cancelled
