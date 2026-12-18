@@ -3608,3 +3608,10 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - **서버도 확인을 요구한다**: `POST /api/strategy/run`은 `DEV_END` 이후 종료일에 `holdout_confirmed: true`가 없으면 428(`HoldoutNotConfirmed`)로 거절한다. 화면을 거치지 않은 요청이 홀드아웃을 열 수 없다.
 - **기록 위치**: 기존 홀드아웃 원장 `holdout_ledger.jsonl`(`paths.HOLDOUT_LEDGER_FILE`, trend_following.md 10-7 · 10-17 · 10-19)을 그대로 쓴다 — 새 저장소를 만들지 않는 가장 단순한 방법. 로드 계층이 쓰는 줄(`opened_at` 실행 시각, source `web_strategy_tab`, 구간, 시장, 변형, 비용 배수, 스펙 버전)에 `settings`(보낸 조건 전체와 확인 창 승인 시각 `confirmed_at`)가 더해진다.
 - 테스트: `tests/test_server_strategy.py`(확인 없는 시작 거절 · 428, 승인 시 settings 기록, 개발 구간은 확인 불요), `tests/test_holdout_ledger.py`(`holdout_history` 횟수 · 마지막 · 깨진 줄), `web/src/strategy/model.test.ts`(`holdoutConfirmLines`).
+
+### 8.186 확인 창 문구: 목록에서 제거 (2026-12-18, 사용자 지시 — 검토 문서 G5 · U3)
+
+- Universe 종목의 우클릭 메뉴 `목록에서 제거…`(was `유니버스에서 제거...`)가 여는 창: 제목 **목록에서 제거**(탭 이름 아님), 본문 `삼성전자(005930)를 목록에서 제거합니다. 거래 기록은 지워지지 않습니다.`, 버튼 `취소` → `목록에서 제거`(was `아니오 / 예`).
+- 제거 버튼은 주 버튼 채움이 아니라 주의색(#f2b866) 글자 · 테두리(`ui.css` `button.warn`, 홀드아웃 확인 창 8.185와 같은 규칙). 위험한 동작이 가장 눈에 띄는 버튼이 되지 않게.
+- 완료 · 실패 메시지(바닥줄)도 종목명으로: `삼성전자(005930)를 목록에서 제거했습니다.` / `… 제거하지 못했습니다`. 조사는 종목명 마지막 글자의 받침으로(을 / 를), 한글로 끝나지 않으면 `을(를)`. 이름이 없으면 코드만.
+- 순수 함수 `web/src/universe/removal.ts`, 테스트 `removal.test.ts`.

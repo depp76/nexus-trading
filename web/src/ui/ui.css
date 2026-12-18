@@ -67,6 +67,9 @@
 button.on { background: var(--accent-bg); border-color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.danger { color: var(--danger); border-color: var(--danger); }
+/* A risky dialog action (목록에서 제거, 홀드아웃 포함 실행; docs/ui.md 8.185, 8.186): the warning colour's border, never
+   the primary fill, so the safe 취소 is not the button that stands out least. */
+button.warn { color: #f2b866; border-color: #f2b866; }
 
 /* --- dialogs --- */
 .dialog { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; max-width: 96vw; max-height: 92vh; }

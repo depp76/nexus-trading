@@ -17,6 +17,7 @@ import SignalPanel from "./SignalPanel";
 import StockReport from "./StockReport";
 import { statusOf, type Highlights } from "./status";
 import UniverseTable from "./UniverseTable";
+import { removeConfirmText, removedText, removeFailedText } from "./removal";
 
 // The ATR chart (ECharts) is loaded the first time one opens.
 const AtrChart = lazy(() => import("./AtrChart"));
@@ -56,7 +57,7 @@ function RowMenu({ menu, status, onClose, onCycle, onChart, onReport, onRemove }
       {item("이평 차트 보기", onChart)}
       {item("AI 종목 리포트", onReport)}
       {/* An index row is no Universe member and could not be added back: no remove. */}
-      {!menu.row.is_index && <><div className="menu-sep" />{item("유니버스에서 제거...", onRemove)}</>}
+      {!menu.row.is_index && <><div className="menu-sep" />{item("목록에서 제거…", onRemove)}</>}
     </div>
   );
 }
@@ -201,9 +202,9 @@ export default function UniversePage(props: {
     setRemoveRow(null);
     try {
       await api.removeTicker(row.ticker);
-      setMessage(`'${row.ticker}'을(를) 삭제했습니다.`);
+      setMessage(removedText(row));
     } catch (e) {
-      fail(e, `'${row.ticker}'을(를) 제거하지 못했습니다`);
+      fail(e, removeFailedText(row));
     }
   };
 
@@ -296,11 +297,11 @@ export default function UniversePage(props: {
           onReport={() => setReportRow(menu.row)} onRemove={() => setRemoveRow(menu.row)} />
       )}
       {removeRow && (
-        <Modal title="Trading Universe" onClose={() => setRemoveRow(null)} footer={<>
-          <button onClick={() => setRemoveRow(null)}>아니오</button>
-          <button className="primary" onClick={() => void remove(removeRow)}>예</button>
+        <Modal title="목록에서 제거" onClose={() => setRemoveRow(null)} footer={<>
+          <button onClick={() => setRemoveRow(null)}>취소</button>
+          <button className="warn" onClick={() => void remove(removeRow)}>목록에서 제거</button>
         </>}>
-          <div>'{removeRow.ticker}'을(를) 유니버스에서 제거할까요?</div>
+          <div>{removeConfirmText(removeRow)}</div>
         </Modal>
       )}
       {addOpen && (
