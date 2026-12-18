@@ -3,7 +3,8 @@
 // header click (numbers by value, not by text), a row double-click / Enter, and rows that span
 // every column (Trading History's month summary). Plain HTML: the tables here are a few hundred
 // rows at most.
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { createRowPress } from "./rowPress";
 
 export interface Cell {
   text?: string;
@@ -80,6 +81,10 @@ export default function DataTable<R>({
   rowAction?: { label: string; run: (row: R) => void };
 }) {
   const [sort, setSort] = useState<Sort | null>(initialSort);
+  // A long press on a touch screen is the double-click (docs/ui.md 8.198).
+  const activateRef = useRef(onActivate);
+  activateRef.current = onActivate;
+  const press = useMemo(() => createRowPress<R>((row) => activateRef.current?.(row)), []);
   const shown = useMemo(() => (sortable ? sortRows(rows, columns, sort) : rows), [rows, columns, sort, sortable]);
   const groups = useMemo(() => headerGroups(columns), [columns]);
   const grouped = groups.some(([name]) => name);
@@ -118,7 +123,15 @@ export default function DataTable<R>({
               return <tr key={key} className="full-row"><td colSpan={columns.length}>{full}</td></tr>;
             return (
               <tr key={key} title={rowTitle?.(row)} className={selected?.has(key) ? "selected" : undefined}
-                  onClick={onSelect && ((e) => onSelect(key, e))}
+                  // Enter on a focused row is the double-click too (8.198), as in the Universe table.
+                  tabIndex={onActivate ? 0 : undefined}
+                  onKeyDown={onActivate && ((e) => { if (e.key === "Enter") { e.preventDefault(); onActivate(row); } })}
+                  onPointerDown={onActivate && ((e) => press.down(e, row))}
+                  onPointerMove={onActivate && ((e) => press.move(e))}
+                  onPointerUp={onActivate && (() => press.up())}
+                  onPointerCancel={onActivate && (() => press.up())}
+                  onContextMenu={onActivate && ((e) => { if (press.fired()) e.preventDefault(); })}
+                  onClick={onSelect && ((e) => { if (!press.fired()) onSelect(key, e); })}
                   onDoubleClick={onActivate && (() => onActivate(row))}>
                 {columns.map((c, ci) => {
                   const cell = c.cell(row);

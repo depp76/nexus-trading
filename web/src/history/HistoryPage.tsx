@@ -71,7 +71,7 @@ function columns(hideStale: boolean): Column<TableRow>[] {
     { ...col("company", "종목", "거래", (tr) => ({
       node: <span className="trade-name"><span className={`state-dot ${tr.kind}`} />{tr.company}
         <span className={`state-badge ${tr.kind}`}>{tr.kind === "open" ? "보유" : "매도"}</span></span>,
-    }), "left", 190), headerTitle: "더블클릭: 이평 차트 (보유 매수 ★, 매도한 거래의 매수 ▲ · 매도 ▼)" },
+    }), "left", 190), headerTitle: "더블클릭 · Enter · 길게 누르기: 이평 차트 (보유 매수 ★, 매도한 거래의 매수 ▲ · 매도 ▼)" },
     col("market", "시장", "거래", (tr) => ({ text: tr.market }), "center"),
     col("ticker", "코드", "거래", (tr) => ({ text: tr.ticker }), "center"),
     col("buy_date", "날짜", "매수", (tr) => ({ text: tr.buy_date }), "center"),

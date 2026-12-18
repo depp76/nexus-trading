@@ -116,7 +116,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
   ] : [], [view]);
   const stockCols = useMemo((): Column<Stock>[] => [
     { key: "name", header: "종목", align: "center", sort: (s) => s.name, cell: (s) => ({ text: s.name }),
-      headerTitle: "더블클릭: Trading History에서 이 종목의 거래 보기" },
+      headerTitle: "더블클릭 · Enter · 길게 누르기 · 거래 보기 ›: Trading History에서 이 종목의 거래 보기" },
     { key: "ticker", header: "코드", align: "center", sort: (s) => s.ticker, cell: (s) => ({ text: s.ticker }) },
     { key: "realized", header: "실현 손익", sort: (s) => s.realized, cell: (s) => krw(s.realized) },
     { key: "unrealized", header: "평가 손익", sort: (s) => s.unrealized, cell: (s) => krw(s.unrealized) },

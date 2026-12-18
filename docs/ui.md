@@ -3699,3 +3699,11 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
   - Strategy 결과 지우기: **결과 지우기**, `취소 → 결과 지우기`(주의색). 홀드아웃 확인 창(8.185)과 Universe 목록에서 제거(8.186)도 같은 컴포넌트.
   - History KIS 체결 조회 오류: 경고 상자 대신 오류 줄(8.200 알림 줄).
 - 테스트: `web/src/ui/ConfirmDialog.test.tsx`(제목 · 버튼 이름 · 순서 · 주의색, Esc / Enter). 대역 서버에서 목록에서 제거 창의 Enter 무시 · Esc 취소, 거래 저장 확인 창을 확인했다.
+
+### 8.198 표 행 진입 통일: 길게 누르기 · Enter (2026-12-18, 사용자 지시 — 구성 일관성 검토 2)
+
+- `web/src/ui/DataTable.tsx`의 행(`onActivate`가 있는 표)은 더블클릭에 더해 **터치 길게 누르기**(550 ms, 10 px 넘게 움직이면 스크롤로 보고 취소; Universe와 같은 `createLongPress`, `ui/rowPress.ts`)와 **Enter**(행에 포커스, Tab으로 이동)로도 같은 동작을 한다. 길게 누른 뒤의 클릭 선택과 브라우저 메뉴는 막는다.
+  - History 거래 표 → 이평 차트(보유 · 매도 완료 모두, 8.194). 머리 툴팁 `더블클릭 · Enter · 길게 누르기: 이평 차트 (…)`.
+  - Total Asset 종목별 → Trading History(그 종목). 더블클릭 유지. 머리 툴팁에 같은 방법들.
+- `거래 보기 ›`(8.194)는 행에 포커스가 있을 때도 보이고, 마우스를 올릴 수 없는 기기(`@media (hover: none)`)에서는 늘 보인다.
+- 테스트: `web/src/ui/rowPress.test.ts`(길게 누르기 → 그 행의 onActivate, 스크롤 · 마우스는 취소). 대역 서버에서 페이지 폭을 390px로 놓고 History 매도 완료 행을 터치 길게 누르기(PointerEvent touch)로 눌러 이평 차트가 열리는 것을 확인했다(실제 터치 기기 확인은 아님).
