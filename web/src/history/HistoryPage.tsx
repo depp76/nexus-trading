@@ -67,10 +67,10 @@ function columns(hideStale: boolean): Column<TableRow>[] {
   const splitTip = (tr: Trade) => (tr.split && tr.split !== 1
     ? `분할 보정 ×${tr.split}: 기록은 ${fixed(tr.recorded_qty ?? 0)}주 @ ${fixed(tr.recorded_price ?? 0)}` : undefined);
   return [
-    col("company", "종목", "거래", (tr) => ({
+    { ...col("company", "종목", "거래", (tr) => ({
       node: <span className="trade-name"><span className={`state-dot ${tr.kind}`} />{tr.company}
         <span className={`state-badge ${tr.kind}`}>{tr.kind === "open" ? "보유" : "매도"}</span></span>,
-    }), "left", 190),
+    }), "left", 190), headerTitle: "더블클릭: 보유 행은 이평 차트" },
     col("market", "시장", "거래", (tr) => ({ text: tr.market }), "center"),
     col("ticker", "코드", "거래", (tr) => ({ text: tr.ticker }), "center"),
     col("buy_date", "날짜", "매수", (tr) => ({ text: tr.buy_date }), "center"),

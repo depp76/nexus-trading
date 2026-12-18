@@ -96,7 +96,11 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 /* Qt centers a header section's text (QHeaderView's default alignment). */
 .grid-wrap .ag-header-cell-label { justify-content: center; }
 
-.identity { display: flex; align-items: center; height: 100%; overflow: hidden; white-space: nowrap; }
+.identity { display: flex; align-items: center; height: 100%; overflow: hidden; white-space: nowrap; position: relative; }
+/* The row menu's ⋯ (docs/ui.md 8.191): over the name's end, left of the status button, on the hovered or focused row. */
+.more-btn { position: absolute; right: 64px; top: 50%; transform: translateY(-50%); width: 24px; height: 18px; padding: 0;
+  line-height: 16px; font-size: 10pt; visibility: hidden; background: var(--surface); }
+.ag-row-hover .more-btn, .ag-row-focus .more-btn, .more-btn:focus-visible { visibility: visible; }
 /* IdentityDelegate: a 3 x 18 marker 4 px in, the text 8 px after it, the 56 x 18 status button 6 px
    from the right (src/ui/delegates.py; docs/ui.md 1.7). */
 .status-marker { flex: 0 0 3px; height: 18px; margin: 0 8px 0 -2px; }
