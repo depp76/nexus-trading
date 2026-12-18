@@ -11,7 +11,7 @@
   src: url("/fonts/PretendardVariable.woff2") format("woff2-variations"), url("/fonts/PretendardVariable.woff2") format("woff2");
 }
 :root {
-  --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #dce1e9; --muted: #c6ceda;
+  --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #dce1e9; --header-font-size: 11px; --muted: #c6ceda;
   --faint: #afb9c6; --empty: #8592a3; --line: #526071; --line-soft: #465263; --line-strong: #66768a;
   --line-group: #5d6b7d; --accent: #c4b8f1; --accent-bg: #514b69; --primary: #675a94;
   --primary-hover: #75689f; --primary-line: #b8a9e3; --danger: #ff9e94;
@@ -129,7 +129,8 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
   border-right: 1px solid var(--line-grid, #47535f); border-bottom: 1px solid var(--line-grid, #47535f);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .fin-table.tall td { height: 36px; line-height: 1.2; }
-.fin-table thead th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: 600; text-align: center; }
+.fin-table thead th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: 600;
+  font-size: var(--header-font-size); text-align: center; }
 .fin-table .fin-name { position: sticky; left: 0; z-index: 1; width: 132px; min-width: 132px; max-width: 132px;
   background: var(--hdr); color: var(--text); text-align: left; font-weight: normal; }
 .fin-table thead .fin-name { z-index: 3; }

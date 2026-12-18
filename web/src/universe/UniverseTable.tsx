@@ -39,7 +39,7 @@ const gridTheme = themeQuartz.withParams({
   accentColor: T.ACCENT,
   fontFamily: T.FONT_FAMILY,
   fontSize: 12,
-  headerFontSize: 12,
+  headerFontSize: T.HEADER_FONT_PX,
   headerFontWeight: 600,
   rowHeight: 28,
   headerHeight: 31,          // QHeaderView::section: 9 pt bold + 5 px padding (31 px measured on the desktop)
