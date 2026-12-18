@@ -178,25 +178,6 @@ class TestSessionIndexBeforeTheOpen(unittest.TestCase):
             self.assertEqual(_current_session_index(last, 100.0, 100.15, 50, noon, None, kr=True), 50)
 
 
-class TestOverlayLive(unittest.TestCase):
-
-    def test_a_failed_us_quote_keeps_the_kr_price_and_kospi(self):
-        from threads.account_threads import AssetTrendThread
-        today = "2026-12-08"
-        trades = [{"ticker": "005930", "buy_date": "2026-01-02", "qty": 1},
-                  {"ticker": "AAPL", "buy_date": "2026-01-02", "qty": 1}]
-        prices = {"005930": {"2026-12-07": 189000.0}, "AAPL": {"2026-12-07": 280.0}}   # live goes onto a history
-        kospi = {}
-        with patch("data_fetcher.get_kr_prices", return_value={"005930": 190000.0}), \
-                patch("data_fetcher.yf_quote_batch", side_effect=ValueError("yahoo")), \
-                patch("data_fetcher.get_kr_index_prices", return_value={"KOSPI": 2500.0}):
-            AssetTrendThread._overlay_live(MagicMock(held_tickers=AssetTrendThread.held_tickers),
-                                           trades, prices, kospi, today)
-        self.assertEqual(prices["005930"][today], 190000.0)
-        self.assertEqual(kospi[today], 2500.0)
-        self.assertEqual(prices["AAPL"], {"2026-12-07": 280.0})
-
-
 class TestKrHistoryStopsAtNaverAndKis(unittest.TestCase):
 
     def test_no_yahoo_or_fdr_for_a_kr_code(self):

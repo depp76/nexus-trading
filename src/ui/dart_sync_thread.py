@@ -220,6 +220,7 @@ class DartAutoSync(QObject):
         self._retry_timer.setSingleShot(True)
         self._retry_timer.setInterval(retry_ms)
         self._retry_timer.timeout.connect(self._on_retry)
+        self._retry_force = False
 
     # ---- scheduling -------------------------------------------------------------
 
@@ -252,7 +253,10 @@ class DartAutoSync(QObject):
             self._start(at_start=False)
 
     def _on_retry(self) -> None:
-        self._start(at_start=True)
+        # A forced run (a backlog carried on) skipped for the lock stays forced, or the daily
+        # rule -- tonight's run done -- would leave the backlog to the next evening
+        # (code review/codex.md 2026-12-18 P1).
+        self._start(at_start=True, force=self._retry_force)
 
     def _on_continue(self) -> None:
         self._start(at_start=False, force=True)
@@ -337,6 +341,7 @@ class DartAutoSync(QObject):
         self._last_out = out
         self._render(out, announce=True)
         if out.get("status") == "skipped":
+            self._retry_force = bool(getattr(self.thread, "force", False))
             self._retry_timer.start()
         elif _limit_reached(out):
             self._arm_reset()

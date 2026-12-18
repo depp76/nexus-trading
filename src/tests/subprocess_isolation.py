@@ -1,4 +1,4 @@
-"""Isolation for the tests that run the app in a child process (`import main`).
+"""Isolation for the tests that run the app in a child process (`import main`, `import server`).
 
 conftest.py does not reach a child process, and `import main` runs
 `load_dotenv(paths.ENV_FILE)`, so a child left alone reads the real `.env`
@@ -70,24 +70,32 @@ def child_env(tmp: str) -> dict:
     return env
 
 
-def isolate(tmp: str) -> str:
-    """In the child, before any app import: QSettings(org, app) becomes
-    `<tmp>/settings.ini`, every `paths.*` runtime path (`.env`, app.log, the
-    DBs, caches, reports, ledger) moves under `<tmp>/runtime`, and the secret
-    variables are dropped. Returns the INI path."""
-    import PyQt6.QtCore as QtCore
+def _swap_qsettings(ini: str) -> None:
+    """QSettings(org, app) -> `ini`; an explicit file is left alone. Only where PyQt6 is
+    installed: the server's child processes run without it (desktop removal stage A)."""
+    try:
+        import PyQt6.QtCore as QtCore
+    except ImportError:
+        return
     real = QtCore.QSettings
-    ini = os.path.join(tmp, "settings.ini")
 
     class _TempSettings(real):
-        """QSettings(org, app) -> the temporary INI; an explicit file is left alone."""
         def __init__(self, *args, **kwargs):
             if len(args) >= 2 and isinstance(args[1], real.Format):
                 super().__init__(*args, **kwargs)
             else:
                 super().__init__(ini, real.Format.IniFormat)
 
-    QtCore.QSettings = _TempSettings          # before any app module imports it
+    QtCore.QSettings = _TempSettings
+
+
+def isolate(tmp: str) -> str:
+    """In the child, before any app import: QSettings(org, app) becomes
+    `<tmp>/settings.ini` (with PyQt6 installed), every `paths.*` runtime path (`.env`,
+    app.log, the DBs, caches, reports, ledger) moves under `<tmp>/runtime`, and the
+    secret variables are dropped. Returns the INI path."""
+    ini = os.path.join(tmp, "settings.ini")
+    _swap_qsettings(ini)                      # before any app module imports it
     for key in SECRET_ENV:
         os.environ.pop(key, None)
     os.environ["KIS_KEY_PATH"] = os.path.join(tmp, "kis_keys")
@@ -109,13 +117,17 @@ def isolation_flag(tmp: str) -> str:
     the code reads and the environment are the child's own."""
     import paths
     import trade_db
-    from PyQt6.QtCore import QSettings
     tmp_abs = os.path.abspath(tmp).lower()
 
     def inside(p):
         return os.path.abspath(p).lower().startswith(tmp_abs + os.sep)
 
-    checks = [inside(QSettings("PortfolioManagement", "PortfolioManagement").fileName()),
+    try:
+        from PyQt6.QtCore import QSettings
+        settings_ok = inside(QSettings("PortfolioManagement", "PortfolioManagement").fileName())
+    except ImportError:                      # no Qt, no QSettings to reach
+        settings_ok = True
+    checks = [settings_ok,
               not redirected_paths(paths, tmp),            # no runtime path left under the repo
               inside(paths.ENV_FILE), inside(paths.DART_DB_FILE), inside(paths.HOLDOUT_LEDGER_FILE),
               inside(trade_db._DB_FILE), inside(os.environ.get("KIS_KEY_PATH", "")),

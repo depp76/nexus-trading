@@ -119,6 +119,7 @@ class TestSignalsState(unittest.TestCase):
         state = SignalsState(lambda: _rows()[1:], clock=lambda: now[0], runner=lambda items, vid, **_: self.picks(vid))
         self.assertEqual(state.start("C1"), "started")
         self.assertEqual(state.start("C2"), "busy")
+        self.assertEqual(state.start("C1"), "running")         # nothing more to schedule
         state.run("C1")
         view = state.view()
         self.assertEqual(view["running"], "")
@@ -207,3 +208,15 @@ class TestRoutes(_TempSettings):
         got = self.client.get("/api/universe/signals").json()
         self.assertIn("C1", [v["id"] for v in got["variants"]])
         self.assertEqual(self.client.post("/api/universe/signals", json={"variant": "ZZ"}).status_code, 400)
+
+    def test_a_variant_already_running_is_not_scheduled_again(self):
+        """codex.md 2026-12-18 P1: the Universe and a chart's 전략 점검 asking for one variant while it
+        ran scheduled a second run, whose end cleared the first's running state."""
+        signals = self.client.app.state.signals
+        self.login()
+        self.assertEqual(signals.start("C1"), "started")          # a run under way (the first request)
+        with patch.object(signals, "run") as run:
+            again = self.client.post("/api/universe/signals", json={"variant": "C1"})
+            other = self.client.post("/api/universe/signals", json={"variant": "C2"})
+        self.assertEqual((again.json(), other.status_code), ({"status": "running"}, 409))
+        run.assert_not_called()

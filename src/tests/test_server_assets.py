@@ -202,7 +202,7 @@ class TestCashFlowRules(unittest.TestCase):
         self.assertEqual((values["amount"], why), (-12.5, ""))
 
     def test_the_dialog_uses_the_same_parser(self):
-        from ui.dialogs.cash_flow import parse_amount
+        from services.assets import parse_amount
         self.assertIs(parse_amount, svc.parse_amount)
 
 

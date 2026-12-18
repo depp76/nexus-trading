@@ -319,7 +319,7 @@ class TestTrendImportStateRedraw(unittest.TestCase):
                 for ax in (tab.ax, tab.ax_dd) for line in ax.get_lines()]
 
     def test_one_redraw_and_the_same_chart(self):
-        from tests.test_strategy_tab import _result
+        from tests.desktop.test_strategy_tab import _result
         from ui.trend_following_tab import TrendFollowingTab
         result = _result(("A0", "A1"), (1.0, 2.0))
         old = TrendFollowingTab()

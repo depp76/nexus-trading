@@ -6,7 +6,7 @@ Universe (code review 2026-12-12 A).
 1000 the default Universe (KOSPI 500 + KOSDAQ 700) alone overflowed the cache
 and every evicted frame was fetched again inside the 60-second tick."""
 from data import cache as dcache
-from threads.universe_threads import UNIVERSE_MARKET_SIZES
+from services.universe import UNIVERSE_MARKET_SIZES
 
 # Index rows, the held stocks' valuation keys, the MA chart's longer frames and
 # the keys of the day before (the lookback start moves at midnight).

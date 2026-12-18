@@ -4,7 +4,7 @@ import unittest
 
 import pandas as pd
 
-from threads.position_calc import empty_row, match_listing, position_row, us_quote_targets
+from services.position_calc import empty_row, match_listing, position_row, us_quote_targets
 
 
 class TestMatchListing(unittest.TestCase):

@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
 app = QApplication.instance() or QApplication([])
 
-from tests.test_stock_ma_dialog import _df, _Ev  # noqa: E402
+from tests.desktop.test_stock_ma_dialog import _df, _Ev  # noqa: E402
 from ui.dialogs.stock_ma import StockMaDialog  # noqa: E402
 
 

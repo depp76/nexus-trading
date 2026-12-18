@@ -11,7 +11,6 @@ import time
 import unittest
 from unittest.mock import patch
 
-import pytest
 from fastapi.testclient import TestClient
 
 from server.app import create_app
@@ -72,10 +71,6 @@ class TestConditions(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 svc.TrendConditions.from_dict({**COND, **bad})
 
-    @pytest.mark.ui        # imports the desktop dialog module (PyQt6)
-    def test_desktop_dialog_uses_the_same_value(self):
-        from ui.dialogs.trend_conditions import TrendConditions
-        self.assertIs(TrendConditions, svc.TrendConditions)
 
     def test_request_flows_and_holdout(self):
         c = svc.TrendConditions.from_dict({**COND, "variant_ids": ["A3"]})

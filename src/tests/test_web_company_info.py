@@ -33,7 +33,7 @@ class TestCompanyInfo(unittest.TestCase):
             return ci.company_info("005930")
 
     def test_the_old_module_name_is_the_same_module(self):
-        from ui import dart_financials_model
+        from services import dart_financials as dart_financials_model
         self.assertIs(dart_financials_model, dart_financials)
 
     def test_both_views_and_their_segments(self):

@@ -2,7 +2,7 @@
 (threads.universe_threads): merging market rows, routing quotes, applying a quote."""
 import unittest
 
-from threads.universe_threads import _apply_quote, _merge_market_rows, _quote_sources
+from services.universe import _apply_quote, _merge_market_rows, _quote_sources
 
 
 class TestMergeMarketRows(unittest.TestCase):

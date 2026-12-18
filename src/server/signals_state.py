@@ -59,6 +59,7 @@ class SignalsState:
         self.progress = ""
         self.error = ""                 # the last run's failure ("" after a success)
         self._runs: dict[str, tuple[_dt.date, dict]] = {}
+        self._picks: dict[str, tuple[_dt.date, object]] = {}   # the SignalPicks behind each view (전략 점검's ranks)
 
     def notice(self) -> dict:
         with self._lock:
@@ -77,9 +78,18 @@ class SignalsState:
             return {"version": self.version, "running": self.running, "progress": self.progress,
                     "error": self.error, "runs": runs}
 
+    def picks_for(self, vid: str):
+        """Today's universe run of `vid` (a SignalPicks), or None: the MA chart's 전략 점검 reads a
+        stock's rank from it (ui/strategy_check_section.py read the Universe tab's SignalCache)."""
+        today = self._clock().date()
+        with self._lock:
+            hit = self._picks.get(vid)
+            return hit[1] if hit and hit[0] == today else None
+
     def start(self, vid: str) -> str:
-        """"started", "cached" (today's run is there) or "busy" (another variant runs).
-        ValueError for an unknown variant."""
+        """"started" (the caller schedules run()), "running" (this variant is already being
+        computed: wait for its notice, schedule nothing -- codex.md 2026-12-18 P1), "cached"
+        (today's run is there) or "busy" (another variant runs). ValueError for an unknown variant."""
         if vid not in signal_api.variants():
             raise ValueError(f"unknown variant {vid}")
         with self._lock:
@@ -87,7 +97,7 @@ class SignalsState:
             if hit and hit[0] == self._clock().date():
                 return "cached"
             if self.running:
-                return "started" if self.running == vid else "busy"
+                return "running" if self.running == vid else "busy"
             self.running, self.progress, self.error = vid, "", ""
             self.version += 1
         return "started"
@@ -107,6 +117,7 @@ class SignalsState:
             view = picks_view(picks)
             with self._lock:
                 self._runs[vid] = (self._clock().date(), view)
+                self._picks[vid] = (self._clock().date(), picks)
                 self.error = ""
         except Exception as e:
             # boundary: the run must always end; the error is shown on the page.

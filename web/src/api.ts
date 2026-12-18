@@ -98,6 +98,20 @@ export interface UniversePrefs { atr_period: number; signals: { on: Ranges; off:
 
 export interface SignalPick { ticker: string; name: string; rank: number; tag: string; tip: string }
 export interface SignalRun { variant: string; as_of: string; top: SignalPick[]; bottom: SignalPick[]; status: string }
+/** One stock under one strategy variant (strategy/signal_api.py StockCheck). */
+export interface CheckRow { label: string; ok: boolean | null; value: string }
+export interface CheckMetric { label: string; value: string; help: string }
+export interface StockCheck {
+  variant_id: string; ticker: string; as_of: string | null; verdict: string; verdict_text: string;
+  entry: CheckRow[]; exit: CheckRow[]; note: string; score: string; score_caption: string; score_hint: string;
+  metrics: CheckMetric[];
+}
+/** GET /api/universe/check (services/strategy_check.py check_view). */
+export interface StrategyCheckView {
+  variants: { id: string; title: string }[]; variant: string; markets: string;
+  check: StockCheck | null; needs_run: boolean; error: string;
+}
+
 export interface SignalsView {
   version: number; running: string; progress: string; error: string;
   runs: Record<string, SignalRun>;
@@ -146,7 +160,10 @@ export const api = {
   universePrefs: () => call<UniversePrefs>("/api/universe/prefs"),
   saveUniversePrefs: (prefs: Partial<UniversePrefs>) => send<UniversePrefs>("/api/universe/prefs", prefs),
   signals: () => call<SignalsView>("/api/universe/signals"),
-  runSignals: (variant: string) => send<{ status: "started" | "cached" | "busy" }>("/api/universe/signals", { variant }),
+  strategyCheck: (ticker: string, market: string, name: string, variant: string) =>
+    call<StrategyCheckView>(`/api/universe/check?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`
+      + `&name=${encodeURIComponent(name)}&variant=${encodeURIComponent(variant)}`),
+  runSignals: (variant: string) => send<{ status: "started" | "running" | "cached" | "busy" }>("/api/universe/signals", { variant }),
   atrChart: (ticker: string, period: number) =>
     call<{ ticker: string; data: AtrHistory | null; error: string }>(
       `/api/atr-chart?ticker=${encodeURIComponent(ticker)}&period=${period}`),

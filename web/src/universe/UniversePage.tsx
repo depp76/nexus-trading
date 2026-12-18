@@ -73,6 +73,7 @@ export default function UniversePage(props: {
   highlights: Highlights;
   onCycleStatus: (ticker: string) => void;
   onOpenChart: (row: Row) => void;
+  onPinnedSignal?: (variant: string) => void;   // the MA chart's 전략 점검 starts on the pinned variant
   notices: Record<string, Notice>;
   onLoginRequired: () => void;
 }) {
@@ -133,6 +134,9 @@ export default function UniversePage(props: {
     if (signals.error) setError(`전략 신호 계산 실패: ${signals.error}`);
   }, [pinned, signals]);
 
+  const onPinnedSignal = props.onPinnedSignal;
+  useEffect(() => { onPinnedSignal?.(pinned ?? ""); }, [pinned, onPinnedSignal]);
+
   const pinnedRun = pinned ? signals?.runs[pinned] ?? null : null;
   useEffect(() => {
     if (pinnedRun) { setMessage(pinnedRun.status); setError(""); }
@@ -151,7 +155,7 @@ export default function UniversePage(props: {
     try {
       const got = await api.runSignals(vid);
       if (got.status === "busy") { setPinned(null); setError("다른 전략 신호를 계산하는 중입니다"); }
-      else if (got.status === "started") setMessage(`${vid} 전략 신호 계산 중...`);
+      else if (got.status === "started" || got.status === "running") setMessage(`${vid} 전략 신호 계산 중...`);
     } catch (e) {
       setPinned(null);
       fail(e, "전략 신호 계산 실패");

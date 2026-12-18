@@ -124,21 +124,6 @@ class TestManualRunIsNotTheEveningRun(_TmpMixin, unittest.TestCase):
             self.sync("auto", tickers=["005930"])
         self.assertEqual(self._state(), before)
 
-    def test_the_app_pairs_the_auto_runs_status_with_its_own_error(self):
-        from ui.dart_sync_thread import DartSyncThread
-        seen = []
-        info = {"last_run": "2025-11-26T19:30:00+09:00", "last_status": "partial", "calls_left": 100,
-                "last_error": None, "last_auto_error": "cancelled"}       # a CLI run after it had no error
-        t = DartSyncThread(status_reader=lambda: info, schema_check=lambda: None,
-                           due=lambda *a: seen.append(a) or False)
-        t.run()
-        self.assertEqual(seen[0][-1], "cancelled")
-        info.pop("last_auto_error")                                       # a file from before: last_error
-        info["last_error"] = "daily limit"
-        DartSyncThread(status_reader=lambda: info, schema_check=lambda: None,
-                       due=lambda *a: seen.append(a) or False).run()
-        self.assertEqual(seen[1][-1], "daily limit")
-
 
 # ---- the fin_std rcept_no index ----
 

@@ -1,7 +1,6 @@
 """tPBR / fPBR (2026-11-30): Naver's BPS and consensus BPS for KR rows, Naver's
 ratio for US rows (Yahoo's priceToBook is wrong for ADRs), the 60 s update,
 the index rows' summed PBR and the table cells."""
-import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -145,7 +144,7 @@ def _stock(market, book, pbr, fpbr=None, also_in=None):
 
 class TestIndexPbr(unittest.TestCase):
     def test_total_cap_over_total_book(self):
-        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
+        from services.index_valuation import apply_index_valuation, MIN_MEMBERS
         stocks = [_stock("KOSPI", 100.0, 1.0, 0.5) for _ in range(MIN_MEMBERS)]
         stocks += [_stock("KOSPI", 100.0, 3.0)]                           # no consensus: tPBR only
         stocks += [_stock("KOSDAQ", 100.0, 9.0)]                          # another market
@@ -160,7 +159,7 @@ class TestIndexPbr(unittest.TestCase):
         self.assertEqual(apply_index_valuation(rows), [])                       # unchanged: not reported
 
     def test_too_few_members_or_unmapped_index_is_empty(self):
-        from ui.index_valuation import apply_index_valuation
+        from services.index_valuation import apply_index_valuation
         sp = {"ticker": "^GSPC", "is_index": True, "trailing_pbr": 4.0}
         dow = {"ticker": "^DJI", "is_index": True}
         rows = [sp, dow] + [_stock("S&P500", 10.0, 5.0) for _ in range(3)]
@@ -169,7 +168,7 @@ class TestIndexPbr(unittest.TestCase):
         self.assertNotIn("trailing_pbr", dow)
 
     def test_also_in_rows_count_for_their_second_market(self):
-        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
+        from services.index_valuation import apply_index_valuation, MIN_MEMBERS
         sp = {"ticker": "^GSPC", "is_index": True}
         rows = [sp] + [_stock("NASDAQ 100", 10.0, 5.0, also_in=["S&P500"]) for _ in range(MIN_MEMBERS)]
         apply_index_valuation(rows)
@@ -177,7 +176,7 @@ class TestIndexPbr(unittest.TestCase):
         self.assertIsNone(sp["forward_pbr"])
 
     def test_share_classes_of_one_us_company_count_once(self):
-        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
+        from services.index_valuation import apply_index_valuation, MIN_MEMBERS
         sp = {"ticker": "^GSPC", "is_index": True}
         others = [dict(_stock("S&P500", 10.0, 2.0), currency="$", name=f"Co {i}", market_cap=20.0)
                   for i in range(MIN_MEMBERS)]
@@ -189,33 +188,11 @@ class TestIndexPbr(unittest.TestCase):
         self.assertEqual(sp["pbr_basis"]["n"], n + 1)
 
     def test_kr_rows_with_one_name_are_not_merged(self):
-        from ui.index_valuation import apply_index_valuation, MIN_MEMBERS
+        from services.index_valuation import apply_index_valuation, MIN_MEMBERS
         ks = {"ticker": "^KS11", "is_index": True}
         stocks = [dict(_stock("KOSPI", 10.0, 2.0), name="Same", currency="₩") for _ in range(MIN_MEMBERS)]
         apply_index_valuation([ks] + stocks)
         self.assertEqual(ks["pbr_basis"]["n"], MIN_MEMBERS)
-
-
-@pytest.mark.ui
-class TestPbrCells(unittest.TestCase):
-    def test_format_color_and_index_tooltip(self):
-        from PyQt6.QtGui import QColor
-        from ui.colors import OK, WARN
-        from ui.theme import TEXT
-        from ui.universe_columns import COL_TPBR, COL_FPBR
-        from ui.universe_table import StockTable
-        table = StockTable()
-        table.setRowCount(4)
-        for row, val in enumerate((0.85, 2.5, 46.48, -581.47)):
-            table._set_pbr_cells(row, {"trailing_pbr": val, "forward_pbr": None})
-        self.assertEqual([table.item(r, COL_TPBR).text() for r in range(4)], ["0.85", "2.50", "46.5", "-581"])
-        self.assertEqual([table.item(r, COL_TPBR).foreground().color() for r in range(4)],
-                         [QColor(OK), QColor(TEXT), QColor(WARN), QColor(WARN)])
-        self.assertEqual(table.item(0, COL_FPBR).text(), "-")
-        table._set_pbr_cells(0, {"is_index": True, "trailing_pbr": 1.2, "forward_pbr": 1.1,
-                                 "pbr_basis": {"market": "NASDAQ 100", "n": 148, "fn": 0}})
-        self.assertIn("148", table.item(0, COL_TPBR).toolTip())
-        self.assertIn("NASDAQ 100 148종목", table.item(0, COL_TPBR).toolTip())
 
 
 if __name__ == "__main__":

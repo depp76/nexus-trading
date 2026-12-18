@@ -146,7 +146,7 @@ class TestSingleKrCodeNotFound(unittest.TestCase):
         listing = pd.DataFrame({"Code": ["005930"], "Name": ["삼성전자"]})
         with patch.object(market, "_search_krx_and_etf", return_value=None), \
                 patch.object(market, "_build_kr_stock_res", return_value=built), \
-                patch.object(market, "get_stock_listing", return_value=listing):
+                patch.object(market, "get_stock_listing", return_value=listing), patch.object(market, "attach_betas", side_effect=lambda rows, m: rows):
             return market.fetch_single_stock("KOSPI", "999999")
 
     def test_unknown_code_is_not_found(self):

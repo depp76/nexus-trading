@@ -1,0 +1,19 @@
+/* The MA chart's 전략 점검 page (StrategyCheck.tsx); cards and KPI boxes are the 기업 정보 page's. */
+.check-head { display: flex; align-items: center; gap: 10px; }
+.check-head select { min-width: 220px; }
+.fin-card.check-run { flex-direction: row; align-items: center; gap: 10px; text-align: left; }
+.check-verdict { font-size: 13pt; font-weight: 700; }
+.check-score { display: flex; align-items: baseline; gap: 10px; }
+.check-score-value { font-size: 16pt; font-variant-numeric: tabular-nums; }
+.check-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.check-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.check-row:first-of-type { border-top: 0; }
+.check-label { flex: 1; min-width: 0; }
+.check-note { white-space: pre-line; }
+/* The desktop's make_badge (ui/common.py), as the Strategy page's .badge. */
+.check-badge { border-radius: 9px; padding: 1px 8px; font-weight: 500; font-size: 8pt; white-space: nowrap; }
+.check-badge.ok { color: #bdefd3; background: #2f5446; }
+.check-badge.fail { color: #ffc7c0; background: #5e3b42; }
+.check-badge.na { color: #dce1e9; background: #4a5666; }
+/* Metric names are written as the strategy names them (MA60Div), not uppercased like the KPI captions. */
+.check-page .fin-kpi .kpi-caption { text-transform: none; }

@@ -18,6 +18,21 @@ Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
 - Dev tooling is in `requirements-dev.txt` (`-r requirements.txt` + pytest + ruff); runtime pins are in `requirements.txt`.
 - The same two commands run as the git pre-commit hook and in GitHub Actions CI (`.github/workflows/`, Windows runner)
   on every pull request and every push to `master`.
+- **Desktop tests are a folder of their own** (desktop removal stage A, 2026-12-18): every test that imports
+  `ui`, `threads`, `main`, `qsettings_migration` or `fonts`, or builds a Qt object, is in `src/tests/desktop/`
+  (same file names as the kept tests they came from, split where a file had both); everything under `src/tests/`
+  outside it imports none of them. Its conftest (`tests/desktop/conftest.py`) does the Qt isolation (QSettings in a
+  temporary file, the start-up threads stubbed, leftover windows closed); `tests/conftest.py` loads it first when
+  PyQt6 is installed and skips the folder (`collect_ignore`) when it is not, so the kept tests also run in an
+  environment without PyQt6 -- CI's `test-without-qt` job checks that, and stage B deletes the folder with the
+  desktop. A desktop-only line of kept code (services, portfolio, server) gets a kept test of its own, not only a
+  desktop one. A rule *about* kept code that merely names Qt -- "services / portfolio / i18n import no
+  `PyQt6`" -- is a kept test (`test_services_qt_free.py`, `test_review_2026_12_04_gemini.py`, `test_app_settings.py`;
+  three were misfiled under desktop until gemini.md 2026-12-18 P1). Stage B also removes `tests/conftest.py`'s
+  `import tests.desktop.conftest`.
+- **The web** (`web/`): `npm run typecheck` and `npm test` (vitest), from `web/`. The pre-commit hook runs both when
+  something staged is under `web/` (not `web/dist`, `web/node_modules`), and CI's `web` job runs them plus
+  `npm run build` on every push.
 - **Qt runs headless**: `tests/conftest.py` (since 2026-11-30) sets `QT_QPA_PLATFORM=offscreen` by default, so widgets
   can be built and driven without a display (the tests construct tabs and dialogs that way) -- but nothing can be looked at.
   On Windows the offscreen platform registers **no font at all** (`QFontDatabase.families()` is empty), so a layout
@@ -66,8 +81,18 @@ A change is verified when **all** of these hold:
 
 - No network, no real credentials, no real runtime data. Every KIS, Naver, Yahoo, KRX, ECOS, DART and Gemini call is
   patched; tests never reach the real `dart.db`, `portfolio.db`, the KIS key folder or the DART key.
+  **Enforced since 2026-12-18** (code review/codex.md P0): `tests/conftest.py` `_no_network` refuses every host name
+  lookup outside the machine -- `socket.getaddrinfo` and curl_cffi's `Session.request` (yfinance resolves in C) --
+  and fails the test at its teardown with the hosts and the calling lines (`... from data/history.py:219 <- ...`).
+  The code under test still sees an offline machine's error, so a test that passed only because the request failed
+  is caught; patch the source the message names. Eighteen tests did reach Naver, Yahoo and GitHub until then (a
+  beta step and `get_valuation_history` left unpatched, the KRX market-cap file behind DART's priority order); the
+  suite also ran ~90 s faster without their timeouts.
 - Tests patch the implementation modules (`data.cache`, `data.history`, `data.fx`, `data.collectors.yahoo`, ...),
-  never names on the `data_fetcher` facade.
+  never names on the `data_fetcher` facade -- **except** a name a `services` / `threads` module imports from
+  `data_fetcher` inside a function (`from data_fetcher import get_kr_prices` at call time): the facade bound that
+  name when it was imported, so a patch of the module beneath it is never seen, and `data_fetcher.<name>` is the one
+  place the code reads. A name a service imports at its module top is patched on the service (`services.universe.X`).
 - `tests/conftest.py` gives every test temporary runtime files: it patches the names the code actually reads
   (`trade_db._DB_FILE` / `_ASSET_JSON`, `ui.universe_tab.CUSTOM_SETTINGS_FILE`, the `services.backup` backup
   paths -- most modules copy a path with `from paths import X`, so setting `paths.X` in a test does nothing for them)

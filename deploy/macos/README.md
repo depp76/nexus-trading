@@ -189,3 +189,42 @@ tailscale serve reset                  # (원하면) serve 설정도 제거
 멈출 때의 동작: launchd가 SIGTERM을 보내면 서버(uvicorn)는 분 단위 갱신 · 백업 루프를 취소하고 끝냅니다. 그때 진행 중이던
 네트워크 호출이 30초(`ExitTimeOut`) 안에 끝나지 않으면 launchd가 강제 종료합니다. 백업은 임시 폴더에 만든 뒤 이름을
 바꾸므로 도중에 꺼져도 반쯤 쓴 백업이 남지 않습니다.
+
+## 8. DART 수집을 서버로 옮기기 (데스크톱 제거 A단계)
+
+서버에는 DART 자동 수집이 들어 있지만 **꺼진 채로** 배포됩니다(`.env`에 `NEXUS_DART_SYNC=1`이 있을 때만 켜짐).
+규칙은 데스크톱과 같습니다: 19시 이후 하루 한 번, 밀린 것이 있으면 1분 뒤 이어서, 하루 한도(19,000건)를 다 쓰면
+멈췄다가 자정 1분 뒤 다시. 오늘 쓴 호출 수는 `dart.db` 안(`api_usage`)에 있어서 **DB와 함께 옮겨 갑니다**. 그래서
+원칙은 하나입니다: **양쪽 수집을 모두 끈 상태에서 사본을 만들고, 옮긴 쪽만 켭니다.** 두 곳이 동시에 켜져 있으면
+서로의 사용량을 몰라 한 키의 한도를 넘길 수 있습니다.
+
+사본은 파일 복사가 아니라 **SQLite 백업**으로 만듭니다. `dart.db`는 WAL 모드라 최근 기록이 `dart.db-wal`에 남아 있을
+수 있고, 본체만 복사하면 그 기록이 빠집니다. 백업은 WAL까지 합친 한 파일을 만듭니다.
+
+**PC → 맥미니 (처음 옮길 때)**
+
+1. **PC 수집 끄기**: 데스크톱 앱을 닫고 `custom_settings.json`에 `"dart_auto_sync": false`를 넣습니다. 앱을 다시
+   켜도 수집하지 않습니다. CLI(`tools/dart_sync.py`)나 예약 작업도 돌지 않게 합니다.
+2. **PC에서 사본 만들기** (저장소 폴더에서, 앱이 닫힌 상태):
+   ```powershell
+   .\.venv\Scripts\python.exe -c "import sqlite3; s=sqlite3.connect('dart.db'); d=sqlite3.connect('dart_copy.db'); s.backup(d); d.close(); s.close()"
+   ```
+3. **맥미니 서버 멈추고 옮기기**: `deploy/macos/install.sh uninstall`. 맥미니에 이미 `~/nexus/data/dart.db`가 있으면
+   지우지 말고 이름을 바꿔 둡니다(`mv dart.db dart.db.before-$(date +%Y%m%d)`, `dart.db-wal` · `-shm`이 있으면 함께).
+   `dart_copy.db`를 `~/nexus/data/dart.db`로 복사합니다. 응답 캐시 `cache/dart/`는 옮기지 않아도 됩니다.
+4. **맥미니 `.env`**: `DART_API_KEY=...`와 `NEXUS_DART_SYNC=1`을 넣고 `deploy/macos/install.sh install`.
+5. **확인**: 웹 화면 오른쪽 위 "최근 갱신" 왼쪽에 `DART …` 줄이 보입니다(첫 Universe 로드 뒤 10초에 시작).
+   마우스를 올리면 새 공시 · 호출 수 · 오늘 남은 한도가 나옵니다. `grep -i dart ~/nexus/logs/server.log | tail`.
+6. **백업**: 서버가 주 1회 `archive/dart_<시각>.db.gz`(최근 4개)를 만듭니다(이미 동작 중).
+
+**맥미니 → PC (되돌릴 때)** — 순서가 중요합니다. PC를 먼저 켜면 맥미니가 오늘 쓴 호출 수를 모르는 채로 수집합니다.
+
+1. **맥미니 수집 끄기**: `.env`에서 `NEXUS_DART_SYNC` 줄을 지우고 `deploy/macos/install.sh restart`.
+   `grep -i dart ~/nexus/logs/server.log | tail`로 수집이 멈췄는지 봅니다(진행 중이던 수집은 재시작으로 끝남).
+2. **맥미니에서 사본 만들기** (`~/nexus/data`에서):
+   ```sh
+   ~/nexus/prod/.venv/bin/python -c "import sqlite3; s=sqlite3.connect('dart.db'); d=sqlite3.connect('dart_copy.db'); s.backup(d); d.close(); s.close()"
+   ```
+3. **PC로 옮기기**: 데스크톱 앱이 닫힌 상태에서 PC의 `dart.db`(와 `-wal` · `-shm`)를 `dart.db.before-<날짜>`로 바꿔 두고,
+   `dart_copy.db`를 `dart.db`로 둡니다.
+4. **PC 수집 켜기**: `custom_settings.json`의 `"dart_auto_sync"`를 `true`로 하고 앱을 켭니다.

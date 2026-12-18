@@ -7,13 +7,10 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import polars as pl
-from PyQt6.QtWidgets import QApplication
 
 from data import cache as data_cache, market
 from data.collectors import kis, krx
 from portfolio.dashboard_calc import as_of_label, market_cards
-
-app = QApplication.instance() or QApplication([])
 
 
 def _bar(day: str, close: float) -> dict:
@@ -274,10 +271,6 @@ class TestLiveFigure(unittest.TestCase):
         card = next(c for c in card if c["ticker"] == "VKOSPI")
         self.assertTrue(card["live"])
         self.assertEqual(as_of_label(card), "")
-
-    def test_live_flag_reaches_the_dashboard_rows(self):
-        from ui.universe_tab import UniverseTab
-        self.assertIn("live", UniverseTab._LW_FIELDS)
 
 
 class _FixedNow(datetime):

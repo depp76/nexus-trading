@@ -7,7 +7,6 @@ import datetime as dt
 import os
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -152,51 +151,6 @@ class TestJp10yIncremental(unittest.TestCase):
         again = krx._get_jp10y_df()
         self.assertEqual(get.call_count, 3)
         self.assertEqual(list(again["Close"]), list(first["Close"]))
-
-
-class TestIndicesRunAlongsideMarkets(unittest.TestCase):
-    def test_indices_do_not_hold_the_markets_back_and_come_first_in_the_rows(self):
-        from threads.universe_threads import AllDataFetchThread
-        started = {}
-        market_started = threading.Event()
-
-        def slow_indices():
-            started["Indices"] = time.perf_counter()
-            # the old code finished this step before any market began
-            self.assertTrue(market_started.wait(5), "markets did not start while the index step ran")
-            return [{"ticker": "^KS11", "market": "Index"}]
-
-        def market(m, n, cb):
-            started[m] = time.perf_counter()
-            market_started.set()
-            return [{"ticker": m, "market": m}]
-
-        t = AllDataFetchThread()
-        done, loaded, failed = [], [], []
-        t.finished_all.connect(done.append)
-        t.market_loaded.connect(lambda part, rows: loaded.append(part))
-        t.failed.connect(lambda reason, parts: failed.append(parts))
-        with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=slow_indices), \
-             patch("services.universe.fetch_market_data", side_effect=market):
-            t.run()
-        self.assertEqual([x["ticker"] for x in done[0]], ["^KS11", "KOSPI", "KOSDAQ"])   # indices first
-        self.assertEqual(done[0][0]["market"], "Index")
-        self.assertEqual(sorted(loaded), ["Indices", "KOSDAQ", "KOSPI"])
-        self.assertEqual(failed, [])
-
-    def test_a_failed_index_step_keeps_the_markets(self):
-        from threads.universe_threads import AllDataFetchThread
-        t = AllDataFetchThread()
-        done, failed = [], []
-        t.finished_all.connect(done.append)
-        t.failed.connect(lambda reason, parts: failed.append(parts))
-        with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=RuntimeError("down")), \
-             patch("services.universe.fetch_market_data",
-                   side_effect=lambda m, n, cb: [{"ticker": m, "market": m}]), \
-             self.assertLogs("services.universe", level="WARNING"):
-            t.run()
-        self.assertEqual([x["ticker"] for x in done[0]], ["KOSPI", "KOSDAQ"])
-        self.assertEqual(failed, [["Indices"]])
 
 
 class TestFlowConcurrency(unittest.TestCase):
