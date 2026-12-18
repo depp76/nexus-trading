@@ -267,10 +267,11 @@ export default function UniversePage(props: {
             <button className="pin-clear" aria-label="전략 신호 순서 고정 해제" onClick={() => void pick(null)}>✕</button>
           </span>
         )}
-        <select value={atrPeriod} onChange={(e) => void chooseAtr(Number(e.target.value))}
-                title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다">
-          {ATR_PERIODS.map((p) => <option key={p} value={p}>ATR {p}일</option>)}
-        </select>
+        {/* The ATR period as a menu like 종목 (docs/ui.md 8.199): chosen, saved on the server as before. */}
+        <MenuButton label={menuLabel(`ATR ${atrPeriod}일`)} ariaLabel="ATR 기간"
+                    title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다"
+                    groups={[{ items: ATR_PERIODS.map((p) => ({ key: String(p), label: `${p}일`, checked: p === atrPeriod })) }]}
+                    onPick={(k) => { if (Number(k) !== atrPeriod) void chooseAtr(Number(k)); }} />
         <span className="spacer" />
         {props.loading.length > 0 && (
           <span className="muted">{props.loading.map((m) => MARKETS.find(([k]) => k === m)?.[1] ?? m).join(" · ")} 불러오는 중...</span>

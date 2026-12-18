@@ -26,7 +26,9 @@ import {
 } from "./model";
 import ConfirmDialog from "../ui/ConfirmDialog";
 import { TradesDialog, TradesView } from "./TradesView";
-import "./strategy.css";
+import "./strategy.css";import { menuLabel } from "../ui/menu";
+import MenuButton from "../ui/MenuButton";
+
 
 const FORM_KEY = "nexus.strategy.form";
 const RESULT_TABS = ["변형 비교", "전체 지표", "월별 수익률", "매매 내역"] as const;
@@ -511,9 +513,11 @@ export default function StrategyPage({ notices, onLoginRequired }: {
           ))}
         </span>
         <span className="muted" title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)">상세 기준</span>
-        <select value={sel?.focus ?? ""} onChange={(e) => sel && setSel({ ...sel, focus: e.target.value })}>
-          {sel?.ids.map((id) => <option key={id} value={id}>{id}</option>)}
-        </select>
+        {/* A menu like the toolbars' (docs/ui.md 8.199), its label's own width in this line of segments. */}
+        <MenuButton compact label={menuLabel(sel?.focus ?? "-")} ariaLabel="상세 기준"
+                    title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)"
+                    groups={[{ items: (sel?.ids ?? []).map((id) => ({ key: id, label: id, checked: id === sel?.focus })) }]}
+                    onPick={(id) => sel && setSel({ ...sel, focus: id })} />
         <span className="muted" title="결과를 보여 줄 비용 배수(실행 비용에 포함된 것만 고를 수 있음)">표시 비용</span>
         <span className="segs">
           {allCosts.map((m) => (
@@ -567,7 +571,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
                         empty={focusRun && focusRun.kind !== "strategy" ? TRADES_EMPTY_BM : TRADES_EMPTY}
                         onOpen={() => detail?.trades.length && setTradesOpen(true)}
                         extra={<button disabled={!detail?.trades.length} onClick={() => setTradesOpen(true)}
-                                       title="매매 내역을 큰 창으로 엽니다 (종목 검색 · 청산 사유 필터 포함)">자세히</button>} />
+                                       title="매매 내역을 큰 창으로 엽니다 (종목 검색 · 청산 사유 필터 포함)">자세히…</button>} />
           )}
           {tab === 4 && (
             <div className="warnings">{warnings.length ? warnings.map((w, i) => <div key={i}>• {w}</div>) : "경고 없음."}</div>

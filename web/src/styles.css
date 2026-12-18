@@ -214,6 +214,8 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 /* Toolbar menu buttons (ui/MenuButton.tsx, docs/ui.md 8.189): the list opens under the button. */
 .menu-anchor { position: relative; display: inline-flex; flex-shrink: 0; }
 .toolbar-menu { position: absolute; top: calc(100% + 2px); left: 0; }
+.menu-btn.compact { padding: 0 8px; white-space: nowrap; }
+.menu-btn.compact + .toolbar-menu { min-width: 100%; }
 .toolbar-menu [role="group"] { display: flex; flex-direction: column; }
 .toolbar-menu .menu-item { display: flex; align-items: center; width: 100%; padding: 0 14px 0 8px; }
 .toolbar-menu .menu-item:focus-visible, .toolbar-menu .menu-item:focus { outline: none; background: var(--accent-bg); }

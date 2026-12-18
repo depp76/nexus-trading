@@ -1,6 +1,6 @@
 // One run's closed trades (ported from the desktop's ui/dialogs/strategy_trades.py StrategyTradesView): the stock,
 // then the buy side, the sell side, cost and exit reason, newest exit first, with the summary
-// line. The result screen's 매매 내역 tab shows it without filters and with 자세히; the
+// line. The result screen's 매매 내역 tab shows it without filters and with 자세히…; the
 // larger window (TradesDialog) has the name search and the exit-reason filter. Prices and
 // amounts are KRW (US names converted at the day's USD/KRW, spec 9-25). Read-only.
 import { useMemo, useState } from "react";

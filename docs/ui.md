@@ -3707,3 +3707,9 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
   - Total Asset 종목별 → Trading History(그 종목). 더블클릭 유지. 머리 툴팁에 같은 방법들.
 - `거래 보기 ›`(8.194)는 행에 포커스가 있을 때도 보이고, 마우스를 올릴 수 없는 기기(`@media (hover: none)`)에서는 늘 보인다.
 - 테스트: `web/src/ui/rowPress.test.ts`(길게 누르기 → 그 행의 onActivate, 스크롤 · 마우스는 취소). 대역 서버에서 페이지 폭을 390px로 놓고 History 매도 완료 행을 터치 길게 누르기(PointerEvent touch)로 눌러 이평 차트가 열리는 것을 확인했다(실제 터치 기기 확인은 아님).
+
+### 8.199 메뉴 모양 통일: ATR 기간 · 상세 기준, 자세히… (2026-12-18, 사용자 지시 — 구성 일관성 검토 3)
+
+- Universe ATR 기간 `<select>` → `ui/MenuButton`(8.189): 라벨 `ATR 20일 ▾`, 항목 14일 · 20일, 고르면 지금처럼 서버(`/api/universe/prefs`)에 저장. 공용 폭의 도구 줄 버튼이다(`TOOLBAR_LABELS`에 `ATR 14일 ▾` · `ATR 20일 ▾`).
+- Strategy 결과 줄 상세 기준 `<select>` → MenuButton `C1 ▾`(항목: 비교 대상에 든 실행). 이 줄은 세그먼트 줄이라 공용 폭이 아닌 **라벨 폭**(`compact`, `.menu-btn.compact`)으로 둔다.
+- 창을 늘 여는 버튼의 `…`(8.193): Strategy 매매 내역 `자세히` → `자세히…`. 전략 신호(패널)와 KIS 체결 조회(결과가 있을 때만 창)는 그대로.
