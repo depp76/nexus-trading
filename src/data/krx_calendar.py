@@ -24,6 +24,10 @@ _PAGE_PAUSE_SEC = 0.3
 # A day without an answer (None) is asked again after _OPEN_DAY_RETRY_SEC.
 _OPEN_DAY_MEMO: dict = {}
 _OPEN_DAY_RETRY_SEC = 600.0
+# Past this many days an insert keeps the newest _OPEN_DAY_KEEP (a 24/7 server asks
+# a new day every day; code review 2026-12-18).
+_OPEN_DAY_PRUNE_AT = 64
+_OPEN_DAY_KEEP = 16
 
 
 def _today() -> date:
@@ -114,8 +118,8 @@ def is_krx_open_day(day: date | None = None) -> bool | None:
     cache has an answer. Unlike get_krx_sessions it never raises, and it is
     cheap to call on every price refresh: the answer is kept for the process,
     so KIS is asked at most once a day (get_krx_sessions' own rule) and a
-    failure is retried only every ten minutes. Call it off the UI thread: the
-    first call of a day can be a network request."""
+    failure is retried only every ten minutes. Call it off the server's event
+    loop: the first call of a day can be a network request."""
     day = day or _today()
     known = _OPEN_DAY_MEMO.get(day)
     if known is not None and (known[0] is not None or time.monotonic() - known[1] < _OPEN_DAY_RETRY_SEC):
@@ -125,6 +129,9 @@ def is_krx_open_day(day: date | None = None) -> bool | None:
     except KIS_ERRORS as e:          # RuntimeError (no answer) included
         logger.debug("KRX calendar has no answer for %s: %s", day, e)
         answer = None
+    if len(_OPEN_DAY_MEMO) >= _OPEN_DAY_PRUNE_AT:
+        for old in sorted(list(_OPEN_DAY_MEMO))[:-_OPEN_DAY_KEEP]:
+            _OPEN_DAY_MEMO.pop(old, None)
     _OPEN_DAY_MEMO[day] = (answer, time.monotonic())
     return answer
 

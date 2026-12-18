@@ -1,7 +1,18 @@
-// watchUniverse: a refused session ends the reconnecting and asks for the login
-// (code review/codex.md, gemini.md 2026-12-17); any other drop reconnects.
+// watchServer: a refused session ends the reconnecting and asks for the login
+// (code review/codex.md, gemini.md 2026-12-17); any other drop reconnects, and so does a socket
+// that has been silent for WATCHDOG_MS. (watchUniverse, its Universe-only wrapper, was removed
+// unused on 2026-12-18; its cases are kept here on watchServer.)
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { watchUniverse } from "./api";
+import { DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS, timeoutFor, watchServer, WATCHDOG_MS, type Notice } from "./api";
+
+/** watchUniverse as it was: the universe notices' (version, error, status), and the highlights cue. */
+function watchUniverse(onNotice: (version: number, error: string, status: string) => void,
+                       onDenied: () => void, onHighlights?: () => void): () => void {
+  return watchServer((msg: Notice) => {
+    if (msg.type === "universe") onNotice(msg.version as number, (msg.error as string) ?? "", (msg.status as string) ?? "");
+    else if (msg.type === "highlights") onHighlights?.();
+  }, onDenied);
+}
 
 class FakeSocket {
   static made: FakeSocket[] = [];
@@ -89,5 +100,41 @@ describe("watchUniverse", () => {
     FakeSocket.made[2].onclose!({ code: 1006 });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(FakeSocket.made).toHaveLength(3);
+  });
+
+  it("ignores a frame that is not JSON", () => {
+    const seen: Notice[] = [];
+    watchServer((n) => seen.push(n), () => {});
+    FakeSocket.made[0].onmessage!({ data: "not json" });
+    FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "assets" }) });
+    expect(seen).toEqual([{ type: "assets" }]);
+  });
+
+  it("opens a new socket after WATCHDOG_MS without a notice, and a notice resets the wait", async () => {
+    vi.stubGlobal("fetch", answer(200));
+    const stop = watchServer(() => {}, () => {});
+    await vi.advanceTimersByTimeAsync(WATCHDOG_MS - 1000);
+    FakeSocket.made[0].onmessage!({ data: JSON.stringify({ type: "universe" }) });
+    await vi.advanceTimersByTimeAsync(WATCHDOG_MS - 1000);
+    expect(FakeSocket.made).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeSocket.made).toHaveLength(2);
+    expect(FakeSocket.made[0].closed).toBe(true);
+    // The dropped socket's own late close opens nothing more.
+    FakeSocket.made[0].onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(FakeSocket.made).toHaveLength(2);
+    stop();
+    await vi.advanceTimersByTimeAsync(WATCHDOG_MS * 2);
+    expect(FakeSocket.made).toHaveLength(2);
+  });
+});
+
+describe("timeoutFor", () => {
+  it("gives the slow routes longer", () => {
+    expect(timeoutFor("/api/universe")).toBe(DEFAULT_TIMEOUT_MS);
+    expect(timeoutFor("/api/stock-report")).toBe(SLOW_TIMEOUT_MS);
+    expect(timeoutFor("/api/history/kis/apply")).toBe(SLOW_TIMEOUT_MS);
+    expect(timeoutFor("/api/chart?ticker=005930&market=KOSPI")).toBe(SLOW_TIMEOUT_MS);
   });
 });

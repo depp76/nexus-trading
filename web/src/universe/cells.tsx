@@ -68,17 +68,22 @@ export function rangeBar(row: Row): BarData | null {
   return { low: rangeEndText(low, row), high: rangeEndText(high, row), pos, posLabel: `${(pos * 100).toFixed(0)}%`, color };
 }
 
-type Atr = { rank: number; low: number; high: number; pct: number; n?: number; date?: string };
+type Atr = { rank: number; low: number | null; high: number | null; pct: number; n?: number; date?: string };
+
+/** "12.3%", "-" for a bound the server did not have. */
+function boundText(v: number | null | undefined): string {
+  return typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(1)}%` : "-";
+}
 
 /** The ATR% rank bar (universe_table._set_atr_cell); `period` 14 or 20. */
 export function atrBar(row: Row, period: number): BarData | null {
   if (row.is_index) return null;
   const key = period === 20 ? "atr" : `atr${period}`;
   const atr = (row.changes || {})[key] as Atr | undefined;
-  if (!atr) return null;
+  if (!atr || !Number.isFinite(Number(atr.rank))) return null;
   const rank = Math.max(0, Math.min(1, Number(atr.rank)));
   const color = rank >= 0.8 ? WARN : rank <= 0.2 ? TEXT_FAINT : TEXT;
-  return { low: `${atr.low.toFixed(1)}%`, high: `${atr.high.toFixed(1)}%`, pos: rank, posLabel: `${(rank * 100).toFixed(0)}%`, color };
+  return { low: boundText(atr.low), high: boundText(atr.high), pos: rank, posLabel: `${(rank * 100).toFixed(0)}%`, color };
 }
 
 export function BarCell({ value }: CustomCellRendererProps<Row, BarData | null>) {

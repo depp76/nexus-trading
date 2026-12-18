@@ -1,5 +1,5 @@
-// Number texts and their colors as the desktop writes them (src/services/asset_kpis.py
-// fmt_amount / fmt_pct, src/ui/assets_tab.py, src/ui/history_table.py): Python's
+// Number texts and their colors as the desktop wrote them (src/services/asset_kpis.py
+// fmt_amount / fmt_pct; the deleted desktop's ui/assets_tab.py, ui/history_table.py): Python's
 // f"{v:,.0f}", f"{v:+,.0f}", f"{v:+.1f}%" and the PROFIT / LOSS rule of docs/ui.md 8.73
 // (a color only when the value as shown is not 0).
 import { LOSS, PROFIT } from "./theme";
@@ -24,6 +24,12 @@ export function fmtAmount(v: number | null | undefined, isSigned = false, usd = 
     return `${sign}$${fixed(Math.abs(whole))}`;
   }
   return isSigned ? signed(v) : fixed(v);
+}
+
+/** An amount put back into an input field: thousands commas and every decimal it has
+ *  (fmtAmount rounds to the won, which an edit would then save). */
+export function amountInput(v: number): string {
+  return v.toLocaleString("en-US", { maximumFractionDigits: 10 });
 }
 
 /** fmt_pct: a ratio (0.123) as "+12.3%"; "-" for none. */

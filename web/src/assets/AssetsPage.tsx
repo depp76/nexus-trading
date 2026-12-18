@@ -1,10 +1,10 @@
-// Total Asset (src/ui/assets_tab.py TradingRecordTab, docs/ui.md 8.44): the weekly table
+// Total Asset (ported from the desktop's ui/assets_tab.py TradingRecordTab, docs/ui.md 8.44): the weekly table
 // against KOSPI (the 구성 group in KRW or USD), the P/L breakdown by month and by stock, the
 // 마감 갱신 of closed weeks that differ, the 입출금 장부 and the KIS cash check's rows. The
 // server computes the result (services/account.py AssetInputsJob, portfolio/assets_calc.py)
 // every minute and after every ledger write; this page draws it.
 import { useMemo, useState } from "react";
-import { ApiError, call, LoginRequired, send, type Notice } from "../api";
+import { ApiError, call, errorText, LoginRequired, send, type Notice } from "../api";
 import { amountColor, fixed, fmtAmount, fmtPct, pctColor } from "../numbers";
 import * as T from "../theme";
 import DataTable, { type Cell, type Column } from "../ui/DataTable";
@@ -116,7 +116,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
       setMessage(await work());
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
-      else setMessage(`${what} 실패 (${e instanceof Error ? e.message : String(e)})`);
+      else setMessage(`${what} 실패 (${errorText(e)})`);
     } finally {
       setBusy(false);
     }

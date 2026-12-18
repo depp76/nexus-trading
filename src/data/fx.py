@@ -1,6 +1,6 @@
 """data/fx.py — USD/KRW rate (Yahoo daily chart) with a session cache, and
 the daily 매매기준율 (base rate) series Total Assets converts with."""
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 import logging
 import threading
 import time
@@ -10,7 +10,7 @@ import requests
 
 import paths
 from data.cache import (
-    PAYLOAD_ERRORS, _USD_KRW_CACHE, _USD_KRW_LOCK, _hist_df_is_stale, load_json_cache, save_json_cache,
+    PAYLOAD_ERRORS, _USD_KRW_CACHE, _YF_SESSION, now_kst, _USD_KRW_LOCK, _hist_df_is_stale, load_json_cache, save_json_cache,
 )
 from data.collectors.naver import fetch_naver_usd_krw_base_page
 from data.frames import _to_polars
@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 # The same request fdr.DataReader('USD/KRW') sends (FinanceDataReader's YahooDailyReader:
 # symbol KRW=X, daily bars from 1980-01-01), made here so it can carry a timeout — fdr's
 # requests.get has none, so an unresponsive host blocked the caller for the OS connect timeout.
+# Sent on the shared Yahoo session (data.cache._YF_SESSION) with its own headers.
 _USD_KRW_URL = "https://query2.finance.yahoo.com/v8/finance/chart/KRW=X"
 _USD_KRW_HEADERS = {"user-agent": "Mozilla/5.0 AppleWebKit/537.36"}
 _USD_KRW_START = datetime(1980, 1, 1)
@@ -47,7 +48,7 @@ def _fetch_usd_krw_history(start: datetime | None = None) -> pd.DataFrame:
         "interval": "1d",
         "includeAdjustedClose": "true",
     }
-    res = requests.get(_USD_KRW_URL, params=params, headers=_USD_KRW_HEADERS, timeout=_USD_KRW_TIMEOUT)
+    res = _YF_SESSION.get(_USD_KRW_URL, params=params, headers=_USD_KRW_HEADERS, timeout=_USD_KRW_TIMEOUT)
     res.raise_for_status()
     result = res.json()["chart"]["result"][0]
     index = _bar_dates(result["timestamp"], result.get("meta") or {})
@@ -76,35 +77,64 @@ def _bar_dates(timestamps, meta: dict) -> pd.DatetimeIndex:
     return stamps.normalize()
 
 
+def _offline_rate() -> tuple[float, str]:
+    """(rate, what it is) to serve when no rate has been fetched in this process:
+    the newest 매매기준율 the base-rate cache holds (memo, else cache/usd_krw_base.json;
+    no request), else the constant _USD_KRW_FALLBACK (code review 2026-12-18: the
+    constant was served as if it were real)."""
+    rows = _BASE_MEMO["rows"]
+    if rows is None:
+        rows = _load_base_cache()
+    if rows:
+        day = max(rows)
+        if rows[day] > 0:
+            return float(rows[day]), f"the base rate of {day}"
+    return _USD_KRW_FALLBACK, "the constant"
+
+
 def get_usd_krw_rate():
-    """Returns USD/KRW FX rate."""
+    """Returns USD/KRW FX rate. When the fetch fails: the last rate fetched,
+    else the newest cached 매매기준율, else the constant _USD_KRW_FALLBACK --
+    one WARNING line naming which."""
     usd_cache = _USD_KRW_CACHE
     with _USD_KRW_LOCK:
         if usd_cache["rate"] is not None and not _usd_krw_refetch_due(usd_cache):
             return usd_cache["rate"]
-        fallback = usd_cache["rate"] if usd_cache["rate"] is not None else _USD_KRW_FALLBACK
+        # "source": None for a fetched rate, else what the fallback served was.
+        if usd_cache["rate"] is not None and usd_cache.get("source") is None:
+            fallback, fallback_src = usd_cache["rate"], "the cached"
+        else:
+            fallback, fallback_src = _offline_rate()
         rate = None
+        logged = False
         try:
             df = _fetch_usd_krw_series(usd_cache.get("df"))
             close_s = df.get_column("Close").drop_nulls() if not df.is_empty() else None
             if close_s is not None and len(close_s) > 0:
                 usd_cache["df"] = df
-                usd_cache["fetched_at"] = datetime.now()
+                usd_cache["fetched_at"] = now_kst(datetime)
                 usd_cache["failed_at"] = None
                 rate = float(close_s[-1])
         except requests.RequestException as e:
             # Network-level failures are transient; one line, the next call retries.
-            logger.warning("USD/KRW rate fetch failed, using cached/fallback rate=%.1f: %s", fallback, e)
+            logger.warning("USD/KRW rate fetch failed, using %s rate=%.1f: %s", fallback_src, fallback, e)
+            logged = True
         except Exception:
             # boundary: callers rely on always getting a rate; this also covers a changed reply layout (Key/Index/Type/ValueError) and the pandas->polars conversion.
             # Anything else means the response layout changed, which needs the traceback.
-            logger.error("USD/KRW rate parse failed, using cached/fallback rate=%.1f", fallback, exc_info=True)
+            logger.error("USD/KRW rate parse failed, using %s rate=%.1f", fallback_src, fallback, exc_info=True)
+            logged = True
         if rate is None:
             # Remember the failure so a cold-start fallback (no series cached) is retried
             # after _USD_KRW_RETRY_AFTER instead of being served until the process ends
             # (review_agy.md C1).
+            if not logged:
+                logger.warning("USD/KRW rate fetch gave no close, using %s rate=%.1f", fallback_src, fallback)
             rate = fallback
-            usd_cache["failed_at"] = datetime.now()
+            usd_cache["source"] = None if fallback_src == "the cached" else fallback_src
+            usd_cache["failed_at"] = now_kst(datetime)
+        else:
+            usd_cache["source"] = None
         usd_cache["rate"] = rate
         return rate
 
@@ -134,7 +164,7 @@ def _usd_krw_refetch_due(usd_cache: dict) -> bool:
       without a failure stamp was seeded by a caller (tests) and counts as fresh.
     - A series: on a weekday once _USD_KRW_RATE_TTL has passed since the fetch, else
       by the daily-bar rule of _hist_df_is_stale (weekends; no fetch stamp)."""
-    now = datetime.now()
+    now = now_kst(datetime)      # the clock of the stamps and of _hist_df_is_stale
     failed_at = usd_cache.get("failed_at")
     if failed_at is not None and now - failed_at < _USD_KRW_RETRY_AFTER:
         return False
@@ -156,22 +186,6 @@ def get_usd_krw_history() -> pl.DataFrame:
     if df is None or df.is_empty() or "Close" not in df.columns or "Date" not in df.columns:
         return pl.DataFrame()
     return df.select(["Date", "Close"])
-
-
-def get_usd_krw_rate_for_date(date_str: str) -> float:
-    """Returns USD/KRW rate for a specific date (YYYY-MM-DD)."""
-    get_usd_krw_rate()
-    df = _USD_KRW_CACHE.get("df")
-    if df is not None and not df.is_empty():
-        try:
-            target = datetime.strptime(date_str, "%Y-%m-%d").date()
-            sub = df.filter(pl.col("Date") <= target)
-            closes = sub.get_column("Close").drop_nulls()
-            if len(closes) > 0:
-                return float(closes[-1])
-        except (ValueError, pl.exceptions.PolarsError):
-            logger.debug("get_usd_krw_rate_for_date failed for date=%s", date_str, exc_info=True)
-    return get_usd_krw_rate()
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +230,7 @@ def _update_base_rows(rows: dict[str, float], start: str) -> dict[str, float]:
     cached = dict(rows)
     covered_back = bool(rows) and min(rows) <= start
     newest_cached = max(rows) if rows else None
-    today = date.today().isoformat()
+    today = now_kst(datetime).date().isoformat()     # the bank's day
     try:
         for page in range(1, _BASE_MAX_PAGES + 1):
             got = fetch_naver_usd_krw_base_page(page)

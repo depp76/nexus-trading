@@ -1,7 +1,7 @@
-// AI 종목 리포트 (src/ui/dialogs/stock_report.py): Gemini's report on one Universe row, asked
+// AI 종목 리포트 (ported from the desktop's ui/dialogs/stock_report.py): Gemini's report on one Universe row, asked
 // from the server (gemini_helper.stock_report_summary). Escaped text; **bold** drawn bold.
 import { Fragment, useEffect, useState } from "react";
-import { api, LoginRequired, type Row } from "../api";
+import { api, errorText, LoginRequired, type Row } from "../api";
 import Modal from "../ui/Modal";
 
 function line(text: string, key: number) {
@@ -26,7 +26,7 @@ export default function StockReport({ row, onClose, onLoginRequired }: {
       (e) => {
         if (!live) return;
         if (e instanceof LoginRequired) { onLoginRequired(); return; }
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
       });
     return () => { live = false; };
   }, [row.ticker, onLoginRequired]);

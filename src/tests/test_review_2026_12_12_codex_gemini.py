@@ -205,11 +205,15 @@ class TestWeeklyKospiBase(unittest.TestCase):
         self.assertAlmostEqual(rows[0]["kospi_cum_usd"], 0.0)
 
     def test_the_base_is_the_first_day_with_money_as_in_the_summary(self):
+        # The base is the close before the first day with money (code review 2026-12-18:
+        # chain_twr counts that day's own return, so KOSPI's has to be in too; the base
+        # was that day's close, 3,000, and the result 0.10, before).
         daily = chain_twr([_row("2026-01-05", 0.0, fx=1_000.0), _row("2026-01-12", 100.0, 100.0, fx=1_000.0),
                            _row("2026-01-19", 100.0, fx=1_000.0)])
-        kospi = Series({"2026-01-05": 2_000.0, "2026-01-12": 3_000.0, "2026-01-19": 3_300.0})
+        kospi = Series({"2026-01-05": 2_000.0, "2026-01-09": 2_750.0, "2026-01-12": 3_000.0,
+                        "2026-01-19": 3_300.0})
         rows = weekly_rows(daily, kospi)
-        self.assertAlmostEqual(rows[-1]["kospi_cum"], 0.10)
+        self.assertAlmostEqual(rows[-1]["kospi_cum"], 0.20)                 # 3,300 / 2,750 (01-09)
         self.assertAlmostEqual(rows[-1]["kospi_cum"], summary(daily, kospi, "2026")["kospi"])
 
 

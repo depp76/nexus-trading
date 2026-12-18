@@ -3,7 +3,7 @@
 Listens on 127.0.0.1:8765 by default (NEXUS_WEB_HOST / NEXUS_WEB_PORT); on the
 Mac mini `tailscale serve` puts HTTPS in front of it, and nothing else reaches it.
 Reads .env like the desktop app (API keys, NEXUS_WEB_PASSWORD), makes the data
-folders, creates / migrates portfolio.db as the desktop does before its first tab
+folders, creates / migrates portfolio.db as the desktop did before its first tab
 (prepare_data), logs to paths.SERVER_LOG_FILE and serves web/dist when it has been built.
 """
 import logging

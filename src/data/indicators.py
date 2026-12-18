@@ -8,7 +8,7 @@ import polars as pl
 import numpy as np
 import logging
 
-from data.cache import start_date, is_kr_code, _CHANGE_KEYS, _HIST_CACHE_STALE_TTL, _CAL_PERIODS
+from data.cache import now_kst, start_date, is_kr_code, _CHANGE_KEYS, _HIST_CACHE_STALE_TTL, _CAL_PERIODS
 from data.frames import _to_polars
 from data.history import get_historical_data
 
@@ -313,7 +313,7 @@ def _session_clock(ticker: str) -> datetime:
     KST date, its partial bar read as an old one and 1d measured against it
     (code review fable 2026-12-08 data 2)."""
     if is_kr_code(ticker) or ticker in _ASIAN_DAY_TICKERS:
-        return datetime.now()
+        return now_kst(datetime)
     return datetime.now(ZoneInfo("America/New_York")).replace(tzinfo=None)
 # A KRX bar moves at most 30 % a day: a larger step between two bars is an
 # adjustment (split, rights) the two bars do not share, so they are not compared.

@@ -64,7 +64,7 @@ A change is verified when **all** of these hold:
   name when it was imported, so a patch of the module beneath it is never seen, and `data_fetcher.<name>` is the one
   place the code reads. A name a service imports at its module top is patched on the service (`services.universe.X`).
 - `tests/conftest.py` gives every test temporary runtime files: it patches the names the code actually reads
-  (`trade_db._DB_FILE` / `_ASSET_JSON`, the `services.backup` backup paths -- most modules copy a path with
+  (`trade_db._DB_FILE`, the `services.backup` backup paths -- most modules copy a path with
   `from paths import X`, so setting `paths.X` in a test does nothing for them; `tests/test_isolation.py` checks it).
   The UI language and Trading History's 예수금 are in `paths.APP_SETTINGS_FILE` (`app_settings.py` reads the path at
   call time, so the `paths.*` move below covers it). **A module that gets a new runtime file adds its name there.**

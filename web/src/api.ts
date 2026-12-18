@@ -8,8 +8,47 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+/** How long a request may take before it is given up (ms). Most answers come at once; a route
+ *  that calls a slow outside service (Gemini, KIS, a first chart or DART load) gets longer. */
+export const DEFAULT_TIMEOUT_MS = 30_000;
+export const SLOW_TIMEOUT_MS = 180_000;
+const SLOW_ROUTES = [
+  "/api/stock-report", "/api/history/kis/", "/api/history/trades", "/api/universe/add", "/api/chart",
+  "/api/company-info", "/api/atr-chart", "/api/ledger",
+];
+
+/** The time limit of one request: SLOW_TIMEOUT_MS for the slow routes above, else DEFAULT_TIMEOUT_MS. */
+export function timeoutFor(path: string): number {
+  return SLOW_ROUTES.some((r) => path.startsWith(r)) ? SLOW_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+}
+
+/** A failure as one line for the page: the server's words, or what the browser said. */
+export function errorText(e: unknown): string {
+  if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) return "응답 시간 초과";
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** True when a write may have reached the server without its answer reaching the page: no
+ *  answer at all (the network, a time-out) or a proxy / server error. */
+export function outcomeUnknown(e: unknown): boolean {
+  if (e instanceof LoginRequired) return false;
+  if (e instanceof ApiError) return e.status >= 500;
+  return true;
+}
+
+/** An id for one save intent (the server saves a request_id once). crypto.randomUUID exists only
+ *  in a secure context (https, localhost): the page over plain http on the tailnet uses getRandomValues. */
+export function newRequestId(): string {
+  if (typeof crypto.randomUUID === "function" && globalThis.isSecureContext) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { credentials: "same-origin", ...init });
+  // The time limit always holds; a caller's own signal (a dialog that closed) can end it sooner.
+  const limit = AbortSignal.timeout(timeoutFor(path));
+  const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
+  const res = await fetch(path, { credentials: "same-origin", ...init, signal });
   if (res.status === 401) throw new LoginRequired();
   if (!res.ok) {
     let detail = "";
@@ -120,12 +159,11 @@ export interface SignalsView {
 
 /** data.indicators.atr_history's dict (docs/ui.md 8.177) plus the row's currency and figure's date. */
 export interface AtrHistory {
-  dates: string[]; close: number[]; atr: number[]; pct: number[]; period: number;
+  dates: string[]; close: (number | null)[]; atr: (number | null)[]; pct: (number | null)[]; period: number;
   rank: { rank: number; n: number; date: string } | null; us: boolean; table_date?: string | null;
 }
 
 export const api = {
-  health: () => call<{ ok: boolean; loaded: boolean; version: number; error: string; retry: RetryStatus }>("/api/health"),
   login: (password: string) =>
     call<{ ok: boolean }>("/api/login", {
       method: "POST",
@@ -175,24 +213,50 @@ export const api = {
 /** A notice the server pushes over /ws: {"type": "universe" | "assets" | "history" | "strategy", ...}. */
 export type Notice = Record<string, unknown> & { type: string };
 
+/** Without a notice for this long the socket is taken for dead and opened again: the server
+ *  sends the Universe notice every minute, and a socket a sleeping laptop or a changed network
+ *  left half open may never report its close. */
+export const WATCHDOG_MS = 150_000;
+
 /** Calls `onNotice` with every notice the server pushes (each state's at the connect, then
- *  whenever one changes); reconnects after a drop. A refused session -- the server's close code
- *  4401, or a 401 from /api/session when the connection dropped without one (a proxy answering
- *  the handshake itself) -- calls `onDenied` and ends the reconnecting. Returns the function
- *  that stops it. */
+ *  whenever one changes); reconnects after a drop, and after WATCHDOG_MS without a notice. A
+ *  frame that is not JSON is ignored. A refused session -- the server's close code 4401, or a 401
+ *  from /api/session when the connection dropped without one (a proxy answering the handshake
+ *  itself) -- calls `onDenied` and ends the reconnecting. Returns the function that stops it. */
 export function watchServer(onNotice: (notice: Notice) => void, onDenied: () => void): () => void {
   let socket: WebSocket | null = null;
   let stopped = false;
   let retry: number | undefined;
+  let watchdog: number | undefined;
+  const arm = (ws: WebSocket) => {
+    window.clearTimeout(watchdog);
+    watchdog = window.setTimeout(() => {
+      // Dead without a close: drop it (its own late close is ignored) and open a new one.
+      if (stopped || socket !== ws) return;
+      ws.onclose = null;
+      ws.onmessage = null;
+      ws.close();
+      open();
+    }, WATCHDOG_MS);
+  };
   const open = () => {
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    socket = new WebSocket(`${proto}://${location.host}/ws`);
-    socket.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg && typeof msg.type === "string") onNotice(msg as Notice);
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    socket = ws;
+    arm(ws);
+    ws.onmessage = (ev) => {
+      arm(ws);
+      let msg: unknown;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;              // not a notice
+      }
+      if (msg && typeof (msg as Notice).type === "string") onNotice(msg as Notice);
     };
-    socket.onclose = (ev) => {
-      if (stopped) return;
+    ws.onclose = (ev) => {
+      window.clearTimeout(watchdog);
+      if (stopped || socket !== ws) return;
       if (ev.code === 4401) { stopped = true; onDenied(); return; }
       const again = () => { if (!stopped) retry = window.setTimeout(open, 5000); };
       api.session().then(again, (e) => {
@@ -205,17 +269,7 @@ export function watchServer(onNotice: (notice: Notice) => void, onDenied: () => 
   return () => {
     stopped = true;
     window.clearTimeout(retry);
+    window.clearTimeout(watchdog);
     socket?.close();
   };
-}
-
-/** watchServer for the Universe's notices alone: `onNotice` gets the version, the error text and
- *  the status of every {"type": "universe", "version": n, "error": text, "status": text} (the
- *  status changes with the network wait and every retry). */
-export function watchUniverse(onNotice: (version: number, error: string, status: string) => void,
-                              onDenied: () => void, onHighlights?: () => void): () => void {
-  return watchServer((msg) => {
-    if (msg.type === "universe") onNotice(msg.version as number, (msg.error as string) ?? "", (msg.status as string) ?? "");
-    else if (msg.type === "highlights") onHighlights?.();   // another browser pressed a status button
-  }, onDenied);
 }

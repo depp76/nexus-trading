@@ -10,8 +10,10 @@ instead of Qt signals. Like the thread modules this imports data access from
 data_fetcher only, and nothing from PyQt, ui or threads
 (tests/test_services_qt_free.py).
 """
+import json
 import logging
 import math
+import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date as _date
@@ -296,6 +298,30 @@ def failed_parts_text(parts: list) -> str:
 
 def _index_members(market):
     return fetch_index_members(market, UNIVERSE_MARKET_SIZES[market])
+
+
+def save_universe_list(rows) -> bool:
+    """Write the Universe's members -- ticker and market, in the table's order, no index rows -- to
+    paths.UNIVERSE_CACHE_FILE (universe_cache.json) after a full load. The desktop wrote it;
+    since its removal nothing did, yet two readers depend on it: data.listing.kr_markets_of
+    (a KR code's market when the listings cannot be read -- the 2026-12-02 "saved without a
+    market" fix) and the DART CLI's Universe priority (Fable review 2026-12-18). Atomic (a
+    temporary file, then os.replace); a failure is logged, never raised. True when written."""
+    import paths
+    # Members only: the DART priority reader does not tell index rows apart.
+    slim = [{"ticker": r.get("ticker"), "market": r.get("market")}
+            for r in rows or () if r.get("ticker") and not r.get("is_index")]
+    path = paths.UNIVERSE_CACHE_FILE
+    tmp = f"{path}.tmp"
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(slim, f, ensure_ascii=False)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        logger.warning("universe_cache.json could not be written", exc_info=True)
+        return False
 
 
 def index_members(markets) -> dict:

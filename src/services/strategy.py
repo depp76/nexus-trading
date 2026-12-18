@@ -108,7 +108,8 @@ class TrendConditions:
                 raise ValueError(f"{key}: {v} not in {lo}..{hi}")
             return v
         ids = values.get("variant_ids") or ()
-        if isinstance(ids, str) or not all(isinstance(v, str) for v in ids):
+        # A list (or tuple) of strings: a number here raised TypeError -> 500 (Fable review 2026-12-18).
+        if not isinstance(ids, (list, tuple)) or not all(isinstance(v, str) for v in ids):
             raise ValueError("variant_ids: a list of ids")
         unknown = [v for v in ids if v not in VARIANTS]
         if unknown:

@@ -1,10 +1,10 @@
-// The ATR% chart window (src/ui/dialogs/atr_chart.py, docs/ui.md 8.177): a double-click on a
+// The ATR% chart window (ported from the desktop's ui/dialogs/atr_chart.py, docs/ui.md 8.177): a double-click on a
 // stock's ATR% cell shows the last year of ATR(n) / close x100 as a line, the year's 80% rank
 // level (where the cell turns WARN) and the latest value; the tooltip names the session's date,
 // ATR(n)%, close and ATR(n). Loaded with ECharts the first time one opens.
 import { useEffect, useMemo, useState } from "react";
 import type * as echarts from "echarts";
-import { api, LoginRequired, type AtrHistory, type Row } from "../api";
+import { api, errorText, LoginRequired, type AtrHistory, type Row } from "../api";
 import * as T from "../theme";
 import EChart from "../ui/EChart";
 import Modal from "../ui/Modal";
@@ -20,7 +20,13 @@ export function rankLevel(pct: readonly number[], rank = 0.8): number | null {
   return null;
 }
 
-function money(v: number, us: boolean): string {
+/** "12.34%", "-" for no figure (a gap the server sent as null). */
+function pctText(v: number | null | undefined): string {
+  return typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(2)}%` : "-";
+}
+
+function money(v: number | null | undefined, us: boolean): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "-";
   return us ? `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     : Math.round(v).toLocaleString("en-US");
 }
@@ -28,7 +34,7 @@ function money(v: number, us: boolean): string {
 function option(d: AtrHistory): echarts.EChartsCoreOption {
   const p = d.period;
   const dates = d.dates.map((x) => String(x).slice(0, 10));
-  const level = rankLevel(d.pct);
+  const level = rankLevel(d.pct.filter((v): v is number => typeof v === "number" && Number.isFinite(v)));
   const label = { color: T.TEXT_MUTED, fontFamily: T.FONT_FAMILY, fontSize: 11 };
   const last = d.pct.length - 1;
   return {
@@ -39,7 +45,7 @@ function option(d: AtrHistory): echarts.EChartsCoreOption {
       trigger: "axis", backgroundColor: T.SURFACE, borderColor: T.TEXT_FAINT, textStyle: { color: T.TEXT, fontSize: 12 },
       formatter: (params: { dataIndex: number }[]) => {
         const i = params[0]?.dataIndex ?? 0;
-        return [dates[i], `ATR(${p})%  ${d.pct[i].toFixed(2)}%`, `주가  ${money(d.close[i], d.us)}`,
+        return [dates[i] ?? "", `ATR(${p})%  ${pctText(d.pct[i])}`, `주가  ${money(d.close[i], d.us)}`,
                 `ATR(${p})  ${money(d.atr[i], d.us)}`].join("<br/>");
       },
     },
@@ -59,9 +65,10 @@ function option(d: AtrHistory): echarts.EChartsCoreOption {
         label: { formatter: `80% 분위 ${level.toFixed(2)}%`, color: T.WARN, position: "insideStartTop", fontSize: 11 },
         data: [{ yAxis: level }],
       },
-      markPoint: {
+      // The latest figure, when there is one.
+      markPoint: last < 0 || typeof d.pct[last] !== "number" ? undefined : {
         symbol: "circle", symbolSize: 7, itemStyle: { color: T.ACCENT },
-        label: { show: true, position: "right", color: T.TEXT, fontSize: 11, formatter: `${d.pct[last].toFixed(2)}%` },
+        label: { show: true, position: "right", color: T.TEXT, fontSize: 11, formatter: pctText(d.pct[last]) },
         data: [{ coord: [dates[last], d.pct[last]] }],
       },
     }],
@@ -78,11 +85,14 @@ export default function AtrChart({ row, period, onClose, onLoginRequired }: {
     setData(null);
     setError("");
     api.atrChart(row.ticker, period).then(
-      (got) => { if (!live) return; if (got.data) setData(got.data); else setError(got.error || "데이터 없음"); },
+      (got) => {
+        if (!live) return;
+        if (got.data?.pct?.length) setData(got.data); else setError(got.error || "데이터 없음");
+      },
       (e) => {
         if (!live) return;
         if (e instanceof LoginRequired) { onLoginRequired(); return; }
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
       });
     return () => { live = false; };
   }, [row.ticker, period, onLoginRequired]);

@@ -1,7 +1,7 @@
 """services/highlights.py — the Universe rows' status (Held / Target) and the Universe's
 markets (`markets`, the page's toggles), for the web server.
 
-The desktop keeps a ticker's status in custom_settings.json `highlights` ({ticker: "On" |
+The desktop kept a ticker's status in custom_settings.json `highlights` ({ticker: "On" |
 "Tg"}, docs/ui.md 1.7; "-" / absent = none) and cycles it from the identity cell's
 button: - -> On (보유) -> Tg (관심) -> -. The web server reads and writes the same key of
 the same file (its own copy, in the Mac mini's data folder), so the two keep one format.

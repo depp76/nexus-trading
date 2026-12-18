@@ -185,7 +185,9 @@ class TestRoutes(unittest.TestCase):
         self.assertEqual(self.client.get("/api/health").json(), {
             "ok": True, "loaded": True, "version": 4, "error": "",
             "retry": {"waiting_for_network": False, "waiting_since": None, "failures": 0, "failed_parts": [],
-                      "missing_indices": [], "network_down": False, "next_retry_at": None}})
+                      "missing_indices": [], "network_down": False, "next_retry_at": None},
+            # Since 2026-12-18 (Fable review): the loops that died and were started again.
+            "loop_restarts": {}})
 
     def test_universe_needs_the_login_and_gives_plain_json(self):
         self.assertEqual(self.client.get("/api/universe").status_code, 401)

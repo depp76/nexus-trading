@@ -244,7 +244,7 @@ class TestUsdKrwFetch(unittest.TestCase):
     def tearDown(self):
         cache._USD_KRW_CACHE.update(self._saved)
 
-    @patch("data.fx.requests.get")
+    @patch("data.fx._YF_SESSION.get")
     def test_parses_chart_with_timeout(self, mock_get):
         held = []
         res = MagicMock()
@@ -259,9 +259,8 @@ class TestUsdKrwFetch(unittest.TestCase):
         self.assertEqual(fx.get_usd_krw_rate(), 1316.0)
         self.assertEqual(mock_get.call_args.kwargs["timeout"], fx._USD_KRW_TIMEOUT)
         self.assertEqual(held, [[]])
-        self.assertEqual(fx.get_usd_krw_rate_for_date("2024-01-06"), 1312.5)
 
-    @patch("data.fx.requests.get")
+    @patch("data.fx._YF_SESSION.get")
     def test_network_failure_uses_cached_rate_and_logs_one_line(self, mock_get):
         cache._USD_KRW_CACHE["rate"] = 1390.0
         # A rate without a series is retried only after an earlier failure (review_agy.md C1).

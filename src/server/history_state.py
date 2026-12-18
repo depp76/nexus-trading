@@ -60,6 +60,7 @@ def kpi_groups() -> tuple:
 
 
 class HistoryState:
+    PRICES_RETRY_S = 300             # a full price fetch that priced nothing is tried again after this
     KIS_AUTO_INTERVAL_S = 30 * 60     # the unattended import's interval (docs/ui.md 8.28)
     PREVIEW_TTL_S = 15 * 60           # a preview nobody answered stops blocking the unattended import
 
@@ -82,6 +83,7 @@ class HistoryState:
         self._loaded_day: _dt.date | None = None
         self._stale = False               # the trades changed and could not be read again
         self._prices_due = False          # the book was read again without its prices
+        self._prices_retry_at: _dt.datetime | None = None   # a fetch that priced nothing: not before this
 
     def now(self) -> _dt.datetime:
         """This state's clock: what the minute loop reads (app.py history_loop)."""
@@ -176,9 +178,20 @@ class HistoryState:
             if job is None:
                 return False
             results = job.run_job()
+            if not any((r or {}).get("curr_price", 0) > 0 for r in results or ()):
+                # Nothing priced (the job failed, or every source did): ask again at a later
+                # minute, or the period returns, names and the split test stayed empty until
+                # the next day's load (Fable review 2026-12-18). Not before PRICES_RETRY_S.
+                with self._lock:
+                    self._prices_due = True
+                    self._prices_retry_at = self._clock() + _dt.timedelta(seconds=self.PRICES_RETRY_S)
+                if not results:
+                    return False
             with self._lock:
                 if not self.book.apply_prices(results, request):
                     return False
+                if not self._prices_due:
+                    self._prices_retry_at = None
                 self.updated_at = self._clock()
                 self.version += 1
                 return True
@@ -190,7 +203,8 @@ class HistoryState:
         its interval has passed. True when the shown figures changed."""
         with self._lock:
             stale = not self.loaded or self._stale or self._loaded_day != self._clock().date()
-            prices_due = self._prices_due
+            prices_due = self._prices_due and (self._prices_retry_at is None
+                                               or self._clock() >= self._prices_retry_at)
         if stale:
             changed = self.reload()
         elif prices_due:

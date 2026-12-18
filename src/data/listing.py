@@ -5,13 +5,13 @@ import io
 import threading
 import time
 from collections import OrderedDict
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 import logging
 import pandas as pd
 import requests
 from data.cache import fdr, fdr_call   # fdr: imported on first use (data.cache.LazyModule)
 
-from data.cache import PAYLOAD_ERRORS, KeyedLocks, load_json_cache, safe_float, save_json_cache
+from data.cache import PAYLOAD_ERRORS, KeyedLocks, _HTTP_SESSION, now_kst, load_json_cache, safe_float, save_json_cache
 from data.collectors.naver import _fetch_kr_listing_naver
 import paths
 
@@ -79,7 +79,7 @@ def _singleflight_cache(maxsize, provisional=None):
             return None
 
         def wrapper(key):
-            today = datetime.now().date()
+            today = now_kst(datetime).date()
             with cache_lock:
                 cached = _lookup(key, today)
                 if cached is not None:
@@ -149,11 +149,11 @@ def get_nasdaq100() -> list:
         day, kept = load_json_cache(
             paths.NASDAQ100_CACHE_FILE, lambda raw: (raw["date"], [(str(s), str(n)) for s, n in raw["symbols"]]),
             lambda: ("", []), log=logger, what="Nasdaq-100 list")
-        today = date.today().isoformat()
+        today = now_kst(datetime).date().isoformat()
         if day == today and kept:
             return kept
         try:
-            r = requests.get(_NASDAQ100_URL, headers=_NASDAQ100_HEADERS, timeout=10)
+            r = _HTTP_SESSION.get(_NASDAQ100_URL, headers=_NASDAQ100_HEADERS, timeout=10)
             r.raise_for_status()
             rows = r.json()["data"]["data"]["rows"]
             symbols = [(str(x["symbol"]).strip().upper().replace("/", "."), str(x.get("companyName") or x["symbol"]))
@@ -185,11 +185,11 @@ def _earlier_krx_listing(market: str, today=None):
         dtype = {'Code': str}
     else:
         return None
-    today = today or datetime.now().date()
+    today = today or now_kst(datetime).date()
     for days_back in range(1, _MARCAP_LOOKBACK_DAYS + 1):
         day = (today - timedelta(days=days_back)).isoformat()
         try:
-            r = requests.get(url.format(date=day), timeout=_MARCAP_TIMEOUT)
+            r = _HTTP_SESSION.get(url.format(date=day), timeout=_MARCAP_TIMEOUT)
             if r.status_code == 404:
                 continue
             r.raise_for_status()
@@ -278,11 +278,11 @@ def kr_markets_of(tickers) -> dict:
 def _fetch_recent_marcaps(today=None) -> tuple:
     """Market caps from the newest earlier daily file that has them, as
     (file_date, {code: marcap}); (None, {}) if none is found or the download fails."""
-    today = today or datetime.now().date()
+    today = today or now_kst(datetime).date()
     for days_back in range(1, _MARCAP_LOOKBACK_DAYS + 1):
         day = (today - timedelta(days=days_back)).isoformat()
         try:
-            r = requests.get(_MARCAP_FILE_URL.format(date=day), timeout=_MARCAP_TIMEOUT)
+            r = _HTTP_SESSION.get(_MARCAP_FILE_URL.format(date=day), timeout=_MARCAP_TIMEOUT)
             if r.status_code == 404:
                 continue
             r.raise_for_status()

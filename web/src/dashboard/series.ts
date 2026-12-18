@@ -1,4 +1,4 @@
-// The Dashboard charts' numbers (src/ui/dashboard_charts.py): pure, so they are tested.
+// The Dashboard charts' numbers (ported from the desktop's ui/dashboard_charts.py): pure, so they are tested.
 
 /** Won as 억 with one decimal ("3.5억"); "-" for none. */
 export function eokText(won: number | null | undefined): string {

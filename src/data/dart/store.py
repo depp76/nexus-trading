@@ -315,11 +315,15 @@ def now_iso() -> str:
 
 
 def _stored_version(conn: sqlite3.Connection) -> int | None:
-    """schema_version of an open DB; None for a new (or pre-version) file."""
-    try:
-        row = conn.execute("SELECT value FROM sync_state WHERE key = 'schema_version'").fetchone()
-    except sqlite3.OperationalError:
+    """schema_version of an open DB; None for a new (or pre-version) file --
+    one without the sync_state table. Any other error (a locked or damaged file)
+    is raised: taken for a new file, it would have the schema script run over it
+    (code review 2026-12-18)."""
+    has_table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_state'").fetchone()
+    if not has_table:
         return None
+    row = conn.execute("SELECT value FROM sync_state WHERE key = 'schema_version'").fetchone()
     try:
         return int(row[0]) if row else None
     except (TypeError, ValueError):

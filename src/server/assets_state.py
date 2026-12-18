@@ -24,6 +24,7 @@ import sqlite3
 import threading
 
 import trade_db
+from portfolio.cash_flow_calc import memo_display
 from services import account
 from services import assets as svc
 from services import dashboard
@@ -154,12 +155,32 @@ class AssetState:
                     self.version += 1
             return n
 
+    def rerun_pending(self) -> bool:
+        """A refresh was asked for while _lock was held by something that is not a refresh
+        (accept_snapshot_diffs): refresh() only marks _rerun then, and only a refresh loop
+        runs it -- the caller schedules one, or it waits for the next minute (code
+        review/codex.md 2026-12-18 P1)."""
+        with self._state_lock:
+            return self._rerun
+
+    def ledger_write(self, write):
+        """Run one ledger write (`write()`, the page's add / edit / delete) under the cash
+        check's lock: the check reads the ledger, proposes rows and saves them in one hold
+        of _cash_lock, so a manual entry can no longer land between its look and its save
+        and be recorded twice, once by hand and once by the check (code review/codex.md
+        2026-12-18 P0)."""
+        with self._cash_lock:
+            return write()
+
     # --- the KIS cash check (docs/ui.md 8.43) ---
     def cash_pending(self) -> dict:
         """The rows waiting, their summary and the list's generation (what a 기록 names)."""
         labels = svc.kind_labels()
         with self._state_lock:
-            return {"rows": [dict(r, kind_label=labels.get(r["kind"], r["kind"])) for r in self._cash_pending],
+            # memo stays the stored text (the page sends an edited row back with it); memo_text
+            # is its wording on the screen (storage rule 2026-12-18).
+            return {"rows": [dict(r, kind_label=labels.get(r["kind"], r["kind"]),
+                                  memo_text=memo_display(r.get("memo"))) for r in self._cash_pending],
                     "summary": self._cash_summary, "token": self._cash_token,
                     "kinds": [{"key": k, "label": labels[k], "move": k in trade_db.CASH_FLOW_MOVES}
                               for k in trade_db.CASH_FLOW_KINDS]}

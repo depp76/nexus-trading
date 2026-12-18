@@ -1,4 +1,4 @@
-// "매매전략..." (src/ui/dialogs/trend_conditions.py TrendConditionsDialog over
+// "매매전략..." (ported from the desktop's ui/dialogs/trend_conditions.py TrendConditionsDialog over
 // variant_picker.py VariantPickerDialog): the rules by group with a tick each and the
 // highlighted rule's description beside them, then the run conditions. The descriptions
 // quote the conditions' numbers, so they are asked again when those change. 취소 keeps the
@@ -21,8 +21,10 @@ export default function ConditionsDialog({ meta, value, onApply, onClose, onLogi
   const [current, setCurrent] = useState<string>(value.variant_ids[0] ?? order[0]);
   const chosen = new Set(c.variant_ids);
 
-  // The descriptions at the conditions being edited (a moment after the last change).
+  // The descriptions at the conditions being edited (a moment after the last change). A change or
+  // the window closing cancels the wait and the request under way.
   useEffect(() => {
+    const abort = new AbortController();
     const timer = window.setTimeout(() => {
       const q = new URLSearchParams({
         universe_size: String(clamp(c.universe_size, meta.ranges.universe_size)),
@@ -30,11 +32,13 @@ export default function ConditionsDialog({ meta, value, onApply, onClose, onLogi
         max_positions: String(clamp(c.max_positions, meta.ranges.max_positions)),
         check_weekday: String(c.check_weekday),
       });
-      call<Meta>(`/api/strategy/meta?${q}`).then((m) => setVariants(m.variants)).catch((e) => {
-        if (e instanceof LoginRequired) onLoginRequired();
+      call<Meta>(`/api/strategy/meta?${q}`, { signal: abort.signal }).then((m) => {
+        if (!abort.signal.aborted) setVariants(m.variants);
+      }).catch((e) => {
+        if (!abort.signal.aborted && e instanceof LoginRequired) onLoginRequired();
       });
     }, 300);
-    return () => window.clearTimeout(timer);
+    return () => { window.clearTimeout(timer); abort.abort(); };
   }, [c.universe_size, c.min_liquidity_eok, c.max_positions, c.check_weekday, meta, onLoginRequired]);
 
   const groups = useMemo(() => {

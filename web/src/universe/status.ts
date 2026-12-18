@@ -1,5 +1,5 @@
 // The Universe rows' status (docs/ui.md 1.7): custom_settings.json `highlights`, shown as
-// the identity cell's left marker and fixed-size button (src/ui/delegates.py STATUS_BUTTON,
+// the identity cell's left marker and fixed-size button (ported from the desktop's ui/delegates.py STATUS_BUTTON,
 // STATUS_MARKER) and cycled by the button: - -> On (보유) -> Tg (관심) -> -.
 import { ACCENT, ACCENT_BG, ACCENT_TEXT, LINE, SURFACE, TEXT_FAINT } from "../theme";
 

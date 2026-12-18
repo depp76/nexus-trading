@@ -356,7 +356,7 @@ def fetch_kis_cash(tickers=(), start: str = "", balances: dict | None = None, au
     says why, so the rest can still be checked. None when `should_stop()` turned
     true between two stocks. Never raises."""
     from data_fetcher import (fetch_account_balance, fetch_cma_balance, fetch_kis_period_rights,
-                              get_dividend_schedule_since)
+                              get_dividend_schedule_since, get_krx_sessions)
     result = {"cma": float("nan"), "cma_error": "", "rights": [], "schedule": {}, "dividend_error": "",
               "auto": auto}
     if balances is not None:
@@ -390,6 +390,15 @@ def fetch_kis_cash(tickers=(), start: str = "", balances: dict | None = None, au
             except Exception as e:
                 # boundary: one stock's schedule must not stop the others.
                 result["dividend_error"] = _kis_failed(f"KIS dividend schedule fetch failed for {ticker}", e)
+        # The KRX open days of the dividends' range: the cum-dividend day steps back over
+        # holidays too, not only weekends (cash_flow_calc.cum_dividend_day; Fable review
+        # 2026-12-18). Without them the weekend rule stands.
+        try:
+            result["sessions"] = get_krx_sessions(_dt.date.fromisoformat(since) - _dt.timedelta(days=10),
+                                                  _dt.date.fromisoformat(today))
+        except Exception:
+            # boundary: the calendar is a refinement; the check runs without it.
+            logger.info("KRX sessions unavailable for the cash check", exc_info=True)
     return result, ""
 
 

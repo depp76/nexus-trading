@@ -215,27 +215,6 @@ class TestSignalApi(unittest.TestCase):
         self.assertEqual(c.verdict, "na")
 
 
-class TestSignalCache(unittest.TestCase):
-    def test_runs_last_the_day(self):
-        from datetime import date
-        from strategy.signal_api import SignalCache
-        book, _ = score_book()
-        picks = pick_signals("C1", book, None)
-        day = [date(2026, 11, 16)]
-        cache = SignalCache(today=lambda: day[0])
-        cache.put(picks)
-        self.assertIs(cache.get("C1"), picks)
-        day[0] = date(2026, 11, 17)
-        self.assertIsNone(cache.get("C1"))
-        day[0] = date(2026, 11, 17)
-        cache.put(picks)
-        other = pick_signals("C2", book, None)
-        cache.put(other)
-        cache.clear(keep=picks)
-        self.assertIs(cache.get("C1"), picks)
-        self.assertNotIn("C2", cache)
-
-
 class TestLayoutTemplates(unittest.TestCase):
     """layout_templates: the largest shape of each variant's check, with the
     same rows a real check has (the MA chart block keeps one size)."""

@@ -1,7 +1,7 @@
-// 종목 추가 (src/ui/dialogs/add_ticker.py AddTickerDialog): a market and a code; the server
+// 종목 추가 (ported from the desktop's ui/dialogs/add_ticker.py AddTickerDialog): a market and a code; the server
 // fetches the stock, adds its row to the Universe and saves it (custom_settings.json added).
 import { useState } from "react";
-import { api, LoginRequired } from "../api";
+import { api, errorText, LoginRequired } from "../api";
 import Modal from "../ui/Modal";
 
 const MARKETS: [string, string][] = [["KOSPI", "KOSPI"], ["KOSDAQ", "KOSDAQ"], ["US", "미국"]];
@@ -27,7 +27,7 @@ export default function AddTickerDialog({ market: initial, onClose, onAdded, onL
       onAdded(market, `'${got.name}' (${got.ticker})을(를) 추가했습니다.`);
     } catch (err) {
       if (err instanceof LoginRequired) { onLoginRequired(); return; }
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       setBusy(false);
     }
   };

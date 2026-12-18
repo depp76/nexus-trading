@@ -1,10 +1,11 @@
-// The Trading Universe tab (src/ui/universe_tab.py UniverseTab): the toolbar -- search, 종목 추가,
+// The Trading Universe tab (ported from the desktop's ui/universe_tab.py UniverseTab): the toolbar -- search, 종목 추가,
 // the market toggles, the status filter (종목(전체) -> 종목(보유) -> 종목(관심)), 전략 신호 (the
 // strategy pin and the range conditions, docs/ui.md 8.95) and the ATR period --, the table with
 // its right-click menu (docs/ui.md 1.8) and the footer with the heat legend. The rows, the market
 // toggles and the status are App's (the Dashboard reads them too); the rest is this page's.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe } from "../api";
+import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe } from "../api";
+import { createGate } from "../requests";
 import Modal from "../ui/Modal";
 import AddTickerDialog from "./AddTickerDialog";
 import ConditionsDialog from "./ConditionsDialog";
@@ -21,10 +22,6 @@ import UniverseTable from "./UniverseTable";
 const AtrChart = lazy(() => import("./AtrChart"));
 
 const ATR_PERIODS = [14, 20];
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 interface Menu { row: Row; x: number; y: number }
 
@@ -97,6 +94,11 @@ export default function UniversePage(props: {
   const [pinned, setPinned] = useState<string | null>(null);
   const [signals, setSignals] = useState<SignalsView | null>(null);
   const asking = useRef(false);        // a run request not answered yet: its view is not in
+  // The signals view is asked at every notice and after every run request: the newest answer wins.
+  const signalsGate = useRef(createGate()).current;
+  useEffect(() => () => signalsGate.reset(), [signalsGate]);
+  // The last prefs save sent: an older save's failure does not roll a newer choice back.
+  const prefsSeq = useRef(0);
 
   const fail = useCallback((e: unknown, what: string) => {
     if (e instanceof LoginRequired) { onLoginRequired(); return; }
@@ -118,12 +120,14 @@ export default function UniversePage(props: {
 
   const signalsNotice = props.notices.signals;
   const loadSignals = useCallback(async () => {
+    const ticket = signalsGate.begin();
     try {
-      setSignals(await api.signals());
+      const got = await api.signals();
+      if (ticket.take()) setSignals(got);
     } catch (e) {
-      fail(e, "전략 신호를 읽지 못했습니다");
+      if (ticket.live() && ticket.take()) fail(e, "전략 신호를 읽지 못했습니다");
     }
-  }, [fail]);
+  }, [fail, signalsGate]);
   useEffect(() => { void loadSignals(); }, [signalsNotice, loadSignals]);
 
   // A run that ended without a result unpins with its error (UniverseTab._on_signals_finished).
@@ -165,21 +169,28 @@ export default function UniversePage(props: {
     }
   };
 
+  // Shown at once; a save that fails puts back what was there (unless a newer save came since).
   const saveConditions = async (nextOn: Ranges, nextOff: Ranges) => {
+    const [prevOn, prevOff] = [on, off];
+    const mine = ++prefsSeq.current;
     setOn(nextOn);
     setOff(nextOff);
     try {
       await api.saveUniversePrefs({ signals: { on: nextOn, off: nextOff } });
     } catch (e) {
+      if (mine === prefsSeq.current && !(e instanceof LoginRequired)) { setOn(prevOn); setOff(prevOff); }
       fail(e, "조건을 저장하지 못했습니다");
     }
   };
 
   const chooseAtr = async (period: number) => {
+    const prev = atrPeriod;
+    const mine = ++prefsSeq.current;
     setAtrPeriod(period);
     try {
       await api.saveUniversePrefs({ atr_period: period });
     } catch (e) {
+      if (mine === prefsSeq.current && !(e instanceof LoginRequired)) setAtrPeriod(prev);
       fail(e, "ATR 기간을 저장하지 못했습니다");
     }
   };

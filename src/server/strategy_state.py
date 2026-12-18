@@ -140,17 +140,19 @@ class StrategyState:
             return
         try:
             view = svc.result_view(result)
+            # The message inside the try too: an error here left `running` set and every later
+            # run refused with 409 until a restart (Fable review 2026-12-18).
+            n_names = result.dataset_info.get("n_tickers", 0)
+            window = f"{result.dataset_info.get('eval_start', '')} → {result.dataset_info.get('eval_end', '')}"
+            skipped_ids = ", ".join(result.skipped)
+            skipped = tr(f" · 건너뜀 {skipped_ids}", f" · skipped {skipped_ids}") if result.skipped else ""
+            message = tr(f"완료 {result.created_at:%H:%M:%S} · 실행 {len(result.runs)}개 · 종목 {n_names}개 · {window}{skipped}",
+                         f"Done {result.created_at:%H:%M:%S} · {len(result.runs)} runs · {n_names} names · {window}{skipped}")
         except Exception as e:
             # boundary: a result the page cannot show is a failed run, not a dead server.
             logger.error("Web Strategy result could not be shown", exc_info=True)
             self._finish(None, tr(f"실행 실패: {e}", f"Run failed: {e}"), str(e))
             return
-        n_names = result.dataset_info.get("n_tickers", 0)
-        window = f"{result.dataset_info.get('eval_start', '')} → {result.dataset_info.get('eval_end', '')}"
-        skipped_ids = ", ".join(result.skipped)
-        skipped = tr(f" · 건너뜀 {skipped_ids}", f" · skipped {skipped_ids}") if result.skipped else ""
-        message = tr(f"완료 {result.created_at:%H:%M:%S} · 실행 {len(result.runs)}개 · 종목 {n_names}개 · {window}{skipped}",
-                     f"Done {result.created_at:%H:%M:%S} · {len(result.runs)} runs · {n_names} names · {window}{skipped}")
         self._finish((result, view, target), message, "")
 
     def _finish(self, done, message: str, error: str) -> None:

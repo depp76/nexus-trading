@@ -1,6 +1,6 @@
-// The Strategy tab's types and pure rules (src/ui/trend_following_tab.py TrendFollowingTab,
-// src/ui/strategy_widgets.py): the form's checks and summary, which runs are compared and
-// which one the cards show, the targets (criterion H) and the texts the desktop writes.
+// The Strategy tab's types and pure rules (ported from the desktop's ui/trend_following_tab.py TrendFollowingTab,
+// ui/strategy_widgets.py): the form's checks and summary, which runs are compared and
+// which one the cards show, the targets (criterion H) and the texts the desktop wrote.
 // The research runs on the server (src/server/strategy_state.py); nothing here recomputes
 // a metric the result reports.
 import { SERIES_BENCH, SERIES_PALETTE } from "../theme";

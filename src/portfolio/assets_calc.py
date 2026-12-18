@@ -1,4 +1,4 @@
-"""portfolio/assets_calc.py — pure maths behind the Total Assets tab (docs/ui.md 8.40,
+"""portfolio/assets_calc.py — pure maths behind the Total Asset screen (docs/ui.md 8.40,
 8.41, 8.44; was the Asset Trend tab's, merged into Total Assets on 2026-12-02).
 No Qt and no network: prices come in as plain series, so every rule is
 unit-tested on made-up numbers.
@@ -30,7 +30,7 @@ balance before it, and the first deposit's day was left out.) CMA moves and
 income are inside the securities and never a flow.
 
 **In USD** (user direction 2026-12-02): every amount divided by that day's
-USD/KRW -- the day's 매매기준율 (AssetTrendThread), which also turns US closes
+USD/KRW -- the day's 매매기준율 (services/account.py AssetInputsJob), which also turns US closes
 into won; the USD TWR chains the same way on USD values, so it carries the
 currency's move. The USD principal adds each day's new principal at that
 day's rate, so the USD P/L is total_usd - principal_usd. Since the layout
@@ -390,7 +390,7 @@ class _LotBook:
         """(stocks, stock_cost, stale) at the end of `day`, as the old loop over every trade gave them.
         The days come in order; one that goes back starts the book over."""
         if self._last is not None and day < self._last:
-            self._next, self._held = 0, {}
+            self._next, self._held, self._order = 0, {}, []   # the order too: no event may come before `day`
         self._last = day
         changed = False
         while self._next < len(self._events) and self._events[self._next][0] <= day:
@@ -717,6 +717,16 @@ def _usd(amount: float, rate: float | None) -> float | None:
     return amount / rate if rate else None
 
 
+def kospi_base(kospi: Series, day: str) -> float | None:
+    """KOSPI's close to measure from when the account's TWR starts on `day`: the
+    last close before `day`, as `chain_twr` counts the first deposit's own day
+    (the money works from the start of it) -- KOSPI taken from that day's close
+    left its first day out of `kospi` / `kospi_cum` / `excess` (code review
+    2026-12-18). Without an earlier close, that day's own."""
+    before = (_dt.date.fromisoformat(day) - _dt.timedelta(days=1)).isoformat()
+    return kospi.at(before) or kospi.at(day)
+
+
 def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
     """The last day of every week (`week_of`: Monday to Friday, a weekend day
     counted in the next week; docs/ui.md 8.85) with: `week` (W49), the week's external
@@ -732,11 +742,12 @@ def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
         key = week_of(row["date"])
         weeks[key] = row
         flows[key] = flows.get(key, 0.0) + row["flow"]
-    # KOSPI's base is the first day with money, as in `summary`, and its USD
-    # base uses the rate of the row the close came from (code review
-    # 2026-12-12, second round: the first week's close over the first day's rate).
+    # KOSPI's base is the close before the first day with money (`kospi_base`), as in
+    # `summary`, and its USD base uses that first day's rate, the rate the USD TWR
+    # takes the first deposit at (code review 2026-12-12, second round: the first
+    # week's close over the first day's rate).
     first = next((r for r in daily if r["securities"] > 0), daily[0])
-    k0 = kospi.at(first["date"]) if kospi else None
+    k0 = kospi_base(kospi, first["date"]) if kospi else None
     if not k0 and kospi:
         first = weeks[week_of(first["date"])]
         k0 = kospi.at(first["date"])
@@ -799,8 +810,14 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
     g_last, g_base = 1 + last["twr"], (1 + base["twr"] if start_year else 1.0)
     days = (_dt.date.fromisoformat(last["date"]) - _dt.date.fromisoformat(first_money["date"])).days
 
-    def kospi_change(a, b, usd=False):
-        ka, kb = (kospi.at(a["date"]), kospi.at(b["date"])) if kospi else (None, None)
+    def kospi_change(a, b, usd=False, from_before=False):
+        # from_before: the span starts with day `a`'s own return (the first deposit's
+        # day, as the TWR counts it), so KOSPI starts at the close before it.
+        if kospi:
+            ka = kospi_base(kospi, a["date"]) if from_before else kospi.at(a["date"])
+            kb = kospi.at(b["date"])
+        else:
+            ka = kb = None
         if usd:
             ka = ka / a["fx"] if ka and a.get("fx") else None
             kb = kb / b["fx"] if kb and b.get("fx") else None
@@ -838,15 +855,15 @@ def summary(daily: list[dict], kospi: Series, year: str) -> dict:
             "twr": last["twr"], "twr_annual": annual(g_last),
             "twr_ytd": g_last / g_base - 1.0 if g_base else None,
             "mwr_cum": mwr_cum, "mwr_annual": mwr_all, "mwr_ytd": mwr_ytd,
-            "kospi":kospi_change(first_money, last),
-            "kospi_ytd": kospi_change(base, last),
+            "kospi": kospi_change(first_money, last, from_before=True),
+            "kospi_ytd": kospi_change(base, last, from_before=not start_year),
             "fx": rate, "total_usd": _usd(last["total"], rate), "securities_usd": _usd(last["securities"], rate),
             "withdrawal_usd": _usd(last["withdrawal"], rate), "principal_usd": last["principal_usd"],
             "total_pl_usd": (last["total"] / rate - last["principal_usd"]) if rate else None,
             "twr_usd": last["twr_usd"], "twr_usd_annual": annual(u_last),
             "twr_usd_ytd": u_last / u_base - 1.0 if u_base else None,
-            "kospi_usd": kospi_change(first_money, last, usd=True),
-            "kospi_usd_ytd": kospi_change(base, last, usd=True),
+            "kospi_usd": kospi_change(first_money, last, usd=True, from_before=True),
+            "kospi_usd_ytd": kospi_change(base, last, usd=True, from_before=not start_year),
             "since": first_money["date"]}
 
 
@@ -1074,13 +1091,13 @@ def table_rows(lead: list[dict], weekly: list[dict], kospi: Series) -> list[dict
 
 
 def build(inputs: dict, today: str) -> dict:
-    """Everything the tab shows, from AssetTrendThread's result (its
+    """Everything the screen shows, from services/account.py AssetInputsJob's result (its
     "splits": orig_key -> KIS-settled buy factor, docs/ui.md 8.58; "snapshots":
     week -> its saved snapshot, 8.59): {"daily", "weekly", "snapshot_new",
     "snapshot_diffs" (reconcile_snapshots), "snapshot_accrued" (snapshot_accrued), "summary", "missing",
     "fx_source", "kospi_missing", "calendar_gaps"} (missing = the tickers
     held on the last day and valued at their buy price there, `fallback_tickers`; fx_source = where
-    USD/KRW came from, passed through; kospi_missing = the thread's flag or an empty KOSPI series: no
+    USD/KRW came from, passed through; kospi_missing = the job's flag or an empty KOSPI series: no
     trading calendar, so no week is frozen or compared; calendar_gaps = the closed weeks left out for
     that or for a calendar that does not reach them, `calendar_gaps`)."""
     flows, trades = inputs.get("flows", []), inputs.get("trades", [])

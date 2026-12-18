@@ -12,6 +12,7 @@ those four rules would differ if the engine had seen the as-traded price
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 import sys
 from datetime import date
@@ -21,6 +22,8 @@ import numpy as np
 
 from strategy.trend_following.config import DEV_END, StrategyParams
 from strategy.trend_following.costs import CostModel, tick_size
+
+logger = logging.getLogger(__name__)
 
 EVENT_MIN_JUMP = 0.05      # a day-over-day change of the raw/adjusted ratio above 5% is an adjustment event
 SAMPLE_SIZE = 10
@@ -197,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             fr = get_raw_daily_prices(tk, b.dates[0], DEV_END)
         except Exception as e:  # boundary: one failed ticker must not sink the table; it is listed as missing
             print(f"[{n}/{b.N}] {tk} raw fetch failed: {e}", flush=True)
+            logger.warning("raw check: %s raw fetch failed", tk, exc_info=True)
             continue
         raw_rows = {r[0]: r[1:] for r in fr.select(["Date", "Open", "High", "Low", "Close", "Volume"]).iter_rows()}
         j = b.col(tk)

@@ -1,5 +1,6 @@
-"""portfolio/cash_flow_calc.py — pure maths behind the Cash Flow tab (docs/ui.md 8.39).
-No Qt, so every rule is unit-tested without a widget.
+"""portfolio/cash_flow_calc.py — pure maths behind the 입출금 장부 (cash-flow ledger,
+docs/ui.md 8.39) and Total Asset's KIS cash check. No Qt and no network, so every
+rule is unit-tested on plain rows.
 
 The ledger (trade_db.cash_flows) records the money that moved in or out of
 the securities accounts and the income they earned. From it:
@@ -22,6 +23,7 @@ the securities accounts and the income they earned. From it:
 from __future__ import annotations
 
 import datetime as _dt
+import re
 
 from i18n import tr
 
@@ -136,24 +138,45 @@ def withholding_net(gross: float) -> float:
 
 def _krx_closed(d: _dt.date) -> bool:
     """A weekend or Dec 31 (KRX is always shut on the year's last day); other
-    holidays are not known here."""
+    holidays are not known here -- the fallback when no KRX calendar is given."""
     return d.weekday() >= 5 or (d.month == 12 and d.day == 31)
 
 
-def cum_dividend_day(record_date: str) -> str:
+def _closed_rule(sessions):
+    """`d -> closed?` from the KRX open days `sessions` (dates or YYYY-MM-DD
+    strings, e.g. data.krx_calendar.get_krx_sessions): a day inside their range
+    is open only when listed; outside it, and without sessions, `_krx_closed`."""
+    days = {s.isoformat() if isinstance(s, _dt.date) else str(s)[:10] for s in (sessions or ())}
+    if not days:
+        return _krx_closed
+    lo, hi = min(days), max(days)
+
+    def closed(d: _dt.date) -> bool:
+        iso = d.isoformat()
+        return iso not in days if lo <= iso <= hi else _krx_closed(d)
+    return closed
+
+
+def cum_dividend_day(record_date: str, sessions=None) -> str:
     """The last day a buy still settles (T+2) by `record_date`: two sessions
     before it, or, when the record date is no session (a weekend, Dec 31),
     two sessions before the last session on or before it. Stepping back two
     weekdays from a Dec 31 or Sunday record date counted the holdings of the
     ex-dividend day (review fable 2026-12-13 money #4: a lot bought on
-    2024-12-27 was offered the 2024-12-31 dividend, one sold that day not)."""
+    2024-12-27 was offered the 2024-12-31 dividend, one sold that day not).
+
+    `sessions` (KRX open days covering the record date and the days before it)
+    makes holidays count too (code review 2026-12-18: record date 2025-10-10,
+    after the Chuseok holidays, is 2025-10-01, not 10-08); without them only
+    weekends and Dec 31 are known."""
+    closed = _closed_rule(sessions)
     d = _dt.date.fromisoformat(record_date)
-    while _krx_closed(d):
+    while closed(d):
         d -= _dt.timedelta(days=1)
     n = 2
     while n:
         d -= _dt.timedelta(days=1)
-        if not _krx_closed(d):
+        if not closed(d):
             n -= 1
     return d.isoformat()
 
@@ -179,7 +202,47 @@ def held_qty(trades: list[dict], ticker: str, day: str) -> float:
     return sum(lot_held_qty(t, day) for t in trades if t.get("ticker") == ticker)
 
 
-_SCHEDULE_MEMO_PREFIXES = ("배당일정 추정", "Schedule estimate")   # _dividend_memo's own text
+# ---stored memos: one language (user decision 2026-12-18) ---
+# "저장은 한 언어 또는 코드값으로, 번역은 표시할 때만": a memo this module writes
+# into the ledger is the same text whatever the UI language is -- Korean, the
+# form every row stored before has -- and `memo_display` translates it for the
+# screen.
+MEMO_RIGHTS = "KIS 권리현황"
+MEMO_KIS_GAP = "KIS 대조로 찾은 차이"
+MEMO_AUTO = "자동 기록 (KIS 대조)"
+_SCHEDULE_MEMO_PREFIX = "배당일정 추정"
+_TAX_FREE = " (비과세로 보임)"
+_WITHHOLDING = " − 원천징수 15.4%"
+# A schedule-estimate memo as stored ("Schedule estimate": a row saved while the
+# English UI was on, before 2026-12-18).
+_SCHEDULE_MEMO_PREFIXES = (_SCHEDULE_MEMO_PREFIX, "Schedule estimate")
+_SCHEDULE_MEMO_RE = re.compile(
+    r"^배당일정 추정: (?P<qty>[\d,]+)주 × (?P<ps>[\d,]+)원(?P<tail> \(비과세로 보임\)| − 원천징수 15\.4%)?(?P<rest>.*)$",
+    re.S)
+
+
+def schedule_memo(qty: float, per_share: float, tax_free: bool) -> str:
+    """The stored memo of a dividend estimated from the KSD schedule (Korean, never tr())."""
+    return (f"{_SCHEDULE_MEMO_PREFIX}: {qty:,.0f}주 × {per_share:,.0f}원"
+            + (_TAX_FREE if tax_free else _WITHHOLDING))
+
+
+def memo_display(memo: str | None) -> str:
+    """A stored ledger memo in the current UI language: the memos this module
+    writes (MEMO_*, `schedule_memo`) are translated, anything else -- what the
+    user typed, a statement's text -- is shown as stored."""
+    if not memo:
+        return ""
+    fixed = {MEMO_RIGHTS: tr(MEMO_RIGHTS, "KIS rights"),
+             MEMO_KIS_GAP: tr(MEMO_KIS_GAP, "Gap found by the KIS check"),
+             MEMO_AUTO: tr(MEMO_AUTO, "Recorded automatically (KIS check)")}
+    if memo in fixed:
+        return fixed[memo]
+    m = _SCHEDULE_MEMO_RE.match(memo)
+    if m:
+        tail = {_TAX_FREE: " (looks tax-free)", _WITHHOLDING: " - 15.4% withholding"}.get(m["tail"] or "", "")
+        return tr(memo, f"Schedule estimate: {m['qty']} sh x {m['ps']} KRW{tail}{m['rest']}")
+    return memo
 
 
 def name_tickers(trades: list[dict]) -> dict[str, str]:
@@ -193,13 +256,15 @@ def name_tickers(trades: list[dict]) -> dict[str, str]:
     return out
 
 
-def dividend_detail(flow: dict, rows: list[dict], trades: list[dict], ticker: str) -> dict | None:
+def dividend_detail(flow: dict, rows: list[dict], trades: list[dict], ticker: str,
+                    sessions=None) -> dict | None:
     """{"qty", "per_share"} of a ledger dividend (docs/ui.md 8.50), or None.
 
     The per-share amount is the schedule row whose pay day is nearest the
     ledger's (within DIVIDEND_MATCH_DAYS). The quantity is the one that gives
     the ledger amount to the won, after withholding or tax-free; failing that,
-    the shares the trades held on the last cum-dividend day (cum_dividend_day)."""
+    the shares the trades held on the last cum-dividend day (cum_dividend_day,
+    with the KRX open days `sessions` when given)."""
     try:
         day = _dt.date.fromisoformat(flow["date"])
     except (KeyError, TypeError, ValueError):
@@ -220,7 +285,8 @@ def dividend_detail(flow: dict, rows: list[dict], trades: list[dict], ticker: st
         for cand in (q - 1, q, q + 1):
             if cand > 0 and (cand * ps == amount or withholding_net(cand * ps) == amount):
                 return {"qty": float(cand), "per_share": ps}
-    qty = held_qty(trades, ticker, cum_dividend_day(best["record_date"])) if best.get("record_date") else 0.0
+    qty = (held_qty(trades, ticker, cum_dividend_day(best["record_date"], sessions))
+           if best.get("record_date") else 0.0)
     return {"qty": qty, "per_share": ps} if qty else None
 
 
@@ -237,7 +303,7 @@ def ledger_memo(row: dict, detail: dict | None = None) -> str:
                         f"{detail['qty']:,.0f} sh x {detail['per_share']:,.0f} KRW"))
     if row.get("kind") == "deposit" and row.get("redeposit"):
         parts.append(tr(f"재입금 {row['redeposit']:,.0f}", f"re-deposit {row['redeposit']:,.0f}"))
-    parts.append(memo)
+    parts.append(memo_display(memo))
     return " · ".join(p for p in parts if p)
 
 
@@ -248,7 +314,7 @@ def _already_recorded(flows: list[dict], name: str, pay_date: str) -> bool:
 
 
 def expected_dividends(schedule: dict[str, list[dict]], trades: list[dict], flows: list[dict], *,
-                       start: str, today: str) -> list[dict]:
+                       start: str, today: str, sessions=None) -> list[dict]:
     """Dividends paid from `start` to `today` that the ledger lacks, from the
     schedule (ticker -> data_fetcher.get_dividend_schedule_since rows): the shares
     held on the last cum-dividend day (T+2 settlement, cum_dividend_day) x the dividend
@@ -261,7 +327,7 @@ def expected_dividends(schedule: dict[str, list[dict]], trades: list[dict], flow
             pay = row.get("pay_date") or ""
             if not pay or not start <= pay <= today or not row.get("per_share"):
                 continue
-            qty = held_qty(trades, ticker, cum_dividend_day(row["record_date"]))
+            qty = held_qty(trades, ticker, cum_dividend_day(row["record_date"], sessions))
             name = names.get(ticker) or row.get("name") or ticker
             if not qty or _already_recorded(flows, name, pay):
                 continue
@@ -311,13 +377,10 @@ def merge_dividends(from_rights: list[dict], from_schedule: list[dict]) -> list[
 
 
 def _dividend_memo(d: dict) -> str:
+    """The stored memo of a suggested dividend: one language, never tr() (memo_display shows it)."""
     if d["basis"] == "rights":
-        return tr("KIS 권리현황", "KIS rights")
-    gross_used = d["amount"] == d["gross"]
-    return tr(f"배당일정 추정: {d['qty']:,.0f}주 × {d['per_share']:,.0f}원"
-              + (" (비과세로 보임)" if gross_used else " − 원천징수 15.4%"),
-              f"Schedule estimate: {d['qty']:,.0f} sh x {d['per_share']:,.0f} KRW"
-              + (" (looks tax-free)" if gross_used else " - 15.4% withholding"))
+        return MEMO_RIGHTS
+    return schedule_memo(d["qty"], d["per_share"], d["amount"] == d["gross"])
 
 
 def cma_interest_cap(cma_balance: float, days: int | None) -> float:
@@ -400,7 +463,7 @@ def suggest(result: dict, date: str, dividends: list[dict] = (), cma_days: int |
             out += [{"date": date, "kind": "from_cma", "amount": -g},
                     {"date": date, "kind": "withdrawal", "amount": -g}]
     for row in out:
-        row.setdefault("memo", tr("KIS 대조로 찾은 차이", "Gap found by the KIS check"))
+        row.setdefault("memo", MEMO_KIS_GAP)       # stored: one language (memo_display)
         row["source"] = "kis_check"
     return out
 
@@ -409,16 +472,22 @@ def suggest(result: dict, date: str, dividends: list[dict] = (), cma_days: int |
 AUTO_KINDS = ("interest", "cma_interest")
 
 
-def check_proposals(result: dict, flows: list[dict], trades: list[dict], today: str) -> tuple[dict, list[dict]]:
-    """(reconcile's figures, the rows to offer) from a KisCashThread result:
+def check_proposals(result: dict, flows: list[dict], trades: list[dict], today: str,
+                    sessions=None) -> tuple[dict, list[dict]]:
+    """(reconcile's figures, the rows to offer) from a services/account.py fetch_kis_cash result:
     dividends from the account's rights, else from the schedule, then what is
     left of the gaps (`suggest`, the CMA interest bounded by the days since
-    the ledger's last CMA interest entry)."""
+    the ledger's last CMA interest entry). `sessions`: KRX open days for the
+    schedule's cum-dividend days (cum_dividend_day); None reads the result's own
+    "sessions", if the fetch put them there."""
+    if sessions is None:
+        sessions = result.get("sessions")
     check = reconcile(flows, trades, deposit=result.get("deposit", float("nan")),
                       cma=result.get("cma", float("nan")), today=today)
     dividends = merge_dividends(
         rights_dividends(result.get("rights") or [], trades, flows, start=KIS_START, today=today),
-        expected_dividends(result.get("schedule") or {}, trades, flows, start=KIS_START, today=today))
+        expected_dividends(result.get("schedule") or {}, trades, flows, start=KIS_START, today=today,
+                           sessions=sessions))
     return check, suggest(check, today, dividends, cma_interest_days(flows, today))
 
 
@@ -440,7 +509,7 @@ def split_auto(proposals: list[dict], dividends_known: bool = True) -> tuple[lis
         if p["kind"] == "interest" and not dividends_known:
             return False
         return p["kind"] in AUTO_KINDS and float(p["amount"]) > 0
-    auto = [dict(p, memo=tr("자동 기록 (KIS 대조)", "Recorded automatically (KIS check)"))
+    auto = [dict(p, memo=MEMO_AUTO)
             for p in proposals if is_auto(p)]
     return auto, [p for p in proposals if not is_auto(p)]
 

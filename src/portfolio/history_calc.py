@@ -1,7 +1,6 @@
-"""portfolio/history_calc.py — Pure P/L maths for the Trading History tab (no Qt).
-
-Split out of TradingHistoryTab on 2026-09-17; the class keeps thin delegates
-(_compute_pl_fields / _build_monthly_rows) for existing callers and tests.
+"""portfolio/history_calc.py — Pure P/L maths for the Trading History screen (no Qt);
+services/history.py HistoryBook calls it. Split out of the desktop's
+TradingHistoryTab on 2026-09-17 (the desktop was deleted on 2026-12-18).
 """
 import datetime as _dt
 import logging
@@ -39,61 +38,6 @@ def compute_pl_fields(rec: dict):
             "Days-held calculation failed for company=%s buy_date=%s",
             rec.get("company"), rec.get("buy_date"), exc_info=True,
         )
-
-
-def build_monthly_rows(all_rows: list):
-    """Insert a ("monthly", summary_rec) row after each buy-month group.
-
-    all_rows: [(kind, rec), ...] already sorted by buy_date (ascending or
-    descending -- rows are grouped by the month of the first row seen for it,
-    so either direction keeps each month's rows contiguous). The summary
-    carries the month total buy amount and the realized (pl) + unrealized
-    (curr_pl) P/L of that month's positions. Pure function so it can be
-    unit-tested without a widget (roadmap 6-3b).
-    """
-    rows = []
-    month_groups: dict = {}
-    for kind, rec in all_rows:
-        b_date = rec.get("buy_date", "")
-        month = str(b_date)[:7] if b_date else "Unknown"
-        month_groups.setdefault(month, []).append((kind, rec))
-
-    for month, m_rows in month_groups.items():
-        total_buy = 0.0
-        total_pl = 0.0
-        trade_count = 0
-        closed_count = 0
-        win_count = 0
-        for k, r in m_rows:
-            rows.append((k, r))
-            trade_count += 1
-            b_amt = r.get("buy_amount")
-            if b_amt:
-                total_buy += float(b_amt)
-            pl = r.get("pl", 0.0)
-            curr_pl = r.get("curr_pl", 0.0)
-            total_pl += (float(pl) if pl else 0.0) + (float(curr_pl) if curr_pl else 0.0)
-            if k == "closed":
-                closed_count += 1
-                if pl and float(pl) > 0:
-                    win_count += 1
-
-        rows.append(("monthly", {
-            "company": f"Monthly Summary [{month}]",
-            "buy_date": month,
-            "buy_amount": total_buy,
-            "sell_date": "",
-            "sell_amount": 0,
-            "pl": total_pl,
-            "pl_pct": 0.0,
-            "sell_price": 0, "buy_price": 0, "qty": 0, "sell_qty": 0, "days_held": 0, "curr_days": 0,
-            # docs/ui.md 3.4: "거래 수 · 매수액 · 실현손익 · 승률을 한 줄로" --
-            # trade count and win rate (closed trades only; open positions
-            # have no realized win/loss yet) for the group-header row.
-            "trade_count": trade_count,
-            "win_rate_pct": (win_count / closed_count * 100.0) if closed_count else None,
-        }))
-    return rows
 
 
 def _parse_ymd(s, cache: dict):
@@ -179,10 +123,8 @@ def _stamp_position_weights(open_data: list, closed_data: list, nav: float) -> N
         r["curr_pct_pl"] = 0.0
 
 
-def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
-                        withdrawal: float, principal: float, cma: float = 0.0,
-                        cma_principal: float = 0.0, today=None) -> dict:
-    """Aggregate the Trading History positions for the dashboard cards.
+def summarize_positions(open_data: list, closed_data: list, *, deposit: float, today=None) -> dict:
+    """Aggregate the Trading History positions for its KPI cells (the stock account).
 
     Mutates the records in place the same way the tab used to:
       * every record gets `curr_days` (days since sell for closed rows, days
@@ -193,12 +135,15 @@ def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
       * closed records get `position_w = curr_pct_pl = 0`.
 
     Returns a dict with the KR / US / total cost, evaluation, P/L and P/L %
-    figures, the live NAV (`nav`) and its cumulative counterpart including
-    past withdrawals (`cumulative_asset`), that cumulative figure's P/L
-    versus `principal`, and the deposit ratio. `cma` is the CMA account's
-    balance (docs/ui.md 8.37): part of the NAV like the deposit; `cma_interest` is that balance minus `cma_principal` (what
-    was moved into the CMA), 0 while no principal is entered. Pure function (no Qt) so it
-    is unit-testable; the tab only renders the result.
+    figures, the stock account's value (`nav` = evaluation + `deposit`) and the
+    deposit ratio. Pure function, unit-tested; services/history.py
+    HistoryBook.summary renders it.
+
+    The total-asset figures (`cumulative_asset`, `total_pl`, `total_pl_pct`,
+    `cma_interest`) and their inputs (`cma`, `cma_principal`) went on 2026-12-18:
+    Trading History is the stock account's screen since 2026-12-04 (docs/ui.md
+    8.66) and Total Asset computes those from the ledger (with the `withdrawal` and
+    `principal` arguments, which nothing read any more).
     """
     today = today or _dt.date.today()
     _stamp_curr_days(closed_data + open_data, today)
@@ -207,14 +152,9 @@ def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
     cost_total = kr_cost + us_cost
     eval_total = kr_eval + us_eval
 
-    # `nav` (live net asset value: current holdings + cash on hand) is what
-    # the "Total Asset" KPI card shows; `cumulative_asset` folds past
-    # withdrawals back in, so it's the all-time wealth figure `total_pl` is
-    # benchmarked against (review_agy.md #1 -- these two used to be
-    # conflated under one "total" that neither KPI card's label matched).
-    nav = eval_total + deposit + cma
-    cumulative_asset = nav + withdrawal
-    total_pl = cumulative_asset - principal
+    # The stock account: current holdings + its cash; the position weights are
+    # shares of it.
+    nav = eval_total + deposit
 
     _stamp_position_weights(open_data, closed_data, nav)
     # The open positions' P/L % is against their cost (user direction
@@ -225,9 +165,6 @@ def summarize_positions(open_data: list, closed_data: list, *, deposit: float,
         "us_cost": us_cost, "us_pl": us_eval - us_cost, "us_pl_pct": _pct(us_eval - us_cost, us_cost),
         "cost_total": cost_total, "eval_total": eval_total,
         "pos_pl": eval_total - cost_total, "pos_pl_pct": _pct(eval_total - cost_total, cost_total),
-        "nav": nav, "cumulative_asset": cumulative_asset,
-        "total_pl": total_pl,
-        "total_pl_pct": _pct(total_pl, principal) if principal > 0 else 0.0,
+        "nav": nav,
         "deposit_pct": _pct(deposit, nav) if nav > 0 else 0.0,
-        "cma_interest": cma - cma_principal if cma_principal > 0 else 0.0,
     }

@@ -5,11 +5,10 @@
 cancels the run at shutdown (the run stops at its next report / page boundary;
 everything up to the last finished report is committed, so the next run resumes there).
 
-Off unless `NEXUS_DART_SYNC=1` (environment or .env): the desktop app on the Windows PC
-collects into its own dart.db with the same key and the daily limit is counted per file,
-so the two must not both collect -- the switchover (deploy/macos/README.md) turns the
-desktop's off (custom_settings.json `dart_auto_sync: false`), copies its dart.db to the
-Mac mini and then sets this (code review/codex.md 2026-12-18 P0).
+On by default since 2026-12-18 (user decision, after dart.db moved to the Mac mini and the
+desktop app was deleted); `NEXUS_DART_SYNC=0` (environment or .env) turns it off -- e.g.
+on a machine whose dart.db is a copy, since the daily limit is counted per file and two
+collectors with one key would not see each other's calls (deploy/macos/README.md 8).
 """
 from __future__ import annotations
 
@@ -25,7 +24,8 @@ ENV = "NEXUS_DART_SYNC"
 
 
 def enabled_from_env() -> bool:
-    return os.environ.get(ENV, "").strip() == "1"
+    """On unless NEXUS_DART_SYNC is set to 0 / false / off / no."""
+    return os.environ.get(ENV, "").strip().lower() not in ("0", "false", "off", "no")
 
 
 class DartState:
@@ -75,18 +75,23 @@ class DartState:
         with self._lock:
             before = self._view.get("text", "")
             self._last_force = force
+        out: dict = {"status": "failed", "error": "internal error", "result": None, "info": None}
         try:
             codes = self._universe_codes()
             out = self._run(at_start, force, cancel=self._cancel, on_started=self._on_started,
                             on_progress=self._on_progress, universe_codes=codes)
+        except Exception as e:  # boundary: one run's failure must not leave "수집 중" up for good
+            logger.exception("DART auto sync failed")
+            out = {"status": "failed", "error": str(e) or type(e).__name__, "result": None, "info": None}
         finally:
+            # The outcome first, then idle: wait_idle() returns with the last state in place
+            # (gemini.md 2026-12-18 P1).
             with self._lock:
                 self._running = False
                 self._progress = None
+                self.last_out = out
+                self._set_view(svc.done_view(out, before))
             self._idle.set()
-        with self._lock:
-            self.last_out = out
-            self._set_view(svc.done_view(out, before))
         status = out.get("status")
         if status not in ("not_due",):
             logger.info("DART auto sync: %s%s", status, f" ({out.get('error')})" if out.get("error") else "")

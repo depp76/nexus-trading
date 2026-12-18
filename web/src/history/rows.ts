@@ -1,5 +1,5 @@
-// Trading History's table rules, pure (src/ui/history_table.py, src/portfolio/history_calc.py
-// build_monthly_rows, src/ui/history_tab.py _apply_filter): which rows show, the month summary
+// Trading History's table rules, pure (ported from the desktop's ui/history_table.py, src/portfolio/history_calc.py
+// build_monthly_rows, ui/history_tab.py _apply_filter): which rows show, the month summary
 // rows and what the Position / Past cells of a lot hold.
 
 export interface Trade {

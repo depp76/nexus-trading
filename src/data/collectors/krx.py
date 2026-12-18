@@ -12,6 +12,7 @@ import logging
 
 from paths import JP10Y_CACHE_FILE, VKOSPI_CACHE_FILE
 from data.cache import (
+    now_kst,
     load_json_cache, save_json_cache,
     PAYLOAD_ERRORS,
     SharedTlsAdapter,
@@ -131,7 +132,7 @@ def _fill_from_kis(cache: dict, bas_dds: list, recent_bd: str, now_ts: float) ->
     without a bar is a closed day once it is older than recent_bd. A failed
     KIS call is retried after _VKOSPI_FAIL_COOLDOWN_SEC. True when the cache
     changed."""
-    today_bd = datetime.now().strftime("%Y%m%d")
+    today_bd = now_kst(datetime).strftime("%Y%m%d")
     gaps = [bd for bd in bas_dds if bd < today_bd and (bd not in cache or (cache[bd] is None and bd >= recent_bd))]
     if not gaps or now_ts - _VKOSPI_KIS_FAIL_TS["ts"] < _VKOSPI_FAIL_COOLDOWN_SEC:
         return False
@@ -177,7 +178,7 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
     date without one, caches it as None (a closed day); a recent one is asked of KRX
     again (KRX publishes a session the next morning).
     """
-    end = end or datetime.now().strftime("%Y-%m-%d")
+    end = end or now_kst(datetime).strftime("%Y-%m-%d")
     bas_dds = [d.strftime("%Y%m%d") for d in pd.bdate_range(start, end)]
 
     refused = threading.Event()     # set by the first KrxApiError: the other dates are not asked
@@ -197,7 +198,7 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
 
     with _VKOSPI_CACHE_LOCK:
         cache = _load_vkospi_cache()
-        recent_bd = (datetime.now() - timedelta(days=_VKOSPI_RECENT_DAYS)).strftime("%Y%m%d")
+        recent_bd = (now_kst(datetime) - timedelta(days=_VKOSPI_RECENT_DAYS)).strftime("%Y%m%d")
         # A recent date cached as None (before 2026-12-09 any empty reply but today's was)
         # is asked again: it may have been asked before KRX published it; so is a recent
         # day KIS filled in, for KRX's own row.
@@ -274,7 +275,8 @@ def fetch_vkospi_history(start: str, end: str = None, max_workers: int = 3, requ
     return pl.DataFrame(rows).sort("Date")
 
 
-_VKOSPI_PDF_CACHE: dict = {"df": None, "checked_at": None}
+# "failed": the last check read nothing (data.recovery forgets its checked_at).
+_VKOSPI_PDF_CACHE: dict = {"df": None, "checked_at": None, "failed": False}
 _VKOSPI_PDF_LOCK = threading.Lock()
 
 
@@ -307,6 +309,7 @@ def _get_vkospi_pdf() -> pd.DataFrame:
             return cached
         df = fetch_vkospi_history(start_date())
         _VKOSPI_PDF_CACHE["checked_at"] = datetime.now()
+        _VKOSPI_PDF_CACHE["failed"] = df.is_empty()
         if df.is_empty():
             return cached
         pdf = df.to_pandas()

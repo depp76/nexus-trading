@@ -1,4 +1,4 @@
-// The 전략 신호 panel (src/ui/filter_popups.py SignalPanel, docs/ui.md 8.95), a pop-up under its
+// The 전략 신호 panel (ported from the desktop's ui/filter_popups.py SignalPanel, docs/ui.md 8.95), a pop-up under its
 // button with two parts:
 //   전략 -- the strategy variants as radios after "선택 안 함"; picking one pins its Top / Bottom
 //           lists to the top of the table (the run happens on the server);

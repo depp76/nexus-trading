@@ -202,10 +202,6 @@ class TestHistCache(unittest.TestCase):
                 data_fetcher.get_historical_data(f"TICKER{i}", "2024-01-01")
         self.assertLessEqual(len(dcache._HIST_CACHE), 3)
 
-    def test_facade_shares_stats_dict(self):
-        """The facade must expose the very same stats object, not a copy."""
-        self.assertIs(data_fetcher._HIST_CACHE_STATS, dcache._HIST_CACHE_STATS)
-
     def test_concurrent_misses_on_same_key_single_flight(self):
         """20 threads racing to fetch the same (ticker, start) on a cold
         cache must collapse into one underlying fetch (review_agy.md #4),
@@ -287,7 +283,7 @@ class TestYfQuoteBatch(unittest.TestCase):
         return resp
 
     @patch("data.collectors.yahoo._get_yf_crumb", return_value="test_crumb")
-    @patch.object(data_fetcher._YF_SESSION, "get")
+    @patch.object(dcache._YF_SESSION, "get")
     def test_single_chunk(self, mock_get, mock_crumb):
         symbols = ["AAPL", "MSFT", "GOOGL"]
         mock_get.return_value = self._make_response(symbols)
@@ -296,14 +292,14 @@ class TestYfQuoteBatch(unittest.TestCase):
         mock_get.assert_called_once()
 
     @patch("data.collectors.yahoo._get_yf_crumb", return_value="test_crumb")
-    @patch.object(data_fetcher._YF_SESSION, "get")
+    @patch.object(dcache._YF_SESSION, "get")
     def test_empty_symbols(self, mock_get, mock_crumb):
         result = data_fetcher.yf_quote_batch([])
         self.assertEqual(result, {})
         mock_get.assert_not_called()
 
     @patch("data.collectors.yahoo._get_yf_crumb", return_value="crumb")
-    @patch.object(data_fetcher._YF_SESSION, "get")
+    @patch.object(dcache._YF_SESSION, "get")
     def test_returns_symbol_keyed_dict(self, mock_get, mock_crumb):
         mock_get.return_value = self._make_response(["TSLA"])
         result = data_fetcher.yf_quote_batch(["TSLA"])
@@ -311,7 +307,7 @@ class TestYfQuoteBatch(unittest.TestCase):
 
     @patch("data.collectors.yahoo.time.sleep")
     @patch("data.collectors.yahoo._get_yf_crumb", return_value="crumb")
-    @patch.object(data_fetcher._YF_SESSION, "get")
+    @patch.object(dcache._YF_SESSION, "get")
     def test_network_error_returns_empty(self, mock_get, mock_crumb, _sleep):
         mock_get.side_effect = requests.ConnectionError("Connection error")
         result = data_fetcher.yf_quote_batch(["AAPL"])

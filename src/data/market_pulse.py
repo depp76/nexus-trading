@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from data.cache import PAYLOAD_ERRORS, SharedTlsAdapter
+from data.cache import PAYLOAD_ERRORS, SharedTlsAdapter, now_kst
 from data.collectors.naver import _NAVER_SESSION
 from data.yield_curve import get_yield_curve
 
@@ -55,6 +55,9 @@ _BASE = "https://m.stock.naver.com/api/index"
 _LOCK = threading.Lock()
 # (market, YYYYMMDD) -> {"foreign", "institutional", "personal"} in 억원, past sessions only.
 _PAST_FLOWS: dict[tuple[str, str], dict] = {}
+# Sessions kept per market: only the last FLOW_SESSIONS are ever asked for; the
+# rest went on growing on a 24/7 server (code review 2026-12-18).
+_PAST_FLOWS_KEEP = 2 * FLOW_SESSIONS
 FLOW_GROUPS = (("foreign", "foreignValue"), ("institutional", "institutionalValue"))
 # The futures' flows show the retail side too (8.114).
 FUTURES_GROUPS = (*FLOW_GROUPS, ("personal", "personalValue"))
@@ -112,6 +115,9 @@ def _past_flows(market: str, bizdate: str) -> dict:
     if all(flows[key] is not None for key, _field in FLOW_GROUPS):
         with _LOCK:
             _PAST_FLOWS[(market, bizdate)] = flows
+            kept = sorted((d for m, d in _PAST_FLOWS if m == market), reverse=True)
+            for old in kept[_PAST_FLOWS_KEEP:]:
+                _PAST_FLOWS.pop((market, old), None)
     return flows
 
 
@@ -154,7 +160,7 @@ def fetch_market_pulse(market: str, today: str | None = None) -> dict | None:
     and "institutional_5d" alike (docs/ui.md 8.110), "program", "program_arb"
     and "program_nonarb" (억원, that session; 8.114)} of one market; None
     when Naver gave nothing usable."""
-    today = today or _dt.date.today().strftime("%Y%m%d")
+    today = today or now_kst().strftime("%Y%m%d")
     try:
         body = _get(f"{_BASE}/{market}/integration") or {}
     except PAYLOAD_ERRORS as e:
@@ -179,7 +185,7 @@ def fetch_futures_flows(today: str | None = None) -> dict | None:
     {"bizdate" (YYYY-MM-DD), "foreign", "foreign_5d", "institutional",
     "institutional_5d", "personal", "personal_5d"} in 억원 as in
     fetch_market_pulse; None when Naver gave nothing usable."""
-    today = today or _dt.date.today().strftime("%Y%m%d")
+    today = today or now_kst().strftime("%Y%m%d")
     try:
         body = _get(f"{_BASE}/{FUTURES}/integration") or {}
     except PAYLOAD_ERRORS as e:
@@ -278,7 +284,7 @@ def attach_market_pulse(rows: list) -> bool:
                 futures = asked[FUTURES].result() or old.get("futures")
                 if futures:
                     # A new dict: when the pulse above failed, row["pulse"] is still the one
-                    # the UI thread's row holds (the 60 s tick copies rows shallowly).
+                    # the rows being served hold (the 60 s tick copies rows shallowly).
                     row["pulse"] = {**row["pulse"], "futures": futures}
         if tnx is not None:
             hy = asked["hy_oas"].result()

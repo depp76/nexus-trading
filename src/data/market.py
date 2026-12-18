@@ -112,6 +112,7 @@ _KRX_OPEN = datetime.strptime("09:00", "%H:%M").time()
 # and kept, not asked of KIS on every 60-second tick to midnight (review fable 2026-12-13).
 _VKOSPI_FINAL_AT = datetime.strptime("15:45", "%H:%M").time()
 _VKOSPI_FINAL: dict = {}           # date -> (level, change) read after _VKOSPI_FINAL_AT
+_VKOSPI_FINAL_LOCK = threading.Lock()
 
 
 def _vkospi_live(now: datetime | None = None) -> tuple[float, float | None] | None:
@@ -125,19 +126,27 @@ def _vkospi_live(now: datetime | None = None) -> tuple[float, float | None] | No
     last bar is filled the next day) and a holiday KIS's calendar could not name
     answers the last session's figures -- both made the series' 1d wrong."""
     now = now or datetime.now(_KST)
+    # Not handled: the days KRX opens at 10:00 (the year's first session, the CSAT day).
+    # From 09:00 to 10:00 on them KIS answers the last session's figures; the KIS holiday
+    # calendar the app keeps has no opening times to tell those days apart.
     if now.weekday() >= 5 or now.time() < _KRX_OPEN or is_krx_open_day(now.date()) is False:
         return None
-    if now.date() in _VKOSPI_FINAL:
-        return _VKOSPI_FINAL[now.date()]
+    # One read: another thread may replace the entry meanwhile (code review 2026-12-18:
+    # an `in` check then an index raced the clear() below into a KeyError).
+    final = _VKOSPI_FINAL.get(now.date())
+    if final is not None:
+        return final
     try:
         got = fetch_kis_index_quote("VKOSPI")
     except KIS_ERRORS as e:
         logger.info("VKOSPI live quote unavailable (KIS): %s", kis_error_text(e))
         return None
     if got is not None and now.time() >= _VKOSPI_FINAL_AT:
-        _VKOSPI_FINAL.clear()                 # only today's is ever needed
-        _VKOSPI_FINAL[now.date()] = got
+        with _VKOSPI_FINAL_LOCK:
+            _VKOSPI_FINAL.clear()                 # only today's is ever needed
+            _VKOSPI_FINAL[now.date()] = got
     return got
+
 _INDEX_ORDER = {
     "S&P500": 0, "S&P500 Equal Weight": 0.5, "Nasdaq": 1, "Nasdaq 100": 2, "Dow Jones": 3, "SOX": 3.5,
     "KOSPI": 4, "KOSDAQ": 5, "USD/KRW": 5.5, "Dollar Index": 5.6,
@@ -592,8 +601,9 @@ def _yq_name_and_marcap(ticker, yf_symbol, name, usd_marcap):
 def yahoo_company_name(market: str, ticker: str) -> str | None:
     """The long (else short) name Yahoo's quoteType gives `ticker`, asked by
     its Yahoo symbol (KOSPI .KS, KOSDAQ .KQ, BRK.B as BRK-B); None when
-    Yahoo has none or the call fails. TickerValidateThread's second source;
-    it called yahooquery itself until the code review of 2026-12-12 (P2)."""
+    Yahoo has none or the call fails. services.universe.validate_ticker's
+    second source (the desktop's TickerValidateThread called yahooquery itself
+    until the code review of 2026-12-12, P2)."""
     if market == "KOSPI":
         symbol = f"{ticker}.KS"
     elif market == "KOSDAQ":
@@ -709,37 +719,6 @@ def fetch_single_stock(market, ticker):
         # boundary: contract is (None, message) on any failure; the caller shows the message.
         logger.warning("fetch_single_stock failed for market=%s ticker=%s", market, ticker, exc_info=True)
         return None, str(e)
-
-
-def _index_lookback_start(target: date) -> str:
-    """Start of the history window for a `target` date lookup. The default
-    watchlist window (start_date(), 410 days) is reused while the target falls
-    inside it; older targets widen it to Jan 1 of the year before, so the
-    Total Assets tab keeps its KOSPI columns once its first snapshot ages
-    past 410 days (review_agy.md 2.3, 2026-09-29). Year-aligned starts keep
-    the number of distinct _HIST_CACHE keys small."""
-    default = start_date()
-    if target.isoformat() >= default:
-        return default
-    return f"{target.year - 1}-01-01"
-
-
-def get_index_close_for_date(ticker: str, date_str: str) -> float:
-    """Returns the closing price for an index/ticker for a specific date (YYYY-MM-DD)."""
-    try:
-        target = datetime.strptime(date_str, "%Y-%m-%d").date()
-    except ValueError:
-        logger.debug("get_index_close_for_date: bad date %r", date_str)
-        return 0.0
-    df = get_historical_data(ticker, _index_lookback_start(target))
-    if df is not None and not df.is_empty():
-        try:
-            closes = df.filter(pl.col("Date") <= target).get_column("Close").drop_nulls()
-            if len(closes) > 0:
-                return float(closes[-1])
-        except (pl.exceptions.PolarsError, IndexError):
-            logger.debug("get_index_close_for_date failed for ticker=%s date=%s", ticker, date_str, exc_info=True)
-    return 0.0
 
 
 _PANDAS_SERIES_LOADERS = {

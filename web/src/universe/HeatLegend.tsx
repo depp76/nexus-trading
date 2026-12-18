@@ -1,4 +1,4 @@
-// The Universe footer's heatmap legend (src/ui/heat_legend.py HeatLegend, docs/ui.md 1.2 / 8.7):
+// The Universe footer's heatmap legend (ported from the desktop's ui/heat_legend.py HeatLegend, docs/ui.md 1.2 / 8.7):
 // a LOSS -> 0 -> PROFIT bar drawn with heatmapBg itself, and where each column group reaches full
 // color (the scales of UniverseTable's columns: 등락 5, 1주-6개월 10, MA Div 20).
 import { heatmapBg } from "../theme";

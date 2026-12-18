@@ -4,7 +4,7 @@
 screens. Nothing is written, and a file at another schema version is read as
 it is: migrating is the collector's (``migrations.connect``, reached through
 ``sync.run_sync`` / ``sync.ensure_schema``), never a reader thread's (review
-fable 2026-12-12 #11, docs/ui.md 8.144). Until the app's DART thread has
+fable 2026-12-12 #11, docs/ui.md 8.144). Until the server's collector has
 brought an older file up to date a reader sees the rows and views it has;
 ``store.schema_is_current`` says which.
 """

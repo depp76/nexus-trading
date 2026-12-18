@@ -304,12 +304,21 @@ def decode_document(raw: bytes) -> str:
 
 
 _MARK = re.compile(r"^<!--fs_div=(CFS|OFS)-->")
+# The version of find_income_section. A document it found no statement in is cached
+# with this version (_NOT_FOUND) and read again from DART once a newer reader is
+# here; until 2026-12-18 an empty file stood for it for good (code review 2026-12-18).
+# Bump it when find_income_section finds statements it did not before.
+READER_VERSION = 1
+_NOT_FOUND = re.compile(r"^<!--no_statement:v(\d+)-->$")
+_NO_DOCUMENT = "<!--no_document-->"      # DART answered that there is no document: final
 
 
 def fetch_document_income(client, rcept_no: str, reprt_code: str, cache_dir: str):
     """income_rows() of a filing's document. The statement section is cached
-    with its fs_div in a leading comment (an empty file: no statement found,
-    or DART answered that there is no document). Any other failure raises
+    with its fs_div in a leading comment; a document without a statement as
+    _NOT_FOUND with READER_VERSION (asked again by a newer reader), one DART
+    has no document for as _NO_DOCUMENT. An empty file (the marker of both
+    until 2026-12-18) is asked again once. Any other failure raises
     DartApiError -- it is not "no statement" and nothing is cached for it."""
     path = os.path.join(cache_dir, "document", rcept_no[:4], f"{rcept_no}_is.xml")
     cached = None
@@ -323,7 +332,10 @@ def fetch_document_income(client, rcept_no: str, reprt_code: str, cache_dir: str
         m = _MARK.match(cached)
         if m:
             return section_rows(m.group(1), cached[m.end():], rcept_no, reprt_code)
-        if cached == "":
+        if cached == _NO_DOCUMENT:
+            return None
+        m = _NOT_FOUND.match(cached)
+        if m and int(m.group(1)) >= READER_VERSION:
             return None
     try:
         body = client.get_bytes("document.xml", {"rcept_no": rcept_no})
@@ -333,7 +345,7 @@ def fetch_document_income(client, rcept_no: str, reprt_code: str, cache_dir: str
             raw = zf.read(main)
     except DartApiError as e:
         if is_no_file(e):
-            _write_section(path, None)     # DART says there is no document: not asked again
+            _write_section(path, None, no_document=True)     # DART says there is no document: not asked again
             return None
         raise                              # network / service failure: the caller keeps the receipt pending
     except (zipfile.BadZipFile, IndexError, KeyError) as e:
@@ -343,15 +355,19 @@ def fetch_document_income(client, rcept_no: str, reprt_code: str, cache_dir: str
     return section_rows(*found, rcept_no, reprt_code) if found else None
 
 
-def _write_section(path: str, found) -> None:
-    """Cache the statement section (empty file: none found). Written to a
-    temporary file and renamed, so a process ending mid-write never leaves a
-    truncated or empty file that would read as "no statement" for good."""
+def _write_section(path: str, found, no_document: bool = False) -> None:
+    """Cache the statement section (none found: the _NOT_FOUND marker of this
+    READER_VERSION; `no_document`: _NO_DOCUMENT). Written to a temporary file
+    and renamed, so a process ending mid-write never leaves a truncated file."""
+    if found:
+        text = f"<!--fs_div={found[0]}-->{found[1]}"
+    else:
+        text = _NO_DOCUMENT if no_document else f"<!--no_statement:v{READER_VERSION}-->"
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            f.write(f"<!--fs_div={found[0]}-->{found[1]}" if found else "")
+            f.write(text)
         os.replace(tmp, path)
     except OSError:
         logger.warning("Could not cache DART document section %s", path, exc_info=True)

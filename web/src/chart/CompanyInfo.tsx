@@ -1,12 +1,12 @@
-// The MA chart's 기업 정보 tab (src/ui/dialogs/stock_financials.py StockFinancialsTab, docs/ui.md
+// The MA chart's 기업 정보 tab (ported from the desktop's ui/dialogs/stock_financials.py StockFinancialsTab, docs/ui.md
 // 8.34, 8.98): one KOSPI / KOSDAQ stock's DART results and revenue by segment. The server builds
 // every text and number (services/company_info.py, GET /api/company-info); the page lays them out
-// as the desktop does -- the basis line, four KPI cards, then one 실적 card: the revenue / margin
+// as the desktop did -- the basis line, four KPI cards, then one 실적 card: the revenue / margin
 // chart beside the results table (분기 | 연간), and under a rule the segment chart beside its
 // table on the same periods (제품별 | 부문별). Hovering a chart marks its period in both tables.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
-import { call, LoginRequired } from "../api";
+import { call, errorText, LoginRequired } from "../api";
 import * as T from "../theme";
 import EChart from "../ui/EChart";
 
@@ -39,7 +39,7 @@ const segColor = (i: number) => (i >= 0 ? T.SERIES_PALETTE[i % T.SERIES_PALETTE.
 const BAR_COLOR = T.SERIES_PALETTE[6];       // revenue bars: a calm blue, not the PROFIT "gain" color
 // The plot area at the same margins in both charts, so their periods sit one above the other.
 const GRID = { left: 88, right: 66, top: 44, bottom: 50 };
-const HATCH = { color: "rgba(58, 68, 82, 0.75)", dashArrayX: [1, 0], dashArrayY: [2, 4], rotation: -Math.PI / 4 };
+const HATCH = { color: T.HATCH_FILL, dashArrayX: [1, 0], dashArrayY: [2, 4], rotation: -Math.PI / 4 };
 const LEVEL_LABEL: Record<string, string> = { product: "제품별", segment: "부문별" };
 
 const base = {
@@ -53,7 +53,7 @@ const yAxis = (name: string, side: "left" | "right" = "left", tint = T.TEXT_MUTE
   splitLine: { show: side === "left", lineStyle: { color: T.LINE_GRID } },
 });
 const tooltip = (lines: string[][]) => ({
-  trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: "rgba(198, 206, 218, 0.18)" } },
+  trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: T.AXIS_SHADOW } },
   backgroundColor: T.SURFACE, borderColor: T.LINE, textStyle: { color: T.TEXT, fontSize: 11 },
   formatter: (p: { dataIndex: number }[]) => (lines[p[0]?.dataIndex] ?? []).map(escape).join("<br/>"),
 });
@@ -156,7 +156,7 @@ export default function CompanyInfo({ ticker, onLoginRequired }: { ticker: strin
     let live = true;
     call<Info>(`/api/company-info?ticker=${encodeURIComponent(ticker)}`).then(
       (got) => { if (live) { setInfo(got); setLevel(got.level ?? null); } },
-      (e) => { if (!live) return; if (e instanceof LoginRequired) onLoginRequired(); else setError(e instanceof Error ? e.message : String(e)); },
+      (e) => { if (!live) return; if (e instanceof LoginRequired) onLoginRequired(); else setError(errorText(e)); },
     );
     return () => { live = false; };
   }, [ticker, onLoginRequired]);

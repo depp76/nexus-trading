@@ -1,18 +1,13 @@
-// One run's closed trades (src/ui/dialogs/strategy_trades.py StrategyTradesView): the stock,
+// One run's closed trades (ported from the desktop's ui/dialogs/strategy_trades.py StrategyTradesView): the stock,
 // then the buy side, the sell side, cost and exit reason, newest exit first, with the summary
 // line. The result screen's 매매 내역 tab shows it without filters and with 자세히; the
 // larger window (TradesDialog) has the name search and the exit-reason filter. Prices and
 // amounts are KRW (US names converted at the day's USD/KRW, spec 9-25). Read-only.
 import { useMemo, useState } from "react";
-import { fixed, signColor } from "../numbers";
+import { fixed, signColor, signed } from "../numbers";
 import DataTable, { type Column } from "../ui/DataTable";
 import Modal from "../ui/Modal";
 import { tradeSummary, type Trade } from "./model";
-
-function signedText(v: number, digits = 0, unit = ""): string {
-  const t = fixed(v, digits);
-  return `${t.startsWith("-") ? t : `+${t}`}${unit}`;
-}
 
 const COLUMNS: Column<Trade>[] = [
   { key: "name", header: "종목명", align: "left", width: 120, cell: (t) => ({ text: t.name, title: t.name }), sort: (t) => t.name },
@@ -26,8 +21,8 @@ const COLUMNS: Column<Trade>[] = [
   { key: "days", header: "보유일", cell: (t) => ({ text: String(t.holding_days) }), sort: (t) => t.holding_days },
   { key: "sell_px", header: "매도가", cell: (t) => ({ text: fixed(t.exit_price) }), sort: (t) => t.exit_price },
   { key: "sell_amt", header: "매도금액", cell: (t) => ({ text: fixed(t.exit_price * t.qty) }), sort: (t) => t.exit_price * t.qty },
-  { key: "pnl", header: "손익(원)", cell: (t) => ({ text: signedText(t.pnl), color: signColor(t.pnl) }), sort: (t) => t.pnl },
-  { key: "ret", header: "수익률", cell: (t) => ({ text: signedText(t.ret_pct, 1, "%"), color: signColor(t.ret_pct) }), sort: (t) => t.ret_pct },
+  { key: "pnl", header: "손익(원)", cell: (t) => ({ text: signed(t.pnl), color: signColor(t.pnl) }), sort: (t) => t.pnl },
+  { key: "ret", header: "수익률", cell: (t) => ({ text: `${signed(t.ret_pct, 1)}%`, color: signColor(t.ret_pct) }), sort: (t) => t.ret_pct },
   { key: "cost", header: "비용(원)", cell: (t) => ({ text: fixed(t.cost) }), sort: (t) => t.cost },
   { key: "reason", header: "청산 사유", align: "left", cell: (t) => ({ text: t.reason_label, title: t.reason }), sort: (t) => t.reason_label },
 ];

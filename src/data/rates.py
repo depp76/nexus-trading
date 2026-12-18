@@ -17,10 +17,9 @@ import threading
 from datetime import date, datetime, timedelta
 
 import polars as pl
-import requests
 
 from paths import CD91_CACHE_FILE, CD91_CSV_FILE
-from data.cache import PAYLOAD_ERRORS, load_json_cache, save_json_cache
+from data.cache import PAYLOAD_ERRORS, _HTTP_SESSION, load_json_cache, save_json_cache
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +59,7 @@ def fetch_ecos_cd91(start: str, end: str, api_key: str, timeout: int = 15) -> di
     """{YYYY-MM-DD: rate %} from ECOS for [start, end] (YYYY-MM-DD)."""
     url = _ECOS_URL.format(key=api_key, stat=ECOS_STAT_CODE, start=start.replace("-", ""),
                            end=end.replace("-", ""), item=ECOS_CD91_ITEM)
-    res = requests.get(url, timeout=timeout)
+    res = _HTTP_SESSION.get(url, timeout=timeout)
     res.raise_for_status()
     payload = res.json()
     block = payload.get("StatisticSearch") or {}

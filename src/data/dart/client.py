@@ -3,7 +3,7 @@
 - The key comes from ``DART_API_KEY`` (environment / ``.env``) and never reaches a
   log line, the cache file names or ``fetch_log``.
 - Every network call is first counted in ``api_usage`` for today's Korean date;
-  the counter is shared by the app, the CLI and a scheduler run through dart.db,
+  the counter is shared by every collector of one dart.db (the server's, the CLI),
   and a call that would pass the daily limit (19,000) raises ``DartBudgetExceeded``
   instead of being sent. A per-run ``budget`` stops a run earlier the same way.
 - Status ``013`` (no data) is a normal answer; ``020`` (limit reached on DART's
@@ -12,7 +12,7 @@
   (a 429's Retry-After is honoured up to a minute).
 - Calls are spaced at least ``min_interval`` seconds apart (<= 5 per second).
 - Every wait (spacing, back-off) watches the run's ``cancel`` and raises
-  ``DartCancelled`` at once, so closing the app never sits out a back-off.
+  ``DartCancelled`` at once, so stopping the server never sits out a back-off.
 - Replies are cached under ``cache/dart/`` so re-parsing never calls the API
   again; callers decide what is cacheable through ``cache_tag``.
 """
@@ -245,6 +245,11 @@ class DartClient:
         self.conn.execute("INSERT OR IGNORE INTO api_usage(kst_date, calls) VALUES (?, 0)", (day,))
         cur = self.conn.execute(
             "UPDATE api_usage SET calls = calls + 1 WHERE kst_date = ? AND calls < ?", (day, self.daily_limit))
+        # This commit is on the collector's work connection: it also commits whatever
+        # the caller has written and not committed yet. Hence the rule every step
+        # follows (sync._Job): all of a period's requests first, its writes after, so
+        # a request never lands between two writes a rollback should undo together
+        # (code review 2026-12-18). The same holds for _log's and _raise_for_status's.
         self.conn.commit()
         if cur.rowcount == 0:
             raise DartBudgetExceeded(f"daily limit of {self.daily_limit} calls reached ({day} KST)",
@@ -282,7 +287,7 @@ class DartClient:
             return
         if status == STATUS_LIMIT:
             # DART's own count is spent (the key may be used elsewhere too): mark
-            # today's usage as full, so every collector -- and the app's status --
+            # today's usage as full, so every collector -- and the server's status line --
             # waits for the next KST day instead of asking again (review_codex 4 P2).
             day = self._today()
             self.conn.execute("INSERT OR IGNORE INTO api_usage(kst_date, calls) VALUES (?, 0)", (day,))
@@ -296,7 +301,7 @@ class DartClient:
             "INSERT INTO fetch_log(endpoint, params, status, fetched_at, error, run_id) VALUES (?, ?, ?, ?, ?, ?)",
             (endpoint, json.dumps(params, ensure_ascii=False, sort_keys=True), status, now_iso(),
              error, self.run_id))
-        self.conn.commit()
+        self.conn.commit()      # the work connection's: see _reserve_call (requests first, writes after)
 
     def _cache_path(self, endpoint: str, params: dict, tag: str, suffix: str) -> str:
         name = endpoint.split(".")[0]

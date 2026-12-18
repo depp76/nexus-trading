@@ -1,11 +1,11 @@
-// Trading History (src/ui/history_tab.py TradingHistoryTab): the stock account -- its KPI
+// Trading History (ported from the desktop's ui/history_tab.py TradingHistoryTab): the stock account -- its KPI
 // strip, every lot newest buy first (held and sold together) with live prices, the month
 // summary rows, the KIS 조회 (a preview of the new executions, saved only on 추가) and
 // 거래 추가. Trades are read-only (docs/ui.md 8.54): a double-click on a stock still held
 // opens its MA chart.
 import { useMemo, useRef, useState } from "react";
-import { ApiError, call, LoginRequired, send, type Notice, type Row } from "../api";
-import { fixed, namedColor, signColor, signed } from "../numbers";
+import { ApiError, call, errorText, LoginRequired, newRequestId, send, type Notice, type Row } from "../api";
+import { amountColor, fixed, namedColor, pctColor, signed } from "../numbers";
 import * as T from "../theme";
 import DataTable, { type Cell, type Column } from "../ui/DataTable";
 import KpiStrip from "../ui/KpiStrip";
@@ -35,13 +35,15 @@ const LOADING: Cell = { text: "조회 중", className: "dash" };
 function amount(v: number | null | undefined): Cell {
   return v === null || v === undefined ? DASH : { text: fixed(v) };
 }
+/** A percentage (5.3 for 5.3%): colored by the rate as shown, so "+0.0%" stays plain (docs/ui.md 8.73). */
 function pct(v: Value): Cell {
   if (v === "loading") return LOADING;
-  return v === null ? DASH : { text: `${signed(v, 1)}%`, color: signColor(v) };
+  return v === null ? DASH : { text: `${signed(v, 1)}%`, color: pctColor(v / 100) };
 }
+/** An amount colored by the won shown, so "0" stays plain (8.73). */
 function signedAmount(v: Value): Cell {
   if (v === "loading") return LOADING;
-  return v === null ? DASH : { text: fixed(v), color: signColor(v) };
+  return v === null ? DASH : { text: fixed(v), color: amountColor(v) };
 }
 function plain(v: Value): Cell {
   if (v === "loading") return LOADING;
@@ -107,14 +109,19 @@ function MonthLine({ row }: { row: TableRow }) {
   );
 }
 
-function KisDialog({ preview, onApply, onCancel, busy }: {
+function KisDialog({ preview, onApply, onCancel, busy, error }: {
   preview: Preview; onApply: () => void; onCancel: () => void; busy: boolean;
+  /** Why the last 추가 was refused ("" for none): shown in the window, not only in the footer. */
+  error: string;
 }) {
+  // While 추가 is under way the window stays (a cancel then would race the save).
+  const cancel = () => { if (!busy) onCancel(); };
   return (
-    <Modal title="KIS 체결 반영" onClose={onCancel} className="kis-dialog" footer={preview.applicable ? <>
-      <button onClick={onCancel}>취소</button>
-      <button className="primary" disabled={busy} onClick={onApply}>추가</button>
-    </> : <button onClick={onCancel}>닫기</button>}>
+    <Modal title="KIS 체결 반영" onClose={cancel} className="kis-dialog" footer={preview.applicable ? <>
+      {error && <span className="lead page-error" title={error}>{error}</span>}
+      <button disabled={busy} onClick={cancel}>취소</button>
+      <button className="primary" disabled={busy} onClick={onApply}>{busy ? "추가 중..." : "추가"}</button>
+    </> : <button disabled={busy} onClick={cancel}>닫기</button>}>
       <div>{preview.head}</div>
       <div className="data-table-wrap">
         <table className="data-table">
@@ -144,17 +151,13 @@ function KisDialog({ preview, onApply, onCancel, busy }: {
   );
 }
 
-function newRequestId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
   markets: string[]; onClose: () => void; onLoginRequired: () => void; onSaved: (text: string) => void;
 }) {
   const [values, setValues] = useState({ market: markets[0] ?? "KOSPI", ticker: "", buy_date: todayIso(), buy_price: "", qty: "", buy_amount: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);        // set at once: a fast second submit sees it before a re-render
   // The confirmed request whose answer did not come: the same fields sent again reuse its id,
   // so the server saves the buy once (code review/codex.md 2026-12-17 P0).
   const unanswered = useRef<{ fields: string; id: string } | null>(null);
@@ -162,6 +165,8 @@ function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
     setValues((v) => ({ ...v, [key]: e.target.value }));
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
@@ -176,13 +181,15 @@ function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
       onClose();
     } catch (err) {
       if (err instanceof LoginRequired) onLoginRequired();
-      else setError(err instanceof ApiError && err.status === 422 ? err.message : `거래를 저장하지 못했습니다 (${err instanceof Error ? err.message : err})`);
+      else setError(err instanceof ApiError && err.status === 422 ? err.message : `거래를 저장하지 못했습니다 (${errorText(err)})`);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
+  const close = () => { if (!busyRef.current) onClose(); };
   return (
-    <Modal title="거래 추가" onClose={() => !busy && onClose()} className="entry-dialog">
+    <Modal title="거래 추가" onClose={close} className="entry-dialog">
       <form onSubmit={submit} className="dialog-body">
         <div className="form-grid">
           <label>시장:</label>
@@ -204,7 +211,7 @@ function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
           {error || "KIS 조회가 가져오지 못하는 거래(예: 미국 주식)만 직접 추가합니다. 저장한 거래는 수정 · 삭제할 수 없습니다."}
         </div>
         <div className="dialog-foot">
-          <button type="button" disabled={busy} onClick={onClose}>취소</button>
+          <button type="button" disabled={busy} onClick={close}>취소</button>
           <button type="submit" className="primary" disabled={busy}>{busy ? "확인 중..." : "저장"}</button>
         </div>
       </form>
@@ -223,6 +230,8 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const [preview, setPreview] = useState<Preview | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);        // one KIS request at a time, checked before any re-render
+  const [kisError, setKisError] = useState("");
   const [note, setNote] = useState("");
 
   const cols = useMemo(() => columns(hideStale), [hideStale]);
@@ -231,15 +240,20 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
     return byMonth ? withMonthRows(shown) : shown.map((trade) => ({ type: "trade", trade }));
   }, [data?.rows, stockFilter, byMonth]);
 
-  const guard = async (work: () => Promise<void>) => {
+  /** One KIS request at a time: a second while one is under way is ignored, and busy ends only
+   *  with the request that set it. `onError` takes a failure first (true: handled). */
+  const guard = async (work: () => Promise<void>, onError?: (e: unknown) => boolean) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await work();
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
       else if (e instanceof ApiError && e.status === 409) { setPreview(null); setNote("체결 목록이 바뀌었습니다. KIS 조회를 다시 실행하세요."); }
-      else setNote(e instanceof Error ? e.message : String(e));
+      else if (!onError?.(e)) setNote(errorText(e));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -248,19 +262,28 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
     setNote("KIS에서 예수금·체결 내역 조회 중...");
     const out = await send<Preview>("/api/history/kis/preview");
     setNote(out.status === "preview" ? "" : out.message + cashNote(out.cash_pending));
-    if (out.status === "preview") setPreview(out);
+    if (out.status === "preview") { setKisError(""); setPreview(out); }
     else if (out.status === "error") window.alert(out.message);
     await reload();
   });
   const kisApply = () => guard(async () => {
+    setKisError("");
     const out = await send<{ message: string; cash_pending: number }>("/api/history/kis/apply", { token: preview!.token });
     setPreview(null);
     setNote(out.message + cashNote(out.cash_pending));
     await reload();
+  }, (e) => {
+    // A refusal (422) or KIS / the server unavailable (503), or no answer: said in the window, which stays.
+    const text = e instanceof ApiError && (e.status === 422 || e.status === 503) ? e.message : `추가하지 못했습니다 (${errorText(e)})`;
+    setKisError(text);
+    setNote(text);
+    return true;
   });
   const kisCancel = () => {
+    if (busyRef.current) return;        // 추가 under way: its answer closes the window
     const token = preview?.token;
     setPreview(null);
+    setKisError("");
     if (token) void guard(async () => { await send("/api/history/kis/cancel", { token }); });
   };
 
@@ -306,10 +329,13 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
         <span>최근 시세 {data.updated_at?.slice(11, 16) ?? "-"}</span>
         {data.error && <span className="footer-error">{data.error}</span>}
         {error && <span className="footer-error">서버 연결 끊김 ({error})</span>}
+        {data.preview_waiting && !preview && (
+          <span className="muted" title="확인하지 않은 KIS 조회 미리보기가 있어 자동 반영을 미루고 있습니다">KIS 미리보기 대기 중</span>
+        )}
         <span className="spacer" />
         <span className="muted message" title={note || data.message}>{note || data.message}</span>
       </footer>
-      {preview && <KisDialog preview={preview} busy={busy} onApply={() => void kisApply()} onCancel={kisCancel} />}
+      {preview && <KisDialog preview={preview} busy={busy} error={kisError} onApply={() => void kisApply()} onCancel={kisCancel} />}
       {adding && (
         <AddTradeDialog markets={data.markets} onClose={() => setAdding(false)} onLoginRequired={onLoginRequired}
                         onSaved={(text) => { setNote(text); void reload(); }} />

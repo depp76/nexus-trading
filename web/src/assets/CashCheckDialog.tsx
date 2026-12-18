@@ -1,13 +1,17 @@
-// The 입출금 확인 window (src/ui/dialogs/cash_check.py CashCheckDialog): the rows a KIS cash
+// The 입출금 확인 window (ported from the desktop's ui/dialogs/cash_check.py CashCheckDialog): the rows a KIS cash
 // check proposes (the ledger does not explain these balances yet). The ticked rows are
 // recorded; a row can be edited first. The server checks again that each is still proposed.
 import { useEffect, useState } from "react";
-import { ApiError, call, LoginRequired, send } from "../api";
+import { ApiError, call, errorText, LoginRequired, send } from "../api";
 import { fmtAmount } from "../numbers";
 import Modal from "../ui/Modal";
 import EntryDialog, { type EntryValues, type Kind } from "./EntryDialog";
 
-interface PendingRow { date: string; kind: string; kind_label: string; amount: number; name?: string; memo?: string }
+// `memo` is the row as it will be saved; `memo_text` its wording on the screen (storage rule
+// 2026-12-18: saved in one language, translated only when shown).
+interface PendingRow {
+  date: string; kind: string; kind_label: string; amount: number; name?: string; memo?: string; memo_text?: string;
+}
 interface Pending { rows: PendingRow[]; summary: string; token: string; kinds: Kind[] }
 
 export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }: {
@@ -27,7 +31,7 @@ export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }
       setChecked(got.rows.map(() => true));
       setEdits({});
     } catch (e) {
-      if (e instanceof LoginRequired) onLoginRequired(); else setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof LoginRequired) onLoginRequired(); else setError(errorText(e));
     }
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -54,7 +58,7 @@ export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
       else if (e instanceof ApiError && e.status === 409) { setError("목록이 바뀌었습니다. 다시 확인하세요."); await load(); }
-      else setError(e instanceof Error ? e.message : String(e));
+      else setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -83,7 +87,7 @@ export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }
                   <td style={{ textAlign: "center" }}>{label(v.kind)}</td>
                   <td style={{ textAlign: "right" }}>{v.amount}</td>
                   <td style={{ textAlign: "center" }}>{v.name}</td>
-                  <td style={{ textAlign: "left" }}>{v.memo}</td>
+                  <td style={{ textAlign: "left" }}>{edits[i] ? v.memo : (pending!.rows[i].memo_text ?? v.memo)}</td>
                 </tr>
               );
             })}

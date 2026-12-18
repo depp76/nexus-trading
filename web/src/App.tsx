@@ -1,12 +1,13 @@
-// The web app's shell: the login, then the tabs (Dashboard first, as the desktop opens).
+// The web app's shell: the login, then the tabs (Dashboard first, as the desktop app opened).
 // The Trading Universe's rows come from GET /api/universe; the server's WebSocket says when
 // a state changed (every minute's refresh, a write) and the page that shows it fetches again.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { api, LoginRequired, watchServer, type Notice, type Row, type Universe } from "./api";
+import { api, errorText, LoginRequired, watchServer, type Notice, type Row, type Universe } from "./api";
 import { createGate } from "./requests";
 import UniversePage from "./universe/UniversePage";
 import { loadingMarkets, toggleMarket } from "./universe/markets";
 import { retryText } from "./universe/retry";
+import ErrorBoundary from "./ui/ErrorBoundary";
 import { REFRESH_DOT, refreshState, refreshText } from "./ui/refresh";
 import { dartLine } from "./ui/dart";
 import { nextStatus, statusOf, type Highlights } from "./universe/status";
@@ -33,10 +34,6 @@ const TABS = [["dashboard", "Dashboard"], ["universe", "Trading Universe"], ["hi
               ["assets", "Total Asset"], ["strategy", "Strategy"]] as const;
 type TabKey = (typeof TABS)[number][0];
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 const RETRY_MS = 5000;
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -62,16 +59,19 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** One tab's page: mounted once opened, hidden (not removed) while another tab is shown. */
-function TabPage({ on, children }: { on: boolean; children: React.ReactNode }) {
+/** One tab's page: mounted once opened, hidden (not removed) while another tab is shown. A
+ *  drawing error stays inside it (ErrorBoundary). */
+function TabPage({ on, label, children }: { on: boolean; label: string; children: React.ReactNode }) {
   return (
     <div className="tab-page" hidden={!on}>
-      <Suspense fallback={<div className="center">불러오는 중...</div>}>{children}</Suspense>
+      <ErrorBoundary label={label}>
+        <Suspense fallback={<div className="center">불러오는 중...</div>}>{children}</Suspense>
+      </ErrorBoundary>
     </div>
   );
 }
 
-/** The refresh status at the tab row's right end (src/main.py _build_refresh_status): the same
+/** The refresh status at the tab row's right end (the desktop's _build_refresh_status): the same
  *  place whatever tab is shown. The dot is read again every 15 s, so "late" shows without an update. */
 function RefreshStatus({ updatedAt, error }: { updatedAt: string | null; error: string }) {
   const [now, setNow] = useState(() => new Date());
@@ -133,6 +133,9 @@ export default function App() {
   // (requests.ts): a GET still under way when the user logged out brought the table back,
   // and a slow answer could put older rows over newer ones.
   const gate = useRef(createGate()).current;
+  // The same for the rows' status and the market toggles' answers.
+  const highlightsGate = useRef(createGate()).current;
+  const marketsGate = useRef(createGate()).current;
   // The version, the server's error text and its retry status of the rows shown; null: fetch at the next notice.
   const shown = useRef<{ version: number; error: string; status: string } | null>(null);
   // The notice's status as last heard: the answer to the GET it caused is shown under it.
@@ -146,8 +149,14 @@ export default function App() {
   const [marketsError, setMarketsError] = useState("");
 
   const signOut = useCallback(() => {
+    // Every answer still under way is dropped (requests.ts), and nothing of this session stays.
     gate.reset();
+    highlightsGate.reset();
+    marketsGate.reset();
     shown.current = null;
+    heardStatus.current = "";
+    setStockFilter("");
+    setPinnedSignal("");
     setHighlights({});
     setStatusError("");
     setPickedMarkets(null);
@@ -161,7 +170,7 @@ export default function App() {
     setLoadError("");
     setFailures(0);
     setAuthed(false);
-  }, [gate]);
+  }, [gate, highlightsGate, marketsGate]);
 
   const load = useCallback(async () => {
     const ticket = gate.begin();
@@ -193,12 +202,14 @@ export default function App() {
   }, [authed, loadError, failures, load]);
 
   const loadHighlights = useCallback(async () => {
+    const ticket = highlightsGate.begin();
     try {
-      setHighlights(await api.highlights());
+      const got = await api.highlights();
+      if (ticket.take()) setHighlights(got);
     } catch (e) {
-      if (e instanceof LoginRequired) signOut();
+      if (e instanceof LoginRequired && ticket.live()) signOut();
     }
-  }, [signOut]);
+  }, [highlightsGate, signOut]);
 
   useEffect(() => { if (authed) void loadHighlights(); }, [authed, loadHighlights]);
   useEffect(() => { if (authed) preloadPages(); }, [authed]);
@@ -206,16 +217,20 @@ export default function App() {
   const cycleStatus = useCallback(async (ticker: string) => {
     // Shown at once, then the server's answer (it saves custom_settings.json).
     setHighlights((cur) => withStatus(cur, ticker, nextStatus(statusOf(cur, ticker))));
+    // In the same gate as the full reads: a later answer (a read or another press) is not undone by this one.
+    const ticket = highlightsGate.begin();
     try {
       const got = await api.cycleHighlight(ticker);
+      if (!ticket.take()) return;
       setHighlights((cur) => withStatus(cur, ticker, got.status));
       setStatusError("");
     } catch (e) {
+      if (!ticket.live()) return;
       if (e instanceof LoginRequired) { signOut(); return; }
       setStatusError(`상태를 저장하지 못했습니다 (${errorText(e)})`);
       void loadHighlights();
     }
-  }, [loadHighlights, signOut]);
+  }, [highlightsGate, loadHighlights, signOut]);
 
   useEffect(() => {
     if (!authed) return;
@@ -248,11 +263,16 @@ export default function App() {
     const next = toggleMarket(markets, market);
     if (next.join() === markets.join()) return;          // the last market stays on
     setPickedMarkets(next);
+    // A quick second press: only the last press's answer (or failure) counts.
+    const ticket = marketsGate.begin();
     try {
       await api.setMarkets(next);
+      if (!ticket.take()) return;
       setMarketsError("");
     } catch (e) {
+      if (!ticket.live()) return;
       if (e instanceof LoginRequired) { signOut(); return; }
+      if (!ticket.take()) return;
       setPickedMarkets(null);
       setMarketsError(`시장 선택을 저장하지 못했습니다 (${errorText(e)})`);
     }
@@ -309,48 +329,54 @@ export default function App() {
                        error={loadError ? `서버 연결 끊김 (${loadError})` : retry || data?.error || ""} />
       </nav>
       {opened.has("dashboard") && (
-        <TabPage on={tab === "dashboard"}>
+        <TabPage on={tab === "dashboard"} label="Dashboard">
           <DashboardPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)}
                          onOpenIndex={openIndexChart} onOpenTab={openTab} />
         </TabPage>
       )}
       {opened.has("assets") && (
-        <TabPage on={tab === "assets"}>
+        <TabPage on={tab === "assets"} label="Total Asset">
           <AssetsPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)}
                       onShowStock={(ticker) => { setStockFilter(ticker); openTab("history"); }} />
         </TabPage>
       )}
       {opened.has("history") && (
-        <TabPage on={tab === "history"}>
+        <TabPage on={tab === "history"} label="Trading History">
           <HistoryPage notices={notices} onLoginRequired={signOut} onOpenChart={setChartRow} stockFilter={stockFilter}
                        onClearFilter={() => setStockFilter("")} />
         </TabPage>
       )}
       {opened.has("strategy") && (
-        <TabPage on={tab === "strategy"}>
+        <TabPage on={tab === "strategy"} label="Strategy">
           <StrategyPage notices={notices} onLoginRequired={signOut} />
         </TabPage>
       )}
       {ledgerOpen && (
-        <Suspense fallback={null}>
-          <LedgerDialog onClose={() => setLedgerOpen(false)} onLoginRequired={signOut} />
-        </Suspense>
+        <ErrorBoundary label="입출금 장부" onClose={() => setLedgerOpen(false)}>
+          <Suspense fallback={null}>
+            <LedgerDialog onClose={() => setLedgerOpen(false)} onLoginRequired={signOut} />
+          </Suspense>
+        </ErrorBoundary>
       )}
       {opened.has("universe") && (
         <div className="tab-page" hidden={tab !== "universe"}>
-          <UniversePage data={data} markets={markets} onToggleMarket={(m) => void toggle(m)} loading={loading} retry={retry}
-            errors={[retry || data?.error || "", loadError && `서버 연결 끊김 (${loadError})`, statusError, marketsError]
-              .filter(Boolean)}
-            highlights={highlights} onCycleStatus={cycleStatus} onOpenChart={setChartRow} notices={notices}
-            onPinnedSignal={setPinnedSignal}
-            onLoginRequired={signOut} />
+          <ErrorBoundary label="Trading Universe">
+            <UniversePage data={data} markets={markets} onToggleMarket={(m) => void toggle(m)} loading={loading} retry={retry}
+              errors={[retry || data?.error || "", loadError && `서버 연결 끊김 (${loadError})`, statusError, marketsError]
+                .filter(Boolean)}
+              highlights={highlights} onCycleStatus={cycleStatus} onOpenChart={setChartRow} notices={notices}
+              onPinnedSignal={setPinnedSignal}
+              onLoginRequired={signOut} />
+          </ErrorBoundary>
         </div>
       )}
       {chartRow && (
-        <Suspense fallback={null}>
-          <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut}
-                   notices={notices} signalVariant={pinnedSignal} />
-        </Suspense>
+        <ErrorBoundary label="이평 차트" onClose={() => setChartRow(null)}>
+          <Suspense fallback={null}>
+            <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut}
+                     notices={notices} signalVariant={pinnedSignal} />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </div>
   );

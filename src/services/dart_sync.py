@@ -40,7 +40,7 @@ AFTER_MIDNIGHT_S = 60             # the limit resets at 00:00 KST; resume a minu
 
 def run_once(at_start: bool, force: bool = False, *, cancel=None, on_started=None, on_progress=None,
              universe_codes=None, runner=None, status_reader=None, due=None, schema_check=None) -> dict:
-    """One collection run (DartSyncThread.run). Returns {"status", "error", "result", "info"}:
+    """One collection run (the server's DartState.run). Returns {"status", "error", "result", "info"}:
     `status` is run_sync's ("done", "partial", "skipped", "no_key", "failed"), "limit" when
     today's calls were already spent or "not_due"; `info` the status read after the run.
     `on_started(info)` is called once a run really starts, `on_progress(done, total, msg)`
@@ -60,8 +60,13 @@ def run_once(at_start: bool, force: bool = False, *, cancel=None, on_started=Non
         due_error = info.get("last_auto_error")
         if due_error is None:
             due_error = info.get("last_error")
-        if not force and not due(info.get("last_run"), info.get("last_status"), kst_now(), at_start,
-                                 due_error):
+        # A start with a backlog left (periods without financials, the list backfill not
+        # done) runs even after tonight's run: the "carry on" state of the server that just
+        # restarted lived only in its memory (Fable review 2026-12-18). One run; what follows
+        # it is next_run's (got something -> carry on forced, else the daily rule).
+        backlog = at_start and (info.get("periods_pending", 0) > 0 or not info.get("list_done", True))
+        if not force and not backlog and not due(info.get("last_run"), info.get("last_status"), kst_now(),
+                                                 at_start, due_error):
             out["status"] = "not_due"
             return out
         if on_started is not None:
@@ -147,6 +152,12 @@ def next_run(out: dict, now: _dt.datetime | None = None, forced: bool = False) -
         return seconds_until_limit_reset(now), False, True
     if got_something(out):
         return float(CONTINUE_S), False, True
+    if forced and out.get("status") == "failed":
+        # A forced run (the backlog carried on) that failed -- list.json down for a moment,
+        # five period errors in a row: try again forced, or the daily rule (tonight's run
+        # done) would leave the backlog to the next evening (Fable review 2026-12-18). The
+        # retried run checks the limit and a cancel itself.
+        return float(CHECK_INTERVAL_S), False, True
     return float(CHECK_INTERVAL_S), False, False
 
 

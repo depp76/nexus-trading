@@ -103,10 +103,21 @@ class TestScripts(unittest.TestCase):
         self.assertIn("launchctl bootout", install)
         self.assertIn("/Library/LaunchDaemons/", install)
         self.assertIn("plutil -lint", install)
+        # Since 2026-12-18 (code review/codex.md): the page is built aside (web/dist.new) and put in
+        # place after the tests, and the restart is install.sh restart, which waits for the new
+        # process to answer -- deploy.sh no longer calls launchctl itself.
         for step in ("git pull --ff-only", "pip install", "-r requirements.txt", "npm ci && npm run build",
-                     "launchctl kickstart -k"):
+                     "--outDir dist.new", 'install.sh" restart'):
             self.assertIn(step, deploy)
-        self.assertLess(deploy.index("npm ci"), deploy.index("launchctl kickstart -k"))   # restart last
+        self.assertNotIn("launchctl kickstart", deploy)
+        self.assertLess(deploy.index("npm ci"), deploy.index("mv web/dist.new web/dist"))
+        self.assertLess(deploy.index("pytest src/tests"), deploy.index("mv web/dist.new web/dist"))
+        self.assertLess(deploy.index("mv web/dist.new web/dist"), deploy.index('install.sh" restart'))   # restart last
+        self.assertIn("launchctl kickstart -k", install)
+        self.assertLess(install.index("old=$(service_pid)"), install.index("wait_health || {"))
+        plist = (DEPLOY / "com.nexus-trading.server.plist.template").read_text(encoding="utf-8")
+        self.assertIn("<key>TZ</key>", plist)
+        self.assertIn("<string>Asia/Seoul</string>", plist)
 
     def test_the_scripts_parse(self):
         """`sh -n` where a POSIX shell is on PATH (the Mac, Git Bash, CI); the rules above

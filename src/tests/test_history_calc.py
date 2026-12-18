@@ -18,14 +18,13 @@ def _rec(**kw):
 class TestSummarizePositions(unittest.TestCase):
     TODAY = _dt.date(2026, 9, 19)
 
-    def _run(self, open_data, closed_data=(), deposit=0.0, withdrawal=0.0, principal=0.0):
-        return summarize_positions(open_data, list(closed_data), deposit=deposit,
-                                   withdrawal=withdrawal, principal=principal, today=self.TODAY)
+    def _run(self, open_data, closed_data=(), deposit=0.0):
+        return summarize_positions(open_data, list(closed_data), deposit=deposit, today=self.TODAY)
 
     def test_kr_us_split_and_totals(self):
         kr = _rec(market="KOSPI", buy_amount=1000.0, qty=10.0, curr_price=120.0)   # eval 1200
         us = _rec(market="NASDAQ", buy_amount=2000.0, qty=4.0, curr_price=450.0)   # eval 1800
-        agg = self._run([kr, us], deposit=500.0, withdrawal=100.0, principal=3000.0)
+        agg = self._run([kr, us], deposit=500.0)
 
         self.assertAlmostEqual(agg["kr_cost"], 1000.0)
         self.assertAlmostEqual(agg["kr_pl"], 200.0)
@@ -36,11 +35,11 @@ class TestSummarizePositions(unittest.TestCase):
         self.assertAlmostEqual(agg["cost_total"], 3000.0)
         self.assertAlmostEqual(agg["eval_total"], 3000.0)
         self.assertAlmostEqual(agg["pos_pl"], 0.0)
-        # nav = eval + deposit (live NAV); cumulative_asset = nav + withdrawal
+        # nav = eval + deposit (the stock account); the total-asset figures
+        # (cumulative_asset, total_pl) went on 2026-12-18 -- Total Asset has them.
         self.assertAlmostEqual(agg["nav"], 3500.0)
-        self.assertAlmostEqual(agg["cumulative_asset"], 3600.0)
-        self.assertAlmostEqual(agg["total_pl"], 600.0)
-        self.assertAlmostEqual(agg["total_pl_pct"], 20.0)
+        for gone in ("cumulative_asset", "total_pl", "total_pl_pct", "cma_interest"):
+            self.assertNotIn(gone, agg)
         self.assertAlmostEqual(agg["deposit_pct"], 500.0 / 3500.0 * 100)
         self.assertNotIn("capital", agg)                               # deposit + cost basis dropped 2026-12-02
 
@@ -54,7 +53,7 @@ class TestSummarizePositions(unittest.TestCase):
         """Cash 100M, 50M bought, now worth 60M -> P/L 10M on the 50M cost =
         20%; the cash left does not dilute it (user direction 2026-12-02)."""
         row = _rec(market="KOSPI", buy_amount=50_000_000.0, qty=100.0, curr_price=600_000.0)
-        agg = self._run([row], deposit=50_000_000.0, principal=350_000_000.0)
+        agg = self._run([row], deposit=50_000_000.0)
         self.assertAlmostEqual(agg["pos_pl"], 10_000_000.0)
         self.assertAlmostEqual(agg["pos_pl_pct"], 20.0)
 
@@ -67,11 +66,11 @@ class TestSummarizePositions(unittest.TestCase):
 
     def test_missing_price_carries_position_at_cost(self):
         row = _rec(market="KOSPI", buy_amount=1000.0, qty=10.0, curr_price=0.0)
-        agg = self._run([row], principal=1000.0)
+        agg = self._run([row])
         self.assertEqual(row["curr_pl"], 0.0)
         self.assertEqual(row["curr_pl_pct"], 0.0)
         self.assertAlmostEqual(agg["eval_total"], 1000.0)
-        self.assertAlmostEqual(agg["total_pl"], 0.0)
+        self.assertAlmostEqual(agg["pos_pl"], 0.0)
         self.assertAlmostEqual(row["position_w"], 100.0)
 
     def test_curr_days_from_sell_date_or_buy_date(self):
@@ -86,10 +85,8 @@ class TestSummarizePositions(unittest.TestCase):
         self.assertEqual(closed["curr_pct_pl"], 0.0)
 
     def test_zero_denominators_do_not_raise(self):
-        agg = self._run([], [], deposit=0.0, withdrawal=0.0, principal=0.0)
+        agg = self._run([], [], deposit=0.0)
         self.assertEqual(agg["nav"], 0.0)
-        self.assertEqual(agg["cumulative_asset"], 0.0)
-        self.assertEqual(agg["total_pl_pct"], 0.0)
         self.assertEqual(agg["deposit_pct"], 0.0)
         self.assertEqual(agg["pos_pl_pct"], 0.0)
 

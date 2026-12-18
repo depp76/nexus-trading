@@ -6,6 +6,7 @@ import datetime as _dt
 from unittest.mock import patch
 
 import data_fetcher
+import data.cache as dcache
 from data.cache import safe_float
 
 
@@ -14,13 +15,13 @@ class TestUsdKrwCache(unittest.TestCase):
     module that actually calls it (roadmap 6-2a)."""
 
     def setUp(self):
-        data_fetcher._USD_KRW_CACHE["rate"] = None
-        data_fetcher._USD_KRW_CACHE["df"] = None
-        data_fetcher._USD_KRW_CACHE["failed_at"] = None
+        dcache._USD_KRW_CACHE["rate"] = None
+        dcache._USD_KRW_CACHE["df"] = None
+        dcache._USD_KRW_CACHE["failed_at"] = None
 
     @patch("data.fx._fetch_usd_krw_history")
     def test_cached_rate_is_reused(self, mock_fetch):
-        data_fetcher._USD_KRW_CACHE["rate"] = 1350.0
+        dcache._USD_KRW_CACHE["rate"] = 1350.0
         rate = data_fetcher.get_usd_krw_rate()
         self.assertAlmostEqual(rate, 1350.0)
         mock_fetch.assert_not_called()
@@ -33,7 +34,7 @@ class TestUsdKrwCache(unittest.TestCase):
         self.assertGreater(rate, 0)
 
     def test_returns_positive_float_from_cache(self):
-        data_fetcher._USD_KRW_CACHE["rate"] = 1380.5
+        dcache._USD_KRW_CACHE["rate"] = 1380.5
         rate = data_fetcher.get_usd_krw_rate()
         self.assertGreater(rate, 0)
 

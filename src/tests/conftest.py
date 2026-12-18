@@ -96,8 +96,9 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, name, value)
     for key in SECRET_ENV:
         monkeypatch.delenv(key, raising=False)
-    # The server's DART collection is off in a test unless the test turns it on (server/dart_state.py).
-    monkeypatch.delenv("NEXUS_DART_SYNC", raising=False)
+    # The server's DART collection is off in a test unless the test turns it on: on by default
+    # since 2026-12-18 (server/dart_state.py), so the test sets it off explicitly.
+    monkeypatch.setenv("NEXUS_DART_SYNC", "0")
     monkeypatch.setenv("KIS_KEY_PATH", str(tmp_path / "kis_keys"))
     import data.collectors.kis as kis
     monkeypatch.setattr(kis, "_KIS_KEYS_CACHE", {})
@@ -120,10 +121,16 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # ... and the Naver daily-bar feed is in use.
     from data.collectors import naver as naver_collector
     naver_collector._DAILY_BREAKER.reset()
+    # ... and so are Yahoo's v7 quotes, with no failed crumb remembered (code review 2026-12-18).
+    from data.collectors import yahoo as yahoo_collector
+    yahoo_collector._QUOTE_BREAKER.reset()
+    import data.cache as data_cache
+    monkeypatch.setattr(data_cache, "_YF_CRUMB_FAILED_AT", None)
+    monkeypatch.setitem(data_cache._KR3Y_CACHE, "failed_at", None)
+    monkeypatch.setitem(data_cache._USD_KRW_CACHE, "source", None)   # a fetched rate (data.fx)
     # ... and no PER / EPS reply is kept from another test (docs/ui.md 8.149).
     monkeypatch.setattr(naver_collector, "_PER_CACHE", {})
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
-    monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))
     # The automatic backup (services.backup since 2026-12-17; threads.fetch_threads before).
     monkeypatch.setattr(backup_service, "DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(backup_service, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))

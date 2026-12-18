@@ -220,8 +220,11 @@ class TestDartState(unittest.TestCase):
         self.assertEqual(state.run(False)["error"], "cancelled")        # none after the stop
         self.assertEqual(len(seen), 1)
 
-    def test_off_unless_the_variable_says_one(self):
-        for value, want in ((None, False), ("0", False), ("", False), ("1", True)):
+    def test_on_unless_the_variable_says_off(self):
+        # User decision 2026-12-18: on by default once dart.db moved to the Mac mini
+        # (was off unless "1"); behaviour change, so the expectations changed with it.
+        for value, want in ((None, True), ("", True), ("1", True), ("0", False), ("false", False),
+                            ("OFF", False), ("no", False)):
             env = {} if value is None else {"NEXUS_DART_SYNC": value}
             with patch.dict("os.environ", env, clear=False):
                 if value is None:
