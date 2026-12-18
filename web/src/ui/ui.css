@@ -21,6 +21,13 @@
 .kpi-strip { display: inline-flex; align-items: stretch; background: var(--surface); border: 1px solid var(--line);
   border-radius: 6px; padding: 8px 16px; align-self: flex-start; max-width: 100%; overflow-x: auto; }
 .kpi-strip.clickable, .kpi-cell.clickable { cursor: pointer; }
+/* A cell that acts (docs/ui.md 8.190): on hover or focus a frame and ↗ at its top right; other cells stay still. */
+.kpi-cell.clickable { position: relative; border-radius: 4px; outline: 1px solid transparent; outline-offset: 2px; }
+.kpi-cell.clickable:hover, .kpi-cell.clickable:focus-visible { outline-color: var(--accent); }
+.kpi-cell.clickable:hover::after, .kpi-cell.clickable:focus-visible::after { content: "↗"; position: absolute; top: -2px;
+  right: 4px; font-size: 8pt; color: var(--accent); }
+.section-head .section-link { font-size: 9pt; white-space: nowrap; }
+.section-head .status + .section-link { margin-left: 0; }
 .kpi-group { display: flex; }
 .kpi-group + .kpi-group { border-left: 1px solid var(--line); margin-left: 14px; padding-left: 14px; }
 .kpi-cell { display: flex; flex-direction: column; gap: 2px; padding-right: 14px; flex-shrink: 0; white-space: nowrap; }

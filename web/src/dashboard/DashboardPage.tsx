@@ -11,6 +11,7 @@ import EChart from "../ui/EChart";
 import KpiStrip, { type KpiCell } from "../ui/KpiStrip";
 import Modal from "../ui/Modal";
 import { noticeKey, useServerData } from "../useServerData";
+import { ACTION_HINT, assetCellAction, marketCellAction } from "./clicks";
 import { eokText, monthLabel, windowStart, withdrawn } from "./series";
 import "./dashboard.css";
 
@@ -59,23 +60,26 @@ const tooltip = {
 const axisLine = { lineStyle: { color: T.LINE } };
 const split = { lineStyle: { color: T.LINE_GRID } };
 
-// What a click opens, as on the desktop (its ui/dashboard_tab.py eventFilter): an index cell its
-// MA chart (docs/ui.md 8.119), the curve cell the yield curve (8.172), 원금 / 출금 the ledger
-// (8.77); the other market cells and the strips' gaps the Trading Universe, the other asset
-// cells Total Asset.
+// What a click opens: an index cell its MA chart (docs/ui.md 8.119), the curve cell the yield curve (8.172),
+// 원금 / 출금 the ledger (8.77); nothing else (since 8.190 the strips do not change the tab: the section heads'
+// links do). A cell that acts shows a frame and ↗ on hover (dashboard/clicks.ts).
+function hinted(tip: string | undefined, action: keyof typeof ACTION_HINT): string {
+  return tip ? `${tip}\n${ACTION_HINT[action]}` : ACTION_HINT[action];
+}
 function marketCells(groups: MarketCell[][], onCurve: () => void, onIndex: (ticker: string) => void): KpiCell[][] {
   return groups.map((group) => group.map((c): KpiCell => {
     if (c.kind === "blank") return { key: "", caption: "", value: "", blank: true };
     if (c.kind === "index")
       return {
         key: c.key, caption: c.caption ?? "", value: c.value, sub: c.sub, subColor: signOf(c.sub_sign ?? 0),
-        title: c.tip,
+        title: hinted(c.tip, "chart"),
         valueTitle: c.value_tip, subTitle: c.sub_tip, onClick: () => onIndex(c.key),
       };
     const parts = c.parts ?? [];
+    const acts = marketCellAction(c) === "curve";
     return {
-      key: c.key, caption: c.caption ?? "", title: c.tip, valueTitle: c.value_tip,
-      onClick: c.key === "curve" ? onCurve : undefined,
+      key: c.key, caption: c.caption ?? "", title: acts ? hinted(c.tip, "curve") : c.tip, valueTitle: c.value_tip,
+      onClick: acts ? onCurve : undefined,
       value: parts.map((p, i) => (
         <span key={i}>{i > 0 && <span className="kpi-sep"> · </span>}<span style={{ color: signOf(p.sign) }}>{p.text}</span></span>
       )),
@@ -85,8 +89,9 @@ function marketCells(groups: MarketCell[][], onCurve: () => void, onIndex: (tick
 
 function assetCells(groups: AssetKpi[][], onLedger: () => void): KpiCell[][] {
   return groups.map((group) => group.map((c): KpiCell => ({
-    key: c.key, caption: c.label, value: c.text, color: namedColor(c.color), title: c.tooltip || undefined,
-    onClick: c.ledger ? onLedger : undefined,
+    key: c.key, caption: c.label, value: c.text, color: namedColor(c.color),
+    title: assetCellAction(c) ? hinted(c.tooltip, "ledger") : c.tooltip || undefined,
+    onClick: assetCellAction(c) ? onLedger : undefined,
   })));
 }
 
@@ -243,10 +248,10 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
           {data.market.error && <span className="page-error">{data.market.error}</span>}
           {message && <span className="page-error"> · {message}</span>}
         </span>
+        <button className="link section-link" onClick={() => onOpenTab("universe")}>Trading Universe ›</button>
       </div>
       {data.market.strips.map((groups, i) => (
-        <KpiStrip key={i} groups={marketCells(groups, openCurve, openIndex)} cellWidth={MARKET_CELL_W} className="market-strip"
-                  title="Trading Universe에서 보기" onClick={() => onOpenTab("universe")} />
+        <KpiStrip key={i} groups={marketCells(groups, openCurve, openIndex)} cellWidth={MARKET_CELL_W} className="market-strip" />
       ))}
       <div className="section-head">
         <span className="section-title">자산</span>
@@ -257,11 +262,10 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
           {assets?.loaded && assets.error && <span className="page-error">{waiting && " · "}{assets.error}</span>}
           {error && <span className="page-error">{(waiting || (assets?.loaded && assets.error)) && " · "}서버 연결 끊김 ({error})</span>}
         </span>
+        <button className="link section-link" onClick={() => onOpenTab("assets")}>Total Asset ›</button>
       </div>
-      {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={ASSET_CELL_W}
-                           title="Total Asset에서 보기" onClick={() => onOpenTab("assets")} />}
-      {assets && <KpiStrip groups={assetCells(assets.perf, onOpenLedger)} cellWidth={ASSET_CELL_W}
-                           title="Total Asset에서 보기" onClick={() => onOpenTab("assets")} />}
+      {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={ASSET_CELL_W} />}
+      {assets && <KpiStrip groups={assetCells(assets.perf, onOpenLedger)} cellWidth={ASSET_CELL_W} />}
       <div className="dash-charts">
         <div className="chart-card narrow">
           <div className="chart-card-title">투자 자산 구성</div>

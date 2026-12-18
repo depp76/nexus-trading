@@ -3637,3 +3637,11 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - **구성 통화(Total Asset)**는 둘 중 하나라 순환 버튼을 유지하고 툴팁 끝에 다음 상태 `누르면: USD`(또는 KRW)를 붙였다(검토 문서 8장 2).
 - **8.17의 순환 버튼 규칙 중 Universe 상태 순환 버튼과 History 보기 · 시세 순환 버튼은 이 항목이 우선한다.** 나머지(구성 통화)는 8.17대로.
 - 순수 함수 `web/src/ui/menu.ts`(`startIndex`, `nextIndex`, `menuLabel`), 테스트 `menu.test.ts`. 대역 서버에서 키보드로 열기 → ↓ → Enter 선택, 포커스 복귀, aria 값 확인.
+
+### 8.190 Dashboard 클릭 영역 (2026-12-18, 사용자 지시 — 검토 문서 D1 · D2)
+
+- **띠 전체 클릭 삭제**: 시장 KPI 띠(→ Trading Universe 탭)와 자산 KPI 띠(→ Total Asset 탭)의 `onOpenTab` 클릭을 없앴다. 빈 곳이나 동작 없는 칸을 눌러도 탭이 바뀌지 않는다.
+- **섹션 제목 줄 링크**: `시장` 줄 오른쪽 끝 `Trading Universe ›`, `자산` 줄 오른쪽 끝 `Total Asset ›`(텍스트 링크). 탭 이동은 이 링크와 탭 줄로만.
+- **동작이 있는 칸만 표시**: 지수 칸(→ 이평 차트, 8.119), 금리 곡선 칸(→ 곡선 창, 8.172), 원금 · 출금 칸(→ 입출금 장부, 8.77). 마우스를 올리거나 키보드 포커스가 오면 ACCENT 테두리와 오른쪽 위 `↗`, 툴팁 끝에 `누르면 이평 차트` 등. 이 칸들은 `role="button"`, Tab으로 오고 Enter · Space로 연다.
+- D2: Dashboard 칸은 한 번 클릭 유지(버튼), Universe 표는 더블클릭 · Enter 유지(1.8).
+- 순수 함수 `web/src/dashboard/clicks.ts`(`marketCellAction`, `assetCellAction`), 테스트 `clicks.test.ts`.

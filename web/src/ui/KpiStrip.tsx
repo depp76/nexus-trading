@@ -29,6 +29,11 @@ export default function KpiStrip({ groups, cellWidth, title, onClick, className 
           ) : (
             <div className={`kpi-cell ${cell.onClick ? "clickable" : ""}`} key={cell.key} style={{ width: cellWidth }}
                  title={cell.title}
+                 // A cell that acts is a button (docs/ui.md 8.190): focus and Enter / Space too.
+                 role={cell.onClick ? "button" : undefined} tabIndex={cell.onClick ? 0 : undefined}
+                 onKeyDown={cell.onClick && ((e) => {
+                   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cell.onClick!(); }
+                 })}
                  onClick={cell.onClick && ((e) => { e.stopPropagation(); cell.onClick!(); })}>
               <div className="kpi-caption">{cell.caption}</div>
               <div className="kpi-line">
