@@ -443,7 +443,9 @@ class TestLeadWeeks(unittest.TestCase):
     def test_lead_weeks_change_nothing_else(self):
         out = self._build()
         self.assertEqual(out["weekly"][0]["week"], "W09")
-        self.assertAlmostEqual(out["weekly"][0]["kospi_cum"], 2532 / 2645 - 1)   # base stays the first deposit
+        # The base stays the first deposit's: the close before its day (2025-02-21; since
+        # 2026-12-18, assets_calc.kospi_base -- 2645, that day's own close, before).
+        self.assertAlmostEqual(out["weekly"][0]["kospi_cum"], 2532 / 2650 - 1)
         self.assertNotIn("2025-W01", {s["week"] for s in out["snapshot_new"]})
 
     def test_table_rows_from_2025_w01(self):
@@ -460,7 +462,7 @@ class TestLeadWeeks(unittest.TestCase):
         self.assertAlmostEqual(w09["kospi_week"], 2532 / 2650 - 1)      # against the lead week before it
         self.assertAlmostEqual(w09["excess"], w09["twr"] - (2532 / base - 1))
         # The table's copies only: the weekly rows, snapshots and Dashboard keep the first deposit.
-        self.assertAlmostEqual(out["weekly"][0]["kospi_cum"], 2532 / 2645 - 1)
+        self.assertAlmostEqual(out["weekly"][0]["kospi_cum"], 2532 / 2650 - 1)   # the close before 02-24
         self.assertIsNone(out["weekly"][0]["kospi_week"])
         self.assertIsNone(out["lead_weeks"][0]["twr"])
 

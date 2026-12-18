@@ -11,7 +11,7 @@ Only parses arguments and calls ``data.dart.sync.run_sync`` (collection) or
     python tools/dart_sync.py --issues               # unmapped accounts, fs_div changes, ...
     python tools/dart_sync.py --segments [--tickers 005930 ...]   # revenue by segment (stage 4)
     python tools/dart_sync.py --segment-report [--tickers ...]    # check results, passed-then-failed, names to map
-    python tools/dart_sync.py --vacuum               # give free pages back to the disk (app closed)
+    python tools/dart_sync.py --vacuum               # give free pages back to the disk (server stopped)
 """
 import argparse
 import logging
@@ -38,7 +38,8 @@ def main(argv=None) -> int:
     g.add_argument("--show", metavar="CODE", help="print the quarterly growth table of a stock")
     g.add_argument("--issues", action="store_true", help="print what collection could not do cleanly")
     g.add_argument("--vacuum", action="store_true",
-                   help="rewrite dart.db without its free pages (after schema 22 dropped fin_raw); close the app first")
+                   help="rewrite dart.db without its free pages (after schema 22 dropped fin_raw); "
+                        "stop the server first")
     ap.add_argument("--as-of", help="with --show: only filings received by this date (YYYY-MM-DD)")
     ap.add_argument("--quarters", type=int, default=12, help="with --show: quarters to print")
     ap.add_argument("--limit", type=int, default=50, help="with --issues: rows per list")

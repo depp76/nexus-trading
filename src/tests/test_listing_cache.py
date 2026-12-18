@@ -159,7 +159,7 @@ class TestFetchRecentMarcaps(unittest.TestCase):
         def get(url, timeout):
             return by_date.get(url.rsplit("/", 1)[1][:-4], _response(404))
 
-        with patch("data.listing.requests.get", side_effect=get) as mock_get:
+        with patch("data.listing._HTTP_SESSION.get", side_effect=get) as mock_get:
             return listing._fetch_recent_marcaps(self.TODAY), mock_get
 
     def test_skips_empty_and_missing_files(self):
@@ -295,7 +295,7 @@ class TestEarlierListingFallback(unittest.TestCase):
 
     def test_marcap_markets_read_the_newest_earlier_file(self):
         get, urls = self._get(self._KRX_CSV)
-        with patch("data.listing.requests.get", side_effect=get):
+        with patch("data.listing._HTTP_SESSION.get", side_effect=get):
             df = listing._earlier_krx_listing("KOSPI", today=date(2026, 12, 2))
         self.assertEqual([u.rsplit("/", 2)[-2:] for u in urls], [["krx", "2026-12-01.csv"], ["krx", "2026-11-30.csv"]])
         self.assertEqual(list(df["Code"]), ["005930", "035720"])          # MarketId STK only, codes kept as text
@@ -305,7 +305,7 @@ class TestEarlierListingFallback(unittest.TestCase):
 
     def test_desc_markets_parse_the_listing_date_and_filter_the_market(self):
         get, _urls = self._get(self._DESC_CSV, missing=())
-        with patch("data.listing.requests.get", side_effect=get):
+        with patch("data.listing._HTTP_SESSION.get", side_effect=get):
             whole = listing._earlier_krx_listing("KRX-DESC", today=date(2026, 12, 2))
             kosdaq = listing._earlier_krx_listing("KOSDAQ-DESC", today=date(2026, 12, 2))
         self.assertEqual(len(whole), 2)
@@ -314,12 +314,12 @@ class TestEarlierListingFallback(unittest.TestCase):
 
     def test_other_markets_and_missing_files_give_none(self):
         get, urls = self._get(self._KRX_CSV, missing=("2026",))
-        with patch("data.listing.requests.get", side_effect=get):
+        with patch("data.listing._HTTP_SESSION.get", side_effect=get):
             self.assertIsNone(listing._earlier_krx_listing("NASDAQ"))
             self.assertEqual(urls, [])
             self.assertIsNone(listing._earlier_krx_listing("KRX", today=date(2026, 12, 2)))
         self.assertEqual(len(urls), listing._MARCAP_LOOKBACK_DAYS)
-        with patch("data.listing.requests.get", side_effect=requests.ConnectionError("down")):
+        with patch("data.listing._HTTP_SESSION.get", side_effect=requests.ConnectionError("down")):
             self.assertIsNone(listing._earlier_krx_listing("KRX", today=date(2026, 12, 2)))
 
     def test_get_stock_listing_falls_back_with_a_log_line_and_retries_later(self):

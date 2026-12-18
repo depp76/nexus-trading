@@ -1,9 +1,9 @@
 """The Dashboard's figures (docs/ui.md 8.76), Qt-free.
 
 Everything here is read from what Trading Universe and Total Asset already
-computed: the Universe's index rows (UniverseTab.index_rows) and Total Asset's
+computed: the Universe's index rows (server/state.py UniverseState) and Total Asset's
 build() result. No fetch, no DB read, no formulas of its own beyond picking
-and checking values, so the Dashboard always shows what the source tab shows.
+and checking values, so the Dashboard always shows what the source screen shows.
 """
 from __future__ import annotations
 
@@ -22,8 +22,7 @@ from portfolio.assets_calc import mwr
 # (with the KOSPI / KOSDAQ breadth and foreign flows, PULSE_CARDS, between
 # Korea and the US), then the dollar, rates, volatility and oil. 8.110 added the
 # dollar index (DXY) and the Korean 3-year yield to the second row. Since
-# 8.116 one strip a country, laid out by ui/dashboard_tab.py _MARKET_ROWS
-# (8.140). The Dow joined in 8.139.
+# 8.116 one strip a country (8.140; the web's Dashboard lays them out). The Dow joined in 8.139.
 MARKET_INDICES = (
     ("KOSPI", "^KS11"),
     ("KOSDAQ", "^KQ11"),
@@ -226,8 +225,8 @@ def yield_curve(rows: list[dict]) -> dict | None:
     only when the data reaches it --,
     "spreads": {"10Y-2Y", "10Y-3M": bp or None}}; None without a curve.
 
-    The row may come from universe_cache.json, which MainWindow hands over
-    while it is being built (code review/codex.md 2026-12-15 P0): any shape
+    The row may come from universe_cache.json, read before the first live
+    load (code review/codex.md 2026-12-15 P0): any shape
     other than a list of maturity names and lists of numbers of that length is
     no curve (the chart waits) or, for a comparison, no line -- never an
     exception."""

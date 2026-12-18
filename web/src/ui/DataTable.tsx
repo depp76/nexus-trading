@@ -1,4 +1,4 @@
-// A read-only data table in the desktop's look (src/ui/common.py setup_table, GroupedHeaderView):
+// A read-only data table in the desktop's look (ported from its ui/common.py setup_table, GroupedHeaderView):
 // a sticky header of one or two rows (column groups over their columns), zebra rows, a sort on a
 // header click (numbers by value, not by text), a row double-click / Enter, and rows that span
 // every column (Trading History's month summary). Plain HTML: the tables here are a few hundred

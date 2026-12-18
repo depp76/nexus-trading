@@ -89,33 +89,21 @@ class TestLayer(unittest.TestCase):
 
 
 class TestLanguage(unittest.TestCase):
-    def tearDown(self):
-        i18n.set_language("ko")
+    """The saved-language functions (load_language, save_language, saved_language)
+    went with the desktop on 2026-12-18; i18n keeps the in-process language only."""
 
-    def test_save_and_load_go_through_the_file(self):
-        self.assertEqual(i18n.saved_language(), "ko")                  # no file: the default
-        i18n.save_language("en")
-        self.assertEqual(_file()["ui/language"], "en")
-        self.assertEqual(i18n.saved_language(), "en")
-        self.assertEqual(i18n.load_language(), "en")
-        self.assertEqual(i18n.tr("닫기", "Close"), "Close")
-
-    def test_a_value_that_is_no_language_is_the_default(self):
-        app_settings.set_value("ui/language", ["en"])
-        self.assertEqual(i18n.saved_language(), "ko")
-
-
-    def test_loading_the_language_loads_no_qt(self):
-        """What the server needs: load_language() before any ui import, without PyQt."""
-        code = ("import sys, i18n; i18n.save_language('en'); print(i18n.load_language()); "
+    def test_i18n_loads_no_qt(self):
+        """What the server needs: i18n without PyQt or the deleted layers."""
+        code = ("import sys, i18n; i18n.set_language('en'); print(i18n.tr('닫기', 'Close')); "
                 "print(sorted({m.split('.')[0] for m in sys.modules} & {'PyQt6', 'ui', 'threads'}))")
         with tempfile.TemporaryDirectory() as tmp:
-            env = child_env(tmp)
-            env["NEXUS_DATA_DIR"] = os.path.join(tmp, "data")          # the child's own app_settings.json
-            out = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=env,
+            out = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=child_env(tmp),
                                  capture_output=True, text=True, check=True)
-            self.assertEqual(out.stdout.strip().splitlines(), ["en", "[]"])
-            self.assertTrue(os.path.isfile(os.path.join(tmp, "data", "app_settings.json")))
+            self.assertEqual(out.stdout.strip().splitlines(), ["Close", "[]"])
+
+    def test_no_saved_language_api(self):
+        for name in ("load_language", "save_language", "saved_language", "_settings"):
+            self.assertFalse(hasattr(i18n, name), name)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import requests
 import logging
 
 from data.cache import (
-    KR_INDEX_ALIASES, PAYLOAD_ERRORS, _KR3Y_CACHE, _KR3Y_LOCK, _NAVER_SESSION, _pdf_is_stale, kr_index_name,
+    now_kst, FeedBreaker, KR_INDEX_ALIASES, PAYLOAD_ERRORS, _KR3Y_CACHE, _KR3Y_LOCK, _NAVER_SESSION, _pdf_is_stale, kr_index_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -29,71 +29,14 @@ _KR3Y_CODE = "KR3YT=RR"
 _KR3Y_PAGE = 60
 _KR3Y_PAGES = 7          # about 420 sessions: the change table's one year and its 52 weeks
 _KR3Y_REFETCH_TTL = timedelta(minutes=30)
-
-
-class FeedBreaker:
-    """Circuit breaker of one Naver feed, as data.quotes' ProviderHealth: after
-    `fails_to_skip` failed calls in a row the feed is put aside for
-    `retry_after` seconds -- calls are answered empty without a request -- and
-    then one call tries it again; a success brings it back. One WARNING line
-    when it is put aside (with the last error) and one when it is back (with the
-    calls skipped meanwhile); the single failures are DEBUG, so a Universe
-    refresh of hundreds of codes cannot flood the log (code review 2026-12-12 P2)."""
-
-    def __init__(self, name: str, fails_to_skip: int = 3, retry_after: float = 600.0):
-        self.name, self.fails_to_skip, self.retry_after = name, fails_to_skip, retry_after
-        self._lock = threading.Lock()
-        self.reset()
-
-    def reset(self) -> None:
-        self.fails, self.retry_at, self.skipped, self.trips = 0, 0.0, 0, 0
-
-    def usable(self) -> bool:
-        """True when a call may go out. Once the pause is over, the first caller
-        claims the retry (the next pause starts now), so only one call probes."""
-        with self._lock:
-            if self.fails < self.fails_to_skip:
-                return True
-            now = time.monotonic()
-            if now >= self.retry_at:
-                self.retry_at = now + self.retry_after
-                return True
-            self.skipped += 1
-            return False
-
-    def aside(self) -> bool:
-        """True while the feed is put aside and its pause is not over. Unlike
-        usable() it claims nothing: a call already under way asks it before
-        its next retry, and stops when other calls have put the feed aside
-        meanwhile (code review/gemini.md 2026-12-12 P1)."""
-        with self._lock:
-            return self.fails >= self.fails_to_skip and time.monotonic() < self.retry_at
-
-    def ok(self) -> None:
-        with self._lock:
-            if self.fails >= self.fails_to_skip:
-                logger.warning("Naver %s feed back; %d calls skipped while it was aside", self.name, self.skipped)
-            self.fails, self.skipped = 0, 0
-
-    def failed(self, error) -> None:
-        with self._lock:
-            self.fails += 1
-            if self.fails < self.fails_to_skip:
-                return
-            self.retry_at = time.monotonic() + self.retry_after
-            if self.fails == self.fails_to_skip:
-                self.trips += 1
-                logger.warning("Naver %s feed failed %d times in a row (last: %s); put aside for %.0f min",
-                               self.name, self.fails, error, self.retry_after / 60)
-            else:
-                logger.warning("Naver %s feed still failing (%s); aside for another %.0f min, %d calls skipped",
-                               self.name, error, self.retry_after / 60, self.skipped)
+# With nothing cached, how long a failed fetch is answered None before the next try.
+_KR3Y_FAIL_BACKOFF = timedelta(seconds=60)
 
 
 # The siseJson daily bars (_fast_kr_history). While aside a KR code gets an empty
 # frame; data.history's own fallbacks (KIS inside kis_history_fallback(), Yahoo for
 # the KR indices) are what they were when Naver gives nothing.
-_DAILY_BREAKER = FeedBreaker("daily-bar")
+_DAILY_BREAKER = FeedBreaker("daily-bar", log=logger)
 _DAILY_BAR_SCHEMA = [("Date", pl.Date), ("Open", pl.Float64), ("High", pl.Float64), ("Low", pl.Float64),
                      ("Close", pl.Float64), ("Volume", pl.Float64)]
 
@@ -108,7 +51,7 @@ def _fast_kr_history(ticker: str, start: str) -> pl.DataFrame:
     probing = _DAILY_BREAKER.fails >= _DAILY_BREAKER.fails_to_skip
     try:
         start_str = start.replace("-", "")
-        end_str = datetime.now().strftime("%Y%m%d")
+        end_str = now_kst(datetime).strftime("%Y%m%d")
         url = f"https://api.finance.naver.com/siseJson.naver?symbol={ticker}&requestType=1&startTime={start_str}&endTime={end_str}&timeframe=day"
         
         res = None
@@ -763,6 +706,12 @@ def _get_kr3y_df():
         cached = _KR3Y_CACHE["df"]
         if cached is not None and not _pdf_is_stale(cached):
             return cached
+        # Nothing cached and the last try failed: wait _KR3Y_FAIL_BACKOFF before the
+        # seven pages again (code review 2026-12-18: every call re-fetched them under
+        # the lock while Naver was down).
+        failed_at = _KR3Y_CACHE.get("failed_at")
+        if cached is None and failed_at is not None and datetime.now() - failed_at < _KR3Y_FAIL_BACKOFF:
+            return None
         # (frame, time) of the last try; it counts only for that same frame object.
         tried = _KR3Y_CACHE.get("tried")
         if (cached is not None and tried is not None and tried[0] is cached
@@ -789,13 +738,16 @@ def _get_kr3y_df():
                 logger.info("KR3Y latest quote failed, daily closes only: %s", e)
             if not rows:
                 logger.warning("KR3Y: Naver gave no rows, keeping cached series")
+                _KR3Y_CACHE["failed_at"] = datetime.now()
                 return cached
             hist = pd.DataFrame({"Close": rows}).rename_axis("Date").sort_index()
             _KR3Y_CACHE["df"] = hist
             _KR3Y_CACHE["tried"] = (hist, datetime.now())
+            _KR3Y_CACHE["failed_at"] = None
             return hist
         except PAYLOAD_ERRORS as e:
             logger.warning("KR3Y fetch failed, keeping cached series: %s", e)
+            _KR3Y_CACHE["failed_at"] = datetime.now()
             return cached
 
 
@@ -810,16 +762,22 @@ def _fetch_index_investor_trend(market: str, days: int = 60) -> list:
         logger.error("Error fetching %s investor trend dates", market, exc_info=True)
         return []
 
-    results = []
+    if not isinstance(price_data, list):
+        # An error body ({"code": ..., "message": ...}) instead of the day list:
+        # iterating it would hand _fetch_day the dict's keys (strings).
+        logger.warning("%s investor trend dates: unexpected reply %s", market, type(price_data).__name__)
+        return []
 
     def _fetch_day(item):
-        date_str = item.get("localTradedAt", "")
-        if not date_str:
-            return None
-        bizdate = date_str.replace("-", "")
-        url_trend = f"https://m.stock.naver.com/api/index/{market}/trend?bizdate={bizdate}"
+        date_str = ""
         try:
-            # Inside the try: one day with an odd closePrice is skipped, not the whole list (M5).
+            # Inside the try: one odd item (not a dict, an odd closePrice) is skipped,
+            # not the whole list (M5).
+            date_str = item.get("localTradedAt", "") or ""
+            if not date_str:
+                return None
+            bizdate = date_str.replace("-", "")
+            url_trend = f"https://m.stock.naver.com/api/index/{market}/trend?bizdate={bizdate}"
             close_price = int(float(str(item.get("closePrice") or "0").replace(",", "")))
             r = _NAVER_SESSION.get(url_trend, timeout=5)
             r.raise_for_status()

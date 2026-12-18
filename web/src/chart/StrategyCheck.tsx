@@ -1,4 +1,4 @@
-// The MA chart's 전략 점검 page (ui/strategy_check_section.py StrategyCheckSection; desktop removal
+// The MA chart's 전략 점검 page (ported from the desktop's ui/strategy_check_section.py StrategyCheckSection; desktop removal
 // stage A, 2026-12-18): pick a strategy variant and see this stock's conditions under it -- verdict,
 // score line and metric cards when the variant has them, the entry conditions (통과 / 미달) and the
 // exit conditions (발생 / 없음), a note. Everything comes from GET /api/universe/check
@@ -7,7 +7,7 @@
 // it: without one the page offers 계산, which starts that run (the same one the Universe shows), and
 // asks again when the "signals" notice says it has ended.
 import { useEffect, useRef, useState } from "react";
-import { api, LoginRequired, type Notice, type StrategyCheckView } from "../api";
+import { api, errorText, LoginRequired, type Notice, type StrategyCheckView } from "../api";
 import { rowBadge, verdictColor } from "./check";
 import "./check.css";
 
@@ -26,6 +26,11 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
   const [asked, setAsked] = useState("");          // the variant whose universe run this page asked for
   const [again, setAgain] = useState(0);           // ask again (a run that was already there: no notice comes)
   const seq = useRef(0);
+  // The variant the server named for a request without one: its answer is already the view, so
+  // taking that variant asks nothing more.
+  const named = useRef<string | null>(null);
+  const [starting, setStarting] = useState(false);    // a 계산 request not answered yet
+  const startingRef = useRef(false);
 
   // A universe run that ended (the notice's version moves): ask again while one was needed.
   const signalsVersion = Number(signals?.version ?? 0);
@@ -33,6 +38,8 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
   const waitingRun = !!view?.needs_run;
 
   useEffect(() => {
+    if (named.current !== null && named.current === variant) { named.current = null; return; }
+    named.current = null;
     const mine = ++seq.current;
     setLoading(true);
     api.strategyCheck(ticker, market, name, variant).then(
@@ -41,20 +48,24 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
         setView(got);
         setError("");
         setLoading(false);
-        if (!variant && got.variant) setVariant(got.variant);
+        if (!variant && got.variant) { named.current = got.variant; setVariant(got.variant); }
       },
       (e) => {
         if (mine !== seq.current) return;
         if (e instanceof LoginRequired) { onLoginRequired(); return; }
-        setError(String(e instanceof Error ? e.message : e));
+        setError(errorText(e));
         setLoading(false);
       },
     );
+    // A newer request or the page gone: this answer is dropped.
+    return () => { if (seq.current === mine) seq.current += 1; };
     // signalsVersion counts only while a universe run is needed (a finished run answers it).
   }, [ticker, market, name, variant, waitingRun ? signalsVersion : 0, again, onLoginRequired]);
 
   const compute = async () => {
-    if (!view) return;
+    if (!view || startingRef.current) return;      // a double click starts one run
+    startingRef.current = true;
+    setStarting(true);
     setAsked(view.variant);
     try {
       const got = await api.runSignals(view.variant);
@@ -65,7 +76,10 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
     } catch (e) {
       if (e instanceof LoginRequired) { onLoginRequired(); return; }
       setAsked("");
-      setError(String(e instanceof Error ? e.message : e));
+      setError(errorText(e));
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
     }
   };
 
@@ -97,7 +111,7 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
               : "이 매매전략은 유니버스 전체 순위가 필요합니다. Trading Universe의 전략 신호 계산 결과를 씁니다."}
           </span>
           <span className="spacer" />
-          <button onClick={() => void compute()} disabled={!!running}
+          <button onClick={() => void compute()} disabled={!!running || starting}
                   title={`Trading Universe의 ${view.markets} 종목 전체로 계산합니다`}>계산</button>
         </div>
       )}

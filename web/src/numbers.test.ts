@@ -1,6 +1,6 @@
 // The desktop's number texts (services/asset_kpis.py fmt_amount / fmt_pct) and the 8.73 color rule.
 import { describe, expect, it } from "vitest";
-import { amountColor, fixed, fmtAmount, fmtPct, namedColor, pctColor, signed, signColor } from "./numbers";
+import { amountColor, amountInput, fixed, fmtAmount, fmtPct, namedColor, pctColor, signed, signColor } from "./numbers";
 import { LOSS, PROFIT } from "./theme";
 
 describe("amounts", () => {
@@ -54,5 +54,13 @@ describe("colors (docs/ui.md 8.73)", () => {
     expect(namedColor("profit")).toBe(PROFIT);
     expect(namedColor("loss")).toBe(LOSS);
     expect(namedColor(null)).toBeUndefined();
+  });
+});
+
+describe("amountInput", () => {
+  it("keeps the decimals an amount has", () => {
+    expect(amountInput(1234567)).toBe("1,234,567");
+    expect(amountInput(1234.5)).toBe("1,234.5");
+    expect(amountInput(-12.25)).toBe("-12.25");
   });
 });

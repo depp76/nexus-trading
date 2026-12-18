@@ -1,7 +1,7 @@
 """Inter-process lock for DART collection (docs/dart_db_plan_2026-11-26.md 6, 11-5).
 
 The lock is a file (``cache/dart/sync.lock`` beside the database, see
-``lock_path_for``) created with O_EXCL and holding the owner's pid and start time. A second collector (app, CLI or scheduler) that
+``lock_path_for``) created with O_EXCL and holding the owner's pid and start time. A second collector (the server's, the CLI) that
 finds it skips its run. A lock whose process is gone, or whose owner has not
 renewed it for ``STALE_AFTER`` seconds, is taken over (plan 8: stale-lock
 recovery). The owner renews it (``refresh``, the ``beat`` time) at most every
@@ -21,7 +21,13 @@ import time
 
 logger = logging.getLogger(__name__)
 
-STALE_AFTER = 2 * 60 * 60   # seconds without a renewal
+# Seconds without a renewal. Two hours until 2026-12-18: a lock left by a crash was
+# trusted that long whenever its pid was alive, and after a reboot the pid may be
+# another process's (code review 2026-12-18). The run beats every BEAT_EVERY at its
+# checks and progress lines (sync._Job), so fifteen times that is room enough; no
+# step between two of them comes near it (a request's back-off is seconds, VACUUM
+# of the ~100 MB file well under a minute).
+STALE_AFTER = 15 * 60
 BEAT_EVERY = 60             # seconds between renewals
 
 

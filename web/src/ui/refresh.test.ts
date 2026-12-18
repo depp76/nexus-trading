@@ -3,7 +3,8 @@ import { refreshState, refreshText } from "./refresh";
 import { toolbarWidth, TOOLBAR_MIN_W } from "./toolbar";
 
 describe("refreshState", () => {
-  const now = new Date("2026-12-18T10:05:00");
+  // The server's times are Korean (+09:00), read so in any browser zone.
+  const now = new Date("2026-12-18T10:05:00+09:00");
   it("failure, waiting, late, ok", () => {
     expect(refreshState("2026-12-18T10:04:00", "timeout", now)[0]).toBe("failed");
     expect(refreshState(null, "", now)[0]).toBe("waiting");

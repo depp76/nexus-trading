@@ -16,6 +16,7 @@ by a {"type": "universe-prefs"} notice (the rows by the "universe" notice as bef
 """
 import asyncio
 import logging
+import re
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -52,11 +53,21 @@ class _Report(BaseModel):
     ticker: str
 
 
-def _ticker(raw: str) -> str:
-    ticker = raw.strip().upper()
-    if not ticker or len(ticker) > 32:
+# What a ticker may hold: KRX codes, Yahoo symbols (BRK-B, BRK.B, ^KS11, KRW=X, CL=F).
+# A path separator or anything else never reaches the data layer, whose caches put the
+# ticker in a file name (Fable review 2026-12-18).
+_TICKER = re.compile(r"[A-Z0-9.^=\-]{1,32}")
+
+
+def check_ticker(ticker: str) -> str:
+    """`ticker` as given when it is a ticker; HTTPException 400 otherwise."""
+    if not _TICKER.fullmatch(ticker or ""):
         raise HTTPException(status_code=400, detail="bad ticker")
     return ticker
+
+
+def _ticker(raw: str) -> str:
+    return check_ticker(raw.strip().upper())
 
 
 def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
@@ -78,7 +89,10 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
         try:
             await asyncio.to_thread(save_added, row.get("market") or body.market, row.get("ticker", ticker))
         except (OSError, ValueError) as e:
+            # Not saved: the row goes again, or the page was told "failed" while every browser
+            # kept seeing it until the next full load (Fable review / gemini.md 2026-12-18).
             logger.warning("Added ticker %s not saved: %s", ticker, e)
+            await asyncio.to_thread(state.remove_ticker, row.get("ticker", ticker))
             raise HTTPException(status_code=500, detail="custom_settings.json could not be saved") from e
         await deps.announce()
         return {"ticker": row.get("ticker", ticker), "name": row.get("name", ticker), "market": row.get("market")}
@@ -89,7 +103,10 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
         deps.require_session(request)
         ticker = _ticker(body.ticker)
         row = state.row(ticker)
-        if row is not None and row.get("is_index"):
+        if row is None:
+            # Only a row of the table: anything else piled up in custom_settings.json `deleted`.
+            raise HTTPException(status_code=404, detail="not in the table")
+        if row.get("is_index"):
             raise HTTPException(status_code=400, detail="an index row is not removed")
         try:
             await asyncio.to_thread(save_deleted, ticker)
@@ -142,7 +159,12 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
         if started == "started":
             await deps.announce()
             deps.background(lambda: signals.run(body.variant))
-            asyncio.ensure_future(watch_progress())
+            # Kept with the app's background tasks, so the shutdown cancels and awaits it as the
+            # Strategy tab's does (Fable review / gemini.md 2026-12-18).
+            progress = asyncio.ensure_future(watch_progress())
+            tasks = request.app.state.background_tasks
+            tasks.add(progress)
+            progress.add_done_callback(tasks.discard)
         return {"status": started}
 
     @app.get("/api/universe/check")

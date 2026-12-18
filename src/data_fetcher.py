@@ -1,7 +1,8 @@
 """data_fetcher.py — Facade module for the data package.
 
-Re-exports the names UI and thread code actually import, so they keep one
-import location while `data/` stays free to move things between its layers.
+Re-exports the names the services and server code actually import (the
+desktop's UI and thread code until 2026-12-18), so they keep one import
+location while `data/` stays free to move things between its layers.
 Data access only: no strategy symbols belong here.
 
 This module is the single re-export list (data/__init__.py holds none), and
@@ -9,7 +10,9 @@ tests patch the real implementation modules (`data.cache`, `data.history`,
 `data.fx`, `data.collectors.*`) rather than names on this facade (roadmap
 6-2a). Trimmed on 2026-09-19 from 79 names (most of them private cache
 internals nobody outside `data/` used) to the ones below; add a name here
-only when a caller outside `data/` needs it.
+only when a caller outside `data/` needs it. The cache internals tests used to
+reach through it (`_USD_KRW_CACHE`, `_HIST_CACHE_STATS`, `_YF_SESSION`) and the
+unused `_to_polars` went on 2026-12-18: tests read them on `data.cache` / `data.frames`.
 """
 
 from data.cache import (
@@ -18,12 +21,7 @@ from data.cache import (
     is_us_market,
     refresh_row_cap,
     refresh_row_per,
-    _USD_KRW_CACHE,       # tests reset the FX session cache through the facade
-    _HIST_CACHE_STATS,    # tests assert the counters are shared with data.cache
-    _YF_SESSION,          # tests patch the Yahoo session's .get
 )
-
-from data.frames import _to_polars
 
 from data.indicators import ATR_PERIOD, ATR_PERIODS, atr_history, atr_key, fetch_historical_changes, session_settled
 
@@ -40,6 +38,7 @@ from data.collectors.yahoo import (
 )
 
 from data.dividend_schedule import get_dividend_schedule, get_dividend_schedule_since
+from data.krx_calendar import get_krx_sessions   # the KIS cash check's cum-dividend days (2026-12-18)
 from data.collectors.kis import (
     disable_kis,
     kis_disabled_reason,

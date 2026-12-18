@@ -56,19 +56,6 @@ class TestUsdKrwColdStart(unittest.TestCase):
             self.assertEqual(fx.get_usd_krw_rate(), 1410.0)     # now a plain cache hit
             self.assertEqual(fetch.call_count, 1)
 
-    def test_rate_for_date_skips_null_closes(self):
-        dcache._USD_KRW_CACHE.update(rate=1300.0, df=_usd_frame([1300.0, 1310.0, None]),
-                                     fetched_at=datetime.now())
-        with patch("data.fx._hist_df_is_stale", return_value=False):
-            self.assertEqual(fx.get_usd_krw_rate_for_date("2026-11-04"), 1310.0)
-
-
-class TestIndexCloseForDate(unittest.TestCase):
-    def test_null_close_is_skipped(self):
-        df = _usd_frame([2500.0, None])
-        with patch.object(market, "get_historical_data", return_value=df):
-            self.assertEqual(market.get_index_close_for_date("KS11", "2026-11-03"), 2500.0)
-
 
 # ── H1: investor flows ───────────────────────────────────────────────────────
 
@@ -258,9 +245,16 @@ class TestYahooCrumb(unittest.TestCase):
         with patch.object(dcache._YF_SESSION, "get", side_effect=replies), \
                 self.assertLogs("data.cache", level="INFO"):
             self.assertEqual(dcache._get_yf_crumb(), "")
-        self.assertIsNone(dcache._YF_CRUMB)            # the next call tries again
+        self.assertIsNone(dcache._YF_CRUMB)
+        # Within _YF_CRUMB_RETRY_S the failure is remembered (code review 2026-12-18) ...
+        with patch.object(dcache._YF_SESSION, "get") as get:
+            self.assertEqual(dcache._get_yf_crumb(), "")
+            get.assert_not_called()
+        # ... after it the next call tries again.
+        dcache._YF_CRUMB_FAILED_AT -= dcache._YF_CRUMB_RETRY_S
         with patch.object(dcache._YF_SESSION, "get", side_effect=[self._reply(), self._reply("abcDEF12.x")]):
             self.assertEqual(dcache._get_yf_crumb(), "abcDEF12.x")
+        self.assertIsNone(dcache._YF_CRUMB_FAILED_AT)
 
     def test_html_body_is_not_taken_for_a_crumb(self):
         with patch.object(dcache._YF_SESSION, "get", side_effect=[self._reply(), self._reply("<html>oops</html>")]), \
@@ -314,7 +308,7 @@ class TestCd91(unittest.TestCase):
     def test_covered_range_is_not_fetched_again(self):
         with open(rates.CD91_CACHE_FILE, "w", encoding="utf-8") as f:
             json.dump({"2026-01-16": 3.0, "2026-11-19": 3.2}, f)
-        with patch.dict(os.environ, {"ECOS_API_KEY": "k"}), patch.object(rates.requests, "get") as get:
+        with patch.dict(os.environ, {"ECOS_API_KEY": "k"}), patch.object(rates._HTTP_SESSION, "get") as get:
             df = rates.get_cd91_series("2026-01-15", "2026-11-20")
         get.assert_not_called()
         self.assertEqual(df.height, 2)
@@ -323,7 +317,7 @@ class TestCd91(unittest.TestCase):
         secret = "SECRET123KEY"
         err = requests.ConnectionError(f"Max retries exceeded with url: /api/StatisticSearch/{secret}/json/kr")
         with patch.dict(os.environ, {"ECOS_API_KEY": secret}), \
-                patch.object(rates.requests, "get", side_effect=err), \
+                patch.object(rates._HTTP_SESSION, "get", side_effect=err), \
                 self.assertLogs("data.rates", level="WARNING") as logs:
             rates.get_cd91_series("2024-01-01", "2024-01-31")
         text = "\n".join(logs.output) + "".join(str(r.exc_info) for r in logs.records)

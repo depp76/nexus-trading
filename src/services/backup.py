@@ -34,9 +34,11 @@ import datetime as _dt
 import gzip
 import logging
 import os
+import re
 import shutil
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 import paths
 from paths import ARCHIVE_DIR, CUSTOM_SETTINGS_FILE, DATA_DIR, DB_FILE
@@ -74,12 +76,26 @@ class BackupResult:
     files: tuple            # base names copied
 
 
+def _stamped(name: str, prefix: str, suffix: str = "") -> bool:
+    """`name` is exactly prefix + a valid YYYYMMDD_HHMMSS + suffix, as the backups name
+    themselves: a folder or file somebody named by hand with the same prefix
+    (auto_0_manual, dart_0_manual.db.gz) is never pruned (code review/codex.md 2026-12-18 P0)."""
+    m = re.fullmatch(re.escape(prefix) + r"(\d{8}_\d{6})" + re.escape(suffix), name)
+    if not m:
+        return False
+    try:
+        _dt.datetime.strptime(m.group(1), _STAMP)
+    except ValueError:
+        return False
+    return True
+
+
 def _auto_dirs(archive_dir: str) -> list:
-    """The archive's auto_* folder names, oldest first (the names sort by time)."""
+    """The archive's auto_<timestamp> folder names, oldest first (the names sort by time)."""
     if not os.path.isdir(archive_dir):
         return []
     return sorted(d for d in os.listdir(archive_dir)
-                  if d.startswith(AUTO_PREFIX) and os.path.isdir(os.path.join(archive_dir, d)))
+                  if _stamped(d, AUTO_PREFIX) and os.path.isdir(os.path.join(archive_dir, d)))
 
 
 def prune_old_backups(keep: int = AUTO_BACKUP_MAX_KEEP, archive_dir: str | None = None) -> None:
@@ -91,7 +107,7 @@ def prune_old_backups(keep: int = AUTO_BACKUP_MAX_KEEP, archive_dir: str | None 
     auto_dirs = _auto_dirs(archive_dir)
     excess = len(auto_dirs) - max(int(keep), 1)
     stale = [d for d in os.listdir(archive_dir)
-             if d.startswith(TMP_PREFIX) and os.path.isdir(os.path.join(archive_dir, d))]
+             if _stamped(d, TMP_PREFIX) and os.path.isdir(os.path.join(archive_dir, d))]
     for old_dir in auto_dirs[:max(excess, 0)] + stale:
         try:
             shutil.rmtree(os.path.join(archive_dir, old_dir))
@@ -154,8 +170,7 @@ def _dart_files(archive_dir: str) -> list:
     if not os.path.isdir(archive_dir):
         return []
     return sorted(f for f in os.listdir(archive_dir)
-                  if f.startswith(DART_PREFIX) and f.endswith(DART_SUFFIX)
-                  and os.path.isfile(os.path.join(archive_dir, f)))
+                  if _stamped(f, DART_PREFIX, DART_SUFFIX) and os.path.isfile(os.path.join(archive_dir, f)))
 
 
 def last_dart_backup_time(archive_dir: str | None = None) -> _dt.datetime | None:
@@ -174,7 +189,8 @@ def prune_dart_backups(keep: int = DART_BACKUP_KEEP, archive_dir: str | None = N
     if not os.path.isdir(archive_dir):
         return
     files = _dart_files(archive_dir)
-    stale = [f for f in os.listdir(archive_dir) if f.startswith(DART_TMP_PREFIX)]
+    stale = [f for f in os.listdir(archive_dir)
+             if _stamped(f, DART_TMP_PREFIX, ".db") or _stamped(f, DART_TMP_PREFIX, ".db.gz")]
     for name in files[:max(len(files) - max(int(keep), 1), 0)] + stale:
         try:
             os.remove(os.path.join(archive_dir, name))
@@ -206,11 +222,16 @@ def run_dart_backup(now: _dt.datetime | None = None, keep: int = DART_BACKUP_KEE
     tmp_gz = tmp_db + ".gz"
     dest = os.path.join(ARCHIVE_DIR, f"{DART_PREFIX}{stamp}{DART_SUFFIX}")
     try:
-        src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+        # A file: URI from the path, not "file:" + the path: a '#' or '?' in a folder name
+        # cut the path short and dropped mode=ro, so a new empty database was opened
+        # elsewhere and backed up as if it were dart.db (code review/codex.md 2026-12-18 P0).
+        src = sqlite3.connect(Path(src_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
             out = sqlite3.connect(tmp_db)
             try:
-                src.backup(out)
+                # In steps, so the collector's writes are not held off for the whole copy.
+                src.backup(out, pages=1024, sleep=0.01)
+                _check_copy(src, out)
             finally:
                 out.close()
         finally:
@@ -228,6 +249,19 @@ def run_dart_backup(now: _dt.datetime | None = None, keep: int = DART_BACKUP_KEE
     prune_dart_backups(keep)
     logger.info("dart.db backup completed: %s (%.1f MB)", os.path.basename(dest), os.path.getsize(dest) / 1e6)
     return dest
+
+
+def _check_copy(src: sqlite3.Connection, out: sqlite3.Connection) -> None:
+    """The copy has the source's tables: a copy that is not the database it should be (an
+    empty one, a cut path) is no backup, and the older copies are kept (code review/codex.md
+    2026-12-18 P0). Row counts are not compared -- the collector may commit between the copy
+    and the count. Raises sqlite3.DatabaseError."""
+    names_sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    names = [r[0] for r in src.execute(names_sql)]
+    if not names:
+        raise sqlite3.DatabaseError("dart.db backup: the source has no tables")
+    if [r[0] for r in out.execute(names_sql)] != names:
+        raise sqlite3.DatabaseError("dart.db backup: the copy's tables differ from the source's")
 
 
 class DailyBackup:

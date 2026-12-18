@@ -2,7 +2,7 @@
 data.cache helpers (is_kr_code, start_date), roadmap 6-3b.
 """
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import polars as pl
 
@@ -154,7 +154,10 @@ class TestUsSessionAfterKstMidnight(unittest.TestCase):
         p = patch("data.indicators.datetime")
         mdt = p.start()
         self.addCleanup(p.stop)
-        mdt.now.side_effect = lambda tz=None: self.NEW_YORK.replace(tzinfo=tz) if tz else self.KST
+        # One instant on every clock asked: the Korean one (data.cache.now_kst asks with a
+        # KST zone since 2026-12-18; naive is the KST machine's local time) and New York's.
+        instant = self.KST.replace(tzinfo=timezone(timedelta(hours=9)))
+        mdt.now.side_effect = lambda tz=None: instant.astimezone(tz) if tz else self.KST
 
     def test_us_partial_bar_is_the_live_session(self):
         df = _history_ending(date(2026, 9, 28))          # ends with Monday's partial bar

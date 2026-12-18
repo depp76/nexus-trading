@@ -28,7 +28,7 @@ import polars as pl
 from paths import FLOWS_CACHE_DIR
 from data.collectors import kis
 from data.collectors.naver import _fetch_index_investor_trend, _fetch_investor_trend_naver, fetch_investor_trend_paged
-from data.cache import kr_index_name, load_json_cache, save_json_cache
+from data.cache import kr_index_name, load_json_cache, now_kst, save_json_cache
 from data.krx_calendar import get_krx_sessions
 
 logger = logging.getLogger(__name__)
@@ -93,6 +93,7 @@ def _business_days_between(a: date, b: date) -> int:
 # asked of the calendar again after _SESSION_RETRY_SEC.
 _SESSION_MEMO: dict = {}
 _SESSION_RETRY_SEC = 600.0
+_SESSION_MEMO_DAYS = 7            # older `today` keys are dropped on insert (a 24/7 server)
 _SESSION_LOOKBACK_DAYS = 20       # longer than any KRX holiday run (Chuseok + a weekend)
 # ticker -> (last expected session, time.monotonic()) of a fetch that answered
 # but had no row for that session (a halted stock): not asked again for that
@@ -119,6 +120,8 @@ def _last_expected_session(today: date) -> date:
     else:
         if sessions:
             day, known = sessions[-1], True
+    for old in [d for d in list(_SESSION_MEMO) if abs((today - d).days) > _SESSION_MEMO_DAYS]:
+        _SESSION_MEMO.pop(old, None)
     _SESSION_MEMO[today] = (day, known, time.monotonic())
     return day
 
@@ -162,7 +165,7 @@ def get_investor_flows(ticker: str, start: str, today: date | None = None) -> pl
     already covers that range and fetched (and cached) otherwise."""
     ticker = str(ticker).zfill(6)
     start_d = _parse_date(start) or date(2000, 1, 1)
-    today = today or date.today()
+    today = today or now_kst().date()
     last_needed = _last_expected_session(today)
 
     with _CACHE_LOCK:

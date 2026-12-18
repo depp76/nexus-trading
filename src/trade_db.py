@@ -24,8 +24,10 @@ trades
   created_at   TEXT               – ISO-8601 timestamp
   updated_at   TEXT               – ISO-8601 timestamp
 
-asset_records  (Total Assets tab's weekly snapshots; was trading_record.json,
-                imported once by _migrate_asset_records_json)
+asset_records  (the weekly totals typed into Total Assets until 2026-12-02; kept as
+                data, no code reads or writes it since 2026-12-18 -- the one-time
+                import from trading_record.json, done and recorded in `migrations`,
+                went with it)
   date         TEXT     PRIMARY KEY – YYYY-MM-DD (a Friday)
   total        REAL     NOT NULL    – total assets in KRW
   manual       INTEGER  DEFAULT 1   – 1 = typed by the user, 0 = auto-filled from the live total
@@ -41,7 +43,7 @@ kis_pending  (KIS sells a KIS 조회 skipped for lack of open quantity; 2026-11-
   order_date   TEXT               – YYYY-MM-DD, keeps the next query from starting later
   noted_at     TEXT
 
-cash_flows  (the Cash Flow tab's ledger, docs/ui.md 8.39; 2026-12-02)
+cash_flows  (the 입출금 장부 ledger, docs/ui.md 8.39; 2026-12-02)
   id           INTEGER  PRIMARY KEY AUTOINCREMENT
   date         TEXT     NOT NULL  – YYYY-MM-DD
   kind         TEXT     NOT NULL  – one of CASH_FLOW_KINDS
@@ -53,35 +55,65 @@ cash_flows  (the Cash Flow tab's ledger, docs/ui.md 8.39; 2026-12-02)
   ext_key      TEXT     UNIQUE    – an imported row's key, so a re-import adds nothing
   created_at   TEXT
 
-migrations  (one row per completed one-time JSON import)
-  name         TEXT     PRIMARY KEY – "asset_records_json"
+trade_splits  (a lot's split factor as the KIS balance settled it, docs/ui.md 8.58)
+  orig_key     TEXT     PRIMARY KEY – the lot (trades.orig_key)
+  factor       REAL     NOT NULL    – recorded shares x factor = current shares
+  source       TEXT               – "kis"
+  checked_at   TEXT
+
+weekly_snapshots  (Total Asset's closed weeks, docs/ui.md 8.59; 2026-12-04)
+  week         TEXT     PRIMARY KEY – "2026-W49"
+  date, total, principal, withdrawal, securities, stocks, cash, cma, cum_pl, twr
+                                   – the weekly row as it was when the week ended
+  saved_at     TEXT     NOT NULL
+  accrued      REAL               – the deposit interest accrued in the total (NULL before 2026-12-12)
+
+trade_requests  (the web's 거래 추가 requests already saved; 2026-12-17)
+  request_id   TEXT     PRIMARY KEY
+  orig_key     TEXT     NOT NULL  – the trade that request saved
+  created_at   TEXT
+
+ledger_requests  (the web's 입출금 추가 requests already saved; 2026-12-18)
+  request_id   TEXT     PRIMARY KEY
+  cash_flow_id INTEGER  NOT NULL  – the cash_flows row that request saved (or found by its ext_key)
+  content      TEXT     NOT NULL  – the checked row as JSON, to tell a repeat from a different row
+  created_at   TEXT
+
+migrations  (one row per completed one-time import)
+  name         TEXT     PRIMARY KEY – "asset_records_json" (trading_record.json, 2026-09-19)
   done_at      TEXT
+
+Every function opens its own connection (`_open`) and closes it, so no connection is
+shared between threads; the web server calls these from worker threads.
 """
 
 import sqlite3
 import json
 import math
-import os
 import logging
 import datetime as _dt
 from contextlib import contextmanager
 
-from paths import DB_FILE, TRADING_RECORD_FILE
+from paths import DB_FILE
 
 logger = logging.getLogger(__name__)
 
-# Module-level aliases kept as plain names so tests (TempDBMixin) can swap them
-# for temp files without touching paths.py.
+# A module-level alias kept as a plain name so tests (TempDBMixin) can swap it
+# for a temp file without touching paths.py.
 _DB_FILE        = DB_FILE
-_ASSET_JSON     = TRADING_RECORD_FILE
+
+# Seconds a connection waits for another writer's lock before "database is locked".
+_BUSY_TIMEOUT_S = 15
 
 
 # ── Connection helper ──────────────────────────────────────────────────────────
 
 def _connect() -> sqlite3.Connection:
     """Return a connection with row_factory set. WAL mode is a persistent
-    property of the database file, set once by init_db() (review_agy M2)."""
-    conn = sqlite3.connect(_DB_FILE, check_same_thread=False)
+    property of the database file, set once by init_db() (review_agy M2).
+    A connection lives for one call (`_open`) in the thread that made it, so
+    sqlite3's same-thread check stays on."""
+    conn = sqlite3.connect(_DB_FILE, timeout=_BUSY_TIMEOUT_S)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -96,6 +128,21 @@ def _open():
         yield conn
     finally:
         conn.close()
+
+
+@contextmanager
+def _immediate(conn: sqlite3.Connection):
+    """One write transaction that takes the database's write lock at its start
+    (BEGIN IMMEDIATE), so a read-then-write inside it cannot interleave with
+    another connection's; committed at the end, rolled back on an error."""
+    conn.isolation_level = None          # the BEGIN below is ours, not the module's implicit one
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
 
 
 # ── Schema initialisation ──────────────────────────────────────────────────────
@@ -225,101 +272,28 @@ def init_db() -> None:
                 created_at  TEXT DEFAULT (datetime('now','localtime'))
             )
         """)
+        # The web's 입출금 추가 requests already saved (2026-12-18, the ledger's
+        # counterpart of trade_requests): a row sent again after a lost answer finds
+        # its ledger row here. Written with the row in one transaction.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ledger_requests (
+                request_id    TEXT PRIMARY KEY,
+                cash_flow_id  INTEGER NOT NULL,
+                content       TEXT NOT NULL,
+                created_at    TEXT DEFAULT (datetime('now','localtime'))
+            )
+        """)
         # accrued (code review 2026-12-12): the deposit interest in the row's
         # total. NULL in a snapshot saved before the column existed
         # (assets_calc.snapshot_differs handles both).
         _add_column(conn, "weekly_snapshots", "accrued", "REAL")
         conn.commit()
-        # Total Assets snapshots (trading_record.json), once
-        _migrate_asset_records_json(conn)
 
 
 def _add_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
     """Add `column` to a table created before it existed; nothing when it is there."""
     if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-
-
-# ── Total Assets snapshots (asset_records) ────────────────────────────────────
-
-def _migration_done(conn: sqlite3.Connection, name: str) -> bool:
-    return conn.execute("SELECT 1 FROM migrations WHERE name = ?", (name,)).fetchone() is not None
-
-
-def _mark_migration_done(conn: sqlite3.Connection, name: str) -> None:
-    """Record `name` as done; the caller commits, so the mark lands in the
-    same transaction as the rows it imported."""
-    conn.execute("INSERT OR IGNORE INTO migrations (name) VALUES (?)", (name,))
-
-
-_ASSET_MIGRATION = "asset_records_json"
-
-
-def _migrate_asset_records_json(conn: sqlite3.Connection) -> None:
-    """One-time import of trading_record.json into asset_records. Recorded in
-    `migrations`, so a JSON left on disk is never re-applied, not even after
-    the user deletes every snapshot. A table that already has rows from
-    before the `migrations` table existed counts as migrated."""
-    if _migration_done(conn, _ASSET_MIGRATION):
-        return
-    if conn.execute("SELECT COUNT(*) FROM asset_records").fetchone()[0]:
-        _mark_migration_done(conn, _ASSET_MIGRATION)
-        conn.commit()
-        return
-    if not os.path.exists(_ASSET_JSON):
-        return
-    try:
-        with open(_ASSET_JSON, encoding="utf-8") as f:
-            records = json.load(f)
-    except (OSError, ValueError) as e:
-        logger.warning("[trade_db] Could not read %s: %s", _ASSET_JSON, e)
-        return
-    if not isinstance(records, list):
-        return
-    rows = []
-    for r in records:
-        if not isinstance(r, dict) or r.get("date") is None or r.get("total") is None:
-            continue
-        # One bad row is skipped, not allowed to stop the app's start (review_agy M2).
-        try:
-            total = float(r["total"])
-        except (TypeError, ValueError):
-            total = float("nan")
-        if not math.isfinite(total):
-            logger.warning("[trade_db] Skipped asset snapshot %r: total %r is not a finite number",
-                           r.get("date"), r.get("total"))
-            continue
-        rows.append((r["date"], total, 1 if r.get("manual", True) else 0))
-    conn.executemany("INSERT OR IGNORE INTO asset_records (date, total, manual) VALUES (?, ?, ?)", rows)
-    _mark_migration_done(conn, _ASSET_MIGRATION)
-    conn.commit()
-    logger.info("[trade_db] Imported %d asset snapshot(s) from %s", len(rows), os.path.basename(_ASSET_JSON))
-
-
-def load_asset_records() -> list[dict]:
-    """All weekly snapshots, oldest first: [{"date", "total", "manual"}, ...]."""
-    with _open() as conn:
-        rows = conn.execute("SELECT date, total, manual FROM asset_records ORDER BY date").fetchall()
-        return [{"date": r["date"], "total": float(r["total"]), "manual": bool(r["manual"])} for r in rows]
-
-
-def save_asset_records(records: list[dict]) -> None:
-    """Replace the whole asset_records table with `records` in one transaction.
-    The Total Assets tab edits an in-memory list (a few hundred rows at most)
-    and saves it as a unit, the same way it saved the JSON file. A non-finite
-    total raises ValueError before anything is deleted (review_codex.md #6)."""
-    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    rows = [(r["date"], float(r["total"]), 1 if r.get("manual", True) else 0, now, now) for r in records]
-    bad = [row[0] for row in rows if not math.isfinite(row[1])]
-    if bad:
-        raise ValueError(f"asset total must be a finite number: {bad}")
-    with _open() as conn:
-        with conn:
-            conn.execute("DELETE FROM asset_records")
-            conn.executemany(
-                "INSERT INTO asset_records (date, total, manual, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                rows,
-            )
 
 
 # ── Cash-flow ledger (cash_flows; docs/ui.md 8.39) ───────────────────────────
@@ -376,7 +350,42 @@ def add_cash_flows(rows: list[dict]) -> int:
 
 class CashFlowConflict(LookupError):
     """A ledger row is gone or no longer holds what the editor read (another window
-    changed it first); nothing was written."""
+    changed it first), or a request id already saved a different row; nothing was
+    written."""
+
+
+def add_cash_flow_once(row: dict, request_id: str) -> tuple[int, bool]:
+    """Save one ledger row for the web's 입출금 추가 request `request_id` and remember
+    the request, in one transaction (the ledger's add_trade_once: a row sent again
+    after a lost answer was saved twice). Returns (cash_flows id, saved now).
+
+    The same request_id with the same row saves nothing and returns the row it
+    saved; with a different row it raises CashFlowConflict. Different request ids
+    may save equal rows (two real deposits of one amount on one day). A row whose
+    ext_key is already in the ledger is not added again: that row's id is returned
+    with False. The row is checked like add_cash_flows' (ValueError)."""
+    if not request_id:
+        raise ValueError("request_id is required")
+    values = _check_cash_flow(row)
+    content = json.dumps(values, ensure_ascii=False)
+    with _open() as conn, _immediate(conn):
+        got = conn.execute("SELECT cash_flow_id, content FROM ledger_requests WHERE request_id = ?",
+                           (request_id,)).fetchone()
+        if got is not None:
+            if got["content"] != content:
+                raise CashFlowConflict(f"request {request_id!r} already saved a different ledger row")
+            return int(got["cash_flow_id"]), False
+        cur = conn.execute(
+            f"INSERT OR IGNORE INTO cash_flows ({', '.join(_CASH_FLOW_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            values)
+        if cur.rowcount == 1:
+            row_id, created = int(cur.lastrowid), True
+        else:                                   # its ext_key is in the ledger already
+            row_id = int(conn.execute("SELECT id FROM cash_flows WHERE ext_key = ?", (values[-1],)).fetchone()[0])
+            created = False
+        conn.execute("INSERT INTO ledger_requests (request_id, cash_flow_id, content) VALUES (?, ?, ?)",
+                     (request_id, row_id, content))
+    return row_id, created
 
 
 # A row as an editor read it: the editable fields compared, NULL name / memo as "".
@@ -409,12 +418,6 @@ def update_cash_flow(row_id: int, row: dict, expected: dict | None = None) -> No
         with conn:
             if conn.execute(sql, (date, kind, amount, name, memo, *args)).rowcount != 1:
                 raise CashFlowConflict(f"cash flow {row_id} is gone or was changed")
-
-
-def delete_cash_flow(row_id: int) -> bool:
-    with _open() as conn:
-        with conn:
-            return conn.execute("DELETE FROM cash_flows WHERE id = ?", (row_id,)).rowcount > 0
 
 
 def delete_cash_flows(row_ids, expected: list[dict] | None = None) -> int:
@@ -528,15 +531,32 @@ def _insert_with_generated_key(conn, base_key: str, values_tail: tuple) -> str:
     raise sqlite3.IntegrityError(f"no free orig_key for {base_key!r} after {_MAX_KEY_SUFFIX} tries")
 
 
+def _trade_date(record: dict, field: str, required: bool) -> str:
+    """`record[field]` as YYYY-MM-DD ("" for an empty optional one); ValueError
+    otherwise. The trades are ordered and compared by these as text, like the
+    ledger's dates (_check_cash_flow); "2026.01.05" and "2026/01/05" are read too."""
+    raw = record.get(field)
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        if required:
+            raise ValueError(f"trade without {field}: {record.get('orig_key')!r}")
+        return ""
+    try:
+        return _dt.date.fromisoformat(text.replace(".", "-").replace("/", "-")).isoformat()
+    except ValueError:
+        raise ValueError(f"trade {field} must be YYYY-MM-DD: {raw!r}") from None
+
+
 def _values_tail(record: dict, now: str) -> tuple:
     """The trade columns after orig_key, validated: company and buy_date are
-    required (NOT NULL) and every number must be finite -- inf/NaN would
-    poison every P/L sum, and SQLite stores NaN as NULL (review_codex.md #6/#7).
-    Raises ValueError."""
-    co = record.get("company", "")
-    buy_date = record.get("buy_date", "")
-    if co is None or buy_date is None:
-        raise ValueError(f"trade without company/buy_date: {record.get('orig_key')!r}")
+    required (NOT NULL, not empty), the dates are stored as YYYY-MM-DD, and every
+    number must be finite -- inf/NaN would poison every P/L sum, and SQLite
+    stores NaN as NULL (review_codex.md #6/#7). Raises ValueError."""
+    co = record.get("company")
+    if co is None or not str(co).strip():
+        raise ValueError(f"trade without company: {record.get('orig_key')!r}")
+    buy_date = _trade_date(record, "buy_date", required=True)
+    sell_date = _trade_date(record, "sell_date", required=False)
 
     def num(field):
         v = float(record.get(field, 0) or 0)
@@ -548,7 +568,7 @@ def _values_tail(record: dict, now: str) -> tuple:
         co, record.get("market", ""), record.get("ticker", ""),
         buy_date, num("buy_price"),
         num("qty"), num("buy_amount"),
-        record.get("sell_date", "") or "", num("sell_price"),
+        sell_date, num("sell_price"),
         num("sell_qty"), num("sell_amount"),
         now, now,
     )
@@ -585,13 +605,15 @@ def add_trade_once(record: dict, request_id: str) -> tuple[str, bool]:
     now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     values_tail = _values_tail(record, now)
     co, buy_date, qty = values_tail[0], values_tail[3], values_tail[5]
-    with _open() as conn:
-        with conn:
-            got = conn.execute("SELECT orig_key FROM trade_requests WHERE request_id = ?", (request_id,)).fetchone()
-            if got is not None:
-                return got["orig_key"], False
-            key = _insert_with_generated_key(conn, f"{co}_{buy_date}_{qty}", values_tail)
-            conn.execute("INSERT INTO trade_requests (request_id, orig_key) VALUES (?, ?)", (request_id, key))
+    # BEGIN IMMEDIATE: the lookup and the INSERTs hold the write lock together, so a
+    # second connection with the same request_id waits and then finds this one's row
+    # (code review 2026-12-18: a deferred transaction let both pass the SELECT).
+    with _open() as conn, _immediate(conn):
+        got = conn.execute("SELECT orig_key FROM trade_requests WHERE request_id = ?", (request_id,)).fetchone()
+        if got is not None:
+            return got["orig_key"], False
+        key = _insert_with_generated_key(conn, f"{co}_{buy_date}_{qty}", values_tail)
+        conn.execute("INSERT INTO trade_requests (request_id, orig_key) VALUES (?, ?)", (request_id, key))
     record["orig_key"] = key
     return key, True
 
@@ -769,11 +791,12 @@ def backup_to(dest_path: str) -> None:
     """Write a consistent copy of portfolio.db to dest_path with SQLite's
     online backup API. Unlike a file copy after checkpoint_wal(), this
     includes every committed WAL frame and takes the locks itself, so it is
-    safe while the app is running (AutoBackupThread uses it at startup).
+    safe while the server is running (services/backup.py run_backup, the
+    server's daily backup).
 
     Copies in 100-page chunks with a short sleep between them (rather than
-    the whole DB in one shot) so a concurrent write from the main/UI thread
-    gets a chance to run between chunks instead of hitting "database is
+    the whole DB in one shot) so a concurrent write from a server worker
+    thread gets a chance to run between chunks instead of hitting "database is
     locked" (review_agy.md #6)."""
     src = _connect()
     try:

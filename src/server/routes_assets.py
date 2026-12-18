@@ -6,7 +6,8 @@
 - POST /api/assets/snapshots {weeks, token}   마감 갱신: the closed weeks that differ take the current values
                                     (409 when they changed since the page showed them: token = diffs_token)
 - GET  /api/ledger[?details=1]      the 입출금 장부 (details: with the KIS dividend schedules)
-- POST /api/ledger {date, kind, amount, name, memo}      add an entry (source "manual")
+- POST /api/ledger {date, kind, amount, name, memo, request_id?}   add an entry (source "manual"); one
+                                    request_id is saved once, 409 when it comes back with other values
 - PUT  /api/ledger/{id} {..., read}   replace an entry's editable fields; 409 when the row no longer
                                     holds `read` (what the editor showed) or is gone
 - POST /api/ledger/delete {ids, read}   delete entries, all or none; 409 as above
@@ -24,7 +25,7 @@ import sqlite3
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr
 
 import trade_db
 from server.deps import Deps
@@ -51,6 +52,12 @@ class _Read(BaseModel):
     amount: StrictFloat | StrictInt
     name: str = ""
     memo: str = ""
+
+
+class _New(_Entry):
+    # One id per save intent of the page (a retry after a lost answer reuses it): the entry
+    # is saved once (Fable review / code review/codex.md 2026-12-18 P0). None: saved as before.
+    request_id: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class _Edit(_Entry):
@@ -118,6 +125,8 @@ def register(app: FastAPI, deps: Deps) -> None:
             raise HTTPException(status_code=409, detail="the closed weeks changed: look again") from None
         except sqlite3.Error as e:
             raise _db_error(e) from None
+        if assets.rerun_pending():        # a ledger change asked for one meanwhile
+            deps.background(assets.refresh)
         await deps.announce()
         return {"ok": True, "saved": n}
 
@@ -130,11 +139,18 @@ def register(app: FastAPI, deps: Deps) -> None:
             raise _db_error(e) from None
 
     @app.post("/api/ledger")
-    async def add_entry(request: Request, body: _Entry):
+    async def add_entry(request: Request, body: _New):
         deps.require_session(request)
         row = dict(checked_entry(body), source="manual")
+
+        def write():
+            if body.request_id:
+                return trade_db.add_cash_flow_once(row, body.request_id)
+            return trade_db.add_cash_flows([row])
         try:
-            await asyncio.to_thread(trade_db.add_cash_flows, [row])
+            await asyncio.to_thread(assets.ledger_write, write)
+        except trade_db.CashFlowConflict:
+            raise HTTPException(status_code=409, detail="this request was saved with other values") from None
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
         except sqlite3.Error as e:
@@ -148,7 +164,7 @@ def register(app: FastAPI, deps: Deps) -> None:
         row = checked_entry(body)
         read = body.read.model_dump() if body.read else None
         try:
-            await asyncio.to_thread(trade_db.update_cash_flow, row_id, row, read)
+            await asyncio.to_thread(assets.ledger_write, lambda: trade_db.update_cash_flow(row_id, row, read))
         except trade_db.CashFlowConflict:
             raise HTTPException(status_code=409, detail="the entry was changed or deleted meanwhile") from None
         except ValueError as e:
@@ -163,7 +179,8 @@ def register(app: FastAPI, deps: Deps) -> None:
         deps.require_session(request)
         try:
             read = [r.model_dump() for r in body.read] if body.read is not None else None
-            n = await asyncio.to_thread(trade_db.delete_cash_flows, body.ids, read)     # one transaction: all or none
+            n = await asyncio.to_thread(assets.ledger_write,     # one transaction: all or none
+                                        lambda: trade_db.delete_cash_flows(body.ids, read))
         except trade_db.CashFlowConflict:
             raise HTTPException(status_code=409, detail="an entry was changed or deleted meanwhile") from None
         except ValueError as e:
@@ -180,7 +197,7 @@ def register(app: FastAPI, deps: Deps) -> None:
 
     @app.post("/api/cash-check/run")
     async def cash_check_run(request: Request):
-        """The check on its own (the desktop runs it after a KIS 조회 only): the
+        """The check on its own (the desktop ran it after a KIS 조회 only): the
         balances are read from KIS, the dividends looked up for the stocks the
         trades hold or sold since KIS_START."""
         deps.require_session(request)

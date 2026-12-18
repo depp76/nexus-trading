@@ -1,8 +1,9 @@
 """The one DART collection entry point (docs/dart_db_plan_2026-11-26.md 6, 11, 12).
 
-``run_sync(mode, trigger, ...)`` is called by the CLI (``tools/dart_sync.py``),
-later by the app's thread and a scheduler; they differ only in how they start
-it. No Qt here: progress goes to ``on_progress(done, total, msg)`` and a stop
+``run_sync(mode, trigger, ...)`` is called by the CLI (``tools/dart_sync.py``)
+and the web server's collector (``services/dart_sync.py`` from ``server/dart_state.py``,
+on with ``NEXUS_DART_SYNC=1``; the desktop app's thread until 2026-12-18); they
+differ only in how they start it. Progress goes to ``on_progress(done, total, msg)`` and a stop
 request comes from ``cancel`` (a callable or a ``threading.Event``), checked at
 every report / list-window boundary.
 
@@ -123,13 +124,14 @@ def _parse_kst(text: str | None) -> _dt.datetime | None:
 
 def is_due(last_run: str | None, last_status: str | None, now: _dt.datetime, at_start: bool,
            last_error: str | None = None) -> bool:
-    """Plan 11-2. At app start: run unless a run already finished after today's
+    """Plan 11-2. At the collector's start (the server's; the desktop app's
+    until 2026-12-18): run unless a run already finished after today's
     19:00 KST. On the 30-minute check: run only after 19:00, and only if no run
     finished after 19:00 today.
 
     A run that failed, or that stopped because it was cancelled / its process
-    ended (the app was closed mid-collection), does not count as tonight's run:
-    reopening the app resumes it (plan 11-6; review_agy M2). A run stopped by
+    ended (the server stopped mid-collection), does not count as tonight's run:
+    the next start resumes it (plan 11-6; review_agy M2). A run stopped by
     the daily limit or a run budget does count -- there is nothing left to
     spend today."""
     now = now.astimezone(_KST) if now.tzinfo else now.replace(tzinfo=_KST)
@@ -200,9 +202,9 @@ def collection_status(db_path: str | None = None, today: _dt.date | None = None,
 def ensure_schema(db_path: str | None = None) -> bool:
     """Bring an existing dart.db to the current schema (migrations.connect) and
     say whether it is current now. A missing file is left missing (the first
-    run creates it) and a newer one untouched. The app's DART thread calls it
-    before it reads anything, since readers never migrate (review fable
-    2026-12-12 #11)."""
+    run creates it) and a newer one untouched. The server's collector
+    (services/dart_sync.run_once) calls it before it reads anything, since
+    readers never migrate (review fable 2026-12-12 #11)."""
     path = db_path or paths.DART_DB_FILE
     if not os.path.exists(path):
         return False
@@ -261,7 +263,14 @@ class _Cancelled(Exception):
 # What a per-period step never takes for "this one period could not be read":
 # the stops of the whole run (daily limit / budget, cancel, a lost lock) and a
 # database error, which the next period would hit too. run_sync handles them.
+# Except an IntegrityError: one period's rows breaking a constraint say nothing of
+# the next period's, so it is that period's error (code review 2026-12-18).
 _RUN_STOPS = (DartBudgetExceeded, DartCancelled, _Cancelled, LockLost, sqlite3.Error)
+
+
+def _stops_run(e: BaseException) -> bool:
+    """Whether `e`, raised by one period's step, ends the run (_RUN_STOPS)."""
+    return isinstance(e, _RUN_STOPS) and not isinstance(e, sqlite3.IntegrityError)
 
 
 def _is_cancelled(cancel) -> bool:
@@ -313,7 +322,7 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
             return SyncResult("skipped", run_id)
         try:
             # Holding the lock means no other run is alive: a 'running' row left by a
-            # process that ended mid-run (the app closing past its 2 s wait) is closed here.
+            # process that ended mid-run (a server stopped or killed during it) is closed here.
             conn.execute("UPDATE sync_run SET status = 'partial', finished_at = ?, "
                          "error = 'interrupted: the process ended during the run' WHERE status = 'running'",
                          (now_iso(),))
@@ -393,8 +402,8 @@ def vacuum(db_path: str | None = None, lock_path: str | None = None) -> tuple[in
     holds the collector's lock so no run writes meanwhile, and checkpoints the
     WAL. Returns (bytes before, bytes after); None when there is no file, the
     file is newer than this code or another collector holds the lock. Run it
-    with the app closed: VACUUM rewrites the whole file and keeps readers out
-    while it does (it needs about the file's size again in free disk)."""
+    with the server stopped: VACUUM rewrites the whole file and keeps readers
+    out while it does (it needs about the file's size again in free disk)."""
     path = db_path or paths.DART_DB_FILE
     if not os.path.exists(path):
         return None
@@ -703,9 +712,9 @@ class _Job:
             if errors["fin"] >= MAX_CONSECUTIVE_ERRORS:
                 raise
             return
-        except _RUN_STOPS:
-            raise
         except Exception as e:
+            if _stops_run(e):
+                raise
             # boundary: one period's reader failing must not end the run for the periods after it.
             self.conn.rollback()
             logger.exception("DART %s %s %s could not be read (marked 'error')", members[0]["stock_code"], fy, reprt)
@@ -760,9 +769,9 @@ class _Job:
             if errors["seg"] >= MAX_CONSECUTIVE_ERRORS:
                 raise
             return
-        except _RUN_STOPS:
-            raise
         except Exception as e:
+            if _stops_run(e):
+                raise
             # boundary: one period's reader failing must not end the run for the periods after it.
             self.conn.rollback()
             logger.exception("DART segments %s %s %s could not be read (marked for this reader version)",
@@ -795,7 +804,7 @@ class _Job:
         -- so the stocks at the top of the table are complete first; then the
         other stocks' financials by market cap. Progress: "financials ..." for
         each financial period (done / total = the financial periods pending at
-        the start, what the app's percentage reads) and "segments ..." for each
+        the start, what the status line's percentage reads) and "segments ..." for each
         segment period."""
         groups = self._pending_groups()
         targets = self.segment_targets()
@@ -1016,9 +1025,9 @@ class _Job:
             if errors["fin"] >= MAX_CONSECUTIVE_ERRORS:
                 raise
             return
-        except _RUN_STOPS:
-            raise
         except Exception as e:
+            if _stops_run(e):
+                raise
             # boundary: one document's reader failing must not end the run for the receipts after it.
             self.conn.rollback()
             logger.exception("DART original %s could not be read (original_unreadable)", rcept)

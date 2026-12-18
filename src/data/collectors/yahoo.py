@@ -13,6 +13,7 @@ import pandas as pd
 import logging
 
 from data.cache import (
+    FeedBreaker,
     PAYLOAD_ERRORS,
     _YF_SESSION,
     _NAVER_SESSION,
@@ -35,6 +36,11 @@ from data.collectors.naver import fetch_naver_us_bps_batch
 
 logger = logging.getLogger(__name__)
 
+# Yahoo's v7 quotes behind a breaker (code review 2026-12-18): during an outage a
+# batch cost up to ~57 s every minute (three 15 s tries per chunk and the crumb's
+# two 5 s requests) and logged a traceback per chunk. Three failed batches in a
+# row put the feed aside for ten minutes, as data.quotes' ProviderHealth does.
+_QUOTE_BREAKER = FeedBreaker("v7 quote", provider="Yahoo", log=logger)
 
 
 def yf_quote_batch(symbols: list, timeout: int = 15, chunk_size: int = 50, max_retries: int = 3) -> dict:
@@ -42,9 +48,19 @@ def yf_quote_batch(symbols: list, timeout: int = 15, chunk_size: int = 50, max_r
 
     Handles chunking, crumb retrieval/refresh-on-401, and retry-with-backoff
     in one place, shared by every caller that needs Yahoo quote data.
+
+    A batch whose every chunk fails counts as one failure of _QUOTE_BREAKER;
+    while it is put aside the batch answers {} without a request. A failed
+    chunk is one WARNING line without a traceback (an outage repeats it every
+    minute); a reply of the wrong shape keeps its traceback at DEBUG.
     """
     if not symbols:
         return {}
+    if not _QUOTE_BREAKER.usable():
+        return {}
+    # This call is the one probe of a feed put aside: no retries of its own.
+    if _QUOTE_BREAKER.fails >= _QUOTE_BREAKER.fails_to_skip:
+        max_retries = 1
 
     chunks = [symbols[i:i + chunk_size] for i in range(0, len(symbols), chunk_size)]
 
@@ -90,20 +106,31 @@ def yf_quote_batch(symbols: list, timeout: int = 15, chunk_size: int = 50, max_r
         return chunk_results
 
     results: dict = {}
+    errors: list = []
     if len(chunks) == 1:
         try:
             results.update(_fetch_chunk(chunks[0]))
-        except PAYLOAD_ERRORS:
-            logger.warning("YF v7 quote batch error", exc_info=True)
+        except PAYLOAD_ERRORS as e:
+            errors.append(e)
     else:
         with ThreadPoolExecutor(max_workers=min(len(chunks), 4)) as exe:
             futures = {exe.submit(_fetch_chunk, c): c for c in chunks}
             for fut in as_completed(futures):
                 try:
                     results.update(fut.result())
-                except PAYLOAD_ERRORS:
-                    logger.warning("YF v7 quote batch error", exc_info=True)
+                except PAYLOAD_ERRORS as e:
+                    errors.append(e)
 
+    if errors:
+        last = errors[-1]
+        logger.warning("YF v7 quote batch: %d of %d chunks failed (%s: %s)",
+                       len(errors), len(chunks), type(last).__name__, last)
+        if not isinstance(last, requests.RequestException):
+            logger.debug("YF v7 quote reply unreadable", exc_info=last)
+    if errors and len(errors) == len(chunks):
+        _QUOTE_BREAKER.failed(f"{type(errors[-1]).__name__}: {errors[-1]}")
+    else:
+        _QUOTE_BREAKER.ok()
     return results
 
 

@@ -88,7 +88,6 @@ def isolate(tmp: str) -> str:
     paths.cache_path = lambda *parts: os.path.join(paths.CACHE_DIR, *parts)
     import trade_db                           # copies paths at import; set in case it was imported already
     trade_db._DB_FILE = paths.DB_FILE
-    trade_db._ASSET_JSON = paths.TRADING_RECORD_FILE
     return ini
 
 

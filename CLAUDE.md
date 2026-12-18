@@ -83,8 +83,8 @@ cd web; npm run dev                                  # or: the frontend with hot
 ```
 
 Only the Mac mini runs the real server (`deploy/macos/`): it alone holds the records and the KIS token (user
-decision 2026-12-17). On this PC look at a screen through a stand-in server with KIS off (`kis.disable_kis`) and a
-temporary data folder, never the real server with the KIS key folder.
+decision 2026-12-17). On this PC look at a screen through a stand-in server with KIS off (`kis.disable_kis`), DART
+collection off (`NEXUS_DART_SYNC=0`) and a temporary data folder, never the real server with the KIS key folder.
 
 ### Verification
 
@@ -103,7 +103,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 ## Architecture
 
 - **`src/strategy/`**: `registry.py` (the one strategy list), `signal_api.py` (current-signal seam:
-  provider protocol, result types, `SignalCache`), `common/` (strategy-agnostic `PriceBook` and the
+  provider protocol, result types), `common/` (strategy-agnostic `PriceBook` and the
   daily-price / flow loader) and one sub-package per strategy.
 - **`src/strategy/trend_following/`** (spec `trend_following.md` v07 in the same folder,
   facade `strategy.trend_following`): `config.py` (`SPEC_VERSION`, `StrategyParams`, `VARIANTS`
@@ -147,8 +147,9 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   8.58), `assets_calc.py` (Total Asset's maths: daily values, the KRW/USD TWR (a net deposit counts from the day's start, a net withdrawal at its close, docs/ui.md 8.142), the MWR (XIRR; the note docs/mwr.md was deleted on 2026-12-08, `git show a76134d^:docs/mwr.md`), weekly
   rows, summary, P/L breakdown, the closed-week snapshots' rules; docs/ui.md 8.40, 8.41, 8.44, 8.59, 8.62),
   `cash_flow_calc.py` (the `cash_flows` ledger's re-deposit rule, the KIS check's gaps, dividend estimates and
-  `split_auto`; docs/ui.md 8.39, 8.42, 8.43), `history_calc.py` (Trading History's P/L: `compute_pl_fields`,
-  `build_monthly_rows`, `summarize_positions`), `kis_sync.py` (plans History's KIS import), `dashboard_calc.py`
+  `split_auto`; docs/ui.md 8.39, 8.42, 8.43; the memos it writes are fixed Korean, `memo_display` words them for the
+  screen, 2026-12-18), `history_calc.py` (Trading History's P/L: `compute_pl_fields`,
+  `summarize_positions`), `kis_sync.py` (plans History's KIS import), `dashboard_calc.py`
   (the Dashboard's picks, docs/ui.md 8.76), `chart_buys.py` (the MA chart's stars: the buys still held, in the chart's
   units, docs/ui.md 8.137; read by `services/chart.py`). They import `data_fetcher`, `i18n` and each other, nothing from
   `ui`/`threads`/Qt/matplotlib; `tr()` is called inside functions only
@@ -177,7 +178,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   network first forgets the data layer's remembered failures (`data/recovery.py` `forget_network_failures`);
   "without the network" is asked before the load and after it, each DNS check waiting `DNS_CHECK_S` (10 s) at most in a
   daemon thread, and `UniverseState.stop()` ends the start's wait at shutdown; index rows a load did not bring keep their
-  previous row, and those with no row at all are asked again alone on the same schedule (`services/universe.py`
+  previous row (a full load also writes the members to `universe_cache.json`, which `listing.kr_markets_of` and the
+  DART priority read, 2026-12-18), and those with no row at all are asked again alone on the same schedule (`services/universe.py`
   `missing_indices` / `load_indices`, `retry.missing_indices`; code review/codex.md, gemini.md 2026-12-17);
   `retry_status()` is in `/api/health`, `/api/universe` and the notice's `status`, shown in the page's footer; the index rows' PER / PBR summed after every load and
   tick, a switched-off market's from `refresh_index_members`, hourly; `_lock` over a load or tick, `_state_lock` over
@@ -185,16 +187,18 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `/api/session`, `/api/universe`, `/api/chart` -- identical chart requests under way share one load, `/api/highlights` and
   `/api/highlights/cycle` -- the rows' status button, `services/highlights.py` on custom_settings.json `highlights`; `/api/universe/markets` -- the market toggles, custom_settings.json `markets` as the desktop saved it, `UniverseState.set_markets` / `apply_markets`: a market switched off leaves the rows, one switched on is loaded alone after the load or tick under way), the `/ws`
   notice (`{"type": "universe", "version", "error"}`, sent when either changes, so failures and recoveries reach the
-  page; a refused session is accepted then closed with 4401; a socket that does not take a notice in 5 s is dropped)
+  page; a refused session is accepted then closed with 4401, and so is an open socket when its session ends (2026-12-18); notices go out one announce at a time; a socket that does not take a notice in 5 s is dropped)
   and the minute loop (every loop waits with `sleep_to_next_minute`, which sleeps on until the wall clock's :00 -- asyncio woke 3 ms early once and the step ran twice, 2026-12-18), beside which a second task asks `services.backup.DailyBackup` at every minute's :00 and runs
-  the daily backup (04:30) in a worker thread; both are cancelled and awaited when the app stops (SIGTERM through
-  uvicorn), `auth.py` the one password (`NEXUS_WEB_PASSWORD`) and an HMAC-signed session cookie whose key
+  the daily backup (04:30) in a worker thread; every loop runs under `supervised` (a loop that dies of an error is started again after 5 s, counted in `/api/health` `loop_restarts`, 2026-12-18); all are cancelled and awaited when the app stops (SIGTERM through
+  uvicorn), `auth.py` the one password (`NEXUS_WEB_PASSWORD`; five wrong ones in 15 minutes lock the login for 15, 429, 2026-12-18) and an HMAC-signed session cookie whose key
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
   `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
   (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py` and, the second round, `tests/test_review_2026_12_17_web2.py`: a write answers once saved and the book read again, the prices and Total Asset follow in the background (`HistoryState.after_write`); a book that could not be read again after a write (`_stale`) plans nothing; 거래 추가 is saved once per `request_id` (`trade_db.add_trade_once`, table `trade_requests`); ledger edits / deletes carry the row as read (`read`, `trade_db.CashFlowConflict` -> 409); the cash-check list and 마감 갱신 are named by tokens (`token`, `diffs_token`); one WebSocket send at a time per socket, `Hub.lock`); logs to
-  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. `routes_universe.py` (2026-12-18): 종목 추가 / 제거 (custom_settings.json `added` / `deleted`; `UniverseState.add_ticker` / `remove_ticker`, and the full load drops `deleted` and fetches `added`), `/api/universe/prefs` (ATR 기간, 전략 신호 conditions), `/api/universe/signals` (`signals_state.py` `SignalsState`: one `signal_api.run_picks` at a time, today's runs and their `SignalPicks` (`picks_for`), the "signals" notice), `/api/universe/check` (the MA chart's 전략 점검 tab, `web/src/chart/StrategyCheck.tsx`; its 계산 starts the universe run), `/api/atr-chart`, `/api/stock-report`. `dart_state.py` `DartState` (2026-12-18, desktop removal stage A): DART auto collection on the server, **off unless
-  `NEXUS_DART_SYNC=1`** (the switchover is `deploy/macos/README.md` 8: the PC's collector stopped -- since the
-  desktop's removal there is none --, dart.db copied, then on); `app.py`'s `dart_loop` starts 10 s after the first Universe load, runs `services/dart_sync.run_once`
+  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. `routes_universe.py` (2026-12-18): 종목 추가 / 제거 (custom_settings.json `added` / `deleted`; `UniverseState.add_ticker` / `remove_ticker`, and the full load drops `deleted` and fetches `added`), `/api/universe/prefs` (ATR 기간, 전략 신호 conditions), `/api/universe/signals` (`signals_state.py` `SignalsState`: one `signal_api.run_picks` at a time, today's runs and their `SignalPicks` (`picks_for`), the "signals" notice), `/api/universe/check` (the MA chart's 전략 점검 tab, `web/src/chart/StrategyCheck.tsx`; its 계산 starts the universe run), `/api/atr-chart`, `/api/stock-report`. `dart_state.py` `DartState` (2026-12-18, desktop removal stage A): DART auto collection on the server, **on by default
+  since 2026-12-18 (user decision); `NEXUS_DART_SYNC=0` (false / off / no) turns it off** -- a stand-in server on the
+  PC sets it, since the PC's `.env` holds the same `DART_API_KEY` (two collectors share one daily limit;
+  `deploy/macos/README.md` 8); a failed forced run is tried again after `CHECK_INTERVAL_S`, and a start with a backlog
+  (`periods_pending`, the list not done) runs without waiting for the evening; `app.py`'s `dart_loop` starts 10 s after the first Universe load, runs `services/dart_sync.run_once`
   in a worker thread (the Universe rows' KOSPI/KOSDAQ codes as `run_sync(universe_codes=)`), waits per `next_run` and
   is cancelled at shutdown (`stop`, `wait_idle`); its line is the "dart" notice, shown left of 최근 갱신
   (`web/src/ui/dart.ts`). `strategy_state.py` `StrategyState` + `routes_strategy.py`
@@ -227,7 +231,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `_hist_df_is_stale(df, fetched_at)` checks against `_HIST_CACHE_STALE_TTL` (30 min) so a
   frame without today's bar is not re-fetched on every weekday lookup, `_YF_BULK_CACHE`,
   `start_date()`, `is_kr_code()`, `is_us_market()`, `safe_float`, `kr_index_name()` (the one KOSPI/KOSDAQ alias map), `fdr_call` (every
-  FinanceDataReader call, given up after `FDR_TIMEOUT_S`), and `load_json_cache` / `save_json_cache`, the one reader and writer of every JSON file cache -- a new one uses them, 2026-12-03) ->
+  FinanceDataReader call, given up after `FDR_TIMEOUT_S`; at most `FDR_MAX_THREADS` (16) calls alive, 2026-12-18),
+  `FeedBreaker` (a feed put aside after failures in a row: Naver's daily bars since 2026-12-12, Yahoo's quotes since
+  2026-12-18), `_HTTP_SESSION` (the shared plain session: listing, rates), `now_kst()` (Korea's wall clock whatever
+  the machine's zone, 2026-12-18), and `load_json_cache` / `save_json_cache`, the one reader and writer of every JSON file cache -- a new one uses them, 2026-12-03) ->
   `frames.py` (`_to_polars`) -> `collectors/naver.py` (its daily-bar feed behind a `FeedBreaker` since 2026-12-12), `kis.py`, `krx.py` -> `flows.py`
   (`get_investor_flows`: per-stock daily foreigner/institution/retail net shares from the
   Naver frgn page, cached per ticker under `cache/investor_flows/`), `rates.py`
@@ -305,14 +312,14 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `segment_map` drafts; targets = Universe + `segment_targets.json`;
   `auto` reads new reports only, the backlog is `--segments`). Not in
   the `data_fetcher` facade. The server runs it in the background (`server/dart_state.py` over
-  `services/dart_sync.py`, off unless `NEXUS_DART_SYNC=1`; the desktop's `DartSyncThread` / `DartAutoSync` did until
+  `services/dart_sync.py`, on unless `NEXUS_DART_SYNC=0`; the desktop's `DartSyncThread` / `DartAutoSync` did until
   2026-12-18, docs/ui.md 8.33): continuous collection, the after-midnight resume when the daily limit is spent, the
   auto backfill stock by stock in the Universe's order, financials then segments; tests never reach the real dart.db
   or key (conftest).
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so services and server code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (52 as of 2026-12-12; trimmed from 79 on
+  lists only the names callers outside `data/` use (61 as of 2026-12-18; trimmed from 79 on
   2026-09-19), so add a name there when a new caller needs it rather than
   importing `data.*` directly.
 - **`src/app_settings.py`** (since 2026-12-17, roadmap 4-1): the UI language (`ui/language`) and Trading History's
@@ -325,13 +332,14 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   and `data.quotes` leaves KIS out of its chain. A stand-in server on the PC calls it. (The desktop also made
   `trade_db` read-only, `set_read_only`; both went with it on 2026-12-18.)
 - **`src/trade_db.py`**: SQLite persistence (`portfolio.db`, WAL mode): the `trades` table, `cash_flows` (the Cash
-  Flow ledger since 2026-12-02: `load/add/update/delete_cash_flow(s)`, `ext_key` keeps an import idempotent) and,
+  Flow ledger since 2026-12-02: `load_cash_flows` / `add_cash_flows` / `update_cash_flow` / `delete_cash_flows`, `ext_key` keeps an import idempotent) and,
   since 2026-12-04, `weekly_snapshots` (Total Assets' closed weeks, `load/save_weekly_snapshots()`, docs/ui.md 8.59; its `accrued` column (8.142) keeps the deposit interest accrued in the total, so a later interest payment is no difference) and
   `trade_splits` (a lot's split factor as the KIS balance settled it, docs/ui.md 8.58;
   `apply_kis_import()` drops it when it rewrites that lot in current shares), since 2026-11-18, `kis_imports` (KIS orders already imported by Trading History's KIS 조회 —
   `apply_kis_import()` saves trades and these marks in one transaction; `portfolio/kis_sync.py` plans the import),
-  since 2026-09-19, `asset_records` (the weekly totals typed into Total Assets until 2026-12-02 —
-  `load_asset_records()` / `save_asset_records()`, a full replace per save; kept, no screen reads it since). Prefer
+  since 2026-09-19, `asset_records` (the weekly totals typed into Total Assets until 2026-12-02; the table is kept,
+  its functions and the one-time `trading_record.json` import went on 2026-12-18). 입출금 추가 is saved once per
+  `request_id` (`add_cash_flow_once`, table `ledger_requests`, 2026-12-18); trade dates are stored as YYYY-MM-DD. Prefer
   `upsert_trades()` for trade batches; trades are never edited or deleted from the UI (docs/ui.md 8.54), so there is no delete function. Do not generate `orig_key` values in callers:
   `upsert_trade()` without a key claims a collision-free one inside the INSERT and writes it
   back into the record. `init_db()` runs before the server serves (`server/__main__.py`
@@ -383,10 +391,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 `holdout_ledger.jsonl` (one line per dataset load past `DEV_END` -- Strategy tab, `load_dataset` or `load_snapshot`,
 written by the load layer since 2026-11-20: the hold-out opening record,
 trend_following.md 10-7 -- not a cache, never delete it),
-plus the legacy `trading_record.json` (read once by
-`_migrate_asset_records_json`, which skips it when absent; the file was deleted on 2026-11-26 — the import records completion in
-`portfolio.db`'s `migrations` table so deleted rows are never re-imported), and
-the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `cd91.json`,
+and the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `cd91.json`,
 `krx_calendar.json`, `nasdaq100.json` (the Nasdaq-100 constituents, served when the request fails), `us_yield_curve.json` (the US
 Treasury par yield curve, this year and last, for the Dashboard's curve chart, docs/ui.md 8.171), and
 `jp10y.json`, the last MOF JP 10Y series, served when the download fails), and `dart.db`
@@ -425,6 +430,10 @@ not fixtures. (The desktop's `QSettings` -- the Windows registry -- is no longer
   and write new Python labels the same way; new web labels are Korean for now. The desktop had the Korean /
   English switch (docs/ui.md 8.20); tests run in Korean. Never
   translate persisted values (saved view names, status codes, DB fields) -- only their display.
+  **Storage rule (user decision 2026-12-18): what is saved is in one language or is a code value; translation is
+  done only when it is shown, and a new on/off setting defaults to on.** A text the app writes into a record (the
+  cash-flow ledger's automatic memos, for example) is fixed Korean, never `tr()` at the time of writing; the page's
+  wording comes from a display function at read time.
 - UI 변경은 `docs/ui.md` 의 전역 규칙을 따른다.
 - Fonts: the web's rule is in the `web/` entry above (Malgun Gothic on Windows, Pretendard elsewhere).
 - Exceptions (code review 2026-11-15 #6): an inner `try` around one fetch/parse catches what

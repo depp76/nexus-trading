@@ -231,7 +231,7 @@ class HistoryBook:
         {"text", "color" ("profit" / "loss" / None), "tooltip"}. `deposit` None: not
         read yet. Stamps curr_days / curr_pl on the records, as the tab's summary does."""
         cash = deposit or 0.0
-        agg = summarize_positions(self.open, self.closed, deposit=cash, withdrawal=0.0, principal=0.0, today=today)
+        agg = summarize_positions(self.open, self.closed, deposit=cash, today=today)
         out: dict = {}
 
         def put(key, text, color=None, tooltip=""):
@@ -392,7 +392,10 @@ def _number(value) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        v = float(value)
+        try:
+            v = float(value)
+        except OverflowError:         # an int too large for a float (codex.md 2026-12-18 P1)
+            return None
     else:
         text = str(value or "").replace(",", "").replace("%", "").strip()
         if not text:
@@ -436,8 +439,15 @@ def check_new_trade(values: dict, today: str) -> tuple[dict | None, str]:
     if not blank and (amount is None or amount <= 0):
         return None, tr("매수 금액은 비워 두거나 0보다 큰 숫자를 입력하세요",
                         "Leave the amount empty or enter a number greater than 0")
+    # The amount saved -- typed or price x quantity -- must itself be above 0 and finite:
+    # 1e-300 x 1e-30 was saved as 0, 1e308 x 10 passed as inf and the DB refused it
+    # (code review/codex.md 2026-12-18 P1).
+    final = amount if amount else price * qty
+    if not (math.isfinite(final) and final > 0):
+        return None, tr("매수 금액이 올바르지 않습니다 (단가 × 수량이 0이거나 너무 큽니다)",
+                        "The amount is not valid (price x quantity is 0 or too large)")
     return {"market": market, "ticker": ticker, "buy_date": day.isoformat(), "buy_price": price, "qty": qty,
-            "buy_amount": amount if amount else price * qty}, ""
+            "buy_amount": final}, ""
 
 
 def new_trade_summary(trade: dict, company: str) -> str:

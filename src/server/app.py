@@ -38,6 +38,7 @@ import datetime as _dt
 import functools
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
@@ -61,6 +62,7 @@ logger = logging.getLogger(__name__)
 
 DART_PROGRESS_S = 1.0             # how often a DART run's progress line is announced
 DART_STOP_WAIT_S = 5.0            # at shutdown, how long a cancelled DART run is waited for
+LOOP_RESTART_S = 5.0              # a server loop that died of an error is started again this much later
 
 
 def next_minute(now: _dt.datetime) -> _dt.datetime:
@@ -131,9 +133,15 @@ class Hub:
         return self._locks.setdefault(ws, asyncio.Lock())
 
     async def _send(self, ws: WebSocket, message: dict) -> None:
+        # A socket dropped meanwhile is not sent to, and its lock is not made again: the
+        # setdefault in lock() put a fresh lock back for a socket discard() had removed
+        # (code review/gemini.md 2026-12-18 P1). No await between the check and the lock.
+        if ws not in self.sockets:
+            return
+        lock = self.lock(ws)
         try:
             async def send() -> None:
-                async with self.lock(ws):
+                async with lock:
                     await ws.send_json(message)
             await asyncio.wait_for(send(), self.send_timeout)
         except Exception:
@@ -216,12 +224,17 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             return
         await announce()
 
+    announce_lock = asyncio.Lock()
+
     async def announce() -> None:
-        for source in sources:
-            notice = source()
-            if notice != announced.get(notice["type"]):
-                announced[notice["type"]] = notice
-                await hub.broadcast(notice)
+        # One at a time: the loops and the routes announce at once, and a later notice must
+        # not overtake an earlier one on a slow socket (code review/gemini.md 2026-12-18 P1).
+        async with announce_lock:
+            for source in sources:
+                notice = source()
+                if notice != announced.get(notice["type"]):
+                    announced[notice["type"]] = notice
+                    await hub.broadcast(notice)
 
     def background(step) -> None:
         """run_and_announce(step) without waiting for it: a write answers first, the
@@ -317,15 +330,33 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             await asyncio.sleep(wait)
 
     loops: list = [assets_loop, history_loop, dart_loop]   # started with start_loop, beside the minute and backup loops
+    loop_restarts: dict = {}          # name -> times a loop died of an error and was started again
+
+    async def supervised(loop) -> None:
+        """Run `loop`; when it ends with an error, log it and start it again after
+        LOOP_RESTART_S: a loop that died used to stop for good while /api/health still
+        said ok (Fable review 2026-12-18). A loop that returns (DART off) stays ended."""
+        name = loop.__name__
+        while True:
+            try:
+                await loop()
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # boundary: one loop's bug must not stop it for good.
+                loop_restarts[name] = loop_restarts.get(name, 0) + 1
+                logger.exception("Server loop %s died; starting it again in %.0f s", name, LOOP_RESTART_S)
+                await asyncio.sleep(LOOP_RESTART_S)
     stops: list = [strategy.stop, dart.stop]   # called at the shutdown, before the loops are cancelled
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if not auth.enabled:
             logger.warning("NEXUS_WEB_PASSWORD is not set: nobody can log in")
-        task = asyncio.create_task(minute_loop()) if start_loop else None
-        backup_task = asyncio.create_task(backup_loop()) if start_loop else None
-        extra = [asyncio.create_task(loop()) for loop in loops] if start_loop else []
+        task = asyncio.create_task(supervised(minute_loop)) if start_loop else None
+        backup_task = asyncio.create_task(supervised(backup_loop)) if start_loop else None
+        extra = [asyncio.create_task(supervised(loop)) for loop in loops] if start_loop else []
         _app.state.loop_task = task
         _app.state.backup_task = backup_task
         try:
@@ -341,8 +372,15 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             for t in running:
                 t.cancel()
             for t in running:
-                with contextlib.suppress(asyncio.CancelledError):
+                # A task that had already ended with an error raises it here: logged, and the
+                # others are still awaited and the DART wait below still runs (Fable review
+                # 2026-12-18).
+                try:
                     await t
+                except asyncio.CancelledError:
+                    pass
+                except Exception:  # boundary: the shutdown goes on
+                    logger.exception("A server task ended with an error")
             # A DART run is in a worker thread a cancel does not reach: it was told to stop
             # (dart.stop) and ends at its next report boundary, with what it got committed.
             if dart.is_running() and not await asyncio.to_thread(dart.wait_idle, DART_STOP_WAIT_S):
@@ -384,11 +422,19 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     def health():
         snap = state.snapshot()
         return JSONResponse(to_jsonable({"ok": True, "loaded": snap["loaded"], "version": snap["version"],
-                                         "error": snap["error"], "retry": snap["retry"]}))
+                                         "error": snap["error"], "retry": snap["retry"],
+                                         "loop_restarts": dict(loop_restarts)}))
 
     @app.post("/api/login")
     def login(body: _Login, response: Response):
-        if not auth.check_password(body.password):
+        wait = auth.locked_for()
+        if wait > 0:
+            raise HTTPException(status_code=429, detail=f"too many wrong passwords: try again in {int(wait) + 1} s")
+        ok = auth.check_password(body.password)
+        auth.note_login(ok)
+        if not ok:
+            logger.warning("Login refused: wrong password")
+            time.sleep(1.0)               # a worker thread (sync route): slows a guessing run down
             raise HTTPException(status_code=401, detail="wrong password")
         response.set_cookie(COOKIE, auth.new_session(), max_age=SESSION_SECONDS, httponly=True,
                             samesite="strict", secure=secure_cookie)
@@ -413,6 +459,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     @app.get("/api/chart")
     async def chart(request: Request, ticker: str, market: str, variant: str | None = None):
         require_session(request)
+        ticker = routes_universe.check_ticker(ticker.strip())     # as the other ticker routes (gemini.md 2026-12-18 P2)
         got = await load_chart((ticker, market, variant))
         return JSONResponse({"ticker": ticker, "market": market, "error": got.error,
                              "frame": frame_columns(got.df), "side": to_jsonable(got.side),
@@ -478,7 +525,8 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
         await socket.accept()
-        if not auth.valid(socket.cookies.get(COOKIE)):
+        ends = auth.expiry(socket.cookies.get(COOKIE))
+        if ends is None:
             # After the accept: a close before it is an HTTP 403 to the handshake, and
             # the browser sees code 1006, not this one (code review 2026-12-17).
             await socket.close(code=4401)
@@ -489,7 +537,17 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 for source in sources:
                     await socket.send_json(source())
             while True:
-                await socket.receive_text()          # the browser sends nothing; this waits for its close
+                # The browser sends nothing; this waits for its close -- or for the session's
+                # end: an open socket used to keep getting notices after the cookie expired
+                # (code review/codex.md 2026-12-18 P0). 4401: the page asks to log in again.
+                left = ends - auth.now()
+                if left <= 0:
+                    hub.discard(socket)
+                    with contextlib.suppress(Exception):    # kept broad: the socket is given up
+                        await socket.close(code=4401)
+                    return
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(socket.receive_text(), timeout=min(left, 3600.0))
         except WebSocketDisconnect:
             pass
         finally:

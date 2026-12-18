@@ -118,7 +118,7 @@ class TestUsdKrwBarDates(unittest.TestCase):
     """Fix 3: the bars were dated by their UTC day, one day early in British summer time."""
 
     def _dates(self, timestamps, meta=None):
-        with patch("data.fx.requests.get", return_value=_chart(timestamps, meta)):
+        with patch("data.fx._YF_SESSION.get", return_value=_chart(timestamps, meta)):
             df = fx._fetch_usd_krw_history()
         return [d.date().isoformat() for d in df.index]
 

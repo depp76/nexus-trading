@@ -1,12 +1,13 @@
 """data/cache.py — In-memory caching, sessions, and timing helpers."""
 from contextlib import contextmanager
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from collections import OrderedDict
 import json
 import math
 import os
 import ssl
 import threading
+import time as _clock
 import logging
 import polars as pl
 import urllib3
@@ -16,6 +17,20 @@ from requests.adapters import HTTPAdapter
 import paths
 
 logger = logging.getLogger(__name__)
+
+# Korea's clock (no daylight saving). The server may run on a machine set to another
+# zone (code review 2026-12-18): code that means the Korean day or time asks now_kst().
+KST = timezone(timedelta(hours=9))
+
+
+def now_kst(clock=None) -> datetime:
+    """Now on the Korean clock as a naive datetime, so it compares with the naive
+    stamps the data layer keeps (on a machine set to KST it is datetime.now()).
+    `clock`: the caller's own `datetime` name (`now_kst(datetime)`), so a test
+    that pins that module's datetime still pins this; default this module's.
+    A pinned `now` that is naive is returned as it is."""
+    now = (clock or datetime).now(KST)
+    return now.replace(tzinfo=None) if getattr(now, "tzinfo", None) is not None else now
 
 
 # ---------------------------------------------------------------------------
@@ -84,9 +99,9 @@ def _open_for_write(path: str, private: bool):
 
 class LazyModule:
     """A module imported on first attribute access. FinanceDataReader pulls in
-    plotly (about 0.24 s of the app's start, 2026-11-16 measurement) and only
-    worker threads call it, so `fdr = LazyModule("FinanceDataReader")` keeps
-    it off the path to the first window. Tests can still patch the name."""
+    plotly (about 0.24 s of the desktop app's start, 2026-11-16 measurement)
+    and only background work calls it, so `fdr = LazyModule("FinanceDataReader")`
+    keeps it off the import path. Tests can still patch the name."""
 
     def __init__(self, name: str):
         self._lazy_name = name
@@ -109,8 +124,17 @@ fdr = LazyModule("FinanceDataReader")
 FDR_TIMEOUT_S = 30.0
 
 
+# At most this many fdr-call threads alive at once (code review 2026-12-18): a call that
+# timed out leaves its thread running, and on a 24/7 server a host that hangs every
+# request would pile them up a few a minute. Past the cap a call is refused at once.
+FDR_MAX_THREADS = 16
+_FDR_THREADS: set = set()
+_FDR_THREADS_LOCK = threading.Lock()
+
+
 class FdrTimeout(TimeoutError):
-    """A FinanceDataReader call gave no answer within its timeout."""
+    """A FinanceDataReader call gave no answer within its timeout (or was
+    refused because FDR_MAX_THREADS earlier calls are still running)."""
 
 
 def fdr_call(fn, *args, timeout: float | None = None):
@@ -119,21 +143,36 @@ def fdr_call(fn, *args, timeout: float | None = None):
     daemon thread. Returns its result or re-raises its exception; raises
     FdrTimeout (logged at WARNING) when it has not answered after `timeout`
     seconds (default FDR_TIMEOUT_S, read at call time). The thread is then left to finish on its own: Python cannot stop
-    it, and being a daemon it does not hold the app open at exit."""
+    it, and being a daemon it does not hold the app open at exit. With
+    FDR_MAX_THREADS such threads still alive, FdrTimeout is raised without
+    starting another."""
     timeout = FDR_TIMEOUT_S if timeout is None else timeout
     box: dict = {}
+    name = getattr(fn, "__name__", repr(fn))
 
     def run():
         try:
             box["value"] = fn(*args)
         except BaseException as e:      # handed to the caller as it is
             box["error"] = e
+        finally:
+            with _FDR_THREADS_LOCK:
+                _FDR_THREADS.discard(threading.current_thread())
 
     worker = threading.Thread(target=run, name="fdr-call", daemon=True)
-    worker.start()
+    with _FDR_THREADS_LOCK:
+        if len(_FDR_THREADS) >= FDR_MAX_THREADS:
+            logger.warning("FinanceDataReader %s%r refused: %d earlier calls still running", name, args, len(_FDR_THREADS))
+            raise FdrTimeout(f"FinanceDataReader {name} refused: {len(_FDR_THREADS)} calls still running")
+        _FDR_THREADS.add(worker)
+    try:
+        worker.start()
+    except BaseException:
+        with _FDR_THREADS_LOCK:
+            _FDR_THREADS.discard(worker)
+        raise
     worker.join(timeout)
     if worker.is_alive():
-        name = getattr(fn, "__name__", repr(fn))
         logger.warning("FinanceDataReader %s%r gave no answer in %.0f s; given up", name, args, timeout)
         raise FdrTimeout(f"FinanceDataReader {name} timed out after {timeout:.0f} s")
     if "error" in box:
@@ -190,7 +229,7 @@ def start_date() -> str:
     days back (about 285 trading days) safely covers the 200D MA + YTD windows.
     Computed per call rather than once at import so a session left running
     across midnight keeps a correct window (roadmap 6-2f)."""
-    return (datetime.now() - timedelta(days=410)).strftime("%Y-%m-%d")
+    return (now_kst() - timedelta(days=410)).strftime("%Y-%m-%d")
 
 
 # Yahoo symbols whose "." is part of the name (the ICE dollar index), not a
@@ -211,15 +250,16 @@ def yahoo_symbol(ticker) -> str:
 def is_kr_code(ticker) -> bool:
     """True for a 6-character KRX stock/ETF/ETN code (digits, occasionally with
     a letter for preferred/ETN issues), as opposed to a US symbol or an index
-    alias. Shared by the fetch routing in data/market.py and the KR/US split in
-    ui/history_tab.py (roadmap 6-2e)."""
+    alias. Shared by the fetch routing in data/market.py and the KR/US splits of
+    the portfolio and services code (roadmap 6-2e; ui/history_tab.py's until the
+    desktop app was removed on 2026-12-18)."""
     t = str(ticker or "")
     return len(t) == 6 and "." not in t and any(c.isdigit() for c in t)
 
 
-# Market labels that denote a US-listed position. "US" is the generic label
-# PositionPriceFetchThread assigns after a Yahoo lookup; the exchange names are
-# what TradeEntryDialog's combo offers; "NASDAQ 100" / "S&P500" are the
+# Market labels that denote a US-listed position. "US" is the generic label a
+# position gets after a Yahoo lookup (PositionPriceFetchThread's, on the desktop);
+# the exchange names are what the trade entry offers; "NASDAQ 100" / "S&P500" are the
 # Trading Universe market keys ("NASDAQ 150" was one from 2026-11-26 to 2026-12-10).
 _US_MARKETS = frozenset({"US", "NASDAQ", "NYSE", "AMEX", "NASDAQ 150", "NASDAQ 100", "S&P500", "S&P 500"})
 
@@ -228,8 +268,8 @@ def is_us_market(market) -> bool:
     """True when a trade record's `market` label refers to a US listing.
 
     Single source of truth for the KR/US split of Trading History positions;
-    PositionPriceFetchThread (price routing) and TradingHistoryTab (KR/US
-    P/L aggregation) used to carry their own, slightly different, tuples.
+    the desktop's PositionPriceFetchThread (price routing) and TradingHistoryTab
+    (KR/US P/L aggregation) used to carry their own, slightly different, tuples.
     """
     return str(market or "").strip().upper() in _US_MARKETS
 
@@ -263,11 +303,74 @@ def kr_index_name(ticker) -> str | None:
     return _KR_INDEX_BY_ALIAS.get(str(ticker or "").strip().upper())
 
 
+class FeedBreaker:
+    """Circuit breaker of one feed (a Naver feed, Yahoo's v7 quotes), as
+    data.quotes' ProviderHealth: after
+    `fails_to_skip` failed calls in a row the feed is put aside for
+    `retry_after` seconds -- calls are answered empty without a request -- and
+    then one call tries it again; a success brings it back. One WARNING line
+    when it is put aside (with the last error) and one when it is back (with the
+    calls skipped meanwhile); the single failures are DEBUG, so a Universe
+    refresh of hundreds of codes cannot flood the log (code review 2026-12-12 P2)."""
+
+    def __init__(self, name: str, fails_to_skip: int = 3, retry_after: float = 600.0, provider: str = "Naver",
+                 log: logging.Logger | None = None):
+        self.name, self.fails_to_skip, self.retry_after = name, fails_to_skip, retry_after
+        self.provider, self._log = provider, log or logger
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        self.fails, self.retry_at, self.skipped, self.trips = 0, 0.0, 0, 0
+
+    def usable(self) -> bool:
+        """True when a call may go out. Once the pause is over, the first caller
+        claims the retry (the next pause starts now), so only one call probes."""
+        with self._lock:
+            if self.fails < self.fails_to_skip:
+                return True
+            now = _clock.monotonic()
+            if now >= self.retry_at:
+                self.retry_at = now + self.retry_after
+                return True
+            self.skipped += 1
+            return False
+
+    def aside(self) -> bool:
+        """True while the feed is put aside and its pause is not over. Unlike
+        usable() it claims nothing: a call already under way asks it before
+        its next retry, and stops when other calls have put the feed aside
+        meanwhile (code review/gemini.md 2026-12-12 P1)."""
+        with self._lock:
+            return self.fails >= self.fails_to_skip and _clock.monotonic() < self.retry_at
+
+    def ok(self) -> None:
+        with self._lock:
+            if self.fails >= self.fails_to_skip:
+                self._log.warning("%s %s feed back; %d calls skipped while it was aside",
+                               self.provider, self.name, self.skipped)
+            self.fails, self.skipped = 0, 0
+
+    def failed(self, error) -> None:
+        with self._lock:
+            self.fails += 1
+            if self.fails < self.fails_to_skip:
+                return
+            self.retry_at = _clock.monotonic() + self.retry_after
+            if self.fails == self.fails_to_skip:
+                self.trips += 1
+                self._log.warning("%s %s feed failed %d times in a row (last: %s); put aside for %.0f min",
+                               self.provider, self.name, self.fails, error, self.retry_after / 60)
+            else:
+                self._log.warning("%s %s feed still failing (%s); aside for another %.0f min, %d calls skipped",
+                               self.provider, self.name, error, self.retry_after / 60, self.skipped)
+
+
 # Module-level USD/KRW rate cache (data/fx.py). "failed_at" stamps the last failed
 # fetch so a fallback rate served without a series is retried (review_agy.md C1).
-_USD_KRW_CACHE: dict = {"rate": None, "df": None, "fetched_at": None, "failed_at": None}
+_USD_KRW_CACHE: dict = {"rate": None, "df": None, "fetched_at": None, "failed_at": None, "source": None}
 _JP10Y_CACHE: dict = {"df": None}
-_KR3Y_CACHE: dict = {"df": None}
+_KR3Y_CACHE: dict = {"df": None, "failed_at": None}
 
 # One lock per low-traffic cache above, serializing its check-then-fetch-then-set
 # cycle so concurrent callers (e.g. fetch_major_indices_as_stocks fanning out one
@@ -323,7 +426,7 @@ def yf_bulk_release(held: set) -> None:
 _HIST_CACHE: OrderedDict = OrderedDict()  # (ticker, start) -> polars DataFrame; (ticker, start, "valuation") for get_valuation_history
 _HIST_CACHE_LOCK = threading.Lock()
 # Sized for the largest Trading Universe -- every market of
-# threads.universe_threads.UNIVERSE_MARKET_SIZES switched on, 1,820 names -- plus
+# services.universe.UNIVERSE_MARKET_SIZES switched on, 1,820 names -- plus
 # the index rows, the held stocks' valuation keys and the MA chart's longer
 # frames, with room to spare. At 1000 the default Universe alone (KOSPI 500 +
 # KOSDAQ 700) kept the cache full: app.log showed size=1000/1000 at a 20-25 %
@@ -433,6 +536,10 @@ _YF_SESSION.headers.update({
 })
 _YF_CRUMB = None
 _YF_CRUMB_LOCK = threading.Lock()
+# A failed crumb fetch is not tried again for _YF_CRUMB_RETRY_S (code review
+# 2026-12-18): every chunk of every batch asked again, two 5 s requests each.
+_YF_CRUMB_FAILED_AT: float | None = None     # _clock.monotonic()
+_YF_CRUMB_RETRY_S = 60.0
 
 # Shared session for all Naver Finance endpoints — reuses TCP/TLS connections
 # across the many per-ticker requests fired by the collectors in
@@ -494,6 +601,13 @@ _MOF_SESSION = requests.Session()
 _MOF_SESSION.mount("https://", SharedTlsAdapter(max_retries=urllib3.util.Retry(
     total=None, connect=3, read=0, status=0, other=0, backoff_factor=0)))
 
+# Session for the hosts without one of their own (code review 2026-12-18; they called
+# requests.get, a new connection and CA-bundle parse each time): GitHub's KRX listing
+# files and Nasdaq's constituents (data/listing.py), ECOS (data/rates.py). requests'
+# own headers; a caller passes any it needs.
+_HTTP_SESSION = requests.Session()
+_HTTP_SESSION.mount("https://", SharedTlsAdapter(pool_maxsize=4))
+
 # Shared session for the KIS (Korea Investment & Securities) Open API (data/collectors/kis.py).
 _KIS_SESSION = requests.Session()
 _KIS_SESSION.mount("https://", SharedTlsAdapter())
@@ -504,13 +618,17 @@ def _get_yf_crumb(force_refresh: bool = False, stale_crumb=None):
     fetches a new one, unless `stale_crumb` -- the crumb the caller was rejected
     with -- has already been replaced by another thread, so a burst of 401s from
     parallel chunks triggers one refresh (review_agy.md H3). A failed fetch
-    returns "" and leaves the cache empty, so the next call tries again."""
-    global _YF_CRUMB
+    returns "" and leaves the cache empty; the next call tries again once
+    _YF_CRUMB_RETRY_S has passed, and returns "" until then."""
+    global _YF_CRUMB, _YF_CRUMB_FAILED_AT
     with _YF_CRUMB_LOCK:
         if _YF_CRUMB is not None and not force_refresh:
             return _YF_CRUMB
         if force_refresh and stale_crumb is not None and _YF_CRUMB and _YF_CRUMB != stale_crumb:
             return _YF_CRUMB
+        if (_YF_CRUMB is None and _YF_CRUMB_FAILED_AT is not None
+                and _clock.monotonic() - _YF_CRUMB_FAILED_AT < _YF_CRUMB_RETRY_S):
+            return ""
         _YF_CRUMB = None  # reset before re-fetch
         try:
             _YF_SESSION.get("https://fc.yahoo.com", timeout=5)
@@ -526,6 +644,7 @@ def _get_yf_crumb(force_refresh: bool = False, stale_crumb=None):
             # Transient network failure; the next call retries, so no traceback on the console.
             logger.info("Failed to fetch Yahoo Finance crumb (%s: %s), quote batches may fail",
                         type(e).__name__, e)
+        _YF_CRUMB_FAILED_AT = None if _YF_CRUMB else _clock.monotonic()
         return _YF_CRUMB or ""
 
 
@@ -577,7 +696,7 @@ def _hist_df_is_stale(df, fetched_at=None) -> bool:
     docs/ui.md 8.144). The TTL only bounds the look for a bar not there yet."""
     if df is None or df.is_empty():
         return False
-    now = datetime.now()
+    now = now_kst()
     if now.weekday() >= 5:  # Sat/Sun: nothing new, but a frame read before the week's bars were final
         settled = (now - timedelta(days=now.weekday() - 5)).replace(
             hour=_WEEKEND_FINAL.hour, minute=_WEEKEND_FINAL.minute, second=0, microsecond=0)
@@ -601,7 +720,7 @@ def _pdf_is_stale(pdf) -> bool:
     (used by the JP10Y/KR3Y/VKOSPI wrappers)."""
     if pdf is None or pdf.empty:
         return False
-    if datetime.now().weekday() >= 5:
+    if now_kst().weekday() >= 5:
         return False
     try:
         last_date = pdf.index[-1]
@@ -610,7 +729,7 @@ def _pdf_is_stale(pdf) -> bool:
     except IndexError:
         logger.debug("_pdf_is_stale: failed to read last date from pdf index", exc_info=True)
         return False
-    return last_date < datetime.now().date()
+    return last_date < now_kst().date()
 
 
 def safe_float(value, default=0.0):

@@ -123,7 +123,7 @@ class TestRates(unittest.TestCase):
             def json(self):
                 return payload
 
-        with patch.dict(os.environ, {"ECOS_API_KEY": "k"}), patch.object(rates.requests, "get", return_value=_Res()) as get:
+        with patch.dict(os.environ, {"ECOS_API_KEY": "k"}), patch.object(rates._HTTP_SESSION, "get", return_value=_Res()) as get:
             df = rates.get_cd91_series("2024-01-01", "2024-01-31")
             self.assertEqual(df.height, 2)
             self.assertEqual(get.call_count, 1)

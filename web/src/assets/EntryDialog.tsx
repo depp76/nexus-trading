@@ -1,16 +1,18 @@
-// The entry window (src/ui/dialogs/cash_flow.py CashFlowDialog): date, kind, amount, stock,
-// memo. The server checks the entry with the dialog's own rules (services/assets.py
-// check_cash_flow) and its refusal is shown under the fields.
-import { useState } from "react";
+// The entry window (ported from the desktop's ui/dialogs/cash_flow.py CashFlowDialog): date,
+// kind, amount, stock, memo. The server checks the entry with the dialog's own rules
+// (services/assets.py check_cash_flow) and its refusal is shown under the fields. While a save
+// is under way the window cannot be closed or saved again.
+import { useRef, useState } from "react";
+import { errorText } from "../api";
+import { todayKst } from "../time";
 import Modal from "../ui/Modal";
 
 export interface Kind { key: string; label: string; move: boolean }
 export interface EntryValues { date: string; kind: string; amount: string; name: string; memo: string }
 
+/** Today as the server counts it (Seoul), "YYYY-MM-DD": the date fields' default and limit. */
 export function todayIso(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return todayKst();
 }
 
 export default function EntryDialog({ title, kinds, initial, onSave, onClose }: {
@@ -25,17 +27,28 @@ export default function EntryDialog({ title, kinds, initial, onSave, onClose }: 
   });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);        // set at once: a fast second Enter sees it before a re-render
   const set = (key: keyof EntryValues) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setValues((v) => ({ ...v, [key]: e.target.value }));
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
-    const why = await onSave(values);
-    setBusy(false);
+    let why: string;
+    try {
+      why = await onSave(values);
+    } catch (err) {
+      why = `기록을 저장하지 못했습니다 (${errorText(err)})`;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
     if (why) setError(why); else onClose();
   };
+  const close = () => { if (!busyRef.current) onClose(); };
   return (
-    <Modal title={title} onClose={onClose} className="entry-dialog">
+    <Modal title={title} onClose={close} className="entry-dialog">
       <form onSubmit={save} className="dialog-body">
         <div className="form-grid">
           <label>날짜</label>
@@ -55,8 +68,8 @@ export default function EntryDialog({ title, kinds, initial, onSave, onClose }: 
           {error || "수익(배당·이자·기타)은 세금처럼 빠진 돈이면 음수로 입력합니다."}
         </div>
         <div className="dialog-foot">
-          <button type="button" onClick={onClose}>취소</button>
-          <button type="submit" className="primary" disabled={busy}>저장</button>
+          <button type="button" disabled={busy} onClick={close}>취소</button>
+          <button type="submit" className="primary" disabled={busy}>{busy ? "저장 중..." : "저장"}</button>
         </div>
       </form>
     </Modal>

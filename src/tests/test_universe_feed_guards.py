@@ -148,7 +148,7 @@ class TestFiles(unittest.TestCase):
             if "2026-12-09" in url and isinstance(first_day, Exception):
                 raise first_day
             return MagicMock(status_code=200, text=first_day if "2026-12-09" in url else good)
-        with patch("data.listing.requests.get", side_effect=get):
+        with patch("data.listing._HTTP_SESSION.get", side_effect=get):
             return call(today=DAY)
 
     def test_an_unusable_listing_file_is_passed_over(self):

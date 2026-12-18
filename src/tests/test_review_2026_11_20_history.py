@@ -119,19 +119,6 @@ class TestTradeDb(TempDBMixin, unittest.TestCase):
         self.assertEqual(trade_db.load_all_trades(), [])
         self.assertEqual(trade_db.load_kis_imports(), {})
 
-    def test_bad_legacy_snapshot_row_is_skipped(self):
-        with open(trade_db._ASSET_JSON, "w", encoding="utf-8") as f:
-            json.dump([{"date": "2026-01-02", "total": "n/a"}, {"date": "2026-01-09", "total": 100.0},
-                       {"date": "2026-01-16", "total": "inf"}], f)
-        conn = trade_db._connect()
-        try:
-            conn.execute("DELETE FROM migrations")
-            conn.commit()
-            trade_db._migrate_asset_records_json(conn)
-        finally:
-            conn.close()
-        self.assertEqual(trade_db.load_asset_records(), [{"date": "2026-01-09", "total": 100.0, "manual": True}])
-
 
 # ── review_agy M4: KIS collector ────────────────────────────────────────────
 class TestKisCollector(unittest.TestCase):

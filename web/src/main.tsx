@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import ErrorBoundary from "./ui/ErrorBoundary";
 import "./styles.css";
 import { fontGate, startFontGate } from "./ui/fonts";
 import { applyToolbarWidth } from "./ui/toolbar";
@@ -14,6 +15,8 @@ startFontGate();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary label="Nexus Trading">
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

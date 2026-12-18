@@ -16,8 +16,8 @@ Rules (ProviderHealth):
 * FAILS_TO_SKIP failures in a row put a provider aside for RETRY_AFTER_S; the
   chain skips it (and its timeout) until then, and the first call after that
   tries it again -- one success brings it back.
-* provider_status() says which feeds are served by a fallback, for the
-  header's refresh dot (MainWindow).
+* provider_status() says which feeds are served by a fallback (the desktop's
+  header dot until 2026-12-18; kept for the web).
 
 Sits above the collectors and krx_calendar, below market.py; imports no Qt.
 """
@@ -111,7 +111,8 @@ def _chain(feed: str, calls: dict, wanted: int):
     while the first provider has recovered helps no one."""
     if not wanted:
         return {}, None
-    # KIS switched off in this process (the desktop since 2026-12-17): not a provider, not a failure.
+    # KIS switched off in this process (kis.disable_kis: a preview stand-in server; the
+    # desktop from 2026-12-17 to its removal): not a provider, not a failure.
     providers = [p for p in _FEEDS[feed] if not (p == "kis" and kis.kis_disabled_reason())]
     skipped = []
     for i, name in enumerate(providers):
@@ -198,7 +199,11 @@ def _kis_rest(codes: list, nxt: bool) -> dict:
     """KIS quotes for the codes of the Naver chunks that failed while others
     answered (code review 2026-12-12 P2: those stocks showed no price although
     KIS was there). Naver still counts as serving the feed, so neither
-    provider's health changes; KIS is not asked while it is put aside."""
+    provider's health changes; KIS is not asked while it is put aside, nor
+    when it is switched off in this process (kis.disable_kis: a preview
+    stand-in server; code review 2026-12-18)."""
+    if kis.kis_disabled_reason():
+        return {}
     with _LOCK:
         if not _health("stock", "kis").usable(time.monotonic()):
             return {}

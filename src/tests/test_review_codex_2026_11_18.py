@@ -6,17 +6,17 @@ findings of review_codex.md (2026-11-18, base 5cbb2ca):
 2. a language switch does not wait on the UI thread or kill workers: the old
    window is hidden and retired after its last worker ends (ui.common.retire_when_idle);
 3. a strategy-signal run started before a Universe refresh does not refill the
-   shared SignalCache or pin old ranks (SignalCache.generation);
+   shared SignalCache or pin old ranks (SignalCache.generation; its tests went
+   with SignalCache and the desktop on 2026-12-18 -- server/signals_state.py has its own);
 4. reports finishing in the same second are kept side by side (run.write_report).
 """
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
 
-from strategy.signal_api import SignalCache
 from strategy.trend_following import run as run_mod
 from strategy.trend_following import snapshot as snap_mod
 from strategy.trend_following.snapshot import (
@@ -93,41 +93,6 @@ class TestReportsDoNotOverwriteEachOther(unittest.TestCase):
             self.assertEqual(len({p1, p2, p3}), 3)
             self.assertTrue(p2.name.endswith("_20261118_131134_2.md"))
             self.assertEqual([p.read_text(encoding="utf-8") for p in (p1, p2, p3)], ["first", "second", "third"])
-
-
-# ---------------------------------------------------------------------------
-# 3. signal cache generations
-# ---------------------------------------------------------------------------
-def _picks(vid="C2"):
-    from strategy.trend_following.signal_provider import pick_signals
-    from tests.strategy.trend_following.test_scoring import score_book
-    book, _ = score_book()
-    return pick_signals(vid, book, None)
-
-
-class TestSignalCacheGeneration(unittest.TestCase):
-    def test_a_run_from_before_a_refresh_is_refused(self):
-        cache = SignalCache(today=lambda: date(2026, 11, 18))
-        gen = cache.generation
-        cache.bump()                                        # a refresh started
-        self.assertFalse(cache.put(_picks(), generation=gen))
-        self.assertIsNone(cache.get("C2"))
-        self.assertTrue(cache.put(_picks(), generation=cache.generation))
-        self.assertTrue(cache.put(_picks("C1")))             # no generation: unchecked (direct callers)
-
-    def test_clear_keeps_the_pinned_run_but_starts_a_new_generation(self):
-        cache = SignalCache(today=lambda: date(2026, 11, 18))
-        pinned = _picks()
-        cache.put(pinned)
-        gen = cache.generation
-        cache.clear(keep=pinned)
-        self.assertIs(cache.get("C2"), pinned)
-        self.assertGreater(cache.generation, gen)
-
-
-# ---------------------------------------------------------------------------
-# 2. language switch: retire the old window after its workers, without blocking
-# ---------------------------------------------------------------------------
 
 
 if __name__ == "__main__":

@@ -171,7 +171,7 @@ class TestCashFlowTable(TempDBMixin, unittest.TestCase):
         f = trade_db.load_cash_flows()[0]
         self.assertEqual((f["date"], f["kind"], f["amount"], f["memo"], f["source"], f["ext_key"]),
                          ("2025-01-05", "withdrawal", 3.0, "m", "kiwoom", "k"))
-        self.assertTrue(trade_db.delete_cash_flow(fid))
+        self.assertEqual(trade_db.delete_cash_flows([fid]), 1)
         self.assertEqual(trade_db.load_cash_flows(), [])
 
 

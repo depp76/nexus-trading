@@ -21,7 +21,7 @@ up while the load ran failed it all the same (code review/codex.md, gemini.md
 2026-12-17). retry_status() says where it stands, for /api/health and the page.
 
 One index without a row is no failed part (docs/ui.md 8.136): a load that brings
-fewer index rows keeps the others' previous rows, as the desktop does, and the
+fewer index rows keeps the others' previous rows, as the desktop did, and the
 indices with no row at all -- Yahoo's, when only Naver answered at the start -- are
 asked again alone on the same schedule (services.universe.load_indices; the markets
 are not loaded again for them), until each has a row.
@@ -56,6 +56,7 @@ def retry_delay(failures: int, first: float, most: float) -> float:
 class UniverseState:
     RETRY_FIRST_S = 30              # a full load that missed a part is tried again this much later,
     RETRY_MAX_S = 300               # doubling each time up to this
+    RETRY_BUSY_S = 5                # a retry that met a load under way looks again this much later
     INDEX_MEMBERS_S = 3600          # a switched-off market's members are fetched again after an hour,
     INDEX_MEMBERS_RETRY_S = 600     # or after ten minutes when that failed
 
@@ -242,22 +243,28 @@ class UniverseState:
             # too: their ten-minute wait after a failure started without a network.
             logger.info("Network is back: forgetting the data layer's failures before the retry")
             net.forget_failures()
-            self._index_members_due.clear()
+            with self._state_lock:
+                self._index_members_due.clear()
         return up
 
     def _full_load(self) -> bool:
         up_before = self._network_before_load()
         started = self._clock()
         brought = {}                    # {part: the rows the load itself brought for it}
+        # One reading of the markets for the load and its merge: set_markets may switch them
+        # meanwhile (apply_markets, waiting on _lock, moves the rows after this load), and a
+        # second reading mixed the two (code review/gemini.md 2026-12-18 P1).
+        with self._state_lock:
+            markets = self.markets
         try:
-            rows, failed = svc.load_universe(self.markets, include_indices=True, on_progress=self._on_progress,
+            rows, failed = svc.load_universe(markets, include_indices=True, on_progress=self._on_progress,
                                              on_part=brought.__setitem__)
         finally:
             with self._state_lock:
                 self._progress = {}
         with self._state_lock:
             if rows and self.rows:
-                rows = _merge_rows(self.rows, rows, failed, self.markets)
+                rows = _merge_rows(self.rows, rows, failed, markets)
             # Some index rows came and others did not: those with no row (no previous one
             # either) are asked again alone. An index part that failed whole is a failed part.
             missing = svc.missing_indices(rows) if brought.get("Indices") and "Indices" not in failed else []
@@ -277,7 +284,9 @@ class UniverseState:
             self.rows = self._valued(rows)
             self.loaded = True
             self._changed()
-            return True
+            saved = self.rows
+        svc.save_universe_list(saved)     # outside the state lock: a file write
+        return True
 
     def _added_now(self, rows: list) -> dict:
         """{ticker: row} of the added tickers: the copy in `rows`, else the last one kept."""
@@ -420,6 +429,14 @@ class UniverseState:
         nothing to refresh (a first load that gave nothing, before its retry). True
         when the rows changed; False when skipped or failed."""
         if not self._lock.acquire(blocking=False):
+            if not quotes:
+                # The loop woke for a retry while a load / tick / market switch holds the lock:
+                # put the retry a little later, or the loop -- seeing it still due -- woke
+                # again at once, about 20 times a second (Fable review 2026-12-18).
+                with self._state_lock:
+                    if self._retry_at is not None:
+                        self._retry_at = max(self._retry_at, self._clock() + _dt.timedelta(seconds=self.RETRY_BUSY_S))
+                return False
             logger.info("Universe tick skipped: the previous one is still running")
             return False
         try:
@@ -452,12 +469,13 @@ class UniverseState:
             return False
         try:
             now = self._clock()
-            due = [m for m in INDEX_MEMBERS.values()
-                   if m not in self.markets and now >= self._index_members_due.get(m, now)]
+            with self._state_lock:      # set_markets and the network check change these (gemini.md 2026-12-18 P1)
+                due = [m for m in INDEX_MEMBERS.values()
+                       if m not in self.markets and now >= self._index_members_due.get(m, now)]
+                for m in due:
+                    self._index_members_due[m] = now + _dt.timedelta(seconds=self.INDEX_MEMBERS_RETRY_S)
             if not due:
                 return False
-            for m in due:
-                self._index_members_due[m] = now + _dt.timedelta(seconds=self.INDEX_MEMBERS_RETRY_S)
             fetched = svc.index_members(due)
             with self._state_lock:
                 for m, rows in fetched.items():

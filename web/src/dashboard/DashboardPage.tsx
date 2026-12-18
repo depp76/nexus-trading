@@ -1,4 +1,4 @@
-// The Dashboard (src/ui/dashboard_tab.py, docs/ui.md 8.76): the two market strips (Korea,
+// The Dashboard (ported from the desktop's ui/dashboard_tab.py, docs/ui.md 8.76): the two market strips (Korea,
 // the US) from the Universe's index rows, the asset KPI strips, the invested money's donut,
 // the weekly wealth and the TWR / MWR / KOSPI chart from the Total Asset result. Read-only:
 // the server builds every text (services/dashboard.py), the page draws them.
@@ -59,7 +59,7 @@ const tooltip = {
 const axisLine = { lineStyle: { color: T.LINE } };
 const split = { lineStyle: { color: T.LINE_GRID } };
 
-// What a click opens, as on the desktop (src/ui/dashboard_tab.py eventFilter): an index cell its
+// What a click opens, as on the desktop (its ui/dashboard_tab.py eventFilter): an index cell its
 // MA chart (docs/ui.md 8.119), the curve cell the yield curve (8.172), 원금 / 출금 the ledger
 // (8.77); the other market cells and the strips' gaps the Trading Universe, the other asset
 // cells Total Asset.
@@ -120,8 +120,10 @@ function assetOption(s: AssetSeries): EChartsCoreOption {
     legend: { top: 0, right: 8, textStyle: { color: T.TEXT_MUTED, fontSize: 11 }, itemWidth: 14, itemHeight: 8 },
     tooltip: {
       ...tooltip,
-      formatter: (items: { dataIndex: number }[]) => {
-        const i = items[0].dataIndex;
+      formatter: (items: { dataIndex: number }[] | { dataIndex: number }) => {
+        // An axis tooltip with no series under the pointer brings an empty list.
+        const i = (Array.isArray(items) ? items[0] : items)?.dataIndex;
+        if (i === undefined || i < 0 || i >= s.dates.length) return "";
         const pl = s.week_pl[i];
         return [`<b>${s.dates[i]}</b>`, `총자산 ${eokText(s.total[i])}`, `증권 계좌 ${eokText(s.securities[i])}`,
                 `출금 ${eokText(out[i])}`, pl === null ? "" : `주간 손익 ${signed(pl)}`].filter(Boolean).join("<br/>");

@@ -6,7 +6,6 @@ and the Trend Following research / registry / signal seams.
 
 Ported on 2026-12-18; each test names the desktop test it was ported from and
 asserts on the kept function the desktop widget or thread called. No network."""
-import datetime as dt
 import logging
 import math
 import unittest
@@ -16,11 +15,11 @@ from unittest.mock import MagicMock, patch
 import polars as pl
 
 import trade_db
-from portfolio.history_calc import build_monthly_rows, compute_pl_fields
+from portfolio.history_calc import compute_pl_fields
 
 
 # ---------------------------------------------------------------------------
-# portfolio.history_calc (TradingHistoryTab._compute_pl_fields / _build_monthly_rows)
+# portfolio.history_calc compute_pl_fields (build_monthly_rows went on 2026-12-18: web/src/history/rows.ts)
 # ---------------------------------------------------------------------------
 def _rec(**kw):
     base = {
@@ -51,40 +50,6 @@ class TestComputePlFields(unittest.TestCase):
         self.assertNotIn("days_held", rec)
 
 
-class TestBuildMonthlyRows(unittest.TestCase):
-
-    def test_monthly_rows_of_the_history_toolbar_fixture(self):
-        """Ported from tests.desktop.test_history_toolbar.TestHistoryToolbar (its setUp
-        records, which the tab grouped by month through build_monthly_rows; the
-        desktop test itself checked the toolbar's button widths)."""
-        today = dt.date(2026, 12, 18)
-
-        def rec(i, company, ticker, closed, days):
-            r = {"orig_key": f"k{i}", "company": company, "ticker": ticker, "market": "KOSPI",
-                 "buy_date": (today - dt.timedelta(days=days)).isoformat(), "buy_price": 1000.0, "qty": 10.0,
-                 "buy_amount": 10000.0, "sell_date": "", "sell_price": 0.0, "sell_qty": 0.0, "sell_amount": 0.0,
-                 "curr_price": 1100.0, "wk1": 1.0, "wk2": -2.0, "mth1": 3.0, "curr_pl": 1000.0, "curr_pl_pct": 10.0}
-            if closed:
-                r.update(sell_date=(today - dt.timedelta(days=max(days - 3, 0))).isoformat(), sell_price=1200.0,
-                         sell_qty=10.0, sell_amount=12000.0)
-            compute_pl_fields(r)
-            return r
-        recs = [("closed", rec(1, "Samsung", "005930", True, 200)), ("closed", rec(2, "Naver", "035420", True, 10)),
-                ("open", rec(3, "Samsung", "005930", False, 5)), ("open", rec(4, "Kakao", "035720", False, 100))]
-        recs.sort(key=lambda kr: kr[1]["buy_date"], reverse=True)
-        rows = build_monthly_rows(recs)
-        self.assertEqual([k for k, _ in rows].count("monthly"), 3)            # 2026-12, 2026-09, 2026-06
-        months = {r["buy_date"]: r for k, r in rows if k == "monthly"}
-        self.assertEqual(sorted(months), ["2026-06", "2026-09", "2026-12"])
-        dec = months["2026-12"]                       # Naver (closed, +2,000) and Samsung (open, +1,000)
-        self.assertEqual((dec["trade_count"], dec["buy_amount"], dec["pl"]), (2, 20000.0, 2000.0 + 1000.0 + 1000.0))
-        self.assertEqual(dec["win_rate_pct"], 100.0)
-        self.assertIsNone(months["2026-09"]["win_rate_pct"])                  # Kakao: open only
-        self.assertEqual(dec["company"], "Monthly Summary [2026-12]")
-        # Each month's summary right after its rows.
-        self.assertEqual([k for k, _ in rows], ["open", "closed", "monthly", "open", "monthly", "closed", "monthly"])
-
-
 # ---------------------------------------------------------------------------
 # portfolio.dashboard_calc (DashboardTab.set_index_rows)
 # ---------------------------------------------------------------------------
@@ -102,21 +67,6 @@ class TestHyOasTip(unittest.TestCase):
         self.assertIn("2026-12-04", tip)
         self.assertIn("5일 -", hy_oas_tip([{"ticker": "^TNX", "hy_oas": dict(hy, chg_5d=None)}]))
         self.assertEqual(hy_oas_tip([{"ticker": "^TNX", "price": 4.2}]), "")          # no pulse
-
-
-# ---------------------------------------------------------------------------
-# i18n
-# ---------------------------------------------------------------------------
-class TestSavedLanguageLogs(unittest.TestCase):
-
-    def test_a_failing_settings_backend_is_logged_with_its_traceback(self):
-        """Ported from tests.desktop.test_review_2026_12_02.TestSavedLanguageLogs.
-        test_a_failing_settings_backend_is_logged_with_its_traceback."""
-        import i18n
-        with patch.object(i18n, "_settings", side_effect=RuntimeError("backend")), \
-                self.assertLogs("i18n", level=logging.DEBUG) as logs:
-            self.assertEqual(i18n.saved_language(), i18n.DEFAULT_LANGUAGE)
-        self.assertIsNotNone(logs.records[0].exc_info)
 
 
 # ---------------------------------------------------------------------------
@@ -338,10 +288,10 @@ class TestStrategySeams(unittest.TestCase):
         StrategyEntry.title(), which follows the language)."""
         import i18n
         from strategy.registry import STRATEGIES
-        self.assertEqual([e.title() for e in STRATEGIES if e.page], ["추세추종"])
+        self.assertEqual([e.title() for e in STRATEGIES], ["추세추종"])
         i18n.set_language("en")
         try:
-            self.assertEqual([e.title() for e in STRATEGIES if e.page], ["Trend Following"])
+            self.assertEqual([e.title() for e in STRATEGIES], ["Trend Following"])
         finally:
             i18n.set_language(i18n.DEFAULT_LANGUAGE)
 

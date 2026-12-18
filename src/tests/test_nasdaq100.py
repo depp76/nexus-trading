@@ -18,7 +18,7 @@ def _reply(n=101):
 
 class TestConstituents(unittest.TestCase):
     def test_asked_once_a_day_and_kept(self):
-        with patch.object(listing.requests, "get", return_value=_reply()) as get:
+        with patch.object(listing._HTTP_SESSION, "get", return_value=_reply()) as get:
             first, again = listing.get_nasdaq100(), listing.get_nasdaq100()
         self.assertEqual(get.call_count, 1)
         self.assertEqual((len(first), first[0]), (101, ("S0", "Company 0")))
@@ -30,11 +30,11 @@ class TestConstituents(unittest.TestCase):
             json.dump({"date": "2026-01-02", "symbols": [["AAPL", "Apple"]]}, f)
         for bad in ({"side_effect": requests.ConnectionError("down")}, {"return_value": _reply(3)},
                     {"return_value": MagicMock(json=MagicMock(return_value={"data": None}))}):
-            with patch.object(listing.requests, "get", **bad):
+            with patch.object(listing._HTTP_SESSION, "get", **bad):
                 self.assertEqual(listing.get_nasdaq100(), [("AAPL", "Apple")])
 
     def test_nothing_without_a_list(self):
-        with patch.object(listing.requests, "get", side_effect=requests.ConnectionError("down")):
+        with patch.object(listing._HTTP_SESSION, "get", side_effect=requests.ConnectionError("down")):
             self.assertEqual(listing.get_nasdaq100(), [])
 
     def test_the_market_is_the_constituents_not_the_exchange_listing(self):

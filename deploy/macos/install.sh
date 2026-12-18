@@ -172,10 +172,22 @@ uninstall() {
     fi
 }
 
+service_pid() {
+    launchctl print "${TARGET}" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9]*\).*/\1/p' | head -n 1
+}
+
 restart() {
     need_macos
     loaded || die "not installed: run 'install' first"
+    old=$(service_pid)
     ${SUDO} launchctl kickstart -k "${TARGET}"
+    # The old process may still answer for a moment: wait for a new pid before asking the
+    # server, or the health check passed on the server being replaced (gemini.md 2026-12-18).
+    i=0
+    while [ -n "${old}" ] && [ "$(service_pid)" = "${old}" ] && [ "${i}" -lt 30 ]; do
+        i=$((i + 1))
+        sleep 1
+    done
     wait_health || { say "The server has not answered in 30 seconds."; status; exit 1; }
 }
 

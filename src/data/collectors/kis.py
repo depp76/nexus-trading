@@ -1006,7 +1006,7 @@ def fetch_kis_investor_trend(ticker: str, days: int = 60) -> list:
     Confirmed against live output (2026-09-13): this TR only breaks investors into
     Foreigner/Institution/Retail (frgn_ntby_qty/orgn_ntby_qty/prsn_ntby_qty) — unlike
     Kiwoom's ka10059, it has no separate InvestmentTrust/PrivateEquity sub-fields, so
-    those two columns are always 0 here (StockMaDialog already hides zero-only columns).
+    those two columns are always 0 here (the desktop's StockMaDialog hid zero-only columns).
     """
     r = _kis_get("/uapi/domestic-stock/v1/quotations/inquire-investor", "FHKST01010900",
                  {"FID_INPUT_ISCD": ticker, "FID_COND_MRKT_DIV_CODE": "J"}, timeout=8)

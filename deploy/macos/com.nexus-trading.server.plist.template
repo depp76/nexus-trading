@@ -40,6 +40,10 @@
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>LANG</key>
         <string>en_US.UTF-8</string>
+        <!-- The app's clock is Korea's: the 04:30 backup, the day's turn, the week's close and
+             the DART evening run read the local time (Fable review 2026-12-18). -->
+        <key>TZ</key>
+        <string>Asia/Seoul</string>
         <key>LC_ALL</key>
         <string>en_US.UTF-8</string>
         <key>PYTHONUNBUFFERED</key>

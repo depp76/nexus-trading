@@ -1,4 +1,4 @@
-// 조건 추가 (src/ui/dialogs/signal_conditions.py SignalConditionsDialog): the min / max grid of
+// 조건 추가 (ported from the desktop's ui/dialogs/signal_conditions.py SignalConditionsDialog): the min / max grid of
 // every range-filterable column; each filled row is one condition. Opened with the conditions
 // already added, so it also edits and removes them (empty a row to remove it).
 import { useState } from "react";

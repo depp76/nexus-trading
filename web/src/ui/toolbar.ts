@@ -1,5 +1,5 @@
 // The one toolbar button width shared by Trading Universe, Trading History, Total Asset and
-// Strategy (src/ui/common.py register_toolbar_labels / toolbar_button_width, docs/ui.md 8.17):
+// Strategy (ported from the desktop's ui/common.py register_toolbar_labels / toolbar_button_width, docs/ui.md 8.17):
 // the widest label any of their toolbar buttons can show, at least TOOLBAR_MIN_W, so no
 // label change resizes a button and every toolbar button has the same size. Set once at
 // the start (and again when the web font has loaded) as the CSS variable --toolbar-btn-w,

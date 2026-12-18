@@ -22,8 +22,8 @@ Where a lot's factor comes from, the first that has one:
 2. The prices (`split_factor`): the fill price over that day's close, snapped
    to the nearest split step.
 
-Both tabs use the same rule: Trading History for its open lots
-(TradingHistoryTab, PositionPriceFetchThread), Total Assets for every lot
+Both screens use the same rule: Trading History for its open lots
+(services/history.py HistoryBook), Total Asset for every lot
 (portfolio.assets_calc.split_adjusted).
 """
 from __future__ import annotations
@@ -55,18 +55,6 @@ def split_factor(fill_price: float, close: float | None) -> float:
     # _SPLIT_TOL of both 5 and 6, and 6 is the nearer (code review 2026-12-09).
     dist, best = min((abs(r / f - 1), f) for f in _candidates())
     return best if dist <= _SPLIT_TOL else 1.0
-
-
-def kis_factor(recorded_qty: float, kis_qty: float) -> float | None:
-    """The factor (1 or a split step) that turns `recorded_qty` into exactly
-    `kis_qty`, or None when none does. Share counts are whole, so this is an
-    exact test, not a nearest match."""
-    if recorded_qty <= 0 or kis_qty <= 0:
-        return None
-    for f in (1.0, *_candidates()):
-        if abs(recorded_qty * f - kis_qty) <= _EPS * max(1.0, kis_qty):
-            return f
-    return None
 
 
 def set_split(rec: dict, factor: float) -> None:

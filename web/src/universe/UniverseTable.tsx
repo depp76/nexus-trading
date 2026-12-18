@@ -1,7 +1,6 @@
-// The Trading Universe table (src/ui/universe_table.py StockTable, column spec
-// src/ui/universe_columns.py COLUMNS): the same columns, numbers and heat colors; the groups
+// The Trading Universe table (ported from the desktop's ui/universe_table.py StockTable, column spec
+// ui/universe_columns.py COLUMNS): the same columns, numbers and heat colors; the groups
 // (GROUP_START_COLS) are a divider line on their first column's left, no header row.
-// Read-only in this first web version (roadmap 4-1 step 2).
 import { useEffect, useMemo, useRef } from "react";
 import { AgGridReact } from "ag-grid-react";
 import {
@@ -35,7 +34,7 @@ const gridTheme = themeQuartz.withParams({
   columnBorder: { color: T.LINE_GRID },
   headerColumnBorder: { color: T.LINE_GRID },
   selectedRowBackgroundColor: T.ACCENT_BG,
-  rowHoverColor: "rgba(196, 184, 241, 0.08)",
+  rowHoverColor: T.ROW_HOVER,
   accentColor: T.ACCENT,
   fontFamily: T.FONT_FAMILY,
   fontSize: 12,

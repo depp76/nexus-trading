@@ -50,13 +50,16 @@ _KIS_FALLBACK = contextvars.ContextVar("kis_history_fallback", default=False)
 # outside kis_history_fallback() does not hold back a call inside it, which also asks KIS.
 _EMPTY_AT: dict = {}
 _EMPTY_RETRY_SEC = 600.0
+# Past this many entries an insert drops the expired ones: the key holds start_date(),
+# which changes daily, so a 24/7 server would keep every day's keys (code review 2026-12-18).
+_EMPTY_PRUNE_AT = 256
 
 
 @contextlib.contextmanager
 def kis_history_fallback():
     """Inside it, a KR code's daily history Naver gives nothing for is asked
-    of KIS (docs/ui.md 8.104). A QThread's run() opens it for its own thread;
-    a pool worker it starts does not inherit it."""
+    of KIS (docs/ui.md 8.104). The caller opens it in the worker thread that
+    asks (a ContextVar); a pool worker that thread starts does not inherit it."""
     token = _KIS_FALLBACK.set(True)
     try:
         yield
@@ -153,7 +156,7 @@ def _cached_fetch(cache_key, fetch) -> pl.DataFrame:
 
         df = fetch()
         if df.is_empty():
-            _EMPTY_AT[cache_key] = (time.monotonic(), fallback)
+            _remember_empty(cache_key, fallback)
             return cached if cached is not None else df
         _EMPTY_AT.pop(cache_key, None)
         max_size = _dc._HIST_CACHE_MAX
@@ -166,8 +169,19 @@ def _cached_fetch(cache_key, fetch) -> pl.DataFrame:
                     logger.debug("LRU cache eviction failed", exc_info=True)
             _dc._HIST_CACHE[cache_key] = df
             _dc._HIST_CACHE.move_to_end(cache_key)
-            _dc._HIST_CACHE_FETCHED_AT[cache_key] = datetime.now()
+            _dc._HIST_CACHE_FETCHED_AT[cache_key] = _dc.now_kst(datetime)   # the Korean clock, as _hist_df_is_stale's
         return df
+
+
+def _remember_empty(cache_key, fallback: bool) -> None:
+    """Record an empty fetch of `cache_key` in _EMPTY_AT, first dropping the entries
+    _recently_empty no longer honours once there are _EMPTY_PRUNE_AT of them."""
+    now = time.monotonic()
+    if len(_EMPTY_AT) >= _EMPTY_PRUNE_AT:
+        for key, (at, _had) in list(_EMPTY_AT.items()):
+            if now - at >= _EMPTY_RETRY_SEC:
+                _EMPTY_AT.pop(key, None)
+    _EMPTY_AT[cache_key] = (now, fallback)
 
 
 def _recently_empty(cache_key, fallback: bool) -> bool:

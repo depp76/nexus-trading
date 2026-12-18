@@ -9,7 +9,7 @@ import trade_db
 from tests.test_kis_sync import lot
 from tests.test_trade_db import TempDBMixin
 from portfolio.split_calc import (
-    kis_factor, kis_split_corrections, recorded, set_split, split_explanations, split_factor,
+    kis_split_corrections, recorded, set_split, split_explanations, split_factor,
 )
 
 
@@ -18,13 +18,6 @@ class TestRules(unittest.TestCase):
     def test_price_test(self):
         self.assertEqual(split_factor(320000, 62200), 5.0)
         self.assertEqual(split_factor(130, 100), 1.0)
-
-    def test_kis_factor_is_exact(self):
-        self.assertEqual(kis_factor(10, 50), 5.0)
-        self.assertEqual(kis_factor(10, 10), 1.0)
-        self.assertEqual(kis_factor(50, 5), 0.1)
-        self.assertIsNone(kis_factor(10, 49))        # no step makes 49
-        self.assertIsNone(kis_factor(10, 0))
 
     def test_set_split_and_recorded(self):
         rec = lot("k1", "010120", "2025-10-21", 10, 320000.0)

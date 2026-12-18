@@ -1,4 +1,4 @@
-// Strategy › Trend Following (src/ui/trend_following_tab.py TrendFollowingTab, docs/ui.md 8.10):
+// Strategy › Trend Following (ported from the desktop's ui/trend_following_tab.py TrendFollowingTab, docs/ui.md 8.10):
 // the run toolbar (전략 | 시장 | 기간 | 매매전략... | 중지 백테스트) with its status line (the
 // summary or what to fix | 홀드아웃 포함 · 개발 구간만), the result head (basis, "다음 실행에
 // 적용", 초기화, 리포트 저장), the 비교 대상 / 상세 기준 / 표시 비용 row, six KPI cards, the
@@ -9,8 +9,9 @@
 // A run past DEV_END opens the hold-out (trend_following.md 6-5, 9-23): the server's load
 // writes the ledger. Research only: nothing here places orders.
 import type { EChartsCoreOption } from "echarts";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, call, LoginRequired, send, type Notice } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, call, errorText, LoginRequired, send, type Notice } from "../api";
+import { todayKst } from "../time";
 import * as T from "../theme";
 import DataTable, { type Cell, type Column } from "../ui/DataTable";
 import EChart from "../ui/EChart";
@@ -31,15 +32,14 @@ const MONTHS = ["연도", ...Array.from({ length: 12 }, (_, i) => `${i + 1}월`)
 const TRADES_EMPTY = "백테스트를 실행하면 선택한 규칙의 매매 내역이 나옵니다";
 const TRADES_EMPTY_BM = "벤치마크는 매매 내역이 없습니다. 전략 변형을 고르세요";
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+/** The form as saved: with the day it was saved on, so an end date that was "today" then is today now. */
+type SavedForm = Form & { saved_today?: string };
 
 /** The form as last left (this browser), checked against the choices; else the defaults with the window to today. */
-function loadForm(meta: Meta): Form {
-  const fresh: Form = { conditions: { ...meta.defaults, variant_ids: [] }, markets: ["KOSPI"], start: meta.dev_start, end: meta.today };
+function loadForm(meta: Meta, today: string): Form {
+  const fresh: Form = { conditions: { ...meta.defaults, variant_ids: [] }, markets: ["KOSPI"], start: meta.dev_start, end: today };
   try {
-    const saved = JSON.parse(localStorage.getItem(FORM_KEY) ?? "null") as Form | null;
+    const saved = JSON.parse(localStorage.getItem(FORM_KEY) ?? "null") as SavedForm | null;
     if (!saved?.conditions) return fresh;
     const ids = meta.variants.map((v) => v.id);
     const markets = meta.markets.filter((m) => saved.markets?.includes(m));
@@ -48,7 +48,7 @@ function loadForm(meta: Meta): Form {
                     variant_ids: ids.filter((id) => saved.conditions.variant_ids?.includes(id)) },
       markets: markets.length ? markets : ["KOSPI"],
       start: saved.start || fresh.start,
-      end: saved.end && saved.end <= meta.today ? saved.end : meta.today,
+      end: saved.end && saved.end !== saved.saved_today && saved.end <= today ? saved.end : today,
     };
   } catch {
     return fresh;
@@ -261,6 +261,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   const [rangeNote, setRangeNote] = useState("");
   const [dialog, setDialog] = useState(false);
   const [status, setStatus] = useState("");
+  const [stopError, setStopError] = useState("");    // shown over the progress while the run goes on
   const [mult, setMult] = useState<number | null>(null);
   const [sel, setSel] = useState<Selection | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -269,8 +270,26 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   const [tradesOpen, setTradesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { if (meta && !form) setForm(loadForm(meta)); }, [meta, form]);
-  useEffect(() => { if (form) localStorage.setItem(FORM_KEY, JSON.stringify(form)); }, [form]);
+  // Today in Seoul, read at every render (the tab may stay open for days; a notice re-renders it
+  // every minute), not the server's meta.today of the day the tab opened.
+  const today = todayKst();
+  const formToday = useRef(today);       // the day the form's end date was last checked on
+  useEffect(() => { if (meta && !form) { formToday.current = today; setForm(loadForm(meta, today)); } }, [meta, form, today]);
+  // A new day: an end date left at the old today moves to the new one.
+  useEffect(() => {
+    if (!form || formToday.current === today) return;
+    const was = formToday.current;
+    formToday.current = today;
+    if (form.end === was) setForm({ ...form, end: today });
+  }, [form, today]);
+  useEffect(() => {
+    if (!form) return;
+    try {
+      localStorage.setItem(FORM_KEY, JSON.stringify({ ...form, saved_today: formToday.current } satisfies SavedForm));
+    } catch {
+      // Storage full or switched off (a private window): the form just is not remembered.
+    }
+  }, [form]);
 
   const result = view?.result ?? null;
   const running = notice?.running ?? view?.running ?? false;
@@ -362,6 +381,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
     try {
       await send("/api/strategy/run", { conditions: form.conditions, markets: form.markets, start: form.start, end: form.end });
       setStatus("");
+      setStopError("");
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
       else setStatus(e instanceof ApiError && e.status === 409 ? "다른 백테스트가 실행 중입니다" : `실행 실패: ${errorText(e)}`);
@@ -370,7 +390,13 @@ export default function StrategyPage({ notices, onLoginRequired }: {
     }
   };
   const stop = async () => {
-    try { await send("/api/strategy/cancel"); } catch (e) { if (e instanceof LoginRequired) onLoginRequired(); }
+    try {
+      await send("/api/strategy/cancel");
+      setStopError("");
+    } catch (e) {
+      if (e instanceof LoginRequired) onLoginRequired();
+      else setStopError(`중지 실패: ${errorText(e)}`);
+    }
   };
   const reset = async () => {
     if (!result || running) return;
@@ -402,8 +428,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
     }
   };
 
-  const footer = running ? (notice?.progress || view?.progress || "실행 중...") : status || view?.message || "준비됨";
-  const footerError = !running && !!view?.error;
+  const footer = running ? (stopError || notice?.progress || view?.progress || "실행 중...") : status || view?.message || "준비됨";
+  const footerError = running ? !!stopError : !!view?.error;
 
   return (
     <div className="page strategy-page">
@@ -419,10 +445,10 @@ export default function StrategyPage({ notices, onLoginRequired }: {
           </span>
           <span className="group">
             <span>기간</span>
-            <input type="date" value={form.start} max={meta.today} disabled={running} className={errors.period ? "invalid" : undefined}
+            <input type="date" value={form.start} max={today} disabled={running} className={errors.period ? "invalid" : undefined}
                    onChange={(e) => setDates(e.target.value, form.end)} />
             <span>~</span>
-            <input type="date" value={form.end} max={meta.today} disabled={running} className={errors.period ? "invalid" : undefined}
+            <input type="date" value={form.end} max={today} disabled={running} className={errors.period ? "invalid" : undefined}
                    title={`${meta.dev_end} 이후는 홀드아웃 구간입니다 (trend_following.md 6-5). 넘기면 홀드아웃을 포함해 실행하고 결과에 표시합니다.`}
                    onChange={(e) => setDates(form.start, e.target.value)} />
           </span>

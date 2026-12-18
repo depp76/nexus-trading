@@ -1,4 +1,4 @@
-// The desktop's KpiStrip (src/ui/common.py): a framed row of figures in groups divided by a
+// The desktop's KpiStrip (ported from its ui/common.py): a framed row of figures in groups divided by a
 // line, each cell a small upper-case caption over its value, with an optional second figure
 // right of the value (the market cells' change).
 import type { ReactNode } from "react";

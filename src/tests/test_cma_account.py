@@ -1,14 +1,12 @@
-"""tests/test_cma_account.py — the CMA account in Trading History and Total
-Assets (docs/ui.md 8.37): the KIS collector, KisAccountThread, the summary
-maths, the tab's CMA fields and the report's cash anchor. No network."""
-import datetime as dt
+"""tests/test_cma_account.py — the CMA account (docs/ui.md 8.37): the KIS
+collector's CMA balance. No network. (The summary maths' CMA inputs went on
+2026-12-18: Total Asset computes the CMA from the ledger.)"""
 import math
 import unittest
 from unittest.mock import MagicMock, patch
 
 
 from data.collectors import kis
-from portfolio.history_calc import summarize_positions
 
 
 def _reply(body):
@@ -48,29 +46,3 @@ class TestFetchCmaBalance(unittest.TestCase):
             self._fetch({"rt_cd": "7", "msg1": "계좌번호를 확인하세요"})
         with self.assertRaises(kis.KIS_ERRORS):
             self._fetch({"rt_cd": "0"}, {"KIS_CMA_PRDT_CD": "x"})
-
-
-class TestSummaryWithCma(unittest.TestCase):
-
-    def test_cma_is_in_the_total_but_not_the_position_pl(self):
-        lot = {"market": "KOSPI", "buy_date": "2026-11-01", "buy_amount": 1000.0, "qty": 10.0, "curr_price": 110.0}
-        agg = summarize_positions([lot], [], deposit=500.0, withdrawal=200.0, principal=10_000.0,
-                                  cma=8000.0, cma_principal=7900.0, today=dt.date(2026, 12, 1))
-        self.assertAlmostEqual(agg["nav"], 1100.0 + 500.0 + 8000.0)
-        self.assertAlmostEqual(agg["cumulative_asset"], 9800.0)
-        self.assertAlmostEqual(agg["total_pl"], -200.0)
-        self.assertAlmostEqual(agg["pos_pl_pct"], 10.0)                 # 100 / cost 1,000
-        self.assertAlmostEqual(agg["cma_interest"], 100.0)
-
-    def test_transfer_to_the_cma_leaves_the_total_unchanged(self):
-        before = summarize_positions([], [], deposit=150.0, withdrawal=0.0, principal=150.0)
-        after = summarize_positions([], [], deposit=50.0, withdrawal=0.0, principal=150.0,
-                                    cma=100.0, cma_principal=100.0)
-        self.assertEqual(before["cumulative_asset"], after["cumulative_asset"])
-        self.assertEqual(after["cma_interest"], 0.0)
-
-    def test_no_cma_principal_no_interest(self):
-        agg = summarize_positions([], [], deposit=0.0, withdrawal=0.0, principal=0.0, cma=100.0)
-        self.assertEqual(agg["cma_interest"], 0.0)
-
-

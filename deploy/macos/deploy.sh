@@ -7,8 +7,11 @@
 #                                     (pytest, TESTING.md 1; needs requirements-dev.txt)
 #
 # It stops at the first step that fails, before the restart: the running server keeps
-# serving the old Python code. A failed web build can leave web/dist half-made -- run
-# the script again. sudo is asked for the restart only.
+# serving the old code and the old page. The page is built into web/dist.new and put in
+# place only after the tests (with --test), just before the restart, so a failed build or
+# test never leaves the running server with a new page (code review/codex.md 2026-12-18).
+# The restart is install.sh restart: it waits for the new process to answer and fails
+# otherwise. sudo is asked for the restart only.
 set -eu
 
 LABEL="com.nexus-trading.server"
@@ -45,19 +48,28 @@ fi
 say "pip install -r requirements.txt"
 "${PYTHON}" -m pip install --quiet --disable-pip-version-check -r requirements.txt
 
-say "npm ci && npm run build (web/)"
-(cd web && npm ci && npm run build)
+say "npm ci && npm run build (web/ -> web/dist.new)"
+rm -rf web/dist.new
+(cd web && npm ci && npm run build -- --outDir dist.new --emptyOutDir)
 
 if [ "${RUN_TESTS}" -eq 1 ]; then
     say "pytest"
     "${PYTHON}" -m pytest src/tests -q
 fi
 
+say "web/dist.new -> web/dist"
+rm -rf web/dist.old
+if [ -d web/dist ]; then mv web/dist web/dist.old; fi
+mv web/dist.new web/dist
+
 say "restart"
 if launchctl print "${TARGET}" >/dev/null 2>&1; then
-    sudo launchctl kickstart -k "${TARGET}"
-    "${SCRIPT_DIR}/install.sh" status
+    "${SCRIPT_DIR}/install.sh" restart     # exits non-zero when the new server does not answer
+    rm -rf web/dist.old
+    printf '\nDeployed %s.\n' "$(git rev-parse --short HEAD)"
 else
-    printf 'The service is not installed (deploy/macos/install.sh install); nothing restarted.\n'
+    rm -rf web/dist.old
+    printf '\nBuilt %s, but the service is not installed (deploy/macos/install.sh install): nothing restarted.\n' \
+        "$(git rev-parse --short HEAD)"
+    exit 2
 fi
-printf '\nDeployed %s.\n' "$(git rev-parse --short HEAD)"

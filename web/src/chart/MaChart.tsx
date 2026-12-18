@@ -1,14 +1,17 @@
-// The MA chart window (src/ui/dialogs/stock_ma*.py StockMaDialog), first web version:
-// the price panel (close; MA20 / MA60 / MA200, the breakout channel and the market index
-// by toggle), volume, divergence (MA20 / MA60 Div around 100) and RSI(14) in fixed slots
-// (price 3 : 1 : 1 : 1), the held buys' stars, the period buttons (1Y on open), a shared
-// crosshair and wheel / drag zoom. Opens on close + divergence, as the desktop does.
+// The MA chart window (ported from the desktop's ui/dialogs/stock_ma*.py StockMaDialog): the price
+// panel (close; MA20 / MA60 / MA200, the breakout channel and the market index by toggle), volume,
+// divergence (MA20 / MA60 Div around 100) and RSI(14) in fixed slots (price 3 : 1 : 1 : 1), the
+// held buys' stars, the period buttons (1Y on open), a shared crosshair and wheel / drag zoom.
+// Opens on close + divergence, as the desktop did. Switching a line on or off keeps the zoom; a
+// period button sets it.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts";
-import { api, LoginRequired, type Notice, type Row, type StockChart } from "../api";
+import { api, errorText, LoginRequired, type Notice, type Row, type StockChart } from "../api";
 import * as T from "../theme";
 import { startIndex } from "./period";
 import { useFontsVersion, withChartFont } from "../ui/fonts";
+import { useModalLayer } from "../ui/Modal";
+import { readZoom, withZoom, zoomKey } from "../ui/zoom";
 
 // The 기업 정보 tab (DART, KOSPI / KOSDAQ stocks only), loaded the first time it opens.
 const CompanyInfo = lazy(() => import("./CompanyInfo"));
@@ -21,7 +24,7 @@ const PERIODS: [string, number | null][] = [
 const TOGGLES: [string, string][] = [
   ["Close", "종가"], ["MA20", "MA20"], ["MA60", "MA60"], ["MA200", "MA200"], ["IDX", "시장지수"], ["CH", "돌파 채널"],
 ];
-const MA_COLOR: Record<string, string> = { MA20: "#d1c5ff", MA60: "#bcabff", MA200: "#977cff" };
+const MA_COLOR: Record<string, string> = { MA20: T.MA_RAMP.SMA20, MA60: T.MA_RAMP.SMA60, MA200: T.MA_RAMP.SMA200 };
 const INDEX_COLOR = T.SERIES_PALETTE[1];
 const BUY_COLOR = T.SERIES_PALETTE[5];
 
@@ -104,7 +107,7 @@ function buildOption(chart: StockChart, on: Set<string>, start: number): echarts
       name: "거래량", type: "bar", xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 6,
       data: volume!.map((v, i) => ({ value: v, itemStyle: { color: i > 0 && (close[i] ?? 0) < (close[i - 1] ?? 0) ? T.LOSS : T.PROFIT, opacity: 0.55 } })),
     });
-  series.push(line("Div(20)", div20, MA_COLOR.MA20, {}, 2)!, line("Div(60)", div60, "#a993ff", {
+  series.push(line("Div(20)", div20, MA_COLOR.MA20, {}, 2)!, line("Div(60)", div60, T.MA_DIV60, {
     markLine: { silent: true, symbol: "none", data: [{ yAxis: 100 }], lineStyle: { color: T.TEXT_FAINT, type: "dashed" }, label: { show: false } },
   }, 2)!);
   if (rsi)
@@ -152,7 +155,7 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
     let live = true;
     api.chart(row.ticker, row.market || "").then(
       (c) => { if (live) { setChart(c); setError(c.error || (c.frame ? "" : "데이터 없음")); } },
-      (e) => { if (!live) return; if (e instanceof LoginRequired) onLoginRequired(); else setError(String(e)); },
+      (e) => { if (!live) return; if (e instanceof LoginRequired) onLoginRequired(); else setError(errorText(e)); },
     );
     return () => { live = false; };
   }, [row.ticker, row.market, onLoginRequired]);
@@ -161,10 +164,16 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
   const start = useMemo(() => startIndex(dates, period), [dates, period]);
 
   const fonts = useFontsVersion();          // ui/fonts.ts: draw once the font is there (or the wait is over)
+  const shownKey = useRef("");               // the dates and the period on the canvas: the zoom is kept while they hold
   useEffect(() => {
     if (!box.current || !chart?.frame || !fonts) return;
     inst.current ??= echarts.init(box.current, undefined, { renderer: "canvas" });
-    inst.current.setOption(withChartFont(buildOption(chart, on, start)), { notMerge: true });
+    const option = buildOption(chart, on, start);
+    const key = `${chart.ticker}@${zoomKey(option)}@${start}`;
+    let next = withChartFont(option);
+    if (key === shownKey.current) next = withZoom(next, readZoom(inst.current.getOption()));
+    shownKey.current = key;
+    inst.current.setOption(next, { notMerge: true });
     const resize = () => inst.current?.resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
@@ -174,11 +183,8 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
   // The canvas was hidden behind the other tab: its size again when it shows.
   useEffect(() => { if (page === "chart") inst.current?.resize(); }, [page]);
 
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
+  // Escape closes this window, or a window opened over it first (ui/Modal.tsx).
+  useModalLayer(onClose);
 
   const toggle = (key: string) => setOn((prev) => {
     const next = new Set(prev);

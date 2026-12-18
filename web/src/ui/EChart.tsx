@@ -1,14 +1,17 @@
 // One ECharts canvas that follows its option and its box's size. `onAxis` hears the
 // axis pointer's data index (null when the mouse leaves): the 기업 정보 tab marks the
-// same period in its table.
+// same period in its table. A new option on the same x axis keeps the user's zoom (ui/zoom.ts):
+// the Dashboard's charts are rebuilt every minute.
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts";
 import { useFontsVersion, withChartFont } from "./fonts";
+import { readZoom, withZoom, zoomKey } from "./zoom";
 
 export default function EChart({ option, className = "", style, onAxis }: {
   option: echarts.EChartsCoreOption; className?: string; style?: React.CSSProperties;
   onAxis?: (index: number | null) => void;
 }) {
+  const shownKey = useRef("");             // zoomKey of the option on the canvas
   const box = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
   const axisRef = useRef(onAxis);
@@ -27,7 +30,11 @@ export default function EChart({ option, className = "", style, onAxis }: {
       chart.getZr().on("globalout", () => axisRef.current?.(null));
       inst.current = chart;
     }
-    inst.current.setOption(withChartFont(option), { notMerge: true });
+    const key = zoomKey(option);
+    let next = withChartFont(option);
+    if (key && key === shownKey.current) next = withZoom(next, readZoom(inst.current.getOption()));
+    shownKey.current = key;
+    inst.current.setOption(next, { notMerge: true });
   }, [option, fonts]);
   useEffect(() => {
     if (!box.current) return;
