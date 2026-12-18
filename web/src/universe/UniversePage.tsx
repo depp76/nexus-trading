@@ -20,6 +20,7 @@ import UniverseTable from "./UniverseTable";
 
 // The ATR chart (ECharts) is loaded the first time one opens.
 const AtrChart = lazy(() => import("./AtrChart"));
+const WeeklyMovers = lazy(() => import("./WeeklyMovers"));
 
 const ATR_PERIODS = [14, 20];
 
@@ -90,6 +91,7 @@ export default function UniversePage(props: {
   const [reportRow, setReportRow] = useState<Row | null>(null);
   const [atrRow, setAtrRow] = useState<Row | null>(null);
   const [removeRow, setRemoveRow] = useState<Row | null>(null);
+  const [moversOpen, setMoversOpen] = useState(false);
   // 전략 신호: the variant pinned (or asked for) and the server's runs.
   const [pinned, setPinned] = useState<string | null>(null);
   const [signals, setSignals] = useState<SignalsView | null>(null);
@@ -255,6 +257,10 @@ export default function UniversePage(props: {
               onAdd={() => { setPanelOpen(false); setConditionsOpen(true); }} onClose={() => setPanelOpen(false)} />
           )}
         </span>
+        <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
+                onClick={() => setMoversOpen(true)}>
+          주간 등락
+        </button>
         <select value={atrPeriod} onChange={(e) => void chooseAtr(Number(e.target.value))}
                 title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다">
           {ATR_PERIODS.map((p) => <option key={p} value={p}>ATR {p}일</option>)}
@@ -316,6 +322,12 @@ export default function UniversePage(props: {
           }} />
       )}
       {reportRow && <StockReport row={reportRow} onClose={() => setReportRow(null)} onLoginRequired={onLoginRequired} />}
+      {moversOpen && (
+        <Suspense fallback={null}>
+          <WeeklyMovers markets={markets} rows={data?.rows ?? []} onOpenChart={props.onOpenChart}
+            onClose={() => setMoversOpen(false)} onLoginRequired={onLoginRequired} />
+        </Suspense>
+      )}
       {atrRow && (
         <Suspense fallback={null}>
           <AtrChart row={atrRow} period={atrPeriod} onClose={() => setAtrRow(null)} onLoginRequired={onLoginRequired} />
