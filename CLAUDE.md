@@ -58,7 +58,8 @@ the SQLite online backup API), `custom_settings.json` and `app_settings.json` on
 since 2026-12-17 its body is `services/backup.py` `run_backup` (made in `.tmp_auto_<timestamp>/`, then renamed;
 only `auto_*` folders are pruned), which the web server runs once a day at 04:30 (`DailyBackup`, user decision
 2026-12-17: at a start only when the newest backup is older than 24 hours or there is none; last 7; `dart.db` is
-not in it). `archive/` is gitignored.
+not in it; since 2026-12-18 the server keeps it apart once a week, `archive/dart_<timestamp>.db.gz`, gzip ~21 MB,
+last 4 -- `run_dart_backup`, asked by `DailyBackup.run`). `archive/` is gitignored.
 
 ## Running
 
@@ -263,10 +264,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   ECharts (charts), versions pinned in `package-lock.json`. `npm run dev` (5173, `/api` and `/ws` proxied to 8765) or
   `npm run build` -> `web/dist`. `src/theme.ts` copies `ui/theme.py` / `ui/colors.py` value for value and
   `src/universe/format.ts` / `cells.tsx` port the Universe cell rules; when a desktop rule changes before its screen
-  is retired, change the port with it. The font is the `@font-face` "Nexus UI" of `src/styles.css` (first in every family
-  list, `theme.ts` `FONT_FAMILY` included): a browser on Windows has no family "Malgun Gothic Semilight", only the face,
-  which `local()` finds -- naming the family alone draws the Regular face; bold text is that face emboldened, as Qt draws it (the
-  Malgun Gothic Bold face read soft in the browser, 2026-12-17), and table header labels are `theme.ts` `HEADER_TEXT`; sizes the desktop sets in pt are pt here too
+  is retired, change the port with it. The font is Pretendard (2026-12-18, user decision; SIL OFL 1.1), served from `web/public/fonts/` (`PretendardVariable.woff2` + its license) and named first in `styles.css` and `theme.ts` `FONT_FAMILY`: real faces for every weight (the synthetic bold of Malgun Gothic Semilight smudged) and fixed-width digits (`tabular-nums` on the whole page); the desktop keeps Malgun Gothic Semilight; table header labels are `theme.ts` `HEADER_TEXT`; sizes the desktop sets in pt are pt here too
   (2026-12-17). `npm run typecheck` and `npm test` must pass (vitest since 2026-12-17, pinned;
   `*.test.ts` beside the code: pure functions only -- `chart/period.ts` the period start, `requests.ts` which answers
   of the repeated rows request are taken (none across a logout, none older than one already shown), `api.ts`

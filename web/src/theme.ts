@@ -46,12 +46,9 @@ export const SERIES_TARGET = WARN;          // the -15% drawdown target line, da
 export const DRAWDOWN_ALPHA = 0.25;         // LOSS fill under the focused run's drawdown
 export const SERIES_PALETTE = ["#c4b8f1", "#6fd3c4", "#f5a863", "#a6d96a", "#f08cc8", "#e3c86a", "#9fb8d0", "#d2a894"];
 
-// src/ui/common.py fonts: one family app-wide (src/fonts.py picks it per OS). "Nexus UI" is the
-// @font-face of styles.css that finds the Semilight face in a browser on Windows, where
-// "Malgun Gothic Semilight" is not a family name (it fell through to the Regular face).
-export const FONT_FAMILY =
-  '"Nexus UI", "Malgun Gothic Semilight", "맑은 고딕 Semilight", "Malgun Gothic", "Apple SD Gothic Neo", "AppleGothic", ' +
-  '"Pretendard", "Noto Sans KR", "NanumGothic", sans-serif';
+// One family app-wide: Pretendard, served from public/fonts (the @font-face of styles.css, 2026-12-18).
+// The grid and the charts take it from here; the fallbacks are for the moment before it has loaded.
+export const FONT_FAMILY = '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
 export const FONT_BODY_PT = 9;
 export const TABLE_ROW_H = 24;
 

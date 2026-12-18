@@ -20,14 +20,22 @@ KeepAlive, a deploy) makes no other, so a crash loop cannot push the good days o
 the kept ones. The last 7 are kept, as on the desktop, which keeps its own rule: one at
 every start.
 
-dart.db is not in it (decision 2026-12-17): ~110 MB, nothing typed by hand -- it can be
-collected again from OpenDART -- and a copy in every kept folder would be gigabytes.
-Until the DART collection moves to the server the server's dart.db is itself a copy.
+dart.db is not in the daily folders (decision 2026-12-17): ~110 MB, nothing typed by hand --
+it can be collected again from OpenDART, though only over days within the API's daily limit.
+Since 2026-12-18 (user decision) the server keeps it apart, once a week and compressed:
+`run_dart_backup()` writes `archive/dart_<timestamp>.db.gz` (SQLite's online backup to a
+temporary file, gzip, rename -- ~111 MB -> ~21 MB, about 2 s) when the newest such file is
+older than `DART_BACKUP_EVERY` or there is none, and keeps the newest `DART_BACKUP_KEEP` (4,
+~85 MB). `DailyBackup.run` asks it after the daily copy, so it runs at a 04:30 tick (or at the
+start, with the daily one); the desktop's AutoBackupThread never makes one. A failure there is
+logged and leaves the daily backup as it was.
 """
 import datetime as _dt
+import gzip
 import logging
 import os
 import shutil
+import sqlite3
 from dataclasses import dataclass
 
 import paths
@@ -41,6 +49,14 @@ AUTO_BACKUP_MAX_KEEP = 7            # the newest kept: the desktop's (one per st
 BACKUP_TIME = _dt.time(4, 30)       # the server's daily backup, local time (user decision 2026-12-17)
 START_MAX_AGE = _dt.timedelta(hours=24)   # at the server's start: only when the newest backup is older
 _STAMP = "%Y%m%d_%H%M%S"
+
+DART_PREFIX = "dart_"
+DART_SUFFIX = ".db.gz"
+DART_TMP_PREFIX = ".tmp_dart_"
+DART_BACKUP_KEEP = 4                # four weeks, ~85 MB (user decision 2026-12-18)
+# A week, less an hour: the 04:30 tick a week later is due even when the last one ran a few
+# seconds after its own 04:30 (or at a start a little later in the day).
+DART_BACKUP_EVERY = _dt.timedelta(days=7) - _dt.timedelta(hours=1)
 
 
 def backup_files() -> list:
@@ -133,13 +149,96 @@ def run_backup(now: _dt.datetime | None = None, keep: int = AUTO_BACKUP_MAX_KEEP
     return BackupResult(dest_dir, rel_dest, names)
 
 
+def _dart_files(archive_dir: str) -> list:
+    """The archive's dart_<timestamp>.db.gz names, oldest first (the names sort by time)."""
+    if not os.path.isdir(archive_dir):
+        return []
+    return sorted(f for f in os.listdir(archive_dir)
+                  if f.startswith(DART_PREFIX) and f.endswith(DART_SUFFIX)
+                  and os.path.isfile(os.path.join(archive_dir, f)))
+
+
+def last_dart_backup_time(archive_dir: str | None = None) -> _dt.datetime | None:
+    """When the newest archive/dart_<YYYYMMDD_HHMMSS>.db.gz was made, from its name."""
+    for name in reversed(_dart_files(archive_dir or ARCHIVE_DIR)):
+        try:
+            return _dt.datetime.strptime(name[len(DART_PREFIX):-len(DART_SUFFIX)], _STAMP)
+        except ValueError:
+            continue
+    return None
+
+
+def prune_dart_backups(keep: int = DART_BACKUP_KEEP, archive_dir: str | None = None) -> None:
+    """Keep the `keep` newest dart_*.db.gz files and remove unfinished .tmp_dart_* ones."""
+    archive_dir = archive_dir or ARCHIVE_DIR
+    if not os.path.isdir(archive_dir):
+        return
+    files = _dart_files(archive_dir)
+    stale = [f for f in os.listdir(archive_dir) if f.startswith(DART_TMP_PREFIX)]
+    for name in files[:max(len(files) - max(int(keep), 1), 0)] + stale:
+        try:
+            os.remove(os.path.join(archive_dir, name))
+        except OSError:
+            logger.warning("Failed to remove old dart.db backup=%s", name, exc_info=True)
+
+
+def dart_backup_due(now: _dt.datetime, every: _dt.timedelta = DART_BACKUP_EVERY) -> bool:
+    """True when dart.db exists and the newest compressed copy is older than `every` (or
+    there is none)."""
+    if not os.path.exists(paths.DART_DB_FILE):
+        return False
+    last = last_dart_backup_time()
+    return last is None or now - last >= every
+
+
+def run_dart_backup(now: _dt.datetime | None = None, keep: int = DART_BACKUP_KEEP) -> str | None:
+    """Write archive/dart_<timestamp>.db.gz from dart.db and prune; the file's path, or None
+    without a dart.db. dart.db is opened read-only and copied with SQLite's online backup
+    (consistent while the collector writes), then compressed into a temporary name and
+    renamed when whole. Raises what the copy raises (OSError, sqlite3.Error)."""
+    src_path = paths.DART_DB_FILE
+    if not os.path.exists(src_path):
+        return None
+    now = now or _dt.datetime.now()
+    stamp = now.strftime(_STAMP)
+    os.makedirs(ARCHIVE_DIR, exist_ok=True)
+    tmp_db = os.path.join(ARCHIVE_DIR, f"{DART_TMP_PREFIX}{stamp}.db")
+    tmp_gz = tmp_db + ".gz"
+    dest = os.path.join(ARCHIVE_DIR, f"{DART_PREFIX}{stamp}{DART_SUFFIX}")
+    try:
+        src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+        try:
+            out = sqlite3.connect(tmp_db)
+            try:
+                src.backup(out)
+            finally:
+                out.close()
+        finally:
+            src.close()
+        with open(tmp_db, "rb") as fin, gzip.open(tmp_gz, "wb", compresslevel=6) as fout:
+            shutil.copyfileobj(fin, fout, 1 << 20)
+        os.replace(tmp_gz, dest)
+    finally:
+        for leftover in (tmp_db, tmp_gz):
+            if os.path.exists(leftover):
+                try:
+                    os.remove(leftover)
+                except OSError:
+                    logger.warning("Failed to remove %s", leftover, exc_info=True)
+    prune_dart_backups(keep)
+    logger.info("dart.db backup completed: %s (%.1f MB)", os.path.basename(dest), os.path.getsize(dest) / 1e6)
+    return dest
+
+
 class DailyBackup:
     """The server's schedule (module docstring). `due(now)` is asked at the start and at
     every minute tick; `run(now)` makes the backup and never raises."""
 
     def __init__(self, keep: int = AUTO_BACKUP_MAX_KEEP, backup=None, at: _dt.time = BACKUP_TIME,
-                 start_max_age: _dt.timedelta = START_MAX_AGE):
+                 start_max_age: _dt.timedelta = START_MAX_AGE, dart_backup=None, dart_due=None):
         self.keep = keep
+        self._dart_backup = dart_backup or run_dart_backup
+        self._dart_due = dart_due or dart_backup_due
         self.at = at
         self.start_max_age = start_max_age
         self._backup = backup or run_backup
@@ -160,13 +259,21 @@ class DailyBackup:
         return now >= mark and (self._last is None or self._last < mark)
 
     def run(self, now: _dt.datetime) -> BackupResult | None:
-        """One backup. A failure is logged and still counts as the attempt -- a broken
-        disk is not hammered every minute; the next 04:30 tries again."""
+        """One backup, then the weekly dart.db copy when that is due. A failure is logged
+        and still counts as the attempt -- a broken disk is not hammered every minute; the
+        next 04:30 tries again. The two are apart: one failing leaves the other."""
         self._started = True
         self._last = now
         try:
-            return self._backup(now, self.keep)
+            result = self._backup(now, self.keep)
         except Exception:
             # boundary: a failed backup must never stop the server; logged with traceback.
             logger.warning("Auto-backup failed", exc_info=True)
-            return None
+            result = None
+        try:
+            if self._dart_due(now):
+                self._dart_backup(now)
+        except Exception:
+            # boundary: as above; dart.db can be collected again, the daily copy stands.
+            logger.warning("dart.db backup failed", exc_info=True)
+        return result

@@ -132,7 +132,7 @@ function PeriodTable({ headers, rows, marked, tall }: {
             <tr key={i} className={r.sub ? "sub" : ""}>
               <th className="fin-name" title={r.name} style={{ color: r.nameColor }}>{r.sub ? `  ${r.name}` : r.name}</th>
               {r.cells.map((c, j) => (
-                <td key={j} title={c.tip || undefined} className={`${c.align ?? ""} ${j === marked ? "marked" : ""}`}
+                <td key={j} title={c.tip || undefined} className={`${c.align ? `al-${c.align}` : ""} ${j === marked ? "marked" : ""}`}
                     style={{ color: color(c.color) }}>
                   {c.text}{c.sub ? <div className="fin-sub">{c.sub}</div> : null}
                 </td>

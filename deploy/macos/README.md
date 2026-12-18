@@ -49,7 +49,8 @@ curl -s http://127.0.0.1:8765/api/health        # {"ok":true,"loaded":...}
   `deploy/macos/install.sh restart`** 로 다시 시작해야 반영됩니다.
 - 매분 :00에 시세를 갱신하고(접속자가 없어도), **매일 04:30에** `portfolio.db` · `custom_settings.json` ·
   `app_settings.json`을 `~/nexus/data/archive/auto_<시각>/`에 백업합니다(최근 7개 보관, 수동 백업 폴더는 지우지 않음).
-  서버를 시작할 때는 가장 새 백업이 24시간보다 오래됐을 때만 하나 만듭니다. `dart.db`(약 110 MB)는 백업하지 않습니다.
+  서버를 시작할 때는 가장 새 백업이 24시간보다 오래됐을 때만 하나 만듭니다. `dart.db`(약 110 MB)는 따로 **주 1회** 압축해서 `archive/dart_<시각>.db.gz`(약 21 MB, 최근 4개, 약 85 MB)로 남깁니다.
+  되살릴 때는 서버를 멈추고 `gunzip -c dart_<시각>.db.gz > dart.db`로 풀어 데이터 폴더에 둡니다.
   이 백업은 **같은 디스크 안의 사본**입니다 — 디스크 고장에 대비하려면 Time Machine이나 외부 복사가 따로 필요합니다.
 
 ## 2. 전원 설정 (`pmset`)
