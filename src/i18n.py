@@ -25,9 +25,8 @@ LANGUAGES = ("ko", "en")
 DEFAULT_LANGUAGE = "ko"
 LANGUAGE_NAMES = {"ko": "한국어", "en": "English"}
 
-# In app_settings.json (QSettings until 2026-12-17, the same key; main.py's
-# qsettings_migration.migrate() copies the old value in once). Not in
-# custom_settings.json, which UniverseTab rewrites whole.
+# In app_settings.json (QSettings until 2026-12-17, the same key). Not in
+# custom_settings.json, the Universe's own settings file.
 _SETTINGS_KEY = app_settings.KEY_LANGUAGE
 
 _language = DEFAULT_LANGUAGE

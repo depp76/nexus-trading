@@ -2,18 +2,11 @@
 application packages (data, services, server, ...) regardless of the
 directory pytest is launched from or how deep the test file is nested, and
 isolates every test from the machine's runtime files, keys and network.
-
-The desktop app's tests and their Qt set-up are in tests/desktop/ (its own
-conftest.py; desktop removal stage A, 2026-12-18): without PyQt6 installed
-that folder is not collected, and the rest runs as it is."""
-import importlib.util
+(The desktop app and its tests/desktop/ folder were removed on 2026-12-18,
+desktop removal stage B; nothing here needs PyQt6 any more.)"""
 import os
 import sys
 
-# Qt draws nowhere: without this a local run (or the pre-commit hook) opens real
-# windows on the desktop and the layout tests depend on the display. Before any
-# PyQt import; an explicit QT_QPA_PLATFORM in the environment still wins.
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # paths.py does not open the machine's .env in a test run (TESTING.md 4; code review/codex.md
 # 2026-12-17 P0 3): it would parse the whole file, keys included, to pick the NEXUS_*_DIR
 # lines. Before the first app import below; child processes inherit it. With the file unread
@@ -24,21 +17,6 @@ os.environ["NEXUS_SKIP_ENV_FILE"] = "1"
 _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
-
-# The desktop app's tests need PyQt6 (and matplotlib); a machine without it -- the
-# web server's, and the check that nothing kept depends on Qt -- leaves them out.
-HAS_QT = importlib.util.find_spec("PyQt6") is not None
-collect_ignore = [] if HAS_QT else ["desktop"]
-if HAS_QT:
-    # Its QSettings swap before any app module can import the real class, whatever
-    # order the files are collected or picked in.
-    import tests.desktop.conftest  # noqa: E402,F401
-
-def pytest_configure(config):
-    # `ui`: the test builds Qt widgets (tabs, dialogs, tables, Qt chart canvases) on the
-    # offscreen platform. `pytest -m "not ui"` runs the rest -- the server's deployment
-    # check (TESTING.md 1); the full suite, ui tests included, stays the verification standard.
-    config.addinivalue_line("markers", "ui: builds Qt widgets (deselect with -m \"not ui\"; TESTING.md 1)")
 
 
 # No test may write the real hold-out ledger (paths.HOLDOUT_LEDGER_FILE, trend_following.md

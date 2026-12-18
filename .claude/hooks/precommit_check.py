@@ -66,11 +66,8 @@ def _needs_web_checks(paths: list[str]) -> bool:
 
 def _run(label: str, cmd: list[str], cwd: Path = ROOT) -> str | None:
     """Run one check; return an error report or None when it passed."""
-    # Qt tests draw offscreen (no windows on the desktop during a commit).
-    env = dict(os.environ)
-    env.setdefault("QT_QPA_PLATFORM", "offscreen")
     res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
-                         encoding="utf-8", errors="replace", env=env)
+                         encoding="utf-8", errors="replace")
     if res.returncode == 0:
         return None
     lines = (res.stdout + res.stderr).strip().splitlines()

@@ -48,14 +48,19 @@ function buildOption(chart: StockChart, on: Set<string>, start: number): echarts
   const hasVol = !!volume && volume.some((v) => (v ?? 0) > 0);
   const div20 = numbers(f.MA20_Div), div60 = numbers(f.MA60_Div), rsi = numbers(f.RSI14);
   const grids = [
-    { left: 64, right: 24, top: 16, height: "46%" },
-    { left: 64, right: 24, top: "54%", height: "12%" },
-    { left: 64, right: 24, top: "69%", height: "12%" },
-    { left: 64, right: 24, top: "84%", height: "11%" },
+    { left: 78, right: 24, top: 16, height: "46%" },
+    { left: 78, right: 24, top: "54%", height: "12%" },
+    { left: 78, right: 24, top: "69%", height: "12%" },
+    { left: 78, right: 24, top: "84%", height: "11%" },
   ];
   const axisLine = { lineStyle: { color: T.LINE } };
   const splitLine = { lineStyle: { color: T.LINE_GRID } };
   const label = { color: T.TEXT_MUTED, fontFamily: T.FONT_FAMILY, fontSize: 11 };
+  // The lower panels' axis titles, as the desktop's set_ylabel (stock_ma_plot.py): rotated, left of the ticks.
+  const title = (name: string) => ({
+    name, nameLocation: "middle", nameRotate: 90, nameGap: 54,
+    nameTextStyle: { color: T.TEXT_MUTED, fontFamily: T.FONT_FAMILY, fontSize: 10 },
+  });
   const xAxis = grids.map((_, i) => ({
     type: "category", data: dates, gridIndex: i, boundaryGap: false, axisLine,
     // The monthly "yy.mm" axis (stock_ma_axis, docs/ui.md 8.120): a label where a month starts.
@@ -68,9 +73,9 @@ function buildOption(chart: StockChart, on: Set<string>, start: number): echarts
   }));
   const yAxis = [
     { gridIndex: 0, scale: true, position: "left", axisLabel: label, axisLine, splitLine },
-    { gridIndex: 1, scale: true, axisLabel: { ...label, formatter: (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(0)}M` : `${v}`) }, axisLine, splitLine },
-    { gridIndex: 2, scale: true, axisLabel: label, axisLine, splitLine },
-    { gridIndex: 3, min: 0, max: 100, interval: 30, axisLabel: label, axisLine, splitLine },
+    { gridIndex: 1, scale: true, ...title("거래량"), axisLabel: { ...label, formatter: (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(0)}M` : `${v}`) }, axisLine, splitLine },
+    { gridIndex: 2, scale: true, ...title("이격도 %"), axisLabel: label, axisLine, splitLine },
+    { gridIndex: 3, min: 0, max: 100, interval: 30, ...title("RSI 14"), axisLabel: label, axisLine, splitLine },
   ];
   const line = (name: string, data: (number | null)[] | null, color: string, extra: object = {}, grid = 0) =>
     data && { name, type: "line", data, xAxisIndex: grid, yAxisIndex: grid, showSymbol: false, connectNulls: false,

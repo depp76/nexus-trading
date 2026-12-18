@@ -62,40 +62,20 @@ def redirected_paths(paths_module, root: str) -> dict:
 
 def child_env(tmp: str) -> dict:
     """The environment for the child: the parent's without the secrets, the KIS
-    key folder pointing at an empty temporary folder, Qt offscreen, and paths.py
-    told not to open the real .env (NEXUS_SKIP_ENV_FILE)."""
+    key folder pointing at an empty temporary folder, and paths.py told not to
+    open the real .env (NEXUS_SKIP_ENV_FILE)."""
     env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV}
-    env.update(QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8",
+    env.update(PYTHONIOENCODING="utf-8",
                KIS_KEY_PATH=os.path.join(tmp, "kis_keys"), NEXUS_SKIP_ENV_FILE="1")
     return env
 
 
-def _swap_qsettings(ini: str) -> None:
-    """QSettings(org, app) -> `ini`; an explicit file is left alone. Only where PyQt6 is
-    installed: the server's child processes run without it (desktop removal stage A)."""
-    try:
-        import PyQt6.QtCore as QtCore
-    except ImportError:
-        return
-    real = QtCore.QSettings
-
-    class _TempSettings(real):
-        def __init__(self, *args, **kwargs):
-            if len(args) >= 2 and isinstance(args[1], real.Format):
-                super().__init__(*args, **kwargs)
-            else:
-                super().__init__(ini, real.Format.IniFormat)
-
-    QtCore.QSettings = _TempSettings
-
-
 def isolate(tmp: str) -> str:
-    """In the child, before any app import: QSettings(org, app) becomes
-    `<tmp>/settings.ini` (with PyQt6 installed), every `paths.*` runtime path (`.env`,
+    """In the child, before any app import: every `paths.*` runtime path (`.env`,
     app.log, the DBs, caches, reports, ledger) moves under `<tmp>/runtime`, and the
-    secret variables are dropped. Returns the INI path."""
+    secret variables are dropped. Returns `<tmp>/settings.ini` (no file is made: the
+    desktop's QSettings went with it on 2026-12-18; kept for the callers)."""
     ini = os.path.join(tmp, "settings.ini")
-    _swap_qsettings(ini)                      # before any app module imports it
     for key in SECRET_ENV:
         os.environ.pop(key, None)
     os.environ["KIS_KEY_PATH"] = os.path.join(tmp, "kis_keys")
@@ -113,8 +93,8 @@ def isolate(tmp: str) -> str:
 
 
 def isolation_flag(tmp: str) -> str:
-    """"ISOLATED True" when, after `import main`, settings, every runtime path
-    the code reads and the environment are the child's own."""
+    """"ISOLATED True" when every runtime path the code reads and the environment
+    are the child's own."""
     import paths
     import trade_db
     tmp_abs = os.path.abspath(tmp).lower()
@@ -122,13 +102,7 @@ def isolation_flag(tmp: str) -> str:
     def inside(p):
         return os.path.abspath(p).lower().startswith(tmp_abs + os.sep)
 
-    try:
-        from PyQt6.QtCore import QSettings
-        settings_ok = inside(QSettings("PortfolioManagement", "PortfolioManagement").fileName())
-    except ImportError:                      # no Qt, no QSettings to reach
-        settings_ok = True
-    checks = [settings_ok,
-              not redirected_paths(paths, tmp),            # no runtime path left under the repo
+    checks = [not redirected_paths(paths, tmp),            # no runtime path left under the repo
               inside(paths.ENV_FILE), inside(paths.DART_DB_FILE), inside(paths.HOLDOUT_LEDGER_FILE),
               inside(trade_db._DB_FILE), inside(os.environ.get("KIS_KEY_PATH", "")),
               not any(os.environ.get(k) for k in SECRET_ENV if k != "KIS_KEY_PATH")]

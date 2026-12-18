@@ -1,21 +1,16 @@
 """app_settings.py — the app's small settings, in a JSON file in the data folder
 (`paths.APP_SETTINGS_FILE`, app_settings.json; roadmap 4-1 step 1, 2026-12-17).
 
-What the desktop kept in QSettings (the Windows registry) and the web server will need
-too: the UI language (`ui/language`) and Trading History's 예수금
-(`trading_history/deposit`). The keys are the QSettings keys, unchanged. The server
-cannot read another machine's registry and the desktop app is to be removed, so the
-file is the one store since 2026-12-17; `qsettings_migration.migrate()` copies the old
-values in once, on the desktop. The splitter sizes (`ui/splitter/*`) stay in QSettings:
-window layout of one machine's desktop app, of no use to a browser.
+The UI language (`ui/language`) and Trading History's 예수금 (`trading_history/deposit`),
+which the desktop kept in QSettings (the Windows registry) until 2026-12-17; the keys are
+the QSettings keys, unchanged. The desktop's `qsettings_migration` copied the old values
+in once (KEY_MIGRATED records it) and went with the desktop on 2026-12-18.
 
 Standard library and `paths` only -- no Qt, no `ui`, no `data` -- so `i18n` can read
-the language before any `ui` import and the server can import it. That is also why it
-does not go through `data.cache.save_json_cache` (i18n imports nothing from `data`) or
-`ui.json_store` (a `ui` module, re-imported by the language switch); the write is the
-same: a temporary file, then os.replace.
+the language without loading the data layer. That is also why it does not go through
+`data.cache.save_json_cache`; the write is the same: a temporary file, then os.replace.
 
-Not custom_settings.json: UniverseTab rewrites that file whole from its own copy.
+Not custom_settings.json: that file holds the Universe's own settings.
 """
 import datetime as _dt
 import json
@@ -29,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 KEY_LANGUAGE = "ui/language"
 KEY_DEPOSIT = "trading_history/deposit"
-# Set once the QSettings values have been copied in (qsettings_migration): its time.
+# Set once the desktop's QSettings values were copied in (qsettings_migration, gone): its time.
 KEY_MIGRATED = "_migrated/qsettings"
 
 _lock = threading.RLock()      # read-modify-write within the process
