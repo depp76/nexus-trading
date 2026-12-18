@@ -208,7 +208,15 @@ export default function UniverseTable(props: {
   onUserSorted?: () => void;
   /** Changes when a run is pinned or unpinned: the column sort is cleared, so the pinned order shows. */
   orderKey?: string;
+  /** The stocks (index rows left out) the grid shows after its search box, whenever that changes (docs/ui.md 8.200). */
+  onShownStocks?: (n: number) => void;
 }) {
+  const onShown = props.onShownStocks;
+  const countShown = () => {
+    let n = 0;
+    grid.current?.api?.forEachNodeAfterFilter((node) => { if (node.data && !node.data.is_index) n += 1; });
+    onShown?.(n);
+  };
   const cols = useMemo(() => columnDefs(props.atrPeriod), [props.atrPeriod]);
   const grid = useRef<AgGridReact<Row>>(null);
   // The status is not in the rows: the identity cells read it from the context, and are
@@ -281,6 +289,7 @@ export default function UniverseTable(props: {
           const key = (e.event as KeyboardEvent | null)?.key;
           if (key === "Enter" && e.data) props.onOpenChart(e.data);
         }}
+        onModelUpdated={countShown}
         onSortChanged={(e) => { if (e.source === "uiColumnSorted") props.onUserSorted?.(); }}
         overlayNoRowsTemplate="표시할 종목이 없습니다"
       />

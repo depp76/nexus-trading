@@ -15,6 +15,16 @@
 .page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
 .page-status { color: var(--muted); }
 .page-error { color: var(--danger); }
+/* The alert line (ui/AlertLine.tsx, docs/ui.md 8.200; Total Asset's colours of 8.188) and the filter line
+   (ui/FilterBar.tsx; History's of 8.194), on every tab. */
+.alert-line { display: flex; align-items: center; gap: 8px; color: #f2b866; min-height: 22px; }
+.alert-line.inline { display: inline-flex; min-height: 0; gap: 6px; }
+.alert-mark { font-weight: 700; }
+.alert-part { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.alert-sep { color: var(--faint); margin-right: 2px; }
+.alert-line button.link { color: #f2b866; }
+.filter-line { display: flex; align-items: center; gap: 18px; color: var(--accent); min-height: 22px; }
+.filter-part { display: inline-flex; align-items: center; gap: 6px; }
 .faint { color: var(--faint); }
 .section-title { font-size: 12pt; }
 .section-head { display: flex; align-items: baseline; gap: 16px; }

@@ -12,5 +12,3 @@
 .kis-dialog .data-table-wrap { min-height: 140px; }
 .kis-dialog tr.held-back td { color: var(--empty); }
 .kis-warnings { color: #f2b866; }
-/* The stock filter, right over the table (docs/ui.md 8.194). */
-.filter-line { display: flex; align-items: center; gap: 6px; color: var(--accent); min-height: 22px; }

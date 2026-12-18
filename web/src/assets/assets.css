@@ -5,11 +5,6 @@
 button.warn { color: var(--warn, #f2b866); border-color: var(--warn, #f2b866); }
 .footer-warn { color: #f2b866; }
 /* The alert line under the sub-tabs (docs/ui.md 8.188): what needs a look, with its own link; not a toolbar button. */
-.alert-line { display: flex; align-items: center; gap: 8px; color: #f2b866; min-height: 22px; }
-.alert-mark { font-weight: 700; }
-.alert-part { display: inline-flex; align-items: center; gap: 6px; }
-.alert-sep { color: var(--faint); margin-right: 2px; }
-.alert-line button.link { color: #f2b866; }
 .ledger-dialog { width: min(1100px, 96vw); height: min(760px, 92vh); }
 .cash-check-dialog { width: min(820px, 96vw); max-height: 86vh; }
 .cash-check-dialog .data-table-wrap { min-height: 120px; }

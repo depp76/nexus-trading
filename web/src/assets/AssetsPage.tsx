@@ -12,7 +12,8 @@ import DataTable, { type Cell, type Column } from "../ui/DataTable";
 import { noticeKey, useServerData } from "../useServerData";
 import { alertParts } from "./alerts";
 import CashCheckDialog from "./CashCheckDialog";
-import "./assets.css";import ConfirmDialog from "../ui/ConfirmDialog";
+import "./assets.css";import ConfirmDialog from "../ui/ConfirmDialog";import AlertLine from "../ui/AlertLine";
+
 
 
 interface Week {
@@ -202,19 +203,8 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
         </button>
         <button className="toolbar-btn" onClick={onOpenLedger} title="입출금 장부 창을 엽니다">입출금 장부…</button>
       </div>
-      {alerts.length > 0 && (
-        <div className="alert-line" role="status">
-          <span className="alert-mark">!</span>
-          {alerts.map((a, i) => (
-            <span key={a.key} className="alert-part" title={a.title}>
-              {i > 0 && <span className="alert-sep">·</span>}
-              {a.text}
-              <button className="link" disabled={a.key === "reclose" && busy}
-                      onClick={a.key === "reclose" ? reclose : () => setCashOpen(true)}>[{a.action}]</button>
-            </span>
-          ))}
-        </div>
-      )}
+      <AlertLine items={alerts.map((a) => ({ ...a, disabled: a.key === "reclose" && busy,
+                                            onAction: a.key === "reclose" ? reclose : () => setCashOpen(true) }))} />
       {!view ? (
         <div className="center">
           {data.error ? `총자산을 계산하지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 총자산을 계산하는 중입니다..."}
