@@ -8,6 +8,7 @@ import * as echarts from "echarts";
 import { api, LoginRequired, type Row, type StockChart } from "../api";
 import * as T from "../theme";
 import { startIndex } from "./period";
+import { useFontsVersion, withChartFont } from "../ui/fonts";
 
 // The 기업 정보 tab (DART, KOSPI / KOSDAQ stocks only), loaded the first time it opens.
 const CompanyInfo = lazy(() => import("./CompanyInfo"));
@@ -150,14 +151,15 @@ export default function MaChart({ row, onClose, onLoginRequired }: {
   const dates = useMemo(() => (chart?.frame?.Date as string[] | undefined)?.map((d) => String(d).slice(0, 10)) ?? [], [chart]);
   const start = useMemo(() => startIndex(dates, period), [dates, period]);
 
+  const fonts = useFontsVersion();          // ui/fonts.ts: draw once Pretendard is there (or the wait is over)
   useEffect(() => {
-    if (!box.current || !chart?.frame) return;
+    if (!box.current || !chart?.frame || !fonts) return;
     inst.current ??= echarts.init(box.current, undefined, { renderer: "canvas" });
-    inst.current.setOption(buildOption(chart, on, start), { notMerge: true });
+    inst.current.setOption(withChartFont(buildOption(chart, on, start)), { notMerge: true });
     const resize = () => inst.current?.resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
-  }, [chart, on, start]);
+  }, [chart, on, start, fonts]);
 
   useEffect(() => () => { inst.current?.dispose(); inst.current = null; }, []);
   // The canvas was hidden behind the other tab: its size again when it shows.

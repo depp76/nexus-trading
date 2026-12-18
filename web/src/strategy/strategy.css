@@ -28,7 +28,7 @@ button.link { background: none; border: none; padding: 0 4px; color: var(--accen
 .kpi-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .kpi-card-value { font-size: 14pt; font-variant-numeric: tabular-nums; }
 .kpi-card-help { font-size: 8pt; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.badge { border-radius: 9px; padding: 1px 8px; font-weight: 600; font-size: 8pt; white-space: nowrap; }
+.badge { border-radius: 9px; padding: 1px 8px; font-weight: 500; font-size: 8pt; white-space: nowrap; }
 .badge.ok { color: #bdefd3; background: #2f5446; }
 .badge.fail { color: #ffc7c0; background: #5e3b42; }
 .badge.na { color: #dce1e9; background: #4a5666; }

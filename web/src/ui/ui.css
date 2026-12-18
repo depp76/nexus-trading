@@ -34,7 +34,7 @@
 .data-table-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line-group); background: var(--surface);
   position: relative; }
 .data-table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
-.data-table th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: 600;
+.data-table th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: var(--header-font-weight);
   font-size: var(--header-font-size);
   height: 22px; padding: 0 6px; border-right: 1px solid #47535f; border-bottom: 1px solid var(--line-group);
   white-space: nowrap; user-select: none; }

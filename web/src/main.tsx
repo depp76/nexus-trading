@@ -2,13 +2,15 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
+import { fontGate, startFontGate } from "./ui/fonts";
 import { applyToolbarWidth } from "./ui/toolbar";
 
 // The shared toolbar button width, measured again once the web font has loaded (both weights the
-// buttons use: a face not yet loaded would be measured in the fallback font).
+// buttons use: a face not yet loaded would be measured in the fallback font); the charts wait for the
+// same gate (ui/fonts.ts).
 applyToolbarWidth();
-void Promise.all(["400 9pt Pretendard", "600 9pt Pretendard"].map((f) => document.fonts?.load(f)))
-  .then(applyToolbarWidth, () => undefined);
+fontGate.subscribe(applyToolbarWidth);
+startFontGate();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

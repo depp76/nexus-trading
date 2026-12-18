@@ -11,13 +11,20 @@
   src: url("/fonts/PretendardVariable.woff2") format("woff2-variations"), url("/fonts/PretendardVariable.woff2") format("woff2");
 }
 :root {
-  --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #dce1e9; --header-font-size: 11px; --muted: #c6ceda;
+  --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #dce1e9; --header-font-size: 11px; --header-font-weight: 500; --muted: #c6ceda;
   --faint: #afb9c6; --empty: #8592a3; --line: #526071; --line-soft: #465263; --line-strong: #66768a;
   --line-group: #5d6b7d; --accent: #c4b8f1; --accent-bg: #514b69; --primary: #675a94;
   --primary-hover: #75689f; --primary-line: #b8a9e3; --danger: #ff9e94;
   font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   font-size: 12px;
   font-variant-numeric: tabular-nums;     /* digits line up in every table, KPI and footer */
+  /* Never the browser's synthetic bold (a fallback face before Pretendard has loaded has no 600 / 700:
+     it is drawn at its own weight rather than smeared), and macOS's grayscale smoothing for light text on
+     the dark theme (subpixel smoothing makes it look swollen there; Windows ignores both smoothing
+     properties). code review/gemini.md 2026-12-18. */
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   color: var(--text);
   background: var(--bg);
 }
@@ -44,7 +51,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .app { display: flex; flex-direction: column; height: 100%; padding: 0 12px 8px; gap: 6px; }
 /* The title on its own line, the tabs under it (2026-12-17). */
 .app-header { display: flex; align-items: center; gap: 16px; height: 40px; }
-.app-title { font-size: 17pt; font-weight: 700; color: var(--text); }
+.app-title { font-size: 17pt; font-weight: 600; color: var(--text); }
 .tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); }
 .market-toggles { display: inline-flex; gap: 2px; }
 /* A tab's page: kept mounted once opened, hidden while another tab is shown (App.tsx TabPage). */
@@ -62,7 +69,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .grid-wrap { flex: 1; min-height: 0; border: 1px solid var(--line-group); }
 .grid-wrap .ag-root-wrapper { border: none; }
 .grid-wrap .group-start { border-left: 1px solid var(--line-group) !important; }
-.grid-wrap .ag-header-cell-text { font-weight: 600; }
+.grid-wrap .ag-header-cell-text { font-weight: var(--header-font-weight); }
 /* Qt centers a header section's text (QHeaderView's default alignment). */
 .grid-wrap .ag-header-cell-label { justify-content: center; }
 
@@ -73,7 +80,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .identity-text { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }
 .status-btn {
   flex: 0 0 56px; width: 56px; height: 18px; padding: 0; margin: 0 0 0 6px; border: 1px solid;
-  border-radius: 4px; font-size: 7pt; font-weight: 700; line-height: 16px; cursor: pointer;
+  border-radius: 4px; font-size: 7.5pt; font-weight: 600; line-height: 16px; cursor: pointer;
 }
 .status-btn:hover { filter: brightness(1.15); }
 .identity-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
@@ -129,7 +136,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
   border-right: 1px solid var(--line-grid, #47535f); border-bottom: 1px solid var(--line-grid, #47535f);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .fin-table.tall td { height: 36px; line-height: 1.2; }
-.fin-table thead th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: 600;
+.fin-table thead th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: var(--header-font-weight);
   font-size: var(--header-font-size); text-align: center; }
 .fin-table .fin-name { position: sticky; left: 0; z-index: 1; width: 132px; min-width: 132px; max-width: 132px;
   background: var(--hdr); color: var(--text); text-align: left; font-weight: normal; }
@@ -172,7 +179,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .num-input { width: 80px; text-align: right; }
 .num-input.invalid { border-color: var(--danger); }
 .report-dialog { width: min(640px, 94vw); height: min(560px, 90vh); }
-.report-title { font-size: 12pt; font-weight: 700; color: #d6cdf8; }
+.report-title { font-size: 12pt; font-weight: 600; color: #d6cdf8; }
 .report-body { flex: 1; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: #3e4857;
   line-height: 1.55; }
 .atr-dialog { width: min(960px, 94vw); height: min(560px, 90vh); }

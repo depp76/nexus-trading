@@ -3,6 +3,7 @@
 // same period in its table.
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts";
+import { useFontsVersion, withChartFont } from "./fonts";
 
 export default function EChart({ option, className = "", style, onAxis }: {
   option: echarts.EChartsCoreOption; className?: string; style?: React.CSSProperties;
@@ -12,28 +13,27 @@ export default function EChart({ option, className = "", style, onAxis }: {
   const inst = useRef<echarts.ECharts | null>(null);
   const axisRef = useRef(onAxis);
   axisRef.current = onAxis;
+  const fonts = useFontsVersion();          // 0: Pretendard not there yet -- no text measured on the canvas
   useEffect(() => {
-    if (!box.current) return;
-    inst.current ??= echarts.init(box.current, undefined, { renderer: "canvas" });
-    inst.current.setOption(option, { notMerge: true });
-  }, [option]);
+    if (!box.current || !fonts) return;
+    if (!inst.current) {
+      // Created at the first draw (after the font wait, ui/fonts.ts), with its pointer handlers.
+      const chart = echarts.init(box.current, undefined, { renderer: "canvas" });
+      chart.on("updateAxisPointer", (e: unknown) => {
+        const info = (e as { axesInfo?: { value: unknown }[] }).axesInfo ?? [];
+        const v = info.length ? Number(info[0].value) : NaN;
+        axisRef.current?.(Number.isFinite(v) ? v : null);
+      });
+      chart.getZr().on("globalout", () => axisRef.current?.(null));
+      inst.current = chart;
+    }
+    inst.current.setOption(withChartFont(option), { notMerge: true });
+  }, [option, fonts]);
   useEffect(() => {
     if (!box.current) return;
     const observer = new ResizeObserver(() => inst.current?.resize());
     observer.observe(box.current);
-    const chart = inst.current;
-    const onPointer = (e: unknown) => {
-      const info = (e as { axesInfo?: { value: unknown }[] }).axesInfo ?? [];
-      const v = info.length ? Number(info[0].value) : NaN;
-      axisRef.current?.(Number.isFinite(v) ? v : null);
-    };
-    const onOut = () => axisRef.current?.(null);
-    chart?.on("updateAxisPointer", onPointer);
-    chart?.getZr().on("globalout", onOut);
-    return () => {
-      chart?.off("updateAxisPointer", onPointer);
-      observer.disconnect(); inst.current?.dispose(); inst.current = null;
-    };
+    return () => { observer.disconnect(); inst.current?.dispose(); inst.current = null; };
   }, []);
   return <div ref={box} className={`echart ${className}`} style={style} />;
 }
