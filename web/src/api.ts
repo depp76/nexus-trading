@@ -91,6 +91,25 @@ export interface StockChart {
   buys: ChartBuy[];
 }
 
+/** A range condition's bounds, as typed: [min | null, max | null] (ui/universe_views.py). */
+export type Bounds = [number | null, number | null];
+export type Ranges = Record<string, Bounds>;
+export interface UniversePrefs { atr_period: number; signals: { on: Ranges; off: Ranges } }
+
+export interface SignalPick { ticker: string; name: string; rank: number; tag: string; tip: string }
+export interface SignalRun { variant: string; as_of: string; top: SignalPick[]; bottom: SignalPick[]; status: string }
+export interface SignalsView {
+  version: number; running: string; progress: string; error: string;
+  runs: Record<string, SignalRun>;
+  variants: { id: string; title: string; markets: string[] }[];
+}
+
+/** data.indicators.atr_history's dict (docs/ui.md 8.177) plus the row's currency and figure's date. */
+export interface AtrHistory {
+  dates: string[]; close: number[]; atr: number[]; pct: number[]; period: number;
+  rank: { rank: number; n: number; date: string } | null; us: boolean; table_date?: string | null;
+}
+
 export const api = {
   health: () => call<{ ok: boolean; loaded: boolean; version: number; error: string; retry: RetryStatus }>("/api/health"),
   login: (password: string) =>
@@ -119,6 +138,19 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ markets }),
     }),
+  /** 종목 추가: the server fetches the stock, adds its row and saves it (custom_settings.json added). */
+  addTicker: (market: string, ticker: string) =>
+    send<{ ticker: string; name: string; market: string }>("/api/universe/add", { market, ticker }),
+  /** 유니버스에서 제거 (custom_settings.json deleted). */
+  removeTicker: (ticker: string) => send<{ ticker: string }>("/api/universe/remove", { ticker }),
+  universePrefs: () => call<UniversePrefs>("/api/universe/prefs"),
+  saveUniversePrefs: (prefs: Partial<UniversePrefs>) => send<UniversePrefs>("/api/universe/prefs", prefs),
+  signals: () => call<SignalsView>("/api/universe/signals"),
+  runSignals: (variant: string) => send<{ status: "started" | "cached" | "busy" }>("/api/universe/signals", { variant }),
+  atrChart: (ticker: string, period: number) =>
+    call<{ ticker: string; data: AtrHistory | null; error: string }>(
+      `/api/atr-chart?ticker=${encodeURIComponent(ticker)}&period=${period}`),
+  stockReport: (ticker: string) => send<{ ticker: string; name: string; text: string }>("/api/stock-report", { ticker }),
   chart: (ticker: string, market: string) =>
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),
 };

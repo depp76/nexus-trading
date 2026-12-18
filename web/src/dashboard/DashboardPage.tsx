@@ -232,8 +232,9 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
       <div className="section-head">
         <span className="section-title">시장</span>
         <span className="status">
-          {data.market.loaded ? `최근 갱신 ${data.market.updated_at?.slice(11, 16) ?? "-"}` : "서버가 Universe를 불러오는 중입니다..."}
-          {data.market.error && <span className="page-error"> · {data.market.error}</span>}
+          {/* The last update is the tab row's (App RefreshStatus), the same place on every tab. */}
+          {!data.market.loaded && "서버가 Universe를 불러오는 중입니다..."}
+          {data.market.error && <span className="page-error">{data.market.error}</span>}
           {message && <span className="page-error"> · {message}</span>}
         </span>
       </div>

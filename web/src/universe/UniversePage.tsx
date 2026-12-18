@@ -1,0 +1,311 @@
+// The Trading Universe tab (src/ui/universe_tab.py UniverseTab): the toolbar -- search, 종목 추가,
+// the market toggles, the status filter (종목(전체) -> 종목(보유) -> 종목(관심)), 전략 신호 (the
+// strategy pin and the range conditions, docs/ui.md 8.95) and the ATR period --, the table with
+// its right-click menu (docs/ui.md 1.8) and the footer with the heat legend. The rows, the market
+// toggles and the status are App's (the Dashboard reads them too); the rest is this page's.
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe } from "../api";
+import Modal from "../ui/Modal";
+import AddTickerDialog from "./AddTickerDialog";
+import ConditionsDialog from "./ConditionsDialog";
+import { conditionCounts, describeRanges, rowPasses, STATUS_FILTERS } from "./filters";
+import HeatLegend from "./HeatLegend";
+import { MARKETS, rowsForMarkets } from "./markets";
+import { pinRows } from "./pins";
+import SignalPanel from "./SignalPanel";
+import StockReport from "./StockReport";
+import { statusOf, type Highlights } from "./status";
+import UniverseTable from "./UniverseTable";
+
+// The ATR chart (ECharts) is loaded the first time one opens.
+const AtrChart = lazy(() => import("./AtrChart"));
+
+const ATR_PERIODS = [14, 20];
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+interface Menu { row: Row; x: number; y: number }
+
+/** The right-click menu (StockTable.contextMenuEvent). */
+function RowMenu({ menu, status, onClose, onCycle, onChart, onReport, onRemove }: {
+  menu: Menu; status: string; onClose: () => void; onCycle: () => void; onChart: () => void;
+  onReport: () => void; onRemove: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("mousedown", away);
+    window.addEventListener("wheel", away, { passive: true });
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("mousedown", away);
+      window.removeEventListener("wheel", away);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [onClose]);
+  const toggleLabel = status === "On" ? "관심으로 표시" : status === "Tg" ? "보유/관심 해제" : "보유로 표시";
+  const item = (label: string, act: () => void) => (
+    <button className="menu-item" onClick={() => { onClose(); act(); }}>{label}</button>
+  );
+  // Kept inside the window: a click near the right or bottom edge opens it up / left.
+  const style = { left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 140) };
+  return (
+    <div className="row-menu" ref={box} style={style} onContextMenu={(e) => e.preventDefault()}>
+      {item(toggleLabel, onCycle)}
+      {item("이평 차트 보기", onChart)}
+      {item("AI 종목 리포트", onReport)}
+      {/* An index row is no Universe member and could not be added back: no remove. */}
+      {!menu.row.is_index && <><div className="menu-sep" />{item("유니버스에서 제거...", onRemove)}</>}
+    </div>
+  );
+}
+
+export default function UniversePage(props: {
+  data: Universe | null;
+  markets: string[];
+  onToggleMarket: (market: string) => void;
+  loading: string[];
+  retry: string;
+  errors: string[];
+  highlights: Highlights;
+  onCycleStatus: (ticker: string) => void;
+  onOpenChart: (row: Row) => void;
+  notices: Record<string, Notice>;
+  onLoginRequired: () => void;
+}) {
+  const { data, markets, highlights, onLoginRequired } = props;
+  const [search, setSearch] = useState("");
+  const [statusIdx, setStatusIdx] = useState(0);
+  const [atrPeriod, setAtrPeriod] = useState(20);
+  const [on, setOn] = useState<Ranges>({});
+  const [off, setOff] = useState<Ranges>({});
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [conditionsOpen, setConditionsOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addMarket, setAddMarket] = useState("KOSPI");
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [reportRow, setReportRow] = useState<Row | null>(null);
+  const [atrRow, setAtrRow] = useState<Row | null>(null);
+  const [removeRow, setRemoveRow] = useState<Row | null>(null);
+  // 전략 신호: the variant pinned (or asked for) and the server's runs.
+  const [pinned, setPinned] = useState<string | null>(null);
+  const [signals, setSignals] = useState<SignalsView | null>(null);
+  const asking = useRef(false);        // a run request not answered yet: its view is not in
+
+  const fail = useCallback((e: unknown, what: string) => {
+    if (e instanceof LoginRequired) { onLoginRequired(); return; }
+    setError(`${what} (${errorText(e)})`);
+  }, [onLoginRequired]);
+
+  // The saved ATR period and conditions (custom_settings.json), again when another browser saves.
+  const prefsNotice = props.notices["universe-prefs"];
+  useEffect(() => {
+    let live = true;
+    api.universePrefs().then((p) => {
+      if (!live) return;
+      setAtrPeriod(p.atr_period);
+      setOn(p.signals.on);
+      setOff(p.signals.off);
+    }, (e) => { if (live) fail(e, "Universe 설정을 읽지 못했습니다"); });
+    return () => { live = false; };
+  }, [prefsNotice, fail]);
+
+  const signalsNotice = props.notices.signals;
+  const loadSignals = useCallback(async () => {
+    try {
+      setSignals(await api.signals());
+    } catch (e) {
+      fail(e, "전략 신호를 읽지 못했습니다");
+    }
+  }, [fail]);
+  useEffect(() => { void loadSignals(); }, [signalsNotice, loadSignals]);
+
+  // A run that ended without a result unpins with its error (UniverseTab._on_signals_finished).
+  useEffect(() => {
+    if (!pinned || !signals || asking.current) return;
+    if (signals.runs[pinned] || signals.running === pinned) return;
+    setPinned(null);
+    if (signals.error) setError(`전략 신호 계산 실패: ${signals.error}`);
+  }, [pinned, signals]);
+
+  const pinnedRun = pinned ? signals?.runs[pinned] ?? null : null;
+  useEffect(() => {
+    if (pinnedRun) { setMessage(pinnedRun.status); setError(""); }
+  }, [pinnedRun]);
+
+  const pick = async (vid: string | null) => {
+    setPanelOpen(false);
+    if (vid === null) {
+      if (pinned) setMessage("전략 신호 순서 해제, 기본 순서로 복원.");
+      setPinned(null);
+      return;
+    }
+    setPinned(vid);
+    setError("");
+    asking.current = true;
+    try {
+      const got = await api.runSignals(vid);
+      if (got.status === "busy") { setPinned(null); setError("다른 전략 신호를 계산하는 중입니다"); }
+      else if (got.status === "started") setMessage(`${vid} 전략 신호 계산 중...`);
+    } catch (e) {
+      setPinned(null);
+      fail(e, "전략 신호 계산 실패");
+    } finally {
+      asking.current = false;
+      await loadSignals();
+    }
+  };
+
+  const saveConditions = async (nextOn: Ranges, nextOff: Ranges) => {
+    setOn(nextOn);
+    setOff(nextOff);
+    try {
+      await api.saveUniversePrefs({ signals: { on: nextOn, off: nextOff } });
+    } catch (e) {
+      fail(e, "조건을 저장하지 못했습니다");
+    }
+  };
+
+  const chooseAtr = async (period: number) => {
+    setAtrPeriod(period);
+    try {
+      await api.saveUniversePrefs({ atr_period: period });
+    } catch (e) {
+      fail(e, "ATR 기간을 저장하지 못했습니다");
+    }
+  };
+
+  const remove = async (row: Row) => {
+    setRemoveRow(null);
+    try {
+      await api.removeTicker(row.ticker);
+      setMessage(`'${row.ticker}'을(를) 삭제했습니다.`);
+    } catch (e) {
+      fail(e, `'${row.ticker}'을(를) 제거하지 못했습니다`);
+    }
+  };
+
+  const status = STATUS_FILTERS[statusIdx][0];
+  const marketRows = useMemo(() => rowsForMarkets(data?.rows ?? [], markets), [data, markets]);
+  const shownRows = useMemo(
+    () => pinRows(marketRows, pinnedRun).filter((r) => rowPasses(r, status, highlights, on, atrPeriod)),
+    [marketRows, pinnedRun, status, highlights, on, atrPeriod]);
+  const counts = useMemo(() => (panelOpen ? conditionCounts(marketRows, { ...off, ...on }, atrPeriod) : {}),
+    [panelOpen, marketRows, on, off, atrPeriod]);
+  const stocks = marketRows.filter((r) => !r.is_index).length;
+  const shownStocks = shownRows.filter((r) => !r.is_index).length;
+
+  const nSignals = Object.keys(on).length + (pinned ? 1 : 0);
+  const signalTip = [
+    pinned && `전략: ${pinned} ${signals?.variants.find((v) => v.id === pinned)?.title ?? ""}`,
+    Object.keys(on).length > 0 && `조건: ${describeRanges(on)}`,
+    Object.keys(off).length > 0 && `꺼짐: ${describeRanges(off)}`,
+  ].filter(Boolean).join("\n") || "전략: 고른 매매전략의 매수 후보와 매도·회피 신호를 최대 10개씩 표 맨 위에 고정합니다 (KOSPI/KOSDAQ, 연구용 신호).\n"
+    + "조건: 추가한 범위 조건을 체크 박스로 켜고 끕니다 (켠 조건을 모두 만족하는 종목만 표시).";
+  const running = signals?.running ?? "";
+  const progress = running ? `${running} 전략 신호 계산 중${signals?.progress ? `: ${signals.progress}` : "..."}` : "";
+
+  return (
+    <>
+      <div className="toolbar">
+        <input className="search" placeholder="종목명 또는 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <button className="toolbar-btn" title="유니버스에 없는 종목을 시장과 코드로 하나 추가합니다" onClick={() => setAddOpen(true)}>
+          종목 추가
+        </button>
+        <span className="market-toggles">
+          {MARKETS.map(([key, label]) => (
+            <button key={key} className={markets.includes(key) ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={markets.includes(key)}
+                    title={`${label}: 켜면 종목을 받아 표시합니다 (최소 한 시장 선택)`} onClick={() => props.onToggleMarket(key)}>
+              {label}
+            </button>
+          ))}
+        </span>
+        <button className={status ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={!!status} title="표시할 종목: 전체 → 보유 → 관심"
+                onClick={() => setStatusIdx((i) => (i + 1) % STATUS_FILTERS.length)}>
+          {STATUS_FILTERS[statusIdx][1]}
+        </button>
+        <span className="signal-anchor">
+          <button className={nSignals ? "toolbar-btn signal-btn on" : "toolbar-btn signal-btn"} title={signalTip}
+                  onClick={() => setPanelOpen((o) => !o)}>
+            {nSignals ? `전략 신호 (${nSignals})` : "전략 신호"}
+          </button>
+          {panelOpen && (
+            <SignalPanel variants={signals?.variants ?? []} current={pinned} busy={!!running} on={on} off={off}
+              counts={counts} onPick={(vid) => void pick(vid)} onConditions={(a, b) => void saveConditions(a, b)}
+              onAdd={() => { setPanelOpen(false); setConditionsOpen(true); }} onClose={() => setPanelOpen(false)} />
+          )}
+        </span>
+        <select value={atrPeriod} onChange={(e) => void chooseAtr(Number(e.target.value))}
+                title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다">
+          {ATR_PERIODS.map((p) => <option key={p} value={p}>ATR {p}일</option>)}
+        </select>
+        <span className="spacer" />
+        {props.loading.length > 0 && (
+          <span className="muted">{props.loading.map((m) => MARKETS.find(([k]) => k === m)?.[1] ?? m).join(" · ")} 불러오는 중...</span>
+        )}
+      </div>
+      {data && !data.loaded ? (
+        <div className="center">
+          {props.retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
+        </div>
+      ) : (
+        <UniverseTable rows={shownRows} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={props.onOpenChart}
+          highlights={highlights} onCycleStatus={props.onCycleStatus}
+          onContextMenu={(row, x, y) => setMenu({ row, x, y })}
+          onOpenAtr={setAtrRow}
+          orderKey={pinnedRun ? `${pinnedRun.variant} ${pinnedRun.as_of}` : ""}
+          onUserSorted={() => { if (pinned) { setPinned(null); setMessage("전략 신호 순서 해제 (열 정렬)."); } }} />
+      )}
+      <footer className="footer">
+        <span>종목 {shownStocks === stocks ? stocks.toLocaleString() : `${shownStocks.toLocaleString()} / ${stocks.toLocaleString()}`}개</span>
+        {progress ? <span className="muted footer-msg">{progress}</span>
+          : message && <span className="muted footer-msg" title={message}>{message}</span>}
+        {[...props.errors, error].filter(Boolean).map((e) => <span key={e} className="footer-error">{e}</span>)}
+        <span className="spacer" />
+        <HeatLegend />
+      </footer>
+      {menu && (
+        <RowMenu menu={menu} status={statusOf(highlights, menu.row.ticker)} onClose={() => setMenu(null)}
+          onCycle={() => props.onCycleStatus(menu.row.ticker)} onChart={() => props.onOpenChart(menu.row)}
+          onReport={() => setReportRow(menu.row)} onRemove={() => setRemoveRow(menu.row)} />
+      )}
+      {removeRow && (
+        <Modal title="Trading Universe" onClose={() => setRemoveRow(null)} footer={<>
+          <button onClick={() => setRemoveRow(null)}>아니오</button>
+          <button className="primary" onClick={() => void remove(removeRow)}>예</button>
+        </>}>
+          <div>'{removeRow.ticker}'을(를) 유니버스에서 제거할까요?</div>
+        </Modal>
+      )}
+      {addOpen && (
+        <AddTickerDialog market={addMarket} onClose={() => setAddOpen(false)} onLoginRequired={onLoginRequired}
+          onAdded={(market, text) => { setAddMarket(market); setAddOpen(false); setMessage(text); setError(""); }} />
+      )}
+      {conditionsOpen && (
+        <ConditionsDialog conditions={{ ...off, ...on }} onClose={() => setConditionsOpen(false)}
+          onSave={(next) => {
+            // New or edited conditions come back ticked; untouched unticked ones stay unticked.
+            const a: Ranges = {}, b: Ranges = {};
+            for (const [k, v] of Object.entries(next)) {
+              const old = off[k];
+              (old && old[0] === v[0] && old[1] === v[1] ? b : a)[k] = v;
+            }
+            setConditionsOpen(false);
+            void saveConditions(a, b);
+            setPanelOpen(true);
+          }} />
+      )}
+      {reportRow && <StockReport row={reportRow} onClose={() => setReportRow(null)} onLoginRequired={onLoginRequired} />}
+      {atrRow && (
+        <Suspense fallback={null}>
+          <AtrChart row={atrRow} period={atrPeriod} onClose={() => setAtrRow(null)} onLoginRequired={onLoginRequired} />
+        </Suspense>
+      )}
+    </>
+  );
+}

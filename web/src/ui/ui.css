@@ -2,8 +2,11 @@
    the dialogs; src/ui/theme.py). New rules only: the Universe's are in styles.css. */
 
 /* --- the page tabs (header) --- */
+/* The desktop's top-level tabs: 11pt semibold (theme.py QTabWidget#MainTabs QTabBar::tab); 12px was smaller. */
+.tab-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; }
+.refresh-status { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 2px; white-space: nowrap; }
 .tabs .tab { cursor: pointer; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
-  height: auto; font-size: 12px; }
+  height: auto; font-size: 11pt; font-weight: 600; }
 .tabs .tab:hover { color: var(--text); border-color: transparent; border-bottom-color: var(--line-strong); }
 .tabs .tab.on, .tabs .tab.on:hover { color: var(--text); border-bottom-color: var(--accent); }
 .page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -57,7 +60,9 @@
 .subtab { width: 110px; height: 28px; border: 1px solid var(--line); border-bottom: none; border-radius: 4px 4px 0 0;
   background: var(--bg); color: var(--muted); }
 .subtab.on { background: var(--surface); color: var(--text); border-color: var(--line-strong); }
-.toolbar-btn { min-width: 110px; }
+/* Every toolbar button: one width, the widest toolbar label's (ui/toolbar.ts, ui.common.toolbar_button_width). */
+.toolbar-btn { width: var(--toolbar-btn-w, 120px); flex-shrink: 0; padding: 0 6px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
 button.on { background: var(--accent-bg); border-color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.danger { color: var(--danger); border-color: var(--danger); }

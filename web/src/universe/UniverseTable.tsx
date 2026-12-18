@@ -196,6 +196,14 @@ export default function UniverseTable(props: {
   onOpenChart: (row: Row) => void;
   highlights: Highlights;
   onCycleStatus: (ticker: string) => void;
+  /** A right click on a row (the desktop's context menu, docs/ui.md 1.8). */
+  onContextMenu?: (row: Row, x: number, y: number) => void;
+  /** A double-click on a stock's ATR% cell: that figure's one-year chart (docs/ui.md 8.177). */
+  onOpenAtr?: (row: Row) => void;
+  /** A header click sorted the table (UniverseTab._on_user_sorted: a pinned run gives way). */
+  onUserSorted?: () => void;
+  /** Changes when a run is pinned or unpinned: the column sort is cleared, so the pinned order shows. */
+  orderKey?: string;
 }) {
   const cols = useMemo(() => columnDefs(props.atrPeriod), [props.atrPeriod]);
   const grid = useRef<AgGridReact<Row>>(null);
@@ -208,6 +216,12 @@ export default function UniverseTable(props: {
   useEffect(() => {
     grid.current?.api?.refreshCells({ columns: ["identity"], force: true });
   }, [context]);
+  // UniverseTab._apply_signal_order: the data order shows (the user's column sort is dropped).
+  useEffect(() => {
+    if (props.orderKey === undefined) return;
+    grid.current?.api?.applyColumnState({ defaultState: { sort: null } });
+    grid.current?.api?.ensureIndexVisible(0, "top");
+  }, [props.orderKey]);
   return (
     <div className="grid-wrap">
       <AgGridReact<Row>
@@ -221,11 +235,24 @@ export default function UniverseTable(props: {
         quickFilterText={props.quickFilter}
         animateRows={false}
         suppressCellFocus={false}
-        onRowDoubleClicked={(e) => {
+        preventDefaultOnContextMenu
+        onCellContextMenu={(e) => {
+          const ev = e.event as MouseEvent | null;
+          if (e.data && ev) props.onContextMenu?.(e.data, ev.clientX, ev.clientY);
+        }}
+        onCellDoubleClicked={(e) => {
           // Two quick clicks on the status button are two state changes, not a chart.
           const target = (e.event?.target ?? null) as HTMLElement | null;
-          if (e.data && !target?.closest(".status-btn")) props.onOpenChart(e.data);
+          if (!e.data || target?.closest(".status-btn")) return;
+          // On a stock's ATR% cell: that figure's chart; a cell without it opens the MA chart.
+          if (e.column.getColId() === "atr" && e.value && props.onOpenAtr) props.onOpenAtr(e.data);
+          else props.onOpenChart(e.data);
         }}
+        onCellKeyDown={(e) => {
+          const key = (e.event as KeyboardEvent | null)?.key;
+          if (key === "Enter" && e.data) props.onOpenChart(e.data);
+        }}
+        onSortChanged={(e) => { if (e.source === "uiColumnSorted") props.onUserSorted?.(); }}
         overlayNoRowsTemplate="표시할 종목이 없습니다"
       />
     </div>

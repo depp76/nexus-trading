@@ -28,15 +28,16 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 button, input, select { font: inherit; color: var(--text); }
+/* BTN_H 28 and the QPushButton look (src/ui/common.py, theme.py): every button one height. */
 button {
-  height: 26px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 4px;
+  height: 28px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 6px;
   background: var(--surface); cursor: pointer;
 }
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--primary); border-color: var(--primary-line); color: #fff; }
 button.primary:hover { background: var(--primary-hover); }
 input, select {
-  height: 26px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface);
+  height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface);
 }
 input:focus, select:focus { outline: 1px solid var(--accent); }
 .spacer { flex: 1; }
@@ -48,7 +49,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 /* The title on its own line, the tabs under it (2026-12-17). */
 .app-header { display: flex; align-items: center; gap: 16px; height: 40px; }
 .app-title { font-size: 17pt; font-weight: 700; color: var(--text); }
-.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+.tabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); }
 .market-toggles { display: inline-flex; gap: 2px; }
 /* A tab's page: kept mounted once opened, hidden while another tab is shown (App.tsx TabPage). */
 .tab-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -100,7 +101,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .chart-title { font-size: 12pt; }
 .chart-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .chart-tools .check { margin-left: 10px; }
-.seg { height: 24px; padding: 0 10px; }
+.seg { padding: 0 10px; }
 .seg.on { background: var(--accent-bg); border-color: var(--accent); }
 .chart-canvas { flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 4px; }
 .chart-error { color: var(--danger); }
@@ -139,3 +140,39 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .fin-table td.center { text-align: center; }
 .fin-table .marked { background: var(--accent-bg); }
 .fin-sub { font-size: 8pt; opacity: 0.9; }
+
+/* --- Trading Universe: 전략 신호 panel, right-click menu, heat legend, dialogs (universe/UniversePage.tsx) --- */
+.signal-anchor { position: relative; display: inline-flex; }
+.signal-panel { position: absolute; top: 30px; left: 0; z-index: 20; min-width: 360px; max-width: 520px;
+  display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4); }
+.sp-head { display: flex; align-items: center; gap: 8px; }
+.sp-cap { font-size: 8pt; color: var(--faint); margin-bottom: 2px; }
+.sp-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.sp-radio input { height: auto; margin: 0; }
+.sp-rule { height: 1px; background: var(--line); margin: 4px 0; }
+.sp-cond { display: flex; align-items: center; }
+.sp-add { height: 21px; padding: 0 9px; font-size: 7.2pt; }
+.sp-remove { height: 20px; width: 22px; padding: 0; border: none; background: none; color: var(--muted); }
+.sp-remove:hover { color: var(--text); }
+.row-menu { position: fixed; z-index: 30; min-width: 170px; padding: 4px 0; background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  display: flex; flex-direction: column; }
+.menu-item { height: 26px; border: none; border-radius: 0; background: none; text-align: left; padding: 0 14px; }
+.menu-item:hover { background: var(--accent-bg); }
+.menu-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.heat-legend { display: inline-flex; align-items: center; gap: 4px; font-size: 8pt; color: var(--faint); white-space: pre; }
+.heat-bar { width: 96px; height: 8px; border: 1px solid var(--line-group); position: relative; margin: 0 2px; }
+.heat-bar::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line-group); }
+.footer-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cond-grid { display: flex; flex-direction: column; gap: 4px; }
+.cond-row { display: grid; grid-template-columns: 110px 80px 12px 80px auto; gap: 6px; align-items: center; }
+.cond-choice { grid-column: 2 / span 4; }
+.num-input { width: 80px; text-align: right; }
+.num-input.invalid { border-color: var(--danger); }
+.report-dialog { width: min(640px, 94vw); height: min(560px, 90vh); }
+.report-title { font-size: 12pt; font-weight: 700; color: #d6cdf8; }
+.report-body { flex: 1; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: #3e4857;
+  line-height: 1.55; }
+.atr-dialog { width: min(960px, 94vw); height: min(560px, 90vh); }
+.atr-chart { flex: 1; min-height: 0; }

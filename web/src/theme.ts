@@ -29,6 +29,7 @@ export const LOSS = "#ffb1a8";
 export const FLAT = "#aeb8c6";
 export const OK = "#8fd6b0";
 export const WARN = "#f2b866";
+export const DANGER = "#ff9e94";   // colors.py DANGER: the refresh dot on a failure
 
 export const MA_RAMP: Record<string, string> = { SMA20: "#d1c5ff", SMA60: "#bcabff", SMA200: "#977cff" };
 // colors.py: the badges (KpiCard / TargetCheckCard) and the Strategy chart's fixed lines.

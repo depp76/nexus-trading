@@ -625,3 +625,42 @@ def refresh_quotes(rows: list, on_status: Callable[[str], None] | None = None) -
     finally:
         exe.shutdown(wait=False)
     return error
+
+
+# ---------------------------------------------------------------------------
+# The user's own tickers: 종목 추가 / 유니버스에서 제거 (custom_settings.json added / deleted)
+# ---------------------------------------------------------------------------
+def sort_rows(rows: list) -> list:
+    """UniverseTab._sort_key: the index rows in their order, then each market in display
+    order (one without a toggle -- an added NASDAQ / NYSE name -- last) by market cap."""
+    order = {name: i for i, name in enumerate(UNIVERSE_MARKET_SIZES)}
+
+    def key(r):
+        if r.get("is_index"):
+            return (0, r.get("index_order", 99), 0.0)
+        try:
+            cap = float(r.get("market_cap") or 0)
+        except (TypeError, ValueError):
+            cap = 0.0
+        return (1, order.get(r.get("market"), len(order)), -cap)
+    return sorted(rows, key=key)
+
+
+def with_user_rows(rows: list, added_rows: dict, deleted) -> list:
+    """`rows` without the `deleted` tickers, plus each row of `added_rows` ({ticker: row})
+    that is not there yet, in sort_rows' order (UniverseTab.on_finished_all)."""
+    deleted = set(deleted)
+    out = [r for r in rows if r.get("ticker") not in deleted]
+    have = {r.get("ticker") for r in out}
+    out += [r for t, r in added_rows.items() if t not in have and t not in deleted]
+    return sort_rows(out)
+
+
+def fetch_added(items: list) -> dict:
+    """{ticker: (row | None, error)} for the added tickers `items` ([{market, ticker}]), a
+    few at a time (UniverseTab._refetch_missing_added). Never raises."""
+    if not items:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(4, len(items))) as pool:
+        futures = {pool.submit(fetch_single, x["market"], x["ticker"]): x["ticker"] for x in items}
+        return {futures[f]: f.result() for f in as_completed(futures)}
