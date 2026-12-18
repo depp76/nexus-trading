@@ -376,13 +376,6 @@ class TestIndexValuationOnTheServer(unittest.TestCase):
             state.tick()
         self.assertEqual(state.rows[0]["trailing_per"], 10.0)        # kept through a tick
 
-    def test_the_old_import_path_still_gives_the_same_functions(self):
-        import services.index_valuation as new
-        import ui.index_valuation as old
-        import ui.universe_tab as tab
-        self.assertIs(old.apply_index_valuation, new.apply_index_valuation)
-        self.assertIs(tab.apply_index_valuation, new.apply_index_valuation)
-
 
 class _Socket:
     def __init__(self, stuck=False, broken=False):

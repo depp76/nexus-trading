@@ -189,3 +189,21 @@ tailscale serve reset                  # (원하면) serve 설정도 제거
 멈출 때의 동작: launchd가 SIGTERM을 보내면 서버(uvicorn)는 분 단위 갱신 · 백업 루프를 취소하고 끝냅니다. 그때 진행 중이던
 네트워크 호출이 30초(`ExitTimeOut`) 안에 끝나지 않으면 launchd가 강제 종료합니다. 백업은 임시 폴더에 만든 뒤 이름을
 바꾸므로 도중에 꺼져도 반쯤 쓴 백업이 남지 않습니다.
+
+## 8. DART 수집을 서버로 옮기기 (데스크톱 제거 A단계)
+
+서버에는 DART 자동 수집이 들어 있지만 **꺼진 채로** 배포됩니다(`.env`에 `NEXUS_DART_SYNC=1`이 있을 때만 켜짐).
+규칙은 데스크톱과 같습니다: 19시 이후 하루 한 번, 밀린 것이 있으면 1분 뒤 이어서, 하루 한도(19,000건)를 다 쓰면
+멈췄다가 자정 1분 뒤 다시. 한 키를 두 곳에서 쓰면 한도를 나눠 쓰게 되므로 **한쪽만** 켭니다. 순서:
+
+1. **Windows PC**: 데스크톱 앱을 닫고 `custom_settings.json`에 `"dart_auto_sync": false`를 넣습니다(앱을 다시 켜도 수집 안 함).
+2. **dart.db 복사**: PC의 `dart.db`를 맥미니 `~/nexus/data/dart.db`로 복사합니다(서버를 멈춘 상태에서:
+   `deploy/macos/install.sh uninstall` → 복사 → 다음 단계). `dart.db-wal` · `dart.db-shm`이 있으면 PC 앱이 완전히
+   닫힌 뒤인지 확인합니다(닫히면 없어짐). 응답 캐시 `cache/dart/`는 옮기지 않아도 됩니다.
+3. **맥미니 `.env`**: `DART_API_KEY=...`와 `NEXUS_DART_SYNC=1`을 넣고 `deploy/macos/install.sh install`(또는 `restart`).
+4. **확인**: 웹 화면 오른쪽 위 "최근 갱신" 왼쪽에 `DART …` 줄이 보입니다(첫 Universe 로드 뒤 10초에 시작).
+   `grep -i dart ~/nexus/logs/server.log | tail`. 마우스를 올리면 새 공시 · 호출 수 · 남은 한도가 나옵니다.
+5. **백업**: 서버가 주 1회 `archive/dart_<시각>.db.gz`(최근 4개)를 만듭니다(이미 동작 중).
+
+되돌리기: 맥미니 `.env`에서 `NEXUS_DART_SYNC`를 지우고 `restart` → PC `custom_settings.json`의 `dart_auto_sync`를
+`true`로(그 사이 맥미니에 쌓인 것은 맥미니 `dart.db`를 PC로 다시 복사해야 함).

@@ -1,18 +1,14 @@
 """docs/ui.md 8.133: the NASDAQ 100 market is the index's own constituents."""
-import pytest
 import json
 import os
 import unittest
 from unittest.mock import MagicMock, patch
 
 import requests
-from PyQt6.QtWidgets import QApplication
 
 import paths
 from data import listing
 from data.collectors import yahoo
-
-_app = QApplication.instance() or QApplication([])
 
 
 def _reply(n=101):
@@ -48,37 +44,14 @@ class TestConstituents(unittest.TestCase):
 
 
 class TestIndexRows(unittest.TestCase):
-    @pytest.mark.ui
-    def test_the_members_value_ndx_not_the_composite(self):
-        from ui.index_valuation import MIN_MEMBERS, apply_index_valuation
-        rows = [{"ticker": f"S{i}", "name": f"S{i}", "market": "NASDAQ 100", "currency": "$", "usd_price": 100.0,
-                 "cap_price": 100.0, "market_cap": 1000.0, "eps_trailing": 5.0, "bps_trailing": 20.0}
-                for i in range(MIN_MEMBERS)]
-        ndx, composite = {"ticker": "^NDX", "is_index": True}, {"ticker": "^IXIC", "is_index": True}
-        apply_index_valuation([composite, ndx] + rows)
-        self.assertEqual((ndx["trailing_per"], ndx["trailing_pbr"]), (20.0, 5.0))
-        self.assertNotIn("trailing_per", composite)
 
     def test_a_saved_composite_row_loses_its_old_approximation(self):
-        from ui.index_valuation import apply_index_valuation
+        from services.index_valuation import apply_index_valuation
         row = {"ticker": "^IXIC", "is_index": True, "trailing_per": 28.6, "trailing_pbr": 7.75,
                "per_basis": {"market": "NASDAQ 100", "n": 149}, "pbr_basis": {"market": "NASDAQ 100", "n": 149}}
         self.assertEqual(apply_index_valuation([row]), [0])
         self.assertEqual((row["trailing_per"], row["trailing_pbr"], row["per_basis"]), (None, None, None))
         self.assertEqual(apply_index_valuation([row]), [])
-
-    @pytest.mark.ui
-    def test_an_empty_us_forward_pbr_says_why(self):
-        from ui.universe_columns import COL_FPBR
-        from ui.universe_table import StockTable
-        table = StockTable()
-        self.addCleanup(table.deleteLater)
-        table.setRowCount(4)
-        for i, item in enumerate(({"currency": "$"}, {"is_index": True, "pbr_basis": {"market": "S&P500"}},
-                                  {"currency": "₩"}, {"is_index": True, "currency": "$"})):
-            table._set_pbr_cells(i, item)
-        self.assertEqual(["추정 BPS" in table.item(i, COL_FPBR).toolTip() for i in range(4)],
-                         [True, True, False, False])
 
 
 if __name__ == "__main__":

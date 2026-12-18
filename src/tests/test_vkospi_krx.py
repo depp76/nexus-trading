@@ -2,19 +2,15 @@
 code review/codex.md P1): the right endpoint, an old cache brought up to the
 newest published session, recent empty replies asked again, and the session
 date carried to the Dashboard card."""
-import pytest
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
-from PyQt6.QtWidgets import QApplication
 
 from data import market
 from data.collectors import krx
 from portfolio.dashboard_calc import as_of_label, market_cards
-
-app = QApplication.instance() or QApplication([])
 
 
 def _item(bd: str, close: float) -> dict:
@@ -243,21 +239,6 @@ class TestTickPicksUpTheNewSession(unittest.TestCase):
             self.assertFalse(market.refresh_close_only_rows([{"ticker": "^KS11", "is_index": True}]))
         get.assert_not_called()
 
-    def test_the_tick_carries_the_session_to_the_universe_rows(self):
-        from threads.universe_threads import UniverseLightweightFetchThread
-        from ui.universe_tab import UniverseTab
-        self.assertIn("as_of", UniverseTab._LW_FIELDS)
-        out = []
-        moved = {"price": 51.27, "usd_price": 51.27, "changes": {"1d": 0.47}, "as_of": "2026-12-08"}
-        with patch("data_fetcher.refresh_close_only_rows",
-                   side_effect=lambda rows: rows[0].update(moved) or True) as refresh, \
-                patch("data_fetcher.attach_market_pulse", return_value=False):
-            t = UniverseLightweightFetchThread([dict(self.ROW)])
-            t.finished_all.connect(out.append)
-            t.run()
-        refresh.assert_called_once()
-        self.assertEqual(out[0][0]["as_of"], "2026-12-08")
-
 
 class TestDashboardSession(unittest.TestCase):
 
@@ -274,30 +255,6 @@ class TestDashboardSession(unittest.TestCase):
         # No usable price: no session either.
         cards = {c["ticker"]: c for c in market_cards([{"ticker": "VKOSPI", "price": 0, "as_of": "2026-12-08"}])}
         self.assertIsNone(cards["VKOSPI"]["as_of"])
-
-    @pytest.mark.ui
-    def test_caption_and_tooltips_name_the_session(self):
-        import trade_db
-        trade_db.init_db()
-        from ui.dashboard_tab import DashboardTab
-        tab = DashboardTab()
-        self.addCleanup(tab.close)
-        tab.resize(1600, 700)
-        tab.show()
-        tab.set_index_rows(self.ROWS)
-        app.processEvents()
-        strip = tab._market
-        self.assertEqual(strip.captions["VKOSPI"].text(), "VKOSPI · 12/08")
-        self.assertIn("2026-12-08", strip.cells["VKOSPI"][0].toolTip())
-        self.assertIn("2026-12-08", strip.cells["VKOSPI"][1].toolTip())
-        self.assertEqual(strip.captions["^KS11"].text(), "KOSPI")
-        # 8.110: the date does not widen the cell -- one width over both market strips.
-        widths = {w.width() for s in (tab._market, tab._us) for w in s.cell_widgets.values()}
-        self.assertEqual(len(widths), 1)
-        # A row without a session (an older Universe cache) drops the date again.
-        tab.set_index_rows([dict(self.ROWS[1], as_of=None)])
-        self.assertEqual(strip.captions["VKOSPI"].text(), "VKOSPI")
-        self.assertEqual(strip.cells["VKOSPI"][0].toolTip(), "")
 
 
 if __name__ == "__main__":

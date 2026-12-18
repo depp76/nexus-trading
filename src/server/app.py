@@ -35,6 +35,7 @@ needs the session cookie. Identical chart requests under way at once share one l
 import asyncio
 import contextlib
 import datetime as _dt
+import functools
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -46,15 +47,20 @@ from pydantic import BaseModel
 from server import routes_assets, routes_history, routes_strategy, routes_universe
 from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
+from server.dart_state import DartState
 from server.deps import Deps
 from server.history_state import HistoryState
 from server.jsonable import frame_columns, to_jsonable
 from server.signals_state import SignalsState
 from server.state import UniverseState
 from server.strategy_state import StrategyState
+from services import dart_sync
 from services.backup import DailyBackup
 
 logger = logging.getLogger(__name__)
+
+DART_PROGRESS_S = 1.0             # how often a DART run's progress line is announced
+DART_STOP_WAIT_S = 5.0            # at shutdown, how long a cancelled DART run is waited for
 
 
 def next_minute(now: _dt.datetime) -> _dt.datetime:
@@ -144,15 +150,23 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                start_loop: bool = True, static_dir: str | None = None,
                secure_cookie: bool | None = None, backup: DailyBackup | None = None,
                clock=_dt.datetime.now, assets: AssetState | None = None,
-               history: HistoryState | None = None, strategy: StrategyState | None = None) -> FastAPI:
+               history: HistoryState | None = None, strategy: StrategyState | None = None,
+               dart: DartState | None = None) -> FastAPI:
     """`backup` is the daily backup's schedule (a DailyBackup by default; it runs only
     with start_loop) and `clock` the time its loop reads -- the tests pass their own.
     `assets` is the Total Asset result's state (server/assets_state.py), `history`
     Trading History's (server/history_state.py), `strategy` the Strategy tab's research
-    run (server/strategy_state.py)."""
+    run (server/strategy_state.py), `dart` the DART auto collection (server/dart_state.py; off
+    unless NEXUS_DART_SYNC=1)."""
     state = state or UniverseState()
     assets = assets or AssetState()
     history = history or HistoryState(assets)
+
+    def _universe_codes():
+        snap = state.snapshot()
+        return dart_sync.universe_codes(snap["rows"]) if snap["loaded"] else None
+
+    dart = dart or DartState(universe_codes=_universe_codes)
     strategy = strategy or StrategyState()
     signals = SignalsState(state.stock_rows)
     backup = backup or DailyBackup()
@@ -162,12 +176,13 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         secure_cookie = os.environ.get("NEXUS_WEB_SECURE_COOKIE", "") == "1"
 
     # What each state last told the browsers, by notice type; `sources` are the states' notice().
-    sources: list = [state.notice, assets.notice, history.notice, strategy.notice, signals.notice]
+    sources: list = [state.notice, assets.notice, history.notice, strategy.notice, signals.notice, dart.notice]
     # The states beside the Universe start as told: a connecting browser hears their
     # notice anyway, and only a change is worth a broadcast.
     announced: dict = {n["type"]: n for n in (source() for source in sources[1:])}
     tasks: set = set()                # background steps under way (kept so they are not collected)
     network_ready = asyncio.Event()   # set once the start's wait for DNS is over
+    first_load_done = asyncio.Event()  # set once the start's full Universe load has ended, however it went
 
     async def run_and_announce(step) -> None:
         """Run a state step in a worker thread, then tell the browsers when a state's
@@ -204,6 +219,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             await run_and_announce(state.wait_for_network)
             network_ready.set()
             await run_and_announce(state.full_load)
+            first_load_done.set()
             while True:
                 # Beside the tick, not in it: the members of two markets take longer than a minute's refresh may.
                 if members is None or members.done():
@@ -259,8 +275,29 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             # the two is then seen at the next minute's :00, not a minute after it.
             await sleep_to_next_minute(clock, now)
 
-    loops: list = [assets_loop, history_loop]       # started with start_loop, beside the minute and backup loops
-    stops: list = [strategy.stop]     # called at the shutdown, before the loops are cancelled
+    async def dart_loop() -> None:
+        """DART auto collection (services/dart_sync.py, server/dart_state.py), when on: the
+        first run once the start's Universe load has ended and START_DELAY_S more have passed
+        (plan 11-1: neither the first rows nor the first quotes wait for it), then each run
+        after the wait services.dart_sync.next_run gives. A run goes in a worker thread;
+        its progress line is announced while it goes."""
+        if not dart.enabled:
+            return
+        await first_load_done.wait()
+        await asyncio.sleep(dart_sync.START_DELAY_S)
+        at_start, force = True, False
+        while True:
+            step = asyncio.ensure_future(run_and_announce(functools.partial(dart.run, at_start, force)))
+            tasks.add(step)
+            step.add_done_callback(tasks.discard)
+            while not step.done():
+                await asyncio.wait({step}, timeout=DART_PROGRESS_S)
+                await announce()
+            wait, at_start, force = dart.next_run()
+            await asyncio.sleep(wait)
+
+    loops: list = [assets_loop, history_loop, dart_loop]   # started with start_loop, beside the minute and backup loops
+    stops: list = [strategy.stop, dart.stop]   # called at the shutdown, before the loops are cancelled
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -286,12 +323,18 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             for t in running:
                 with contextlib.suppress(asyncio.CancelledError):
                     await t
+            # A DART run is in a worker thread a cancel does not reach: it was told to stop
+            # (dart.stop) and ends at its next report boundary, with what it got committed.
+            if dart.is_running() and not await asyncio.to_thread(dart.wait_idle, DART_STOP_WAIT_S):
+                logger.warning("DART run still going after %.0f s at shutdown; the next start resumes it",
+                               DART_STOP_WAIT_S)
 
     app = FastAPI(title="Nexus Trading", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.universe = state
     app.state.assets = assets
     app.state.history = history
     app.state.strategy = strategy
+    app.state.dart = dart
     app.state.hub = hub
     app.state.run_and_announce = run_and_announce
     app.state.announce = announce

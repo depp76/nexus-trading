@@ -274,7 +274,6 @@ class TestKrIndexName(unittest.TestCase):
         self.assertEqual(got, {"KOSPI": 2500.0, "^KS11": 2500.0, "KS11": 2500.0})
 
 
-
 # ── 7. Naver daily-bar circuit breaker ──────────────────────────────────────
 
 class TestNaverDailyBarBreaker(unittest.TestCase):

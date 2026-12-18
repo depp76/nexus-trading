@@ -61,7 +61,7 @@ class _Sig:
 class TestTrendFollowingTab(unittest.TestCase):
     def test_request_reflects_the_form(self):
         from strategy.trend_following import VARIANTS
-        from ui.dialogs import TrendConditions
+        from services.strategy import TrendConditions
         tab = TrendFollowingTab()
         tab.set_conditions(TrendConditions(variant_ids=[v for v in VARIANTS if v != "A3"], universe_size=120,
                                            min_liquidity_eok=50, max_positions=8, check_weekday=2, cost_choice=1))
@@ -111,7 +111,7 @@ class TestTrendFollowingTab(unittest.TestCase):
         self.assertEqual(req.variant_ids, ("A0", flow_ids[0]))
     def test_conditions_dialog_applies_or_keeps(self):
         """적용 replaces the conditions, 취소 keeps them; focus returns to 조건."""
-        from ui.dialogs import TrendConditions
+        from services.strategy import TrendConditions
         tab = TrendFollowingTab()
         tab.set_conditions(TrendConditions(variant_ids=("A0",), max_positions=8))
         seen = {}
@@ -139,7 +139,8 @@ class TestTrendFollowingTab(unittest.TestCase):
             self.assertEqual(focus.call_count, 2)
 
     def test_conditions_dialog_edits_a_copy(self):
-        from ui.dialogs import TrendConditions, TrendConditionsDialog
+        from ui.dialogs import TrendConditionsDialog
+        from services.strategy import TrendConditions
         start = TrendConditions(variant_ids=("A3", "C1"), universe_size=150, cost_choice=1, target_sharpe=1.2)
         dlg = TrendConditionsDialog(start)
         self.assertEqual(dlg.conditions(), start)
@@ -154,7 +155,7 @@ class TestTrendFollowingTab(unittest.TestCase):
         self.assertEqual(dlg.conditions().max_positions, 9)
         self.assertEqual(start.max_positions, 6)
     def test_cost_choice_and_market_popup(self):
-        from ui.dialogs import TrendConditions
+        from services.strategy import TrendConditions
         from ui.dialogs.trend_conditions import COST_CHOICES
         tab = TrendFollowingTab()
         self.assertEqual(tab.run_cost_mults(), tuple(COST_CHOICES[0][1]))
@@ -570,7 +571,6 @@ class TestResultScreen(unittest.TestCase):
         self.assertEqual(tab.compare_table.rowCount(), 0)
 
 
-
 class TestWindowEndAndFormLayout(unittest.TestCase):
     """docs/ui.md 8.12 / spec 9-23: the window ends today by default; a request
     past DEV_END carries allow_holdout and the screen and report say so. The
@@ -767,7 +767,6 @@ class TestMarketChoice(unittest.TestCase):
         self.assertEqual(load.call_args.kwargs["markets"], ("KOSPI", "NYSE"))
 
 
-
 @pytest.mark.ui
 class TestMultiSelect(unittest.TestCase):
     """docs/ui.md 8.14: several strategies and benchmarks at once; one focus."""
@@ -896,7 +895,8 @@ class TestTradeList(unittest.TestCase):
 
     def test_tab_list_matches_the_popup(self):
         from ui.dialogs.strategy_trades import COLUMNS
-        from ui.strategy_widgets import fmt_price, reason_label
+        from ui.strategy_widgets import fmt_price
+        from services.strategy import reason_label
         tab = self._tab()
         run = self._run()
         self.assertTrue(run.trades)

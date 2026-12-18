@@ -87,18 +87,6 @@ class TestRunBackup(unittest.TestCase):
         backup.run_backup(_dt.datetime(2026, 12, 17, 0, 1, 0))         # ... and the next run clears the rest
         self.assertEqual(_archive(), ["auto_20261217_000100"])
 
-    def test_the_desktop_thread_calls_the_service(self):
-        from threads.fetch_threads import AutoBackupThread
-        _prepare()
-        heard = []
-        thread = AutoBackupThread()
-        thread.backup_done.connect(heard.append)
-        thread.run()                                                   # in this thread: no event loop needed
-        self.assertEqual(len(_archive()), 1)
-        self.assertEqual(len(heard), 1)
-        self.assertIn(os.path.join("archive", _archive()[0]), heard[0])
-        self.assertTrue(heard[0].startswith("자동 백업 완료"))
-
 
 def _at(day, hour, minute, second=0):
     return _dt.datetime(2026, 12, day, hour, minute, second)

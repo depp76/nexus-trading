@@ -1,4 +1,4 @@
-"""Pre-commit checks: run ruff and pytest before a commit.
+"""Pre-commit checks: run ruff and pytest (and the web's typecheck and tests) before a commit.
 
 Two entry points share the same checks:
 
@@ -10,14 +10,17 @@ Two entry points share the same checks:
   every commit, including ones made outside Claude, and exits 1 to abort the commit.
   Installed with `git config core.hooksPath .githooks`.
 
-Commits that touch nothing under src/ or the requirements files skip the checks. The
-checks run against the working tree, not only the staged content.
+Commits that touch nothing under src/ or the requirements files skip ruff and pytest; the
+web's `npm run typecheck` and `npm test` run when one touches web/ (its build output and
+node_modules aside; desktop removal stage A, 2026-12-18). The checks run against the working
+tree, not only the staged content.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -57,12 +60,16 @@ def _needs_checks(paths: list[str]) -> bool:
     return any(p.startswith(("src/", "requirements")) for p in paths)
 
 
-def _run(label: str, cmd: list[str]) -> str | None:
+def _needs_web_checks(paths: list[str]) -> bool:
+    return any(p.startswith("web/") and not p.startswith(("web/dist/", "web/node_modules/")) for p in paths)
+
+
+def _run(label: str, cmd: list[str], cwd: Path = ROOT) -> str | None:
     """Run one check; return an error report or None when it passed."""
     # Qt tests draw offscreen (no windows on the desktop during a commit).
     env = dict(os.environ)
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
                          encoding="utf-8", errors="replace", env=env)
     if res.returncode == 0:
         return None
@@ -77,12 +84,40 @@ def _run_checks() -> list[str]:
     ) if e]
 
 
+def _run_web_checks() -> list[str]:
+    """`npm run typecheck` and `npm test` in web/ (TESTING.md 1)."""
+    npm = shutil.which("npm")                  # npm.cmd on Windows
+    if npm is None:
+        return ["[web] npm not found on PATH: the web checks could not run"]
+    web = ROOT / "web"
+    if not (web / "node_modules").is_dir():
+        return ["[web] web/node_modules is missing: run `npm ci` in web/ first"]
+    return [e for e in (
+        _run("web typecheck", [npm, "run", "typecheck"], cwd=web),
+        _run("web test", [npm, "test"], cwd=web),
+    ) if e]
+
+
+def _check_names(paths: list[str]) -> list[str]:
+    """The checks the changed `paths` call for."""
+    return ((["ruff + pytest"] if _needs_checks(paths) else [])
+            + (["web typecheck + test"] if _needs_web_checks(paths) else []))
+
+
+def _checks_for(paths: list[str]) -> list[str]:
+    """Run the checks `paths` call for; their error reports."""
+    return ((_run_checks() if _needs_checks(paths) else [])
+            + (_run_web_checks() if _needs_web_checks(paths) else []))
+
+
 def git_main() -> int:
     """Entry point for the git pre-commit hook."""
-    if not _needs_checks(_staged_paths()):
+    paths = _staged_paths()
+    names = _check_names(paths)
+    if not names:
         return 0
-    print("pre-commit: ruff + pytest ...", file=sys.stderr)
-    errors = _run_checks()
+    print(f"pre-commit: {', '.join(names)} ...", file=sys.stderr)
+    errors = _checks_for(paths)
     if errors:
         print("Pre-commit checks failed; the commit was aborted "
               "(git commit --no-verify skips this).\n\n" + "\n\n".join(errors),
@@ -101,10 +136,10 @@ def main() -> int:
     command = (payload.get("tool_input") or {}).get("command") or ""
     if not COMMIT_RE.search(command):
         return 0
-    if not _needs_checks(_changed_paths()):
+    paths = _changed_paths()
+    if not _check_names(paths):
         return 0
-
-    errors = _run_checks()
+    errors = _checks_for(paths)
     if errors:
         print("Pre-commit checks failed; the commit was blocked. Fix the code "
               "(change a test only when its expected value legitimately changed) "

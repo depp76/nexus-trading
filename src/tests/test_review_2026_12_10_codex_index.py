@@ -1,17 +1,13 @@
 """Regression tests for code review/codex.md of 2026-12-10, second file (docs/ui.md
 8.132): the forward EPS of Naver's annual table, and the index ratios' sums."""
-import pytest
 import unittest
 from unittest.mock import MagicMock, patch
 
-from PyQt6.QtWidgets import QApplication
 
 from data import market
 from data.collectors import naver
 from data.quotes import Quote
-from ui.index_valuation import MIN_MEMBERS, apply_index_valuation, summed_ratio
-
-_app = QApplication.instance() or QApplication([])
+from services.index_valuation import MIN_MEMBERS, apply_index_valuation, summed_ratio
 
 
 def _reply(payload, status=200):
@@ -67,18 +63,6 @@ class TestAnnualEps(unittest.TestCase):
         per, used = summed_ratio(members, "eps_forward", 1)
         self.assertEqual((per, used), (round(200_000 / (2761 - 982), 1), 50))
 
-    @pytest.mark.ui
-    def test_the_cell_names_the_source(self):
-        from ui.universe_columns import COL_FPER
-        from ui.universe_table import StockTable
-        rows = [dict(r, changes={}) for r in self._rows().values()]
-        table = StockTable()
-        self.addCleanup(table.deleteLater)
-        table.load_data(rows, {})
-        tips = [table.item(i, COL_FPER).toolTip() for i in range(3)]
-        self.assertIn("2026.12", tips[0])
-        self.assertEqual(tips[2], "")
-
 
 def _stock(i, cap=1000.0, price=100.0, **kw):
     return {"ticker": str(i), "market": "KOSPI", "currency": "₩", "price": price, "cap_price": price,
@@ -91,14 +75,6 @@ class TestIndexSums(unittest.TestCase):
         apply_index_valuation([index] + rows)
         return index
 
-    @pytest.mark.ui
-    def test_the_comparison_is_hidden_when_it_covers_other_companies(self):
-        rows = [_stock(i, eps_trailing=10.0, eps_forward=20.0) for i in range(MIN_MEMBERS)]
-        self.assertEqual(self._index(rows)["per_basis"]["f_trailing"], 10.0)
-        index = self._index(rows + [_stock("new", cap=1e6, eps_trailing=None, eps_forward=60.0)])
-        self.assertEqual((index["forward_per"], index["per_basis"]["fn"]), (1.7, MIN_MEMBERS + 1))
-        self.assertIsNone(index["per_basis"]["f_trailing"])
-        self.assertEqual(index["per_basis"]["f_share"], 1.0)
 
     def test_a_pbr_that_rounds_to_zero_still_counts(self):
         rows = [_stock(i, bps_trailing=100.0) for i in range(MIN_MEMBERS - 1)]

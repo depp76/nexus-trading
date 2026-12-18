@@ -172,14 +172,6 @@ class TestMigrationTransaction(_Db):
         self.assertFalse(dart_sync.ensure_schema(self.db))       # newer: left alone, no exception
         self.assertEqual(self._version(), str(store.SCHEMA_VERSION + 1))
 
-    def test_the_app_thread_migrates_before_reading_the_status(self):
-        from ui.dart_sync_thread import DartSyncThread
-        calls = []
-        t = DartSyncThread(status_reader=lambda: calls.append("status") or {"calls_left": 0},
-                           schema_check=lambda: calls.append("schema"))
-        t.run()
-        self.assertEqual(calls, ["schema", "status"])
-
 
 # ---- #12: a negative computed Q4 revenue ----
 

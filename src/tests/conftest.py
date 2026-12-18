@@ -1,9 +1,14 @@
 """Puts src/ on sys.path once for every test module, so tests can import the
-application packages (data, ui, threads, ...) regardless of the
-directory pytest is launched from or how deep the test file is nested."""
+application packages (data, services, server, ...) regardless of the
+directory pytest is launched from or how deep the test file is nested, and
+isolates every test from the machine's runtime files, keys and network.
+
+The desktop app's tests and their Qt set-up are in tests/desktop/ (its own
+conftest.py; desktop removal stage A, 2026-12-18): without PyQt6 installed
+that folder is not collected, and the rest runs as it is."""
+import importlib.util
 import os
 import sys
-import tempfile
 
 # Qt draws nowhere: without this a local run (or the pre-commit hook) opens real
 # windows on the desktop and the layout tests depend on the display. Before any
@@ -20,34 +25,14 @@ _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-# No test reads or writes the machine's QSettings (the Windows registry: the user's
-# principal / deposit / withdrawal, UI language, splitter sizes). QSettings(org, app)
-# always goes to the registry whatever QSettings.setDefaultFormat says, so the class
-# itself is replaced before any app module imports it: QSettings(org, app) becomes
-# an INI file -- a fresh one per test (_isolated_runtime_files) -- while a test's own
-# QSettings(path, IniFormat) is left alone.
-import PyQt6.QtCore as _QtCore  # noqa: E402
-
-_RealQSettings = _QtCore.QSettings
-_settings_ini = os.path.join(tempfile.mkdtemp(prefix="nexus_test_settings_"), "session.ini")
-
-
-class _IsolatedQSettings(_RealQSettings):
-    def __init__(self, *args, **kwargs):
-        if len(args) >= 2 and isinstance(args[1], _RealQSettings.Format):
-            super().__init__(*args, **kwargs)                # an explicit file and format
-        else:
-            super().__init__(_settings_ini, _RealQSettings.Format.IniFormat)
-
-
-_QtCore.QSettings = _IsolatedQSettings
-
-# Charts get the app's font family like main.py does at startup, so the Korean
-# empty-state text does not warn about glyphs missing from matplotlib's DejaVu.
-from ui.common import apply_matplotlib_font  # noqa: E402
-
-apply_matplotlib_font()
-
+# The desktop app's tests need PyQt6 (and matplotlib); a machine without it -- the
+# web server's, and the check that nothing kept depends on Qt -- leaves them out.
+HAS_QT = importlib.util.find_spec("PyQt6") is not None
+collect_ignore = [] if HAS_QT else ["desktop"]
+if HAS_QT:
+    # Its QSettings swap before any app module can import the real class, whatever
+    # order the files are collected or picked in.
+    import tests.desktop.conftest  # noqa: E402,F401
 
 def pytest_configure(config):
     # `ui`: the test builds Qt widgets (tabs, dialogs, tables, Qt chart canvases) on the
@@ -69,7 +54,6 @@ import data.flows  # noqa: E402,F401
 import data.krx_calendar  # noqa: E402,F401
 import data.rates  # noqa: E402,F401
 import strategy.trend_following.snapshot  # noqa: E402,F401
-import ui.trend_following_tab  # noqa: E402,F401
 
 
 # The runtime folders before any test moves them: the repo root, plus NEXUS_DATA_DIR /
@@ -121,7 +105,6 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     import paths
     import trade_db
     import services.backup as backup_service
-    import ui.universe_tab as universe_tab
     from tests.subprocess_isolation import SECRET_ENV, redirected_paths
     # Every paths.* runtime path, for the code that reads it at call time -- .env included,
     # so data.dart.client.api_key_from_env cannot load the real keys into os.environ
@@ -135,6 +118,8 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, name, value)
     for key in SECRET_ENV:
         monkeypatch.delenv(key, raising=False)
+    # The server's DART collection is off in a test unless the test turns it on (server/dart_state.py).
+    monkeypatch.delenv("NEXUS_DART_SYNC", raising=False)
     monkeypatch.setenv("KIS_KEY_PATH", str(tmp_path / "kis_keys"))
     import data.collectors.kis as kis
     monkeypatch.setattr(kis, "_KIS_KEYS_CACHE", {})
@@ -159,10 +144,8 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     naver_collector._DAILY_BREAKER.reset()
     # ... and no PER / EPS reply is kept from another test (docs/ui.md 8.149).
     monkeypatch.setattr(naver_collector, "_PER_CACHE", {})
-    monkeypatch.setitem(globals(), "_settings_ini", str(tmp_path / "qsettings.ini"))
     monkeypatch.setattr(trade_db, "_DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(trade_db, "_ASSET_JSON", str(tmp_path / "trading_record.json"))
-    monkeypatch.setattr(universe_tab, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))
     # The automatic backup (services.backup since 2026-12-17; threads.fetch_threads before).
     monkeypatch.setattr(backup_service, "DB_FILE", str(tmp_path / "portfolio.db"))
     monkeypatch.setattr(backup_service, "CUSTOM_SETTINGS_FILE", str(tmp_path / "custom_settings.json"))
@@ -172,8 +155,7 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # Same for the Universe cache (2026-11-18: a Universe test's table render saved its one
     # fixture row over the real universe_cache.json).
     monkeypatch.setattr(paths, "UNIVERSE_CACHE_FILE", str(tmp_path / "universe_cache.json"))
-    # DART (2026-11-26): a MainWindow left running in a test arms the app's DART auto
-    # collection; it must never reach the real dart.db or OpenDART. No key -> run_sync
+    # DART (2026-11-26): no test reaches the real dart.db or OpenDART. No key -> run_sync
     # records "no_key" in the temporary DB and calls nothing.
     import data.dart.sync as dart_sync
     monkeypatch.setattr(paths, "DART_DB_FILE", str(tmp_path / "dart.db"))
@@ -181,18 +163,6 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     monkeypatch.setattr(dart_sync, "api_key_from_env", lambda: None)
     import data.dart.client as dart_client
     monkeypatch.setattr(dart_client, "api_key_from_env", lambda: None)
-    # The cash check after a KIS 조회 (docs/ui.md 8.43; Total Asset's since 8.66) runs a
-    # KisCashThread; a test never starts it (it would outlive the tab). The
-    # flow is tested by calling _on_cash_checked with a made-up result.
-    import ui.assets_tab as assets_tab
-    monkeypatch.setattr(assets_tab.KisCashThread, "start", lambda self: None)
-    # A Universe refresh or market toggle also fetches the switched-off index
-    # markets' members (docs/ui.md 8.131); tests feed _on_index_members instead.
-    monkeypatch.setattr(universe_tab.IndexMembersThread, "start", lambda self: None)
-    # Total Assets loads its inputs (every traded ticker's closes) on the first
-    # show; tests feed show_result instead (docs/ui.md 8.44).
-    import ui.assets_tab as assets_tab
-    monkeypatch.setattr(assets_tab.AssetTrendThread, "start", lambda self: None)
     # The market strip's breadth / flows / HY OAS (docs/ui.md 8.108) never reach
     # Naver or FRED from a test; tests of market_pulse patch _get / the session.
     from data import market_pulse
@@ -208,25 +178,3 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # network that is there; tests of it pass their own resolver.
     from services import network
     monkeypatch.setattr(network, "_resolve", lambda host, port: [("fake",)])
-
-
-# Close and delete the top-level widgets a test module leaves open (2026-11-20). Many UI tests
-# show() a table or dialog and never close it; ~280 windows had piled up by the end of the
-# suite, and the offscreen platform then crashed (access violation in QPainter.drawText while
-# painting one of them during a later test's processEvents). Module scope keeps widgets a
-# module shares between its tests alive until that module is done.
-@pytest.fixture(autouse=True, scope="module")
-def _close_leftover_windows():
-    yield
-    from PyQt6.QtCore import QCoreApplication, QEvent
-    from PyQt6.QtWidgets import QApplication
-    app = QApplication.instance()
-    if app is None:
-        return
-    for w in QApplication.topLevelWidgets():
-        try:
-            w.close()
-            w.deleteLater()
-        except RuntimeError:        # already deleted on the C++ side
-            pass
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)

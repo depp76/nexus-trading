@@ -18,6 +18,18 @@ Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
 - Dev tooling is in `requirements-dev.txt` (`-r requirements.txt` + pytest + ruff); runtime pins are in `requirements.txt`.
 - The same two commands run as the git pre-commit hook and in GitHub Actions CI (`.github/workflows/`, Windows runner)
   on every pull request and every push to `master`.
+- **Desktop tests are a folder of their own** (desktop removal stage A, 2026-12-18): every test that imports
+  `ui`, `threads`, `main`, `qsettings_migration` or `fonts`, or builds a Qt object, is in `src/tests/desktop/`
+  (same file names as the kept tests they came from, split where a file had both); everything under `src/tests/`
+  outside it imports none of them. Its conftest (`tests/desktop/conftest.py`) does the Qt isolation (QSettings in a
+  temporary file, the start-up threads stubbed, leftover windows closed); `tests/conftest.py` loads it first when
+  PyQt6 is installed and skips the folder (`collect_ignore`) when it is not, so the kept tests also run in an
+  environment without PyQt6 -- CI's `test-without-qt` job checks that, and stage B deletes the folder with the
+  desktop. A desktop-only line of kept code (services, portfolio, server) gets a kept test of its own, not only a
+  desktop one.
+- **The web** (`web/`): `npm run typecheck` and `npm test` (vitest), from `web/`. The pre-commit hook runs both when
+  something staged is under `web/` (not `web/dist`, `web/node_modules`), and CI's `web` job runs them plus
+  `npm run build` on every push.
 - **Qt runs headless**: `tests/conftest.py` (since 2026-11-30) sets `QT_QPA_PLATFORM=offscreen` by default, so widgets
   can be built and driven without a display (the tests construct tabs and dialogs that way) -- but nothing can be looked at.
   On Windows the offscreen platform registers **no font at all** (`QFontDatabase.families()` is empty), so a layout

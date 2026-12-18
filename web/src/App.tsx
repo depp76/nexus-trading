@@ -8,6 +8,7 @@ import UniversePage from "./universe/UniversePage";
 import { loadingMarkets, toggleMarket } from "./universe/markets";
 import { retryText } from "./universe/retry";
 import { REFRESH_DOT, refreshState, refreshText } from "./ui/refresh";
+import { dartLine } from "./ui/dart";
 import { nextStatus, statusOf, type Highlights } from "./universe/status";
 import "./ui/ui.css";
 // The chart (ECharts) is loaded the first time a chart opens, not with the table.
@@ -87,6 +88,17 @@ function RefreshStatus({ updatedAt, error }: { updatedAt: string | null; error: 
   );
 }
 
+/** The DART auto collection's line (ui/dart.ts), left of the refresh time so that one stays put. */
+function DartStatus({ notice }: { notice: Notice | undefined }) {
+  const line = dartLine(notice);
+  if (!line) return null;
+  return (
+    <span className="refresh-status" title={line.tip}>
+      <span className={line.color ? undefined : "faint"} style={line.color ? { color: line.color } : undefined}>{line.text}</span>
+    </span>
+  );
+}
+
 function withStatus(cur: Highlights, ticker: string, status: string): Highlights {
   const next = { ...cur };
   if (status === "On" || status === "Tg") next[ticker] = status;
@@ -98,6 +110,7 @@ export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [data, setData] = useState<Universe | null>(null);
   const [chartRow, setChartRow] = useState<Row | null>(null);
+  const [pinnedSignal, setPinnedSignal] = useState("");     // the Universe's pinned 전략 신호 variant
   const [tab, setTab] = useState<TabKey>("dashboard");
   // The tabs opened so far: each stays mounted, hidden while another is shown, so going back
   // to one shows what it had at once -- a remount emptied the page, fetched again and drew it
@@ -291,6 +304,7 @@ export default function App() {
           ))}
         </div>
         <span className="spacer" />
+        <DartStatus notice={notices.dart} />
         <RefreshStatus updatedAt={data?.updated_at ?? null}
                        error={loadError ? `서버 연결 끊김 (${loadError})` : retry || data?.error || ""} />
       </nav>
@@ -328,12 +342,14 @@ export default function App() {
             errors={[retry || data?.error || "", loadError && `서버 연결 끊김 (${loadError})`, statusError, marketsError]
               .filter(Boolean)}
             highlights={highlights} onCycleStatus={cycleStatus} onOpenChart={setChartRow} notices={notices}
+            onPinnedSignal={setPinnedSignal}
             onLoginRequired={signOut} />
         </div>
       )}
       {chartRow && (
         <Suspense fallback={null}>
-          <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut} />
+          <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut}
+                   notices={notices} signalVariant={pinnedSignal} />
         </Suspense>
       )}
     </div>

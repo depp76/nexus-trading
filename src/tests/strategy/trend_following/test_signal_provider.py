@@ -188,10 +188,6 @@ class TestSignalApi(unittest.TestCase):
         self.assertEqual(signal_api.labels("C1").bottom_tag, "하위")
         self.assertEqual(signal_api.labels("B").top_what, "52주 고가 근접")
 
-    def test_registry_is_the_one_strategy_list(self):
-        from strategy.registry import STRATEGIES
-        from ui.strategy_tab import STRATEGY_TABS
-        self.assertEqual([t for t, _ in STRATEGY_TABS], [e.title() for e in STRATEGIES if e.page])
 
     def test_universe_rows_follow_the_variant_markets(self):
         from strategy import signal_api

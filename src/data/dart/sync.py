@@ -279,10 +279,14 @@ def first_fiscal_year(today: _dt.date, years: int = DART_YEARS) -> int:
 def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = None, cancel=None,
              on_progress=None, tickers=None, api_key=_KEY_FROM_ENV, db_path: str | None = None,
              cache_dir: str | None = None, lock_path: str | None = None, client_factory=None,
-             today: _dt.date | None = None, years: int = DART_YEARS, priority=None) -> SyncResult:
+             today: _dt.date | None = None, years: int = DART_YEARS, priority=None,
+             universe_codes=None) -> SyncResult:
     """Collect DART data; see the module docstring. `client_factory(conn, key,
     run_id)` replaces the HTTP client (tests); `priority` is the stock-code order
-    for the financial backfill (default: Universe cache, then market cap)."""
+    for the financial backfill (default: Universe cache, then market cap).
+    `universe_codes` stands in for the Universe cache's list (universe_priority) and
+    is otherwise used the same way -- the web server passes the rows it holds, as it
+    writes no universe_cache.json (desktop removal stage A, 2026-12-18)."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
     run_id = f"{_dt.datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}"
@@ -321,7 +325,7 @@ def run_sync(mode: str = "auto", trigger: str = "cli", *, budget: int | None = N
             else:
                 client = DartClient(conn, key, cache_dir, run_id=run_id, budget=budget, cancel=cancel)
             try:
-                job = _Job(conn, client, today, years, cancel, on_progress, tickers, priority)
+                job = _Job(conn, client, today, years, cancel, on_progress, tickers, priority, universe_codes)
                 job.heartbeat = lock.refresh          # a long run keeps its lock (codex.md 2026-12-06 P1 7)
                 status, error, stop_reason = "done", None, None
                 try:
@@ -433,7 +437,7 @@ def _record_run(conn, run_id, trigger, mode, status, calls, added, error, finish
 
 
 class _Job:
-    def __init__(self, conn, client, today, years, cancel, on_progress, tickers, priority):
+    def __init__(self, conn, client, today, years, cancel, on_progress, tickers, priority, universe_codes=None):
         self.conn = conn
         self.client = client
         self.today = today
@@ -442,6 +446,7 @@ class _Job:
         self.on_progress = on_progress
         self.tickers = [str(t).zfill(6) for t in tickers] if tickers else None
         self.priority = priority
+        self.universe_codes = [str(c).zfill(6) for c in universe_codes] if universe_codes is not None else None
         self.filings_added = 0
         self.periods_fetched = 0
         self.periods_failed = 0
@@ -1033,7 +1038,7 @@ class _Job:
             return list(self.tickers)
         if self.priority is not None:
             return list(self.priority)          # an explicit order (tests, callers) is the target list too
-        codes = universe_priority()
+        codes = self._universe()
         try:
             with open(_SEGMENT_TARGETS_FILE, encoding="utf-8") as f:
                 extra = [str(c).zfill(6) for c in json.load(f).get("stocks", [])]
@@ -1211,6 +1216,10 @@ class _Job:
         row = self.conn.execute("SELECT bsns_year, reprt_code FROM filing WHERE rcept_no = ?", (src,)).fetchone()
         return row is None or (row[0] == fy and row[1] == reprt)
 
+    def _universe(self) -> list[str]:
+        """The Universe's KOSPI/KOSDAQ codes in its table order: the caller's, else the cache file's."""
+        return list(self.universe_codes) if self.universe_codes is not None else universe_priority()
+
     def _rank(self, stocks: set):
         """Position of a stock in the backfill order. Built once per run; the
         KRX market-cap file is asked for only when a pending stock is outside
@@ -1219,7 +1228,7 @@ class _Job:
             order = list(self.priority)
         else:
             if self._order is None:
-                self._order = universe_priority()
+                self._order = self._universe()
             if not self._order_has_caps and not stocks <= set(self._order):
                 self._order = self._order + market_cap_priority(set(self._order))
                 self._order_has_caps = True

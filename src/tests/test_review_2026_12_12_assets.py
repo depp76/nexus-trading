@@ -9,22 +9,16 @@ Total Asset's maths (portfolio.assets_calc):
 3. a deposit-interest payment, which spreads back over the days since the
    payment before it, is no difference to the closed weeks' snapshots.
 No network; temporary DB."""
-import pytest
 import datetime as dt
 import sqlite3
 import unittest
-from unittest.mock import patch
 
-import polars as pl
-from PyQt6.QtWidgets import QApplication
 
 import trade_db
 from portfolio.assets_calc import (
     Series, build, calendar_gaps, chain_twr, reconcile_snapshots, snapshot_accrued, snapshot_differs, snapshot_of,
     week_key,
 )
-
-app = QApplication.instance() or QApplication([])
 
 
 def _row(date, securities, flow=0.0, fx=None, accrued=0.0):
@@ -187,52 +181,6 @@ class TestCalendarGuard(unittest.TestCase):
         self.assertEqual(reconcile_snapshots([row], {}, "2026-01-16"), ([], {}))
         self.assertEqual(reconcile_snapshots([row], other, "2026-01-16"), ([], {}))
 
-    @pytest.mark.ui
-    def test_the_thread_reports_an_empty_kospi(self):
-        from threads.account_threads import AssetTrendThread
-
-        def run(index):
-            got = {}
-            t = AssetTrendThread()
-            t.finished.connect(lambda r, e: got.update(r=r, e=e))
-            with patch.object(trade_db, "load_cash_flows", return_value=FLOWS), \
-                    patch.object(trade_db, "load_all_trades", return_value=[]), \
-                    patch.object(trade_db, "load_split_factors", return_value={}), \
-                    patch.object(trade_db, "load_weekly_snapshots", return_value={}), \
-                    patch("services.account.get_historical_data", return_value=index), \
-                    patch("data_fetcher.get_usd_krw_base_history", return_value={"2026-01-05": 1480.0}), \
-                    patch("data_fetcher.get_usd_krw_history", return_value=pl.DataFrame()), \
-                    patch("data_fetcher.get_kr_index_prices", return_value={"KOSPI": 3_050.0}):
-                t.run()
-            self.assertEqual(got["e"], "")
-            return got["r"]
-        r = run(pl.DataFrame())
-        self.assertTrue(r["kospi_missing"])
-        self.assertEqual(list(r["kospi"].values()), [3_050.0])                  # the live point alone
-        self.assertEqual(build(r, dt.date.today().isoformat())["snapshot_new"], [])
-        r = run(pl.DataFrame({"Date": [dt.date(2026, 1, 5)], "Close": [3_000.0]}))
-        self.assertFalse(r["kospi_missing"])
-
-    @pytest.mark.ui
-    def test_the_tab_saves_nothing_and_says_so(self):
-        from ui.assets_tab import COL, TradingRecordTab
-        tab = TradingRecordTab()
-        said = []
-        tab.status_message.connect(said.append)
-        tab.show_result(build(_inputs(kospi={}), "2026-01-16"), auto=True)      # the 60 s tick
-        self.assertEqual(trade_db.load_weekly_snapshots(), {})
-        self.assertEqual(len(said), 1)
-        self.assertIn("KOSPI 일봉을 읽지 못함", said[0])
-        self.assertTrue(tab._resnap_btn.isHidden())
-        rows = {tab._table.item(r, COL["date"]).text(): r for r in range(tab._table.rowCount())}
-        self.assertIn("저장 · 비교하지 않음", tab._table.item(rows["2026-01-07"], COL["date"]).toolTip())
-        tab.show_result(build(_inputs(kospi={}), "2026-01-16"), auto=True)      # the same again: said once
-        self.assertEqual(len(said), 1)
-        tab.show_result(build(_inputs(), "2026-01-16"), auto=True)              # the calendar is back
-        self.assertEqual(set(trade_db.load_weekly_snapshots()), {"2026-W02"})
-        self.assertEqual(trade_db.load_weekly_snapshots()["2026-W02"]["date"], "2026-01-09")
-        self.assertEqual(len(said), 1)
-
 
 # ---3. accrued interest and the snapshots ---
 LONG_CAL = _weekdays("2026-01-05", "2026-04-17")
@@ -313,20 +261,6 @@ class TestAccruedInSnapshots(unittest.TestCase):
         got = trade_db.load_weekly_snapshots()
         self.assertEqual([got[k]["accrued"] for k in ("2026-W02", "2026-W03", "2026-W04")], [2.5, 0.0, 7.5])
         self.assertEqual(got["2026-W02"]["saved_at"], "2026-01-12 09:00:00")    # filled, not saved again
-
-    @pytest.mark.ui
-    def test_the_tab_fills_old_snapshots_and_stays_quiet_after_a_payment(self):
-        from ui.assets_tab import TradingRecordTab
-        trade_db.save_weekly_snapshots([{k: v for k, v in s.items() if k != "accrued"} for s in self.saved.values()])
-        self.assertEqual({s["accrued"] for s in trade_db.load_weekly_snapshots().values()}, {None})
-        tab = TradingRecordTab()
-        tab.show_result(_long(self.flows, trade_db.load_weekly_snapshots()))
-        stored = trade_db.load_weekly_snapshots()
-        self.assertEqual({s["accrued"] for s in stored.values()}, {0.0})
-        self.assertEqual({s["accrued"] for s in tab._result["snapshots"].values()}, {0.0})
-        tab.show_result(_long(self.flows + [INTEREST], stored), auto=True)
-        self.assertTrue(tab._resnap_btn.isHidden())
-        self.assertEqual(trade_db.load_weekly_snapshots(), stored)              # nothing rewritten
 
 
 if __name__ == "__main__":

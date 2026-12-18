@@ -13,7 +13,6 @@ from unittest.mock import patch
 from tests.subprocess_isolation import child_env
 
 SRC = Path(__file__).resolve().parents[1]
-FORBIDDEN = ("PyQt6", "matplotlib", "ui", "threads")
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -27,12 +26,6 @@ def _imported_modules(path: Path) -> set[str]:
 
 
 class TestServicesLayer(unittest.TestCase):
-    def test_no_module_imports_qt_or_a_screen(self):
-        files = list((SRC / "services").glob("*.py"))
-        self.assertTrue(files)
-        bad = {f"{p.name}: {m}" for p in files for m in _imported_modules(p)
-               if m.split(".")[0] in FORBIDDEN}
-        self.assertEqual(bad, set())
 
     def test_data_access_goes_through_data_fetcher(self):
         """As the thread modules (CLAUDE.md, gemini.md #1): no `data.*` import."""

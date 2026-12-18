@@ -40,7 +40,7 @@ class TestBracketRule(_Db):
 
     def test_the_tab_gets_the_period_as_a_marked_gap(self):
         # docs/ui.md 8.161: the 기업 정보 tab skipped the quarter (대산F&B 2023 Q4).
-        from ui import dart_financials_model as fm
+        from services import dart_financials as fm
         self.store(2024, Q1, "3,000,000,000", "20240515000001")
         self.store(2024, Q3, "3,100,000,000", "20241114000003")
         self.store(2024, H1, "3,200,000,000,000", Q2_2024)

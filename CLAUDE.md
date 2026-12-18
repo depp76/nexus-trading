@@ -83,9 +83,11 @@ file is written 0600 (`save_json_cache(private=True)`); Windows is unchanged (co
 **Test commands, the verification standard and the domain invariants are in the root `TESTING.md`; follow it**
 (shared with the Gemini and Codex reviewers, `GEMINI.md` / `AGENTS.md`).
 
-Commit mechanics (Claude-specific): a git pre-commit hook (`.githooks/pre-commit` ->
+Desktop tests live in `src/tests/desktop/` (2026-12-18, desktop removal stage A; deleted with the desktop in stage
+B); the rest of `src/tests/` runs without PyQt6 (CI job `test-without-qt`). Commit mechanics (Claude-specific): a git pre-commit hook (`.githooks/pre-commit` ->
 `.claude/hooks/precommit_check.py --git`) runs the `TESTING.md` commands before every commit, Claude's or the
-user's, and aborts it on failure (skipped when nothing staged is under `src/` or `requirements*`; it tests the
+user's, and aborts it on failure (skipped when nothing staged is under `src/` or `requirements*`; the web's
+`npm run typecheck` / `npm test` when something staged is under `web/`; it tests the
 working tree, not only the staged content). Install it once per clone with `git config core.hooksPath .githooks`.
 The project PreToolUse hook (`.claude/settings.json` -> the same script, no argument) is the fallback for a clone
 without it: it runs the checks before Claude's `git commit` and does nothing when the git hook is installed, so
@@ -215,7 +217,10 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR sums (from `ui/` on 2026-12-17;
   `ui/index_valuation.py` re-exports it), `dart_financials.py` the 기업 정보 tab's maths (was `ui/dart_financials_model.py`,
   now an alias of it) and `company_info.py` the web tab built from it (`GET /api/company-info`), `backup.py` what `AutoBackupThread` did (`run_backup`, and `DailyBackup`, the
-  server's 04:30 schedule); `strategy.py` what `TrendFollowingResearchThread` did and the Trend Following
+  server's 04:30 schedule); `dart_sync.py` what `ui/dart_sync_thread.py` `DartSyncThread` / `DartAutoSync` decide
+  (`run_once`, `next_run`, the status line `running_view` / `done_view`; 2026-12-18, desktop removal stage A) and
+  `strategy_check.py` the MA chart's 전략 점검 (`check_view`: the variants for the stock's market, `signal_api.run_check`,
+  or a C row's rank from today's 전략 신호 run); `strategy.py` what `TrendFollowingResearchThread` did and the Trend Following
   screen's non-drawing rules (`TrendConditions` -- `ui/dialogs/trend_conditions.py` re-exports it --, `build_request`,
   `run_research_job`, `result_view` / `run_detail` / `report_markdown`, the run / exit-reason labels and the H targets
   `ui/strategy_widgets.py` imports; labels are functions, the language switch does not reload `services`); progress goes through plain callbacks, and the thread only calls the function
@@ -247,7 +252,12 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
   `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
   (`tests/test_server.py`; the 2026-12-17 review fixes in `tests/test_review_2026_12_17_web.py` and, the second round, `tests/test_review_2026_12_17_web2.py`: a write answers once saved and the book read again, the prices and Total Asset follow in the background (`HistoryState.after_write`); a book that could not be read again after a write (`_stale`) plans nothing; 거래 추가 is saved once per `request_id` (`trade_db.add_trade_once`, table `trade_requests`); ledger edits / deletes carry the row as read (`read`, `trade_db.CashFlowConflict` -> 409); the cash-check list and 마감 갱신 are named by tokens (`token`, `diffs_token`); one WebSocket send at a time per socket, `Hub.lock`); logs to
-  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. `routes_universe.py` (2026-12-18): 종목 추가 / 제거 (custom_settings.json `added` / `deleted`; `UniverseState.add_ticker` / `remove_ticker`, and the full load drops `deleted` and fetches `added`), `/api/universe/prefs` (ATR 기간, 전략 신호 conditions), `/api/universe/signals` (`signals_state.py` `SignalsState`: one `signal_api.run_picks` at a time, today's runs, the "signals" notice), `/api/atr-chart`, `/api/stock-report`. `strategy_state.py` `StrategyState` + `routes_strategy.py`
+  `paths.SERVER_LOG_FILE`; serves `web/dist` once a frontend is built. `routes_universe.py` (2026-12-18): 종목 추가 / 제거 (custom_settings.json `added` / `deleted`; `UniverseState.add_ticker` / `remove_ticker`, and the full load drops `deleted` and fetches `added`), `/api/universe/prefs` (ATR 기간, 전략 신호 conditions), `/api/universe/signals` (`signals_state.py` `SignalsState`: one `signal_api.run_picks` at a time, today's runs and their `SignalPicks` (`picks_for`), the "signals" notice), `/api/universe/check` (the MA chart's 전략 점검 tab, `web/src/chart/StrategyCheck.tsx`; its 계산 starts the universe run), `/api/atr-chart`, `/api/stock-report`. `dart_state.py` `DartState` (2026-12-18, desktop removal stage A): DART auto collection on the server, **off unless
+  `NEXUS_DART_SYNC=1`** (the switchover is `deploy/macos/README.md` 8: the desktop's `dart_auto_sync` off, dart.db
+  copied, then on); `app.py`'s `dart_loop` starts 10 s after the first Universe load, runs `services/dart_sync.run_once`
+  in a worker thread (the Universe rows' KOSPI/KOSDAQ codes as `run_sync(universe_codes=)`), waits per `next_run` and
+  is cancelled at shutdown (`stop`, `wait_idle`); its line is the "dart" notice, shown left of 최근 갱신
+  (`web/src/ui/dart.ts`). `strategy_state.py` `StrategyState` + `routes_strategy.py`
   (`/api/strategy*`): the Strategy tab's one research run at a time in a worker thread (progress in the "strategy"
   notice, cancel, the last result kept in memory for every browser, the report as a download; the hold-out ledger
   line is written by the load layer with source `web_strategy_tab`). It may create and migrate `portfolio.db` at

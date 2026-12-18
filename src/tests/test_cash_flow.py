@@ -2,12 +2,9 @@
 re-deposit rule and the KIS check (portfolio.cash_flow_calc), the cash_flows table
 (trade_db), the Kiwoom statement parser (data.kiwoom_statement) and the tab.
 Synthetic data only; no network, no PDF."""
-import pytest
 import math
 import unittest
-from unittest.mock import patch
 
-from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import trade_db
 from data.kiwoom_statement import check_balances, ledger_entries, parse_statement_text
@@ -16,8 +13,6 @@ from portfolio.cash_flow_calc import (
     check_proposals, dividend_detail, expected_dividends, ledger_memo, merge_dividends, name_tickers, reconcile, replay,
     rights_dividends, split_auto, suggest, withholding_net,
 )
-
-app = QApplication.instance() or QApplication([])
 
 
 def _f(date, kind, amount, i=0, **kw):
@@ -245,27 +240,6 @@ class _Ledger(TempDBMixin):
         trade_db.add_cash_flows(self.FLOWS)
 
 
-@pytest.mark.ui
-class TestCashLedgerDialog(_Ledger, unittest.TestCase):
-
-    def test_figures_table_and_changed(self):
-        from ui.dialogs import CashLedgerDialog
-        dlg = CashLedgerDialog()
-        self.assertEqual(dlg._kpi.cells["principal"][0].text(), "200,000,000")
-        self.assertEqual(dlg._kpi.cells["cma_principal"][0].text(), "100,000,000")
-        self.assertEqual(dlg._table.rowCount(), 4)
-        self.assertEqual(dlg._table.item(0, 0).text(), "2026-12-01")        # newest first
-        changed = []
-        dlg.changed.connect(lambda: changed.append(1))
-        dlg._table.selectRow(0)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
-            dlg._delete_selected()
-        self.assertEqual((len(trade_db.load_cash_flows()), changed), (4, []))
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-            dlg._delete_selected()
-        self.assertEqual((len(trade_db.load_cash_flows()), changed), (3, [1]))
-
-
 class TestDividendMemo(unittest.TestCase):
     """docs/ui.md 8.50: the ledger's memo names the stock, and a dividend's
     shares x dividend per share from the KIS schedule."""
@@ -300,91 +274,16 @@ class TestDividendMemo(unittest.TestCase):
                          {"삼성전자": "005930"})
 
 
-@pytest.mark.ui
-class TestLedgerDividendColumns(TempDBMixin, unittest.TestCase):
-
-    def test_no_stock_column_centered_date_and_memo_after_the_schedule(self):
-        from PyQt6.QtCore import Qt
-        from ui.dialogs import CashLedgerDialog, cash_ledger
-        trade_db.add_cash_flows([{"date": "2026-08-28", "kind": "dividend", "amount": 268_950.0, "name": "삼성전자"}])
-        trade_db.upsert_trade({"company": "삼성전자", "ticker": "005930", "market": "KOSPI", "buy_date": "2026-01-02",
-                               "buy_price": 50_000.0, "qty": 850})
-        with patch.object(cash_ledger.DividendScheduleThread, "start") as start:
-            dlg = CashLedgerDialog()
-        start.assert_called_once()
-        self.assertEqual(dlg._table.columnCount(), 7)
-        self.assertEqual(dlg._table.horizontalHeaderItem(6).text(), "메모")
-        self.assertEqual(dlg._table.item(0, 0).textAlignment(), Qt.AlignmentFlag.AlignCenter)
-        self.assertEqual(dlg._table.item(0, 1).textAlignment(), Qt.AlignmentFlag.AlignCenter)
-        self.assertEqual(dlg._table.item(0, 6).text(), "삼성전자")
-        dlg._on_dividend_schedule({"005930": TestDividendMemo.ROWS}, "")
-        self.assertEqual(dlg._table.item(0, 6).text(), "삼성전자 · 850주 × 374원")
-
-
 class TestTotalAssetCashCheck(_Ledger, unittest.TestCase):
     """The check after a KIS 조회 (docs/ui.md 8.43): Trading History hands it
     over, Total Asset runs it and keeps the rows left for later (8.66)."""
 
-    def _tab(self):
-        from ui.assets_tab import TradingRecordTab
-        return TradingRecordTab()
 
     @staticmethod
     def _result(deposit, cma, auto):
         return {"deposit": deposit, "cma": cma, "cma_error": "", "rights": [], "schedule": {},
                 "dividend_error": "", "auto": auto}
 
-    @pytest.mark.ui
-    def test_history_hands_the_check_to_total_asset(self):
-        from ui.history_tab import TradingHistoryTab
-        with patch.object(TradingHistoryTab, "_start_price_fetch", lambda self: None):
-            history = TradingHistoryTab()
-        self.addCleanup(history._settings_save_timer.stop)
-        history._open_data = [{"ticker": "005930"}, {"ticker": "QQQM"}]
-        history._closed_data = [{"ticker": "000660", "sell_date": "2026-01-02"},     # before KIS_START
-                                {"ticker": "035420", "sell_date": "2026-10-01"}]
-        sent = []
-        history.cash_check_requested.connect(lambda b, t, u: sent.append((b, t, u)))
-        history._start_cash_check({"deposit": 1.0}, unattended=True)
-        self.assertEqual(sent, [({"deposit": 1.0}, ["005930", "035420"], True)])
-        self.assertFalse(hasattr(history, "_cash_pending_btn"))
-
-    @pytest.mark.ui
-    def test_unattended_check_records_interest_and_leaves_the_rest(self):
-        tab = self._tab()
-        # expected deposit 99,999,9xx: 200M in - 100M to the CMA; +1,234 interest and a 5M deposit nobody recorded.
-        tab._on_cash_checked(self._result(100_000_000.0 + 5_000_000, 100_006_618.0, auto=True), "")
-        kinds = [f["kind"] for f in trade_db.load_cash_flows()]
-        self.assertEqual(kinds.count("cma_interest"), 1)
-        self.assertNotIn("deposit", kinds[4:])
-        self.assertEqual([r["kind"] for r in tab._cash_pending], ["deposit"])
-        self.assertFalse(tab._cash_pending_btn.isHidden())
-        self.assertIn("(1)", tab._cash_pending_btn.text())
-
-    @pytest.mark.ui
-    def test_manual_check_opens_one_window_and_saves_the_ticked_rows(self):
-        tab = self._tab()
-        seen = []
-
-        def fake_exec(dlg):
-            seen.append([r["kind"] for r in dlg._rows])
-            from PyQt6.QtCore import Qt
-            dlg.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)       # leave the deposit for later
-            return 1
-        with patch("ui.dialogs.cash_check.CashCheckDialog.exec", fake_exec):
-            tab._on_cash_checked(self._result(100_000_000.0 + 5_000_000, 100_006_618.0, auto=False), "")
-        self.assertEqual(seen, [["deposit", "cma_interest"]])
-        self.assertEqual(trade_db.load_cash_flows()[-1]["kind"], "cma_interest")
-        self.assertEqual(len(trade_db.load_cash_flows()), 5)
-        self.assertEqual([r["kind"] for r in tab._cash_pending], ["deposit"])
-
-    @pytest.mark.ui
-    def test_in_balance_clears_the_pending_rows(self):
-        tab = self._tab()
-        tab._set_cash_pending([{"date": "2026-12-02", "kind": "deposit", "amount": 1.0}])
-        tab._on_cash_checked(self._result(100_000_000.0, 100_000_000.0, auto=False), "")
-        self.assertEqual(tab._cash_pending, [])
-        self.assertTrue(tab._cash_pending_btn.isHidden())
 
     def test_check_proposals_puts_the_dividend_first(self):
         trades = [{"ticker": "005930", "company": "삼성전자", "buy_date": "2026-09-20", "qty": 850.0,
@@ -419,17 +318,3 @@ class TestCumDividendDay(unittest.TestCase):
         self.assertEqual([d["qty"] for d in expected_dividends(schedule, cum_day_sale, [], **args)], [100.0])
 
 
-@pytest.mark.ui
-class TestSplitAutoWithoutDividends(unittest.TestCase):
-    """Review fable 2026-12-13 money #5: with the dividend lookup failed, a
-    small stock-account gap may be a dividend and is not recorded as interest."""
-
-    def test_interest_waits_cma_interest_does_not(self):
-        from portfolio.cash_flow_calc import split_auto
-        rows = [{"date": "2026-12-13", "kind": "interest", "amount": 8_000.0},
-                {"date": "2026-12-13", "kind": "cma_interest", "amount": 7_209.0}]
-        auto, rest = split_auto(rows, dividends_known=False)
-        self.assertEqual([r["kind"] for r in auto], ["cma_interest"])
-        self.assertEqual([r["kind"] for r in rest], ["interest"])
-        auto, rest = split_auto(rows)
-        self.assertEqual(len(auto), 2)

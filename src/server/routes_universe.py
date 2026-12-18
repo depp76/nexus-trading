@@ -6,6 +6,8 @@
 - POST /api/universe/prefs {atr_period?, signals?}   the ATR 기간 and the 전략 신호 conditions
 - GET  /api/universe/signals                the variants and today's runs ({variant: lists})
 - POST /api/universe/signals {variant}      run a variant (202; the "signals" notice follows it)
+- GET  /api/universe/check?ticker=&market=&name=&variant=   the MA chart's 전략 점검 for one stock
+                                            (services/strategy_check.py; desktop removal stage A)
 - GET  /api/atr-chart?ticker=&period=       the ATR% cell's one-year chart (docs/ui.md 8.177)
 - POST /api/stock-report {ticker}           AI 종목 리포트 (Gemini, gemini_helper)
 
@@ -142,6 +144,14 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
             deps.background(lambda: signals.run(body.variant))
             asyncio.ensure_future(watch_progress())
         return {"status": started}
+
+    @app.get("/api/universe/check")
+    async def strategy_check(request: Request, ticker: str, market: str, name: str = "", variant: str = ""):
+        from services.strategy_check import check_view
+        deps.require_session(request)
+        ticker = _ticker(ticker)
+        got = await asyncio.to_thread(check_view, ticker, market, name, variant, signals.picks_for)
+        return JSONResponse(to_jsonable(got))
 
     @app.get("/api/atr-chart")
     async def atr_chart(request: Request, ticker: str, period: int = 20):

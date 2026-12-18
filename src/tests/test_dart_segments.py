@@ -1170,7 +1170,6 @@ class TestReviewAgy(_TmpMixin, unittest.TestCase):
 _ = (SMALL, FakeDart, os)
 
 
-
 class TestSameAmountColumns(_TmpMixin, unittest.TestCase):
     """docs/ui.md 8.84 (셀트리온 2026): a kind-of-sale column with the same
     amounts as the item column beside it must not hide the product reading."""

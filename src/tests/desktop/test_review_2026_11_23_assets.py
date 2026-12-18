@@ -12,7 +12,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 import trade_db  # noqa: E402
-from tests.test_review_2026_11_20_history import _TabMixin, lot  # noqa: E402
+from tests.test_review_2026_11_20_history import lot  # noqa: E402
+from tests.desktop.test_review_2026_11_20_history import _TabMixin  # noqa: E402
 
 # Every test here builds Qt widgets (TESTING.md 1: `-m "not ui"` leaves them out).
 pytestmark = pytest.mark.ui

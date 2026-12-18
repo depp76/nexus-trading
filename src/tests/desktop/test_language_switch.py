@@ -20,7 +20,7 @@ import unittest
 
 from tests.subprocess_isolation import child_env
 
-_SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SRC = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _SCRIPT = textwrap.dedent(r'''
     import os, re, sys, tempfile

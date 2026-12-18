@@ -73,6 +73,7 @@ export default function UniversePage(props: {
   highlights: Highlights;
   onCycleStatus: (ticker: string) => void;
   onOpenChart: (row: Row) => void;
+  onPinnedSignal?: (variant: string) => void;   // the MA chart's 전략 점검 starts on the pinned variant
   notices: Record<string, Notice>;
   onLoginRequired: () => void;
 }) {
@@ -132,6 +133,9 @@ export default function UniversePage(props: {
     setPinned(null);
     if (signals.error) setError(`전략 신호 계산 실패: ${signals.error}`);
   }, [pinned, signals]);
+
+  const onPinnedSignal = props.onPinnedSignal;
+  useEffect(() => { onPinnedSignal?.(pinned ?? ""); }, [pinned, onPinnedSignal]);
 
   const pinnedRun = pinned ? signals?.runs[pinned] ?? null : null;
   useEffect(() => {

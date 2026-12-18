@@ -1,18 +1,15 @@
 """tests/test_dashboard_indicators.py — the Dashboard indicators of docs/ui.md
 8.110: institutional flows, index PBRs, the KR 3Y yield, the dollar index and
 the S&P 500 equal-weight gap, and the routing of their Yahoo symbols."""
-import pytest
 import unittest
 from unittest.mock import patch
 
-from PyQt6.QtWidgets import QApplication
 
 from data.cache import yahoo_symbol
 from portfolio.dashboard_calc import (
     equal_weight_gap, equal_weight_tip, foreign_tip, format_change, format_price, market_cards, pbr_tip,
 )
 
-app = QApplication.instance() or QApplication([])
 
 PULSE = {"rise": 700, "steady": 30, "fall": 170, "upper": 0, "lower": 0, "ratio": 700 / 900,
          "bizdate": "2026-12-08", "foreign": -10050, "foreign_5d": -9306,
@@ -63,7 +60,7 @@ class TestYahooRouting(unittest.TestCase):
         self.assertEqual(yahoo_symbol("KRW=X"), "KRW=X")
 
     def test_the_light_tick_asks_yahoo_for_the_new_rows(self):
-        from threads.universe_threads import _quote_sources
+        from services.universe import _quote_sources
         rows = [{"ticker": t, "is_index": True} for t in ("DX-Y.NYB", "^SPXEW", "KR3YT", "^KS11")]
         _kr, kr_idx, yahoo = _quote_sources(rows)
         self.assertEqual((kr_idx, yahoo), (["^KS11"], ["DX-Y.NYB", "^SPXEW"]))   # KR3Y: the full refresh only
@@ -75,43 +72,6 @@ class TestYahooRouting(unittest.TestCase):
             got = yahoo.fetch_us_realtime_prices(["DX-Y.NYB", "BRK.B"])
         self.assertEqual(q.call_args.args[0], ["DX-Y.NYB", "BRK-B"])
         self.assertEqual(got, {"DX-Y.NYB": 104.7, "BRK.B": 500.0})
-
-
-@pytest.mark.ui
-class TestDashboardTooltips(unittest.TestCase):
-
-    def setUp(self):
-        import trade_db
-        trade_db.init_db()
-        from ui.dashboard_tab import DashboardTab
-        self.tab = DashboardTab()
-
-    def test_tooltips(self):
-        self.tab.set_index_rows(ROWS)
-        cells = self.tab._market_cells
-        self.assertIn("tPBR 0.95", cells["^KS11"][0].toolTip())
-        self.assertIn("동일가중 격차 -1.00%p", cells["^GSPC"][0].toolTip())
-        # 8.114: the institutions in their own cell (the foreign cell's tooltip in 8.110).
-        inst = self.tab._market.cells["institutional"][0]
-        self.assertIn("+3,083", inst.text())
-        self.assertIn("5일 합계 +1,500억", inst.toolTip())
-        self.assertNotIn("+3,083", self.tab._market.cells["foreign"][0].toolTip())
-        self.assertEqual(cells["KR3YT"][0].text(), "3.68%")
-        self.assertEqual(cells["DX-Y.NYB"][0].text(), "104.68")
-
-
-@pytest.mark.ui
-class TestUniverseHandsThePbr(unittest.TestCase):
-
-    def test_index_rows_carry_the_pbr(self):
-        from ui.universe_tab import UniverseTab
-        with patch("ui.universe_tab.safe_load_json", side_effect=lambda _p, default=None: default), \
-                patch("ui.universe_tab.atomic_save_json"):
-            tab = UniverseTab()
-        tab.all_data = [{"ticker": "^KS11", "is_index": True, "price": 1.0, "changes": {},
-                         "trailing_pbr": 0.95, "forward_pbr": 0.88, "pbr_basis": {"n": 3, "fn": 2}}]
-        row = tab.index_rows()[0]
-        self.assertEqual((row["trailing_pbr"], row["forward_pbr"], row["pbr_basis"]), (0.95, 0.88, {"n": 3, "fn": 2}))
 
 
 if __name__ == "__main__":
