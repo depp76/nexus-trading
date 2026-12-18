@@ -74,9 +74,11 @@ class KisDisabled(RuntimeError):
     caller treats it as a KIS failure."""
 
 
-# User decision 2026-12-17 (roadmap 4-1): only the Mac mini server uses the KIS token.
-# The desktop app calls disable_kis() at start: no key file is read and no token is
-# asked for or read from kis_token_cache.json; every KIS call raises KisDisabled.
+# Only the Mac mini server uses the KIS token (user decision 2026-12-17, roadmap 4-1). A
+# process that must not -- a preview server on another machine, a tool -- calls
+# disable_kis() first: no key file is read and no token is asked for or read from
+# kis_token_cache.json; every KIS call raises KisDisabled (the desktop app did this at
+# start until its removal on 2026-12-18).
 _KIS_DISABLED = {"reason": ""}
 
 

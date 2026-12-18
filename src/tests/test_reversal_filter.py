@@ -1,6 +1,5 @@
 """tests/test_reversal_filter.py -- Livermore's one-day reversal as a 신호 포착
 condition (docs/ui.md 8.94, code review/codex.md 2026-12-06)."""
-import os
 import unittest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -9,7 +8,6 @@ import polars as pl
 
 from data.indicators import reversal_pattern
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 SEOUL, NEW_YORK = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
 AFTER_KR_CLOSE = datetime(2026, 12, 4, 20, 30, tzinfo=SEOUL)    # after NXT closes (8.106)

@@ -155,7 +155,7 @@ Windows PC에서 `master`에 push한 뒤 맥미니에서:
 ```sh
 cd ~/nexus/prod
 deploy/macos/deploy.sh            # git pull --ff-only → pip install → npm ci && npm run build → 재시작
-deploy/macos/deploy.sh --test     # 재시작 전에 서버 쪽 테스트(pytest -m "not ui")까지
+deploy/macos/deploy.sh --test     # 재시작 전에 테스트(pytest)까지
 ```
 
 - 어느 단계든 실패하면 거기서 멈추고 **재시작하지 않습니다**. 돌고 있던 서버는 그대로 계속 돕니다.

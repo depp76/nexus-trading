@@ -205,8 +205,7 @@ class TestCashCheckRows(unittest.TestCase):
     def test_parts_in_dollars(self):
         """Ported from tests.desktop.test_assets_trend_calc.TestTotalAssetsTab.
         test_currency_button_switches_only_the_parts_group (구성(USD): the parts in
-        dollars at the row's rate through services.asset_kpis.fmt_amount; the tab
-        also asked trade_db.read_only_reason, "" off the read-only desktop)."""
+        dollars at the row's rate through services.asset_kpis.fmt_amount; the tab)."""
         from portfolio.assets_calc import build
         from services.asset_kpis import fmt_amount
         cal = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09",
@@ -226,7 +225,6 @@ class TestCashCheckRows(unittest.TestCase):
                   "QQQM": {"2026-01-12": 1.0, "2026-01-16": 1.1}, "ZZZ": {}}
         fx = {"2026-01-02": 1400.0, "2026-01-16": 1500.0}
         kospi = {d: 100.0 + i for i, d in enumerate(cal)}
-        self.assertEqual(trade_db.read_only_reason(), "")
         weekly = build({"flows": flows, "trades": trades, "prices": prices, "kospi": kospi, "fx": fx},
                        "2026-01-16")["weekly"]
         w = weekly[-1]                                                         # 2026-01-16, rate 1500

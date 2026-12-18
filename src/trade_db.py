@@ -58,7 +58,6 @@ migrations  (one row per completed one-time JSON import)
   done_at      TEXT
 """
 
-import functools
 import sqlite3
 import json
 import math
@@ -75,40 +74,6 @@ logger = logging.getLogger(__name__)
 # for temp files without touching paths.py.
 _DB_FILE        = DB_FILE
 _ASSET_JSON     = TRADING_RECORD_FILE
-
-
-# ── Read-only mode (the desktop since 2026-12-17) ─────────────────────────────
-# User decision 2026-12-17 (roadmap 4-1): records are written to the Mac mini's
-# portfolio.db only, through the web server. The desktop app calls set_read_only()
-# at start; every write function below then raises ReadOnlyDatabase before it
-# opens a connection. init_db() (the schema) and backup_to() stay allowed. The web
-# server and the tests never set it.
-
-class ReadOnlyDatabase(sqlite3.OperationalError):
-    """A write refused because this process is read-only (set_read_only)."""
-
-
-_READ_ONLY = {"reason": ""}
-
-
-def set_read_only(reason: str) -> None:
-    """Refuse every write from now on ("" lifts it), `reason` being the text shown."""
-    _READ_ONLY["reason"] = str(reason or "")
-
-
-def read_only_reason() -> str:
-    """Why writes are refused; "" when they are allowed."""
-    return _READ_ONLY["reason"]
-
-
-def _writes(fn):
-    """Mark a function that writes the records: refused in read-only mode."""
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        if _READ_ONLY["reason"]:
-            raise ReadOnlyDatabase(_READ_ONLY["reason"])
-        return fn(*args, **kwargs)
-    return wrapper
 
 
 # ── Connection helper ──────────────────────────────────────────────────────────
@@ -338,7 +303,6 @@ def load_asset_records() -> list[dict]:
         return [{"date": r["date"], "total": float(r["total"]), "manual": bool(r["manual"])} for r in rows]
 
 
-@_writes
 def save_asset_records(records: list[dict]) -> None:
     """Replace the whole asset_records table with `records` in one transaction.
     The Total Assets tab edits an in-memory list (a few hundred rows at most)
@@ -396,7 +360,6 @@ def load_cash_flows() -> list[dict]:
         return [dict(r) for r in rows]
 
 
-@_writes
 def add_cash_flows(rows: list[dict]) -> int:
     """Insert `rows` in one transaction; a row whose ext_key is already there
     is skipped. Every row is checked before anything is written. Returns how
@@ -430,7 +393,6 @@ def _expected_values(row_id: int, expected: dict) -> tuple:
             expected.get("name") or "", expected.get("memo") or "")
 
 
-@_writes
 def update_cash_flow(row_id: int, row: dict, expected: dict | None = None) -> None:
     """Replace the editable fields of ledger row `row_id` (source and ext_key stay).
     With `expected` (the row as the editor read it: date, kind, amount, name, memo)
@@ -449,14 +411,12 @@ def update_cash_flow(row_id: int, row: dict, expected: dict | None = None) -> No
                 raise CashFlowConflict(f"cash flow {row_id} is gone or was changed")
 
 
-@_writes
 def delete_cash_flow(row_id: int) -> bool:
     with _open() as conn:
         with conn:
             return conn.execute("DELETE FROM cash_flows WHERE id = ?", (row_id,)).rowcount > 0
 
 
-@_writes
 def delete_cash_flows(row_ids, expected: list[dict] | None = None) -> int:
     """Delete ledger rows `row_ids` in one transaction (all or none); returns
     how many were deleted (code review 2026-12-12 P2: one transaction per row
@@ -594,7 +554,6 @@ def _values_tail(record: dict, now: str) -> tuple:
     )
 
 
-@_writes
 def upsert_trade(record: dict) -> str:
     """Insert or update a trade. Returns the orig_key of the saved record."""
     now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -616,7 +575,6 @@ def upsert_trade(record: dict) -> str:
         return key
 
 
-@_writes
 def add_trade_once(record: dict, request_id: str) -> tuple[str, bool]:
     """Save a new trade for the web's 거래 추가 request `request_id` and remember the
     request, in one transaction; a request already saved saves nothing and returns
@@ -650,7 +608,6 @@ def _kis_import_rows(kis_imports: list, now: str) -> list:
     return rows
 
 
-@_writes
 def upsert_trades(records: list[dict], kis_imports: list | None = None,
                   kis_skipped: list | None = None, splits_done: list | None = None) -> list[str]:
     """Insert or update many trades in a single connection/transaction.
@@ -713,7 +670,6 @@ def upsert_trades(records: list[dict], kis_imports: list | None = None,
         return keys
 
 
-@_writes
 def apply_kis_import(records: list[dict], kis_imports: list, skipped: list | None = None) -> list[str]:
     """Save an import plan (portfolio/kis_sync.py): the trades, the imported-order
     marks and the skipped sells (ImportPlan.skipped) together, so a failure
@@ -739,7 +695,6 @@ def load_weekly_snapshots() -> dict[str, dict]:
             f"SELECT {', '.join(_SNAPSHOT_FIELDS)}, saved_at FROM weekly_snapshots")}
 
 
-@_writes
 def save_weekly_snapshots(rows: list[dict]) -> str:
     """Save (insert or replace) snapshots in one transaction; returns their saved_at.
     A row without "accrued" is saved with NULL there."""
@@ -757,7 +712,6 @@ def save_weekly_snapshots(rows: list[dict]) -> str:
     return now
 
 
-@_writes
 def fill_snapshot_accrued(accrued: dict[str, float]) -> None:
     """Give the snapshots saved before the `accrued` column their figure
     (week -> accrued); one that has a figure keeps it, and saved_at stays."""
@@ -775,7 +729,6 @@ def load_split_factors() -> dict[str, float]:
         return {r["orig_key"]: float(r["factor"]) for r in conn.execute("SELECT orig_key, factor FROM trade_splits")}
 
 
-@_writes
 def save_split_factors(factors: dict[str, float], source: str = "kis") -> None:
     """Save (insert or replace) the split factor of each orig_key."""
     if not factors:

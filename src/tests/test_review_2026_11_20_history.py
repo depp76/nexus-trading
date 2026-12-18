@@ -3,14 +3,12 @@
 M7/M12/M13) in the Trading History / KIS sync area. No network: every KIS and
 Yahoo call is patched; settings writes go to the test's own app_settings.json."""
 import json
-import os
 import sqlite3
 import unittest
 
 import requests
 from unittest.mock import MagicMock, patch
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 import trade_db  # noqa: E402
