@@ -1,6 +1,7 @@
 // Total Asset (ported from the desktop's ui/assets_tab.py TradingRecordTab, docs/ui.md 8.44): the weekly table
 // against KOSPI (the 구성 group in KRW or USD), the P/L breakdown by month and by stock, the
-// 마감 갱신 of closed weeks that differ, the 입출금 장부 and the KIS cash check's rows. The
+// 마감 갱신 of closed weeks that differ and the KIS cash check's rows (both on the alert line under the sub-tabs,
+// docs/ui.md 8.188), and the 입출금 장부. The
 // server computes the result (services/account.py AssetInputsJob, portfolio/assets_calc.py)
 // every minute and after every ledger write; this page draws it.
 import { useMemo, useState } from "react";
@@ -9,6 +10,7 @@ import { amountColor, fixed, fmtAmount, fmtPct, pctColor } from "../numbers";
 import * as T from "../theme";
 import DataTable, { type Cell, type Column } from "../ui/DataTable";
 import { noticeKey, useServerData } from "../useServerData";
+import { alertParts } from "./alerts";
 import CashCheckDialog from "./CashCheckDialog";
 import "./assets.css";
 
@@ -152,6 +154,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
 
   if (!data) return <div className="center">{error ? `Total Asset을 불러오지 못했습니다 (${error})` : "불러오는 중..."}</div>;
   const pending = data.cash_pending;
+  const alerts = alertParts(view?.diffs.length ?? 0, pending);
   return (
     <div className="page assets-page">
       <div className="subtabs">
@@ -162,24 +165,30 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
         </div>
         <span className="muted">{view?.rate_label ?? "매매기준율: -"}</span>
         <span className="spacer" />
-        {!!view?.diffs.length && (
-          <button className="toolbar-btn warn" disabled={busy} onClick={reclose}
-                  title="마감한 주의 저장된 값이 지금 계산과 다릅니다. 확인하고 지금 값으로 바꿉니다.">
-            마감 갱신 ({view.diffs.length})
-          </button>
-        )}
-        {pending > 0 && (
-          <button className="toolbar-btn warn" onClick={() => setCashOpen(true)}
-                  title="KIS 잔고가 장부와 다릅니다. 확인하고 기록합니다.">입출금 ({pending})</button>
-        )}
         <button className="toolbar-btn" disabled={busy} onClick={runCheck}
                 title="KIS의 예수금 · CMA 잔고를 읽어 입출금 장부와 맞춰 봅니다.">KIS 잔고 확인</button>
+        {/* The weekly table's only: hidden on the other sub-tabs, its place kept so no button moves (8.188). */}
         <button className={usd ? "toolbar-btn on" : "toolbar-btn"} onClick={() => setUsd((v) => !v)}
+                style={{ visibility: tab === "week" ? "visible" : "hidden" }} aria-hidden={tab !== "week"}
+                tabIndex={tab === "week" ? 0 : -1}
                 title="주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환.">
           구성 통화({usd ? "USD" : "KRW"})
         </button>
         <button className="toolbar-btn" onClick={onOpenLedger}>입출금 장부</button>
       </div>
+      {alerts.length > 0 && (
+        <div className="alert-line" role="status">
+          <span className="alert-mark">!</span>
+          {alerts.map((a, i) => (
+            <span key={a.key} className="alert-part" title={a.title}>
+              {i > 0 && <span className="alert-sep">·</span>}
+              {a.text}
+              <button className="link" disabled={a.key === "reclose" && busy}
+                      onClick={a.key === "reclose" ? reclose : () => setCashOpen(true)}>[{a.action}]</button>
+            </span>
+          ))}
+        </div>
+      )}
       {!view ? (
         <div className="center">
           {data.error ? `총자산을 계산하지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 총자산을 계산하는 중입니다..."}
