@@ -274,6 +274,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   const [tradesOpen, setTradesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // The hold-out confirmation window (docs/ui.md 8.185): the ledger's openings, or why they could not be read.
+  const [resetOpen, setResetOpen] = useState(false);     // 결과 지우기 asks in the app's window first (docs/ui.md 8.197)
   const [confirm, setConfirm] = useState<{ history: HoldoutHistory | null; error: string; loading: boolean } | null>(null);
 
   // Today in Seoul, read at every render (the tab may stay open for days; a notice re-renders it
@@ -419,8 +420,6 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       else setStopError(`중지 실패: ${errorText(e)}`);
     }
   };
-  // 결과 지우기 asks in the app's window first (docs/ui.md 8.197).
-  const [resetOpen, setResetOpen] = useState(false);
   const reset = async () => {
     setResetOpen(false);
     if (!result || running) return;
