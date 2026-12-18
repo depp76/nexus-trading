@@ -121,7 +121,7 @@ export default function DataTable<R>({
                   const cell = c.cell(row);
                   return (
                     <td key={c.key} title={cell.title} className={cell.className}
-                        style={{ textAlign: c.align ?? "right", color: cell.color, fontWeight: cell.bold ? 600 : undefined }}>
+                        style={{ textAlign: c.align ?? "right", color: cell.color, fontWeight: cell.bold ? 500 : undefined }}>
                       {cell.node ?? cell.text}
                     </td>
                   );

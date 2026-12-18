@@ -13,9 +13,12 @@ export const TEXT_MUTED = "#c6ceda";
 // Table header labels: TEXT_SUB, one step brighter than the desktop's TEXT_MUTED (QHeaderView), which
 // in the browser read as faint (user report 2026-12-17). styles.css --header-text is the same.
 export const HEADER_TEXT = "#dce1e9";
-// Table header labels one px under the cells (12 px = the desktop's 9 pt): Pretendard SemiBold at the cells'
-// size read larger than the content (user report 2026-12-18). styles.css --header-font-size is the same.
+// Table header labels one px under the cells (12 px = the desktop's 9 pt), Medium: Pretendard SemiBold at the
+// cells' size read larger than the content (user report 2026-12-18), and 11 px SemiBold smudged in Korean
+// (code review/gemini.md 2026-12-18; 11/600, 11/500, 12/500, 12/600 compared on the Universe table).
+// styles.css --header-font-size / --header-font-weight are the same.
 export const HEADER_FONT_PX = 11;
+export const HEADER_FONT_WEIGHT = 500;
 export const TEXT_FAINT = "#afb9c6";
 export const TEXT_EMPTY = "#8592a3";
 export const LINE_STRONG = "#66768a";
