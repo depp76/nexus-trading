@@ -43,7 +43,6 @@ button.link { background: none; border: none; padding: 0 4px; color: var(--accen
 .strategy-chart { flex: 1; min-height: 0; }
 .chart-box .chart-empty { flex: 1; display: grid; place-items: center; color: var(--faint); }
 .result-tabs { flex: 45 1 0; min-height: 180px; display: flex; flex-direction: column; }
-.result-tabs .subtab { width: auto; padding: 0 14px; }
 .result-body { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line-strong); }
 .result-body > .data-table-wrap { border: none; }
 .warnings { padding: 8px; color: #f2b866; overflow: auto; white-space: pre-wrap; user-select: text; }
