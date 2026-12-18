@@ -138,3 +138,126 @@ def save_markets(markets) -> tuple:
         _write(data)
     logger.info("Universe markets -> %s", ", ".join(picked))
     return tuple(picked)
+
+
+# --- The Universe's own tickers and preferences (custom_settings.json) --------------
+# `added` [{market, ticker}] and `deleted` [ticker] as the desktop's 종목 추가 / 유니버스에서
+# 제거 keep them (UniverseTab.add_ticker / delete_stock); `atr_period` (14 | 20, docs/ui.md
+# 8.181) and `signals` {"on": ranges, "off": ranges} (the 전략 신호 panel's conditions,
+# docs/ui.md 8.95) as UniverseTab saves them.
+ATR_PERIODS = (14, 20)              # data.indicators.ATR_PERIODS
+DEFAULT_ATR_PERIOD = 20
+# ui.universe_views.RANGE_FIELDS' keys (services import nothing from ui) and its legacy renames.
+RANGE_KEYS = ("cap", "tper", "fper", "tpbr", "fpbr", "beta", "atr", "range52w", "chg", "ma20div", "ma60div",
+              "w1", "w2", "m1", "m3", "m6", "reversal")
+LEGACY_RANGE_KEYS = {"ma50div": "ma60div", "d3": "w1", "d10": "w2", "d20": "m1", "d60": "m3", "d120": "m6"}
+
+
+def _bound(v):
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and f not in (float("inf"), float("-inf")) else None
+
+
+def clean_ranges(raw) -> dict:
+    """{key: [lo | None, hi | None]} of the known keys with at least one bound
+    (ui.universe_views.normalize's ranges)."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, bounds in raw.items():
+        new = LEGACY_RANGE_KEYS.get(key)
+        if new is not None:
+            if new in raw:
+                continue
+            key = new
+        if key not in RANGE_KEYS or not isinstance(bounds, (list, tuple)):
+            continue
+        lo, hi = [_bound(b) for b in (list(bounds) + [None, None])[:2]]
+        if lo is not None or hi is not None:
+            out[key] = [lo, hi]
+    return out
+
+
+def _clean_signals(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    on = clean_ranges(raw.get("on"))
+    off = {k: b for k, b in clean_ranges(raw.get("off")).items() if k not in on}
+    return {"on": on, "off": off}
+
+
+def _clean_period(raw) -> int:
+    return next((p for p in ATR_PERIODS if not isinstance(raw, bool) and p == raw), DEFAULT_ATR_PERIOD)
+
+
+def load_prefs() -> dict:
+    """{"atr_period", "signals": {"on", "off"}}: the defaults when the file cannot be read (logged)."""
+    with _lock:
+        try:
+            data = _read()
+        except (OSError, ValueError):
+            logger.warning("custom_settings.json unreadable: the default Universe preferences", exc_info=True)
+            data = {}
+    return {"atr_period": _clean_period(data.get("atr_period", DEFAULT_ATR_PERIOD)),
+            "signals": _clean_signals(data.get("signals"))}
+
+
+def save_prefs(atr_period=None, signals=None) -> dict:
+    """Save what is given (None leaves a key as it is) and return load_prefs()'s dict.
+    ValueError for an unknown period; OSError / ValueError when the file cannot be read
+    or written (nothing changed)."""
+    if atr_period is not None and atr_period not in ATR_PERIODS:
+        raise ValueError(f"ATR period must be one of {ATR_PERIODS}")
+    with _lock:
+        data = _read()
+        if atr_period is not None:
+            data["atr_period"] = int(atr_period)
+        if signals is not None:
+            data["signals"] = _clean_signals(signals)
+        _write(data)
+        return {"atr_period": _clean_period(data.get("atr_period", DEFAULT_ATR_PERIOD)),
+                "signals": _clean_signals(data.get("signals"))}
+
+
+def load_added_deleted() -> tuple[list, set]:
+    """([{market, ticker}] added, {ticker} deleted); empty when the file cannot be read (logged)."""
+    with _lock:
+        try:
+            data = _read()
+        except (OSError, ValueError):
+            logger.warning("custom_settings.json unreadable: no added / deleted tickers", exc_info=True)
+            return [], set()
+    added = [{"market": str(x.get("market", "")), "ticker": str(x["ticker"])}
+             for x in data.get("added") or [] if isinstance(x, dict) and x.get("ticker")]
+    deleted = {str(t) for t in data.get("deleted") or [] if isinstance(t, str)}
+    return added, deleted
+
+
+def save_added(market: str, ticker: str) -> None:
+    """종목 추가: `ticker` leaves `deleted` and joins `added` (UniverseTab._handle_single_stock_loaded)."""
+    with _lock:
+        data = _read()
+        deleted = [t for t in data.get("deleted") or [] if t != ticker]
+        added = [x for x in data.get("added") or [] if isinstance(x, dict)]
+        if not any(x.get("ticker") == ticker for x in added):
+            added.append({"market": market, "ticker": ticker})
+        data["deleted"], data["added"] = deleted, added
+        _write(data)
+    logger.info("Universe: added %s (%s)", ticker, market)
+
+
+def save_deleted(ticker: str) -> None:
+    """유니버스에서 제거: `ticker` joins `deleted` and leaves `added` (UniverseTab.delete_stock)."""
+    with _lock:
+        data = _read()
+        deleted = list(data.get("deleted") or [])
+        if ticker not in deleted:
+            deleted.append(ticker)
+        data["deleted"] = deleted
+        data["added"] = [x for x in data.get("added") or [] if isinstance(x, dict) and x.get("ticker") != ticker]
+        _write(data)
+    logger.info("Universe: removed %s", ticker)

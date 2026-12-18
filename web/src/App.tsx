@@ -4,9 +4,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, LoginRequired, watchServer, type Notice, type Row, type Universe } from "./api";
 import { createGate } from "./requests";
-import UniverseTable from "./universe/UniverseTable";
-import { loadingMarkets, MARKETS, rowsForMarkets, toggleMarket } from "./universe/markets";
+import UniversePage from "./universe/UniversePage";
+import { loadingMarkets, toggleMarket } from "./universe/markets";
 import { retryText } from "./universe/retry";
+import { REFRESH_DOT, refreshState, refreshText } from "./ui/refresh";
 import { nextStatus, statusOf, type Highlights } from "./universe/status";
 import "./ui/ui.css";
 // The chart (ECharts) is loaded the first time a chart opens, not with the table.
@@ -69,6 +70,23 @@ function TabPage({ on, children }: { on: boolean; children: React.ReactNode }) {
   );
 }
 
+/** The refresh status at the tab row's right end (src/main.py _build_refresh_status): the same
+ *  place whatever tab is shown. The dot is read again every 15 s, so "late" shows without an update. */
+function RefreshStatus({ updatedAt, error }: { updatedAt: string | null; error: string }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const [kind, tip] = refreshState(updatedAt, error, now);
+  return (
+    <span className="refresh-status" title={tip}>
+      <span style={{ color: REFRESH_DOT[kind] }}>●</span>
+      <span className="faint">{refreshText(updatedAt)}</span>
+    </span>
+  );
+}
+
 function withStatus(cur: Highlights, ticker: string, status: string): Highlights {
   const next = { ...cur };
   if (status === "On" || status === "Tg") next[ticker] = status;
@@ -76,15 +94,9 @@ function withStatus(cur: Highlights, ticker: string, status: string): Highlights
   return next;
 }
 
-function timeText(iso: string | null): string {
-  return iso ? iso.slice(11, 16) : "-";
-}
-
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [data, setData] = useState<Universe | null>(null);
-  const [search, setSearch] = useState("");
-  const [atrPeriod, setAtrPeriod] = useState(20);
   const [chartRow, setChartRow] = useState<Row | null>(null);
   const [tab, setTab] = useState<TabKey>("dashboard");
   // The tabs opened so far: each stays mounted, hidden while another is shown, so going back
@@ -261,8 +273,6 @@ export default function App() {
   }
   if (!authed) return <Login onDone={() => void load()} />;
 
-  const shownRows = rowsForMarkets(data?.rows ?? [], markets);
-  const stocks = shownRows.filter((r) => !r.is_index).length;
   // A market whose load failed waits for the retry (the footer says so): not "loading".
   const loading = data?.loaded ? loadingMarkets(data.rows, markets, data.retry?.failed_parts) : [];
   const retry = retryText(data?.retry);
@@ -274,9 +284,15 @@ export default function App() {
         <button onClick={() => void logout()}>로그아웃</button>
       </header>
       <nav className="tabs">
-        {TABS.map(([key, label]) => (
-          <button key={key} className={tab === key ? "tab on" : "tab"} onClick={() => openTab(key)}>{label}</button>
-        ))}
+        {/* All one width, the widest tab's (EqualWidthTabBar). */}
+        <div className="tab-strip">
+          {TABS.map(([key, label]) => (
+            <button key={key} className={tab === key ? "tab on" : "tab"} onClick={() => openTab(key)}>{label}</button>
+          ))}
+        </div>
+        <span className="spacer" />
+        <RefreshStatus updatedAt={data?.updated_at ?? null}
+                       error={loadError ? `서버 연결 끊김 (${loadError})` : retry || data?.error || ""} />
       </nav>
       {opened.has("dashboard") && (
         <TabPage on={tab === "dashboard"}>
@@ -306,47 +322,15 @@ export default function App() {
           <LedgerDialog onClose={() => setLedgerOpen(false)} onLoginRequired={signOut} />
         </Suspense>
       )}
-      {opened.has("universe") && (<div className="tab-page" hidden={tab !== "universe"}>
-        <div className="toolbar">
-          <span className="market-toggles">
-            {MARKETS.map(([key, label]) => (
-              <button key={key} className={markets.includes(key) ? "seg on" : "seg"} aria-pressed={markets.includes(key)}
-                      title={`${label}: 켜면 종목을 받아 표시합니다 (최소 한 시장 선택)`} onClick={() => void toggle(key)}>
-                {label}
-              </button>
-            ))}
-          </span>
-          <input className="search" placeholder="종목명 · 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <label className="check">
-            ATR 기간
-            <select value={atrPeriod} onChange={(e) => setAtrPeriod(Number(e.target.value))}>
-              <option value={14}>14일</option>
-              <option value={20}>20일</option>
-            </select>
-          </label>
-          <span className="spacer" />
-          {loading.length > 0 && <span className="muted">{loading.map((m) => MARKETS.find(([k]) => k === m)?.[1] ?? m).join(" · ")} 불러오는 중...</span>}
+      {opened.has("universe") && (
+        <div className="tab-page" hidden={tab !== "universe"}>
+          <UniversePage data={data} markets={markets} onToggleMarket={(m) => void toggle(m)} loading={loading} retry={retry}
+            errors={[retry || data?.error || "", loadError && `서버 연결 끊김 (${loadError})`, statusError, marketsError]
+              .filter(Boolean)}
+            highlights={highlights} onCycleStatus={cycleStatus} onOpenChart={setChartRow} notices={notices}
+            onLoginRequired={signOut} />
         </div>
-        {data && !data.loaded ? (
-          <div className="center">
-            {retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
-          </div>
-        ) : (
-          <UniverseTable rows={shownRows} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={setChartRow}
-            highlights={highlights} onCycleStatus={cycleStatus} />
-        )}
-        <footer className="footer">
-          <span>종목 {stocks.toLocaleString()}개</span>
-          <span>최근 갱신 {timeText(data?.updated_at ?? null)}</span>
-          {retry ? <span className="footer-error">{retry}</span>
-            : data?.error && <span className="footer-error">{data.error}</span>}
-          {loadError && <span className="footer-error">서버 연결 끊김 ({loadError})</span>}
-          {statusError && <span className="footer-error">{statusError}</span>}
-          {marketsError && <span className="footer-error">{marketsError}</span>}
-          <span className="spacer" />
-          <span className="muted">행을 두 번 누르면 MA 차트</span>
-        </footer>
-      </div>)}
+      )}
       {chartRow && (
         <Suspense fallback={null}>
           <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut} />

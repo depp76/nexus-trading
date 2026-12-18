@@ -18,11 +18,14 @@ export function toggleMarket(markets: readonly string[], market: string): string
   return next.length ? next : [...markets];
 }
 
-/** The rows to show for `markets`: the index rows, and the rows of a market that is on
- *  (its own or, for a name in two markets, the other one in `also_in`). */
+const TOGGLED = new Set(MARKETS.map(([key]) => key));
+
+/** The rows to show for `markets`: the index rows, the rows of a market that is on (its own
+ *  or, for a name in two markets, the other one in `also_in`), and a name added from a market
+ *  without a toggle (NASDAQ / NYSE: universe_views.matches shows those always). */
 export function rowsForMarkets(rows: readonly Row[], markets: readonly string[]): Row[] {
   const on = new Set(markets);
-  return rows.filter((r) => r.is_index || on.has(r.market ?? "")
+  return rows.filter((r) => r.is_index || on.has(r.market ?? "") || !TOGGLED.has(r.market ?? "")
     || (r.also_in ?? []).some((m) => on.has(m)));
 }
 

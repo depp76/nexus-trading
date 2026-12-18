@@ -6,15 +6,15 @@
 .run-toolbar .group { display: inline-flex; align-items: center; gap: 6px; }
 .run-toolbar select { width: 120px; }
 .strategy-page button.invalid, .strategy-page input.invalid { border-color: var(--danger); }
-.status-line { display: flex; align-items: center; gap: 8px; height: 26px; }
+.status-line { display: flex; align-items: center; gap: 8px; height: 28px; }
 .status-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-summary.field-error { color: var(--danger); }
 .strategy-page .warn { color: #f2b866; }
 .holdout { display: inline-flex; align-items: center; gap: 8px; }
 button.link { background: none; border: none; padding: 0 4px; color: var(--accent); text-decoration: underline; height: auto; }
-.result-head { display: flex; align-items: center; gap: 10px; height: 26px; }
+.result-head { display: flex; align-items: center; gap: 10px; height: 28px; }
 .result-head .basis { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.selector-row { display: flex; align-items: center; gap: 8px; height: 26px; }
+.selector-row { display: flex; align-items: center; gap: 8px; height: 28px; }
 .selector-row > .muted { margin-left: 8px; }
 .segs { display: inline-flex; gap: 2px; }
 .segs .seg { min-width: 44px; padding: 0 6px; }

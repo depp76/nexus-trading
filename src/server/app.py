@@ -43,12 +43,13 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from server import routes_assets, routes_history, routes_strategy
+from server import routes_assets, routes_history, routes_strategy, routes_universe
 from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
 from server.deps import Deps
 from server.history_state import HistoryState
 from server.jsonable import frame_columns, to_jsonable
+from server.signals_state import SignalsState
 from server.state import UniverseState
 from server.strategy_state import StrategyState
 from services.backup import DailyBackup
@@ -129,6 +130,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     assets = assets or AssetState()
     history = history or HistoryState(assets)
     strategy = strategy or StrategyState()
+    signals = SignalsState(state.stock_rows)
     backup = backup or DailyBackup()
     auth = auth or Auth()
     hub = Hub()
@@ -136,7 +138,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         secure_cookie = os.environ.get("NEXUS_WEB_SECURE_COOKIE", "") == "1"
 
     # What each state last told the browsers, by notice type; `sources` are the states' notice().
-    sources: list = [state.notice, assets.notice, history.notice, strategy.notice]
+    sources: list = [state.notice, assets.notice, history.notice, strategy.notice, signals.notice]
     # The states beside the Universe start as told: a connecting browser hears their
     # notice anyway, and only a change is worth a broadcast.
     announced: dict = {n["type"]: n for n in (source() for source in sources[1:])}
@@ -411,6 +413,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     routes_assets.register(app, deps)
     routes_history.register(app, deps)
     routes_strategy.register(app, deps)
+    routes_universe.register(app, deps, signals, hub.broadcast)
 
     if static_dir and os.path.isdir(static_dir):
         from fastapi.staticfiles import StaticFiles

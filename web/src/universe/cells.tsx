@@ -20,7 +20,7 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
   return (
     <span className="identity">
       <span className="status-marker" style={{ background: markerColor(status) }} />
-      <span className="identity-text">
+      <span className="identity-text" title={(data.signal_tip as string) || undefined}>
         <span className="identity-name">{data.name || data.ticker}</span>
         <span className="identity-meta">{meta}</span>
       </span>

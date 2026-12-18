@@ -86,6 +86,10 @@ class UniverseState:
         self._members_lock = threading.Lock()         # one members fetch at a time
         self._index_members: dict = {}
         self._index_members_due: dict = {}
+        # The user's 종목 추가 rows ({ticker: row}, custom_settings.json `added`): a full load
+        # fetches the ones its markets did not bring, a market switched off keeps them
+        # (UniverseTab.on_finished_all, _refetch_missing_added); the newest copy is in `rows`.
+        self._added_rows: dict = {}
 
     def snapshot(self) -> dict:
         """What GET /api/universe answers (before to_jsonable)."""
@@ -182,6 +186,8 @@ class UniverseState:
             with self._state_lock:
                 markets, before = self.markets, self.rows
                 rows = svc.rows_for_markets(before, markets)
+                if self._added_rows:            # an added name stays, whatever its market
+                    rows = svc.with_user_rows(rows, self._added_now(before), ())
                 missing = svc.missing_markets(rows, markets) if self.loaded else []
             changed = len(rows) != len(before) or any(a is not b for a, b in zip(rows, before))
             failed: list = []
@@ -255,6 +261,8 @@ class UniverseState:
             # Some index rows came and others did not: those with no row (no previous one
             # either) are asked again alone. An index part that failed whole is a failed part.
             missing = svc.missing_indices(rows) if brought.get("Indices") and "Indices" not in failed else []
+        if rows:
+            rows = self._user_rows(rows)
         # Down before the load or after it: one that came up while the load ran failed it too.
         network_down = bool(failed or missing) and not (up_before and self._network_ok())
         with self._state_lock:
@@ -270,6 +278,70 @@ class UniverseState:
             self.loaded = True
             self._changed()
             return True
+
+    def _added_now(self, rows: list) -> dict:
+        """{ticker: row} of the added tickers: the copy in `rows`, else the last one kept."""
+        here = {r.get("ticker"): r for r in rows if r.get("ticker") in self._added_rows}
+        return {t: here.get(t, r) for t, r in self._added_rows.items()}
+
+    def _user_rows(self, rows: list) -> list:
+        """A full load's `rows` without the deleted tickers and with the added ones: those
+        its markets did not bring are fetched (a failed fetch keeps the row they had)."""
+        added, deleted = settings.load_added_deleted()
+        with self._state_lock:
+            kept = self._added_now(self.rows)
+        have = {r.get("ticker") for r in rows}
+        want = [x for x in added if x["ticker"] not in have and x["ticker"] not in deleted]
+        for ticker, (row, error) in svc.fetch_added(want).items():
+            if row is not None:
+                kept[ticker] = row
+            else:
+                logger.warning("Added ticker %s not loaded: %s", ticker, error or "no data")
+        names = {x["ticker"] for x in added}
+        with self._state_lock:
+            self._added_rows = {t: r for t, r in kept.items() if t in names and t not in deleted}
+            return svc.with_user_rows(rows, self._added_rows, deleted)
+
+    def add_ticker(self, market: str, ticker: str) -> tuple[dict | None, str]:
+        """종목 추가 (UniverseTab.add_ticker): fetch the stock, then put its row in.
+        (row, "") when added, (None, error) when not found; "already" when it is there.
+        The fetch runs before the load / tick lock, the change under it."""
+        with self._state_lock:
+            if any(r.get("ticker") == ticker and not r.get("is_index") for r in self.rows):
+                return None, "already"
+        row, error = svc.fetch_single(market, ticker)
+        if row is None:
+            return None, error or "not found"
+        ticker = row.get("ticker", ticker)
+        with self._lock:
+            with self._state_lock:
+                if any(r.get("ticker") == ticker for r in self.rows):
+                    return None, "already"
+                self._added_rows[ticker] = row
+                self.rows = self._valued(svc.sort_rows([*self.rows, row]))
+                self._changed()
+        return row, ""
+
+    def remove_ticker(self, ticker: str) -> bool:
+        """유니버스에서 제거 (UniverseTab.delete_stock): the row goes; True when it was there.
+        Index rows are no members and are never removed."""
+        with self._lock:
+            with self._state_lock:
+                self._added_rows.pop(ticker, None)
+                rows = [r for r in self.rows if r.get("is_index") or r.get("ticker") != ticker]
+                if len(rows) == len(self.rows):
+                    return False
+                self.rows = self._valued(rows)
+                self._changed()
+                return True
+
+    def row(self, ticker: str) -> dict | None:
+        with self._state_lock:
+            return next((r for r in self.rows if r.get("ticker") == ticker), None)
+
+    def stock_rows(self) -> list:
+        with self._state_lock:
+            return [r for r in self.rows if not r.get("is_index")]
 
     def _load_missing_indices(self) -> bool:
         """The retry of the indices that have no row, alone (the markets are not loaded
