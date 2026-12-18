@@ -200,6 +200,10 @@ function CompositionCard({ comp }: { comp: Composition | null }) {
   );
 }
 
+// The strips' cell widths, one step larger than the desktop's 132 / 118 with the larger type (dashboard.css).
+const MARKET_CELL_W = 138;
+const ASSET_CELL_W = 138;
+
 export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, onOpenIndex, onOpenTab }: {
   notices: Record<string, Notice>; onLoginRequired: () => void; onOpenLedger: () => void;
   /** Opens the index row's MA chart; false when the Universe has no such row yet. */
@@ -239,7 +243,7 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
         </span>
       </div>
       {data.market.strips.map((groups, i) => (
-        <KpiStrip key={i} groups={marketCells(groups, openCurve, openIndex)} cellWidth={132} className="market-strip"
+        <KpiStrip key={i} groups={marketCells(groups, openCurve, openIndex)} cellWidth={MARKET_CELL_W} className="market-strip"
                   title="Trading Universe에서 보기" onClick={() => onOpenTab("universe")} />
       ))}
       <div className="section-head">
@@ -250,9 +254,9 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
           {error && <span className="page-error"> · 서버 연결 끊김 ({error})</span>}
         </span>
       </div>
-      {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={118}
+      {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={ASSET_CELL_W}
                            title="Total Asset에서 보기" onClick={() => onOpenTab("assets")} />}
-      {assets && <KpiStrip groups={assetCells(assets.perf, onOpenLedger)} cellWidth={118}
+      {assets && <KpiStrip groups={assetCells(assets.perf, onOpenLedger)} cellWidth={ASSET_CELL_W}
                            title="Total Asset에서 보기" onClick={() => onOpenTab("assets")} />}
       <div className="dash-charts">
         <div className="chart-card narrow">
