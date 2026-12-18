@@ -31,6 +31,15 @@ export function filterTrades(rows: Trade[], query: string, exact = false): Trade
     : (r.company ?? "").toLowerCase().includes(q) || (r.ticker ?? "").toLowerCase().includes(q));
 }
 
+/** The filter line's name (docs/ui.md 8.194): '삼성전자' for the ticker Total Asset asked for, the code when no trade
+ *  names it (the code is in the line's tooltip). */
+export function stockFilterLabel(rows: Trade[], ticker: string): string {
+  const want = ticker.trim().toLowerCase();
+  if (!want) return "";
+  const hit = rows.find((r) => (r.ticker ?? "").trim().toLowerCase() === want && r.company);
+  return hit?.company || ticker;
+}
+
 /** A summary row after each buy month's trades (build_monthly_rows): the trade count, the buy
  *  amount, realized + unrealized P/L and the win rate of the closed ones. `rows` are in buy
  *  order, so a month's rows are next to each other. */

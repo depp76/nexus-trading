@@ -171,24 +171,30 @@ def build_request(conditions: TrendConditions, markets, start: _dt.date, end: _d
         markets=normalize_markets(markets))
 
 
-def holdout_record(req: ResearchRequest, source: str = "strategy_tab") -> dict:
+def holdout_record(req: ResearchRequest, source: str = "strategy_tab", settings: dict | None = None) -> dict:
     """The Strategy tab's fields for the hold-out ledger line the load layer writes when
     `req` reaches past DEV_END (``dataset.record_holdout_open``, trend_following.md 9-23,
     10-7, 10-15): the source, the variants and the cost multipliers (start, end, markets
-    and the spec version come from ``load_dataset`` itself)."""
-    return {"source": source, "variants": list(req.variant_ids),
-            "cost_multipliers": list(req.cost_multipliers)}
+    and the spec version come from ``load_dataset`` itself). `settings` (the web tab: the
+    conditions as sent and when the confirmation window was accepted, docs/ui.md 8.185) is
+    added as its own key when given."""
+    rec = {"source": source, "variants": list(req.variant_ids),
+           "cost_multipliers": list(req.cost_multipliers)}
+    if settings:
+        rec["settings"] = settings
+    return rec
 
 
 def run_research_job(req: ResearchRequest, progress=None, should_stop=None,
-                     source: str = "strategy_tab") -> ResearchResult:
+                     source: str = "strategy_tab", settings: dict | None = None) -> ResearchResult:
     """Load the dataset for `req` and run the 6-2 matrix (what the research thread ran).
     `progress(text)` gets the short status lines; ResearchCancelled when `should_stop()`
-    turns true at a check. `source` names the screen in the hold-out ledger."""
+    turns true at a check. `source` names the screen in the hold-out ledger, `settings`
+    adds the screen's settings to its line."""
     ds = load_dataset(
         req.start, req.end, universe_size=req.params.universe_size, include_flows=req.include_flows,
         params=req.params, progress=progress, should_stop=should_stop, allow_holdout=req.allow_holdout,
-        markets=req.markets, holdout_record=holdout_record(req, source))
+        markets=req.markets, holdout_record=holdout_record(req, source, settings))
     return run_research(ds, req, progress=progress, should_stop=should_stop)
 
 

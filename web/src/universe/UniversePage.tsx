@@ -1,11 +1,13 @@
-// The Trading Universe tab (ported from the desktop's ui/universe_tab.py UniverseTab): the toolbar -- search, 종목 추가,
-// the market toggles, the status filter (종목(전체) -> 종목(보유) -> 종목(관심)), 전략 신호 (the
-// strategy pin and the range conditions, docs/ui.md 8.95) and the ATR period --, the table with
+// The Trading Universe tab (ported from the desktop's ui/universe_tab.py UniverseTab): the toolbar -- search | the
+// market toggles | the 종목 menu (전체 / 보유 / 관심, docs/ui.md 8.189), 전략 신호 (the strategy pin and the range conditions, docs/ui.md 8.95) and the
+// ATR period ····· 주간 등락, 종목 추가 (the primary action, right end; docs/ui.md 8.187) --, the table with
 // its right-click menu (docs/ui.md 1.8) and the footer with the heat legend. The rows, the market
 // toggles and the status are App's (the Dashboard reads them too); the rest is this page's.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe } from "../api";
 import { createGate } from "../requests";
+import { menuLabel } from "../ui/menu";
+import MenuButton from "../ui/MenuButton";
 import Modal from "../ui/Modal";
 import AddTickerDialog from "./AddTickerDialog";
 import ConditionsDialog from "./ConditionsDialog";
@@ -17,6 +19,7 @@ import SignalPanel from "./SignalPanel";
 import StockReport from "./StockReport";
 import { statusOf, type Highlights } from "./status";
 import UniverseTable from "./UniverseTable";
+import { removeConfirmText, removedText, removeFailedText } from "./removal";
 
 // The ATR chart (ECharts) is loaded the first time one opens.
 const AtrChart = lazy(() => import("./AtrChart"));
@@ -56,7 +59,7 @@ function RowMenu({ menu, status, onClose, onCycle, onChart, onReport, onRemove }
       {item("이평 차트 보기", onChart)}
       {item("AI 종목 리포트", onReport)}
       {/* An index row is no Universe member and could not be added back: no remove. */}
-      {!menu.row.is_index && <><div className="menu-sep" />{item("유니버스에서 제거...", onRemove)}</>}
+      {!menu.row.is_index && <><div className="menu-sep" />{item("목록에서 제거…", onRemove)}</>}
     </div>
   );
 }
@@ -201,9 +204,9 @@ export default function UniversePage(props: {
     setRemoveRow(null);
     try {
       await api.removeTicker(row.ticker);
-      setMessage(`'${row.ticker}'을(를) 삭제했습니다.`);
+      setMessage(removedText(row));
     } catch (e) {
-      fail(e, `'${row.ticker}'을(를) 제거하지 못했습니다`);
+      fail(e, removeFailedText(row));
     }
   };
 
@@ -231,9 +234,7 @@ export default function UniversePage(props: {
     <>
       <div className="toolbar">
         <input className="search" placeholder="종목명 또는 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <button className="toolbar-btn" title="유니버스에 없는 종목을 시장과 코드로 하나 추가합니다" onClick={() => setAddOpen(true)}>
-          종목 추가
-        </button>
+        <span className="toolbar-sep" />
         <span className="market-toggles">
           {MARKETS.map(([key, label]) => (
             <button key={key} className={markets.includes(key) ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={markets.includes(key)}
@@ -242,10 +243,11 @@ export default function UniversePage(props: {
             </button>
           ))}
         </span>
-        <button className={status ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={!!status} title="표시할 종목: 전체 → 보유 → 관심"
-                onClick={() => setStatusIdx((i) => (i + 1) % STATUS_FILTERS.length)}>
-          {STATUS_FILTERS[statusIdx][1]}
-        </button>
+        <span className="toolbar-sep" />
+        <MenuButton label={menuLabel(`종목: ${STATUS_FILTERS[statusIdx][1]}`)} on={!!status} ariaLabel="표시할 종목"
+                    title="표시할 종목: 전체 · 보유 · 관심 중 하나를 고릅니다"
+                    groups={[{ items: STATUS_FILTERS.map(([key, label]) => ({ key, label, checked: key === status })) }]}
+                    onPick={(key) => setStatusIdx(Math.max(0, STATUS_FILTERS.findIndex(([k]) => k === key)))} />
         <span className="signal-anchor">
           <button className={nSignals ? "toolbar-btn signal-btn on" : "toolbar-btn signal-btn"} title={signalTip}
                   onClick={() => setPanelOpen((o) => !o)}>
@@ -257,10 +259,14 @@ export default function UniversePage(props: {
               onAdd={() => { setPanelOpen(false); setConditionsOpen(true); }} onClose={() => setPanelOpen(false)} />
           )}
         </span>
-        <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
-                onClick={() => setMoversOpen(true)}>
-          주간 등락
-        </button>
+        {pinnedRun && (
+          // The order is pinned by 전략 신호 (docs/ui.md 8.195): said beside its button, ✕ gives it up; a column sort
+          // unpins too and the chip goes with it.
+          <span className="pin-chip" title={`${pinnedRun.variant} 전략 신호 순서로 고정 중 (Top / Bottom 종목이 표 맨 위). 열 머리를 누르거나 ✕로 풉니다.`}>
+            고정: {pinnedRun.variant}
+            <button className="pin-clear" aria-label="전략 신호 순서 고정 해제" onClick={() => void pick(null)}>✕</button>
+          </span>
+        )}
         <select value={atrPeriod} onChange={(e) => void chooseAtr(Number(e.target.value))}
                 title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다">
           {ATR_PERIODS.map((p) => <option key={p} value={p}>ATR {p}일</option>)}
@@ -269,6 +275,13 @@ export default function UniversePage(props: {
         {props.loading.length > 0 && (
           <span className="muted">{props.loading.map((m) => MARKETS.find(([k]) => k === m)?.[1] ?? m).join(" · ")} 불러오는 중...</span>
         )}
+        <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
+                onClick={() => setMoversOpen(true)}>
+          주간 등락…
+        </button>
+        <button className="toolbar-btn primary" title="유니버스에 없는 종목을 시장과 코드로 하나 추가합니다" onClick={() => setAddOpen(true)}>
+          종목 추가…
+        </button>
       </div>
       {data && !data.loaded ? (
         <div className="center">
@@ -296,11 +309,11 @@ export default function UniversePage(props: {
           onReport={() => setReportRow(menu.row)} onRemove={() => setRemoveRow(menu.row)} />
       )}
       {removeRow && (
-        <Modal title="Trading Universe" onClose={() => setRemoveRow(null)} footer={<>
-          <button onClick={() => setRemoveRow(null)}>아니오</button>
-          <button className="primary" onClick={() => void remove(removeRow)}>예</button>
+        <Modal title="목록에서 제거" onClose={() => setRemoveRow(null)} footer={<>
+          <button onClick={() => setRemoveRow(null)}>취소</button>
+          <button className="warn" onClick={() => void remove(removeRow)}>목록에서 제거</button>
         </>}>
-          <div>'{removeRow.ticker}'을(를) 유니버스에서 제거할까요?</div>
+          <div>{removeConfirmText(removeRow)}</div>
         </Modal>
       )}
       {addOpen && (

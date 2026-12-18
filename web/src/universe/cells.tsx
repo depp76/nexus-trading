@@ -8,7 +8,11 @@ import { marketLabel, modeOf, priceValue, rangeEndText } from "./format";
 import { markerColor, statusLook, statusOf, type Highlights } from "./status";
 
 /** What the identity cells read through the grid's context: the rows' status and the button's action. */
-export interface IdentityContext { highlights: Highlights; onCycle: (ticker: string) => void }
+export interface IdentityContext {
+  highlights: Highlights; onCycle: (ticker: string) => void;
+  /** The ⋯ button shown on the hovered row (docs/ui.md 8.191): the right-click menu at the button. */
+  onMore?: (row: Row, x: number, y: number) => void;
+}
 
 /** IdentityDelegate: a 3 px status marker, the name with its meta, and the 56 x 18 status button
  *  at the right that cycles the row's status (docs/ui.md 1.7, 2.2). */
@@ -24,6 +28,17 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
         <span className="identity-name">{data.name || data.ticker}</span>
         <span className="identity-meta">{meta}</span>
       </span>
+      {context?.onMore && (
+        // The row menu without a right click (8.191): drawn over the name's end on the hovered / focused row only,
+        // so no column is added and the name keeps its width otherwise.
+        <button type="button" className="more-btn" title="메뉴 (우클릭 · 길게 누르기와 같음)" aria-label={`${data.name || data.ticker} 메뉴`}
+                onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  context.onMore?.(data, r.left, r.bottom);
+                }}>⋯</button>
+      )}
       <button
         type="button"
         className="status-btn"

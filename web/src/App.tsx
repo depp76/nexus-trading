@@ -89,6 +89,40 @@ function RefreshStatus({ updatedAt, error }: { updatedAt: string | null; error: 
 }
 
 /** The DART auto collection's line (ui/dart.ts), left of the refresh time so that one stays put. */
+/** `계정 ▾` at the header's right end (docs/ui.md 8.192): 로그아웃 in a menu, so it is not one stray click away.
+ *  Enter / Space / ↓ open it on its item, Esc closes back to the button. */
+function AccountMenu({ onLogout }: { onLogout: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const item = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    item.current?.focus();
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("mousedown", away);
+    return () => window.removeEventListener("mousedown", away);
+  }, [open]);
+  return (
+    <span className="menu-anchor account-menu" ref={box}>
+      <button ref={button} className="account-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+              onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); } }}>
+        계정 ▾
+      </button>
+      {open && (
+        <div className="row-menu toolbar-menu" role="menu" aria-label="계정"
+             onKeyDown={(e) => {
+               if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); button.current?.focus(); }
+               if (e.key === "Tab") setOpen(false);
+             }}>
+          <button ref={item} role="menuitem" className="menu-item" onClick={() => { setOpen(false); onLogout(); }}>
+            <span className="menu-check" />로그아웃</button>
+        </div>
+      )}
+    </span>
+  );
+}
+
 function DartStatus({ notice }: { notice: Notice | undefined }) {
   const line = dartLine(notice);
   if (!line) return null;
@@ -311,12 +345,9 @@ export default function App() {
   const retry = retryText(data?.retry);
   return (
     <div className="app">
-      <header className="app-header">
-        <span className="app-title">Nexus Trading</span>
-        <span className="spacer" />
-        <button onClick={() => void logout()}>로그아웃</button>
-      </header>
+      {/* One header line (docs/ui.md 8.192): the title, the tabs, the DART and update status, the account menu. */}
       <nav className="tabs">
+        <span className="app-title">Nexus Trading</span>
         {/* All one width, the widest tab's (EqualWidthTabBar). */}
         <div className="tab-strip">
           {TABS.map(([key, label]) => (
@@ -327,6 +358,7 @@ export default function App() {
         <DartStatus notice={notices.dart} />
         <RefreshStatus updatedAt={data?.updated_at ?? null}
                        error={loadError ? `서버 연결 끊김 (${loadError})` : retry || data?.error || ""} />
+        <AccountMenu onLogout={() => void logout()} />
       </nav>
       {opened.has("dashboard") && (
         <TabPage on={tab === "dashboard"} label="Dashboard">

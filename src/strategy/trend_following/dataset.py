@@ -107,6 +107,31 @@ def record_holdout_open(start, end, source: str, details: dict | None = None,
     return rec
 
 
+
+def holdout_history(ledger: str | None = None) -> dict:
+    """How often the hold-out was opened so far, from the ledger record_holdout_open writes:
+    ``{"count": n, "last": opened_at of the newest line or None, "unreadable": lines skipped}``.
+    The Strategy tab's confirmation window shows it before a run past DEV_END (docs/ui.md 8.185).
+    A missing ledger is zero openings; an unreadable file raises OSError (the caller says so)."""
+    ledger = ledger or paths.HOLDOUT_LEDGER_FILE
+    count = bad = 0
+    last = None
+    if not os.path.exists(ledger):
+        return {"count": 0, "last": None, "unreadable": 0}
+    with open(ledger, encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                bad += 1
+                continue
+            count += 1
+            if isinstance(rec, dict) and rec.get("opened_at"):
+                last = max(last or "", str(rec["opened_at"]))
+    return {"count": count, "last": last, "unreadable": bad}
+
 # Spec 2-0 limits the universe to Korean *stocks*. The Naver / FDR listing rows carry only
 # Code / Name / Marcap, so ETFs and ETNs are told apart by name: the issuer brands below
 # (always followed by a space) and the "ETN" token. Infrastructure funds / REITs (e.g.

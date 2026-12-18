@@ -5,6 +5,9 @@
 /* The desktop's top-level tabs: 11pt semibold (theme.py QTabWidget#MainTabs QTabBar::tab); 12px was smaller. */
 .tab-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; }
 .refresh-status { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 2px; white-space: nowrap; }
+/* In the one header line (8.192) a long DART line gives way first: cut with … (the full text is its tooltip). */
+.tabs .refresh-status { min-width: 0; flex-shrink: 1; overflow: hidden; }
+.tabs .refresh-status > span { overflow: hidden; text-overflow: ellipsis; }
 .tabs .tab { cursor: pointer; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
   height: auto; font-size: 11pt; font-weight: 600; }
 .tabs .tab:hover { color: var(--text); border-color: transparent; border-bottom-color: var(--line-strong); }
@@ -21,6 +24,13 @@
 .kpi-strip { display: inline-flex; align-items: stretch; background: var(--surface); border: 1px solid var(--line);
   border-radius: 6px; padding: 8px 16px; align-self: flex-start; max-width: 100%; overflow-x: auto; }
 .kpi-strip.clickable, .kpi-cell.clickable { cursor: pointer; }
+/* A cell that acts (docs/ui.md 8.190): on hover or focus a frame and ↗ at its top right; other cells stay still. */
+.kpi-cell.clickable { position: relative; border-radius: 4px; outline: 1px solid transparent; outline-offset: 2px; }
+.kpi-cell.clickable:hover, .kpi-cell.clickable:focus-visible { outline-color: var(--accent); }
+.kpi-cell.clickable:hover::after, .kpi-cell.clickable:focus-visible::after { content: "↗"; position: absolute; top: -2px;
+  right: 4px; font-size: 8pt; color: var(--accent); }
+.section-head .section-link { font-size: 9pt; white-space: nowrap; }
+.section-head .status + .section-link { margin-left: 0; }
 .kpi-group { display: flex; }
 .kpi-group + .kpi-group { border-left: 1px solid var(--line); margin-left: 14px; padding-left: 14px; }
 .kpi-cell { display: flex; flex-direction: column; gap: 2px; padding-right: 14px; flex-shrink: 0; white-space: nowrap; }
@@ -54,6 +64,12 @@
 .data-table-empty { position: absolute; inset: 40px 0 0; display: grid; place-items: center; color: var(--empty);
   pointer-events: none; }
 .fit-content .data-table { width: auto; }
+/* DataTable rowAction (docs/ui.md 8.194): a link right of the hovered row's last cell, out of the table's columns. */
+.data-table td.has-row-action { position: relative; overflow: visible; }
+.data-table-wrap.with-row-action { padding-right: 96px; border-right: none; }
+.data-table .row-action { position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 6px;
+  white-space: nowrap; visibility: hidden; font-weight: 400; }
+.data-table tbody tr:hover .row-action, .data-table .row-action:focus-visible { visibility: visible; }
 
 /* --- sub-tabs (QTabWidget#SubTabs) and the toolbar beside them --- */
 .subtabs { display: flex; align-items: center; gap: 12px; min-height: 28px; }
@@ -67,6 +83,11 @@
 button.on { background: var(--accent-bg); border-color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.danger { color: var(--danger); border-color: var(--danger); }
+/* A risky dialog action (목록에서 제거, 홀드아웃 포함 실행; docs/ui.md 8.185, 8.186): the warning colour's border, never
+   the primary fill, so the safe 취소 is not the button that stands out least. */
+button.warn { color: #f2b866; border-color: #f2b866; }
+/* A text link that acts (개발 구간만, the alert line's [검토] / [기록]); shared since 8.188. */
+button.link { background: none; border: none; padding: 0 4px; color: var(--accent); text-decoration: underline; height: auto; }
 
 /* --- dialogs --- */
 .dialog { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; max-width: 96vw; max-height: 92vh; }

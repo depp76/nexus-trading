@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  basisText, comparisonRows, defaultId, devOnly, drawdown, firstCost, fmtPct, fmtPp, formKey, includesHoldout,
+  basisText, comparisonRows, defaultId, devOnly, drawdown, firstCost, fmtPct, fmtPp, formKey, holdoutConfirmLines, includesHoldout,
   mddBadge, meetsTargets, resultKey, selectionAt, seriesColors, sharpeBadge, statusSummary, toggled, tradeSummary,
   validationErrors, type Form, type Metrics, type Result, type Run, type Trade,
 } from "./model";
@@ -111,5 +111,28 @@ describe("form", () => {
     expect(formKey({ ...FORM, conditions: { ...FORM.conditions, target_sharpe: 1.2 } }, ORDER)).not.toBe(resultKey(result, 1.0, ORDER));
     expect(basisText(result, 1, 1.0, "A0"))
       .toBe("현재 결과 기준 · 추세추종 · KOSPI 상위 200 · 2021-03-02 ~ 2024-12-30 · 규칙 A0, C1 · 비용 1x · 목표 Sharpe ≥ 1.0 · 상세 기준 A0");
+  });
+});
+
+describe("hold-out confirmation (docs/ui.md 8.185)", () => {
+  const form = { conditions: {} as Form["conditions"], markets: ["KOSPI"], start: "2021-01-01", end: "2025-06-30" } as Form;
+  it("names the window, the rule and the earlier openings", () => {
+    const first = holdoutConfirmLines(form, "2024-12-31", { count: 0, last: null, unreadable: 0, dev_end: "2024-12-31" });
+    expect(first.what).toBe("홀드아웃(2025-01-01 ~ 2025-06-30)을 포함해 2021-01-01 ~ 2025-06-30를 실행합니다.");
+    expect(first.rule.join(" ")).toContain("최종 1회");
+    expect(first.past).toBe("이전 홀드아웃 실행: 없음 (이번이 처음)");
+    expect(first.pastWarn).toBe(false);
+    const again = holdoutConfirmLines(form, "2024-12-31", { count: 2, last: "2026-12-01T09:30:00", unreadable: 0, dev_end: "2024-12-31" });
+    expect(again.past).toBe("이전 홀드아웃 실행: 2회 · 마지막 2026-12-01 09:30:00");
+    expect(again.pastWarn).toBe(true);
+  });
+  it("says so when the ledger could not be read", () => {
+    const got = holdoutConfirmLines(form, "2024-12-31", null, "503");
+    expect(got.past).toBe("이전 홀드아웃 실행 횟수를 읽지 못했습니다 (503)");
+    expect(got.pastWarn).toBe(true);
+  });
+  it("is needed only past the development window", () => {
+    expect(includesHoldout("2024-12-31", "2024-12-31")).toBe(false);
+    expect(includesHoldout("2025-01-01", "2024-12-31")).toBe(true);
   });
 });

@@ -16,6 +16,7 @@ import {
 import type { Row } from "../api";
 import * as T from "../theme";
 import { atrBar, BarCell, IdentityCell, rangeBar, TrendCell, type IdentityContext } from "./cells";
+import { createLongPress } from "../ui/longpress";
 import type { Highlights } from "./status";
 import {
   capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
@@ -121,6 +122,8 @@ export function columnDefs(atrPeriod: number): ColDef<Row>[] {
     {
       colId: "identity",
       headerName: "종목 / 코드",
+      // The hidden gestures, said where they apply (docs/ui.md 8.191).
+      headerTooltip: "더블클릭 · Enter: 이평 차트\n우클릭 · ⋯ · 길게 누르기: 메뉴 (상태, 이평 차트, AI 종목 리포트, 목록에서 제거)\n상태 버튼: 없음 → 보유 → 관심",
       // The desktop's 150 px minimum plus the status button (56 + 6 px) and the marker: names
       // elided to two letters at 150 once the button was in (2026-12-17).
       minWidth: 230,
@@ -146,6 +149,8 @@ export function columnDefs(atrPeriod: number): ColDef<Row>[] {
     groupStart({
       colId: "atr",
       headerName: `ATR%(${atrPeriod})`,
+      headerTooltip: `ATR%(${atrPeriod}): ${atrPeriod}일 평균 진폭 ÷ 종가 (Wilder 평활), 막대는 1년 범위 안의 위치\n`
+        + "더블클릭: 1년 추이 (다른 칸의 더블클릭은 이평 차트)",
       minWidth: 92,
       flex: 1.1,
       valueGetter: (p) => atrBar(p.data!, atrPeriod),
@@ -208,10 +213,25 @@ export default function UniverseTable(props: {
   const grid = useRef<AgGridReact<Row>>(null);
   // The status is not in the rows: the identity cells read it from the context, and are
   // redrawn when it changes.
+  const onMenu = props.onContextMenu;
   const context = useMemo<IdentityContext>(
-    () => ({ highlights: props.highlights, onCycle: props.onCycleStatus }),
-    [props.highlights, props.onCycleStatus],
+    () => ({ highlights: props.highlights, onCycle: props.onCycleStatus, onMore: onMenu }),
+    [props.highlights, props.onCycleStatus, onMenu],
   );
+  // A long press on a touch screen opens the right-click menu (docs/ui.md 8.191); the row is the one under the finger.
+  const onMenuRef = useRef(onMenu);
+  onMenuRef.current = onMenu;
+  const rowsRef = useRef(props.rows);
+  rowsRef.current = props.rows;
+  const press = useRef<{ ticker: string | null; lp: ReturnType<typeof createLongPress> } | null>(null);
+  if (!press.current) {
+    const state = { ticker: null as string | null, lp: null as unknown as ReturnType<typeof createLongPress> };
+    state.lp = createLongPress((x, y) => {
+      const row = rowsRef.current.find((r) => r.ticker === state.ticker);
+      if (row) onMenuRef.current?.(row, x, y);
+    });
+    press.current = state;
+  }
   useEffect(() => {
     grid.current?.api?.refreshCells({ columns: ["identity"], force: true });
   }, [context]);
@@ -222,7 +242,16 @@ export default function UniverseTable(props: {
     grid.current?.api?.ensureIndexVisible(0, "top");
   }, [props.orderKey]);
   return (
-    <div className="grid-wrap">
+    <div className="grid-wrap"
+         onPointerDown={(e) => {
+           press.current!.ticker = (e.target as HTMLElement).closest("[row-id]")?.getAttribute("row-id") ?? null;
+           press.current!.lp.down(e);
+         }}
+         onPointerMove={(e) => press.current!.lp.move(e)}
+         onPointerUp={() => press.current!.lp.up()}
+         onPointerCancel={() => press.current!.lp.up()}
+         // The long press already opened the menu: the browser's own context menu after it is not wanted.
+         onContextMenuCapture={(e) => { if (press.current!.lp.fired()) e.preventDefault(); }}>
       <AgGridReact<Row>
         ref={grid}
         context={context}
@@ -235,6 +264,7 @@ export default function UniverseTable(props: {
         animateRows={false}
         suppressCellFocus={false}
         preventDefaultOnContextMenu
+        enableBrowserTooltips
         onCellContextMenu={(e) => {
           const ev = e.event as MouseEvent | null;
           if (e.data && ev) props.onContextMenu?.(e.data, ev.clientX, ev.clientY);

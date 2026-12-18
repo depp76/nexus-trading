@@ -8,7 +8,10 @@ or 초기화 clears it. A failed or cancelled run keeps the last result, as on t
 
 A run whose end is past DEV_END is the hold-out (trend_following.md 6-5, 9-23): the
 load layer writes the ledger line (holdout_ledger.jsonl) before its first fetch, with
-source "web_strategy_tab", exactly as the desktop's run does with "strategy_tab".
+source "web_strategy_tab", exactly as the desktop's run does with "strategy_tab". Since
+2026-12-18 (docs/ui.md 8.185) such a run is accepted only with `holdout_confirmed` -- the
+page's confirmation window, which shows `holdout_history()` -- and its line carries the
+conditions as sent and the confirmation time (`settings`).
 
 The result lives in memory only (the desktop's did too): a server restart forgets it;
 리포트 저장 is how a result is kept.
@@ -24,11 +27,15 @@ import threading
 
 from i18n import tr
 from services import strategy as svc
-from strategy.trend_following import DEV_END, MARKETS, SPEC_VERSION, StrategyParams
+from strategy.trend_following import DEV_END, MARKETS, SPEC_VERSION, StrategyParams, holdout_history
 
 logger = logging.getLogger(__name__)
 
 HOLDOUT_SOURCE = "web_strategy_tab"
+
+
+class HoldoutNotConfirmed(ValueError):
+    """A run past DEV_END without the page's confirmation (docs/ui.md 8.185)."""
 
 
 class StrategyState:
@@ -91,9 +98,15 @@ class StrategyState:
         }
 
     # --- a run ---
-    def start(self, conditions: dict, markets, start: _dt.date, end: _dt.date) -> None:
+    def holdout_history(self) -> dict:
+        """The hold-out ledger's openings so far (GET /api/strategy/holdout)."""
+        return {**holdout_history(), "dev_end": DEV_END}
+
+    def start(self, conditions: dict, markets, start: _dt.date, end: _dt.date,
+              holdout_confirmed: bool = False) -> None:
         """Accept a run (TrendFollowingTab._on_run_clicked): ValueError for a form that
-        cannot run, RuntimeError while another run goes. `run()` then does the work."""
+        cannot run, HoldoutNotConfirmed for one past DEV_END the page did not confirm,
+        RuntimeError while another run goes. `run()` then does the work."""
         cond = svc.TrendConditions.from_dict(conditions)
         today = self._clock().date()
         if end > today:
@@ -103,12 +116,19 @@ class StrategyState:
         if errors:
             raise ValueError(" · ".join(errors.values()))
         req = svc.build_request(cond, markets, start, end)
+        settings = None
+        if req.allow_holdout:
+            if not holdout_confirmed:
+                raise HoldoutNotConfirmed(tr(f"{DEV_END:%Y-%m-%d} 이후를 포함한 실행은 홀드아웃 확인이 필요합니다",
+                                             f"A run past {DEV_END:%Y-%m-%d} needs the hold-out confirmation"))
+            settings = {"conditions": dataclasses.asdict(cond),
+                        "confirmed_at": self._clock().isoformat(timespec="seconds")}
         with self._lock:
             if self.running:
                 raise RuntimeError("a run is under way")
             self.running = True
             self._cancel = False
-            self._job = (req, float(cond.target_sharpe))
+            self._job = (req, float(cond.target_sharpe), settings)
             self.progress = tr("시작하는 중...", "Starting...")
             self.error = ""
             self.version += 1
@@ -126,9 +146,10 @@ class StrategyState:
             job, self._job = self._job, None
         if job is None:
             return
-        req, target = job
+        req, target, settings = job
         try:
-            result = self._runner(req, progress=self._say, should_stop=self._stopped, source=HOLDOUT_SOURCE)
+            result = self._runner(req, progress=self._say, should_stop=self._stopped, source=HOLDOUT_SOURCE,
+                                  **({"settings": settings} if settings else {}))
         except svc.ResearchCancelled:
             logger.info("Web Strategy run cancelled")
             self._finish(None, svc.cancelled_message(), "")

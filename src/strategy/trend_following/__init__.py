@@ -25,7 +25,7 @@ from strategy.trend_following.config import (
 )
 from strategy.trend_following.costs import CostModel, TradeCost, DEFAULT_TAX_TABLE, tick_size, snap_to_tick
 from strategy.trend_following.signals import Features, compute_features, regime_state, weekly_check_days
-from strategy.trend_following.dataset import Dataset, PriceBook, ResearchCancelled, HoldoutGuardError, HoldoutLedgerError, build_dataset, load_dataset
+from strategy.trend_following.dataset import Dataset, PriceBook, ResearchCancelled, HoldoutGuardError, HoldoutLedgerError, build_dataset, load_dataset, holdout_history
 from strategy.trend_following.snapshot import save_snapshot, load_snapshot, dataset_sha256
 from strategy.trend_following.backtest import (
     BacktestResult, Trade, Engine, Policy, TrendFollowingPolicy,
@@ -48,6 +48,7 @@ from strategy.trend_following.signal_provider import (
 )
 
 __all__ = [
+    "holdout_history",
     "SPEC_VERSION", "SPEC_FILE", "StrategyParams", "Variant", "VARIANTS", "COST_MULTIPLIERS", "PERIODS",
     "HOLDOUT_PERIOD", "FORWARD_PERIOD", "IC_VERDICT_HORIZON",
     "BM_TR_TICKER", "BM_PRICE_FALLBACK_TICKER", "MARKETS", "US_MARKETS", "normalize_markets",

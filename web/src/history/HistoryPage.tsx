@@ -1,6 +1,6 @@
 // Trading History (ported from the desktop's ui/history_tab.py TradingHistoryTab): the stock account -- its KPI
 // strip, every lot newest buy first (held and sold together) with live prices, the month
-// summary rows, the KIS 조회 (a preview of the new executions, saved only on 추가) and
+// summary rows, the KIS 체결 조회 (a preview of the new executions, saved only on 추가) and
 // 거래 추가. Trades are read-only (docs/ui.md 8.54): a double-click on a stock still held
 // opens its MA chart.
 import { useMemo, useRef, useState } from "react";
@@ -8,11 +8,13 @@ import { ApiError, call, errorText, LoginRequired, newRequestId, send, type Noti
 import { amountColor, fixed, namedColor, pctColor, signed } from "../numbers";
 import * as T from "../theme";
 import DataTable, { type Cell, type Column } from "../ui/DataTable";
+import { menuLabel } from "../ui/menu";
+import MenuButton from "../ui/MenuButton";
 import KpiStrip from "../ui/KpiStrip";
 import Modal from "../ui/Modal";
 import { noticeKey, useServerData } from "../useServerData";
 import { todayIso } from "../assets/EntryDialog";
-import { filterTrades, positionCells, withMonthRows, type TableRow, type Trade, type Value } from "./rows";
+import { filterTrades, positionCells, stockFilterLabel, withMonthRows, type TableRow, type Trade, type Value } from "./rows";
 import "./history.css";
 
 interface Kpi { key: string; label: string; text: string; color: string | null; tooltip: string }
@@ -65,10 +67,10 @@ function columns(hideStale: boolean): Column<TableRow>[] {
   const splitTip = (tr: Trade) => (tr.split && tr.split !== 1
     ? `분할 보정 ×${tr.split}: 기록은 ${fixed(tr.recorded_qty ?? 0)}주 @ ${fixed(tr.recorded_price ?? 0)}` : undefined);
   return [
-    col("company", "종목", "거래", (tr) => ({
+    { ...col("company", "종목", "거래", (tr) => ({
       node: <span className="trade-name"><span className={`state-dot ${tr.kind}`} />{tr.company}
         <span className={`state-badge ${tr.kind}`}>{tr.kind === "open" ? "보유" : "매도"}</span></span>,
-    }), "left", 190),
+    }), "left", 190), headerTitle: "더블클릭: 이평 차트 (보유 매수 ★, 매도한 거래의 매수 ▲ · 매도 ▼)" },
     col("market", "시장", "거래", (tr) => ({ text: tr.market }), "center"),
     col("ticker", "코드", "거래", (tr) => ({ text: tr.ticker }), "center"),
     col("buy_date", "날짜", "매수", (tr) => ({ text: tr.buy_date }), "center"),
@@ -208,7 +210,7 @@ function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
           <input placeholder="비우면 자동 계산" value={values.buy_amount} onChange={set("buy_amount")} inputMode="decimal" />
         </div>
         <div className={error ? "form-hint error pre-line" : "form-hint"}>
-          {error || "KIS 조회가 가져오지 못하는 거래(예: 미국 주식)만 직접 추가합니다. 저장한 거래는 수정 · 삭제할 수 없습니다."}
+          {error || "KIS 체결 조회가 가져오지 못하는 거래(예: 미국 주식)만 직접 추가합니다. 저장한 거래는 수정 · 삭제할 수 없습니다."}
         </div>
         <div className="dialog-foot">
           <button type="button" disabled={busy} onClick={close}>취소</button>
@@ -233,6 +235,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const busyRef = useRef(false);        // one KIS request at a time, checked before any re-render
   const [kisError, setKisError] = useState("");
   const [note, setNote] = useState("");
+  const [lastKis, setLastKis] = useState("");
 
   const cols = useMemo(() => columns(hideStale), [hideStale]);
   const rows = useMemo((): TableRow[] => {
@@ -250,7 +253,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
       await work();
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
-      else if (e instanceof ApiError && e.status === 409) { setPreview(null); setNote("체결 목록이 바뀌었습니다. KIS 조회를 다시 실행하세요."); }
+      else if (e instanceof ApiError && e.status === 409) { setPreview(null); setNote("체결 목록이 바뀌었습니다. KIS 체결 조회를 다시 실행하세요."); }
       else if (!onError?.(e)) setNote(errorText(e));
     } finally {
       busyRef.current = false;
@@ -261,6 +264,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const kisQuery = () => guard(async () => {
     setNote("KIS에서 예수금·체결 내역 조회 중...");
     const out = await send<Preview>("/api/history/kis/preview");
+    setLastKis(`${new Date().toTimeString().slice(0, 5)} ${out.status === "preview" ? "새 체결 미리보기" : out.message}`);
     setNote(out.status === "preview" ? "" : out.message + cashNote(out.cash_pending));
     if (out.status === "preview") { setKisError(""); setPreview(out); }
     else if (out.status === "error") window.alert(out.message);
@@ -290,10 +294,12 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const activate = (row: TableRow) => {
     if (row.type !== "trade") return;
     const tr = row.trade;
-    if (tr.held && tr.ticker) onOpenChart({ ticker: tr.ticker, name: tr.company || tr.ticker, market: tr.market || "" } as Row);
-    else setNote("거래 기록은 수정할 수 없습니다 (키움 거래내역 대조 완료 · 이후는 KIS 조회로 기록)");
+    // Held and sold rows alike open the MA chart; it marks the sold lots' buys and sells (docs/ui.md 8.194).
+    if (tr.ticker) onOpenChart({ ticker: tr.ticker, name: tr.company || tr.ticker, market: tr.market || "" } as Row);
+    else setNote("거래 기록은 수정할 수 없습니다 (키움 거래내역 대조 완료 · 이후는 KIS 체결 조회로 기록)");
   };
 
+  const filterName = stockFilterLabel(data?.rows ?? [], stockFilter);
   if (!data) return <div className="center">{error ? `Trading History를 불러오지 못했습니다 (${error})` : "불러오는 중..."}</div>;
   const kpis = data.kpis.map((group) => group.map((c) => ({
     key: c.key, caption: c.label, value: c.text, color: namedColor(c.color), title: c.tooltip || undefined,
@@ -303,23 +309,34 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
       <div className="history-toolbar">
         <KpiStrip groups={kpis} cellWidth={112} />
         <span className="spacer" />
-        {stockFilter && (
-          <button className="toolbar-btn on" onClick={onClearFilter} title="이 종목의 거래만 표시 중 -- 누르면 전체">
-            {stockFilter} ✕
-          </button>
-        )}
-        <button className="toolbar-btn" onClick={() => setByMonth((v) => !v)}
-                title="매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행 (손익이 생긴 달은 Total Asset의 손익 분해)">
-          {byMonth ? "보기(매수월별)" : "보기(매수순)"}
-        </button>
-        <button className="toolbar-btn" onClick={() => setHideStale((v) => !v)}
-                title="시세(30일): 매도 후 30일이 지난 거래의 현재가 숨김 / 시세(전체): 모두 표시">
-          {hideStale ? "시세(30일)" : "시세(전체)"}
-        </button>
+        {/* One menu for the order and the sold lots' price (docs/ui.md 8.189; was 보기(…) and 시세(…)). */}
+        <MenuButton label={menuLabel("보기")} on={byMonth || !hideStale} ariaLabel="보기"
+                    title={"정렬 — 매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행"
+                           + " (손익이 생긴 달은 Total Asset의 손익 분해)\n매도 후 현재가 — 30일간: 매도 후 30일이 지난 거래는 현재가를 숨김 / 계속 표시"}
+                    groups={[
+                      { label: "정렬", items: [{ key: "buy", label: "매수순", checked: !byMonth },
+                                               { key: "month", label: "매수월별", checked: byMonth }] },
+                      { label: "매도 후 현재가", items: [{ key: "30d", label: "30일간", checked: hideStale },
+                                                        { key: "always", label: "계속 표시", checked: !hideStale }] },
+                    ]}
+                    onPick={(key) => {
+                      if (key === "buy" || key === "month") setByMonth(key === "month");
+                      else setHideStale(key === "30d");
+                    }} />
+        {/* KIS 체결 조회 (was KIS 체결 조회, docs/ui.md 8.193): "조회 중…" while it runs, its outcome in the tooltip too. */}
         <button className="toolbar-btn" disabled={busy || data.kis_busy} onClick={() => void kisQuery()}
-                title="KIS 계좌의 예수금·CMA 잔고와 새 체결 내역을 가져와 확인 후 반영합니다">KIS 조회</button>
-        <button className="toolbar-btn primary" onClick={() => setAdding(true)}>거래 추가</button>
+                title={`KIS 계좌의 새 체결 내역과 예수금·CMA 잔고를 가져와 확인 후 반영합니다${lastKis ? `\n최근: ${lastKis}` : ""}`}>
+          {busy || data.kis_busy ? "조회 중…" : "KIS 체결 조회"}</button>
+        <button className="toolbar-btn primary" onClick={() => setAdding(true)} title="거래 추가 창을 엽니다">거래 추가…</button>
       </div>
+      {stockFilter && (
+        // Right over the table it filters (docs/ui.md 8.194; was a "005930 ✕" button among the toolbar's).
+        <div className="filter-line" role="status" title={`코드 ${stockFilter}`}>
+          <span>{filterName} 거래만 표시 중</span>
+          <span className="faint">·</span>
+          <button className="link" onClick={onClearFilter}>전체 보기</button>
+        </div>
+      )}
       <DataTable columns={cols} rows={rows} sortable={false} onActivate={activate} className="history-table"
                  rowKey={(row, i) => (row.type === "trade" ? `t${row.trade.orig_key ?? row.trade.id ?? i}` : `m${row.summary.month}`)}
                  fullRow={(row) => (row.type === "month" ? <MonthLine row={row} /> : null)}
@@ -330,7 +347,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
         {data.error && <span className="footer-error">{data.error}</span>}
         {error && <span className="footer-error">서버 연결 끊김 ({error})</span>}
         {data.preview_waiting && !preview && (
-          <span className="muted" title="확인하지 않은 KIS 조회 미리보기가 있어 자동 반영을 미루고 있습니다">KIS 미리보기 대기 중</span>
+          <span className="muted" title="확인하지 않은 KIS 체결 조회 미리보기가 있어 자동 반영을 미루고 있습니다">KIS 미리보기 대기 중</span>
         )}
         <span className="spacer" />
         <span className="muted message" title={note || data.message}>{note || data.message}</span>

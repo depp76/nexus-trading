@@ -1,13 +1,14 @@
 // Strategy › Trend Following (ported from the desktop's ui/trend_following_tab.py TrendFollowingTab, docs/ui.md 8.10):
-// the run toolbar (전략 | 시장 | 기간 | 매매전략... | 중지 백테스트) with its status line (the
+// the run toolbar (전략: 추세추종 | 시장 | 기간 | 매매전략… | 중지 백테스트) with its status line (the
 // summary or what to fix | 홀드아웃 포함 · 개발 구간만), the result head (basis, "다음 실행에
-// 적용", 초기화, 리포트 저장), the 비교 대상 / 상세 기준 / 표시 비용 row, six KPI cards, the
+// 적용", 결과 지우기, 리포트 내려받기), the 비교 대상 / 상세 기준 / 표시 비용 row, six KPI cards, the
 // target check, the NAV + drawdown chart and the result tabs (변형 비교, 전체 지표, 월별 수익률,
 // 매매 내역, 경고). The run is the server's (src/server/strategy_state.py): one at a time, its
 // progress in the "strategy" notice, its result shown on every device until the next run or
-// 초기화. Picking a run or a cost redraws from the result already received; nothing re-runs.
-// A run past DEV_END opens the hold-out (trend_following.md 6-5, 9-23): the server's load
-// writes the ledger. Research only: nothing here places orders.
+// 결과 지우기. Picking a run or a cost redraws from the result already received; nothing re-runs.
+// A run past DEV_END opens the hold-out (trend_following.md 6-5, 9-23): 백테스트 first asks in a window that names
+// the one-evaluation rule and the earlier openings (docs/ui.md 8.185), the server refuses it unconfirmed (428) and
+// its load writes the ledger with the settings. Research only: nothing here places orders.
 import type { EChartsCoreOption } from "echarts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, call, errorText, LoginRequired, send, type Notice } from "../api";
@@ -19,10 +20,11 @@ import { noticeKey, useServerData } from "../useServerData";
 import ConditionsDialog from "./ConditionsDialog";
 import {
   ALL_COSTS, basisText, comparisonRows, devOnly, drawdown, firstCost, fmtNum, fmtPct, fmtPp, fmtTarget, formKey,
-  includesHoldout, mddBadge, mddOk, meetsTargets, resultKey, runCosts, selectionAt, seriesColors, sharpeBadge,
+  holdoutConfirmLines, includesHoldout, mddBadge, mddOk, meetsTargets, resultKey, runCosts, selectionAt, seriesColors, sharpeBadge,
   statusSummary, TARGET_MDD, targetText, toggled, validationErrors,
-  type BadgeKind, type Detail, type Form, type Meta, type Run, type Selection, type StrategyView,
+  type BadgeKind, type Detail, type Form, type HoldoutHistory, type Meta, type Run, type Selection, type StrategyView,
 } from "./model";
+import Modal from "../ui/Modal";
 import { TradesDialog, TradesView } from "./TradesView";
 import "./strategy.css";
 
@@ -269,6 +271,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [tradesOpen, setTradesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The hold-out confirmation window (docs/ui.md 8.185): the ledger's openings, or why they could not be read.
+  const [confirm, setConfirm] = useState<{ history: HoldoutHistory | null; error: string; loading: boolean } | null>(null);
 
   // Today in Seoul, read at every render (the tab may stay open for days; a notice re-renders it
   // every minute), not the server's meta.today of the day the tab opened.
@@ -375,15 +379,30 @@ export default function StrategyPage({ notices, onLoginRequired }: {
     setForm({ ...form, markets: meta.markets.filter((x) => next.includes(x)) });
   };
 
-  const run = async () => {
+  /** 백테스트: inside the development window it runs; past it the confirmation window opens first (8.185). */
+  const askRun = async () => {
     if (Object.keys(errors).length || running) return;
+    if (!holdout) { void run(false); return; }
+    setConfirm({ history: null, error: "", loading: true });
+    try {
+      setConfirm({ history: await call<HoldoutHistory>("/api/strategy/holdout"), error: "", loading: false });
+    } catch (e) {
+      if (e instanceof LoginRequired) { setConfirm(null); onLoginRequired(); return; }
+      setConfirm({ history: null, error: errorText(e), loading: false });
+    }
+  };
+  const run = async (holdoutConfirmed: boolean) => {
+    if (Object.keys(errors).length || running) return;
+    setConfirm(null);
     setBusy(true);
     try {
-      await send("/api/strategy/run", { conditions: form.conditions, markets: form.markets, start: form.start, end: form.end });
+      await send("/api/strategy/run", { conditions: form.conditions, markets: form.markets, start: form.start, end: form.end,
+                                        holdout_confirmed: holdoutConfirmed });
       setStatus("");
       setStopError("");
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
+      else if (e instanceof ApiError && e.status === 428) setStatus("홀드아웃 포함 실행은 확인 창에서 승인해야 합니다");
       else setStatus(e instanceof ApiError && e.status === 409 ? "다른 백테스트가 실행 중입니다" : `실행 실패: ${errorText(e)}`);
     } finally {
       setBusy(false);
@@ -406,7 +425,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       await reload();
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
-      else setStatus(`초기화 실패: ${errorText(e)}`);
+      else setStatus(`결과 지우기 실패: ${errorText(e)}`);
     }
   };
   const save = async () => {
@@ -422,9 +441,9 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       a.download = name;
       a.click();
       URL.revokeObjectURL(url);
-      setStatus(`리포트 저장됨: ${name}`);
+      setStatus(`리포트 내려받음: ${name}`);
     } catch (e) {
-      setStatus(`저장 실패: ${errorText(e)}`);
+      setStatus(`내려받기 실패: ${errorText(e)}`);
     }
   };
 
@@ -435,7 +454,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
     <div className="page strategy-page">
       <div className="card run-card">
         <div className="run-toolbar">
-          <select value="trend" title="백테스트할 전략" onChange={() => undefined}><option value="trend">추세추종</option></select>
+          {/* One strategy only: plain text until there are two to choose from (docs/ui.md 8.193, S1). */}
+          <span className="strategy-name" title="백테스트할 전략 (전략이 둘 이상이 되면 고르는 상자가 됩니다)">전략: 추세추종</span>
           <span className="group">
             {meta.markets.map((m) => (
               <button key={m} className={form.markets.includes(m) ? "toolbar-btn on" : "toolbar-btn"} disabled={running}
@@ -453,12 +473,12 @@ export default function StrategyPage({ notices, onLoginRequired }: {
                    onChange={(e) => setDates(form.start, e.target.value)} />
           </span>
           <button className={errors.rules ? "toolbar-btn invalid" : "toolbar-btn"} disabled={running} onClick={() => setDialog(true)}
-                  title="규칙(A0~A5, B, C1~C3)과 종목·보유·비용·평가 조건을 고릅니다">매매전략...</button>
+                  title="규칙(A0~A5, B, C1~C3)과 종목·보유·비용·평가 조건을 고릅니다">매매전략…</button>
           <span className="spacer" />
           <button className="toolbar-btn" disabled={!running} onClick={() => void stop()}>중지</button>
           <button className="toolbar-btn primary" disabled={!!Object.keys(errors).length || running || busy}
                   title={`${Object.keys(errors).length ? `${Object.values(errors).join(" · ")}\n\n` : ""}trend_following.md ${meta.spec_version} 기준 연구용 백테스트: 선택한 변형을 BM1–BM4와 비용 시나리오로 비교합니다.`}
-                  onClick={() => void run()}>백테스트</button>
+                  onClick={() => void askRun()}>백테스트</button>
         </div>
         <div className="status-line">
           <span className={`status-summary ${summaryRole}`} title={summary}>{summary}</span>
@@ -475,8 +495,8 @@ export default function StrategyPage({ notices, onLoginRequired }: {
         <span className="basis" title={basis}>{basis}</span>
         {pending && <span className="warn" title="실행 설정이 표시 중인 결과와 다릅니다">다음 실행에 적용</span>}
         <button className="toolbar-btn" disabled={!result || running} onClick={() => void reset()}
-                title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">초기화</button>
-        <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일로 내려받습니다">리포트 저장</button>
+                title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">결과 지우기</button>
+        <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일(.md)로 내려받습니다">리포트 내려받기</button>
       </div>
 
       <div className="selector-row" style={{ visibility: rows.length ? "visible" : "hidden" }}>
@@ -561,6 +581,20 @@ export default function StrategyPage({ notices, onLoginRequired }: {
         연구·백테스트용이며 투자 권유가 아닙니다. 현재 구성 종목(생존 편향)과 trend_following.md 4-1의 비용 가정을 쓰며, 주문은 내지 않습니다.
       </div>
 
+      {confirm && (() => {
+        const t = holdoutConfirmLines(form, meta.dev_end, confirm.history, confirm.error);
+        return (
+          <Modal title="홀드아웃 포함 실행" className="holdout-confirm" onClose={() => setConfirm(null)} footer={<>
+            <button onClick={() => setConfirm(null)}>취소</button>
+            <button className="warn" disabled={confirm.loading || running || busy} onClick={() => void run(true)}>
+              홀드아웃 포함 실행</button>
+          </>}>
+            <div>{t.what}</div>
+            {t.rule.map((line) => <div key={line} className="muted">{line}</div>)}
+            <div className={t.pastWarn ? "warn" : "muted"}>{confirm.loading ? "이전 실행 기록을 읽는 중..." : t.past}</div>
+          </Modal>
+        );
+      })()}
       {dialog && (
         <ConditionsDialog meta={meta} value={form.conditions} onClose={() => setDialog(false)} onLoginRequired={onLoginRequired}
                           onApply={(c) => { setForm({ ...form, conditions: c }); setDialog(false); }} />

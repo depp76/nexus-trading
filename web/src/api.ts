@@ -128,7 +128,10 @@ export interface StockChart {
   side: Record<string, unknown>[];
   overlays: ChartLine[];
   buys: ChartBuy[];
+  /** The sold lots' buy and sell points (docs/ui.md 8.194); missing from an older server. */
+  sold?: ChartTrade[];
 }
+export interface ChartTrade { side: "buy" | "sell"; date: string; price: number; qty: number }
 
 /** A range condition's bounds, as typed: [min | null, max | null] (ui/universe_views.py). */
 export type Bounds = [number | null, number | null];
