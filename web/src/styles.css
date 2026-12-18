@@ -143,7 +143,9 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 /* One width a button group, its widest label's with room (user direction 2026-12-18, docs/ui.md 8.183): the MA
    chart's 차트 / 기업 정보 / 전략 점검 like the 주간 등락 window's markets and ETF 제외; the chart's periods; the
    기업 정보 cards' 분기 / 연간 and 제품별 / 부문별. */
-.chart-pages .seg, .wm-head .seg { width: 84px; padding: 0 6px; text-align: center; }
+.chart-pages .seg { width: 84px; padding: 0 6px; text-align: center; }
+/* The 주간 등락 window's markets and ETF 제외: one width that holds "NASDAQ 100" in semibold (docs/ui.md 8.196). */
+.wm-head .seg { width: 100px; padding: 0 6px; text-align: center; white-space: nowrap; }
 .chart-tools .seg { width: 52px; padding: 0; text-align: center; }
 .fin-head .seg { width: 56px; padding: 0; text-align: center; }
 .chart-canvas { flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 4px; }
