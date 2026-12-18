@@ -200,6 +200,85 @@ class TestDailyBackup(unittest.TestCase):
         self.assertEqual(_archive(), [f"auto_202612{day:02d}_043000" for day in range(4, 11)])
 
 
+def _make_dart_db(rows=50):
+    """A small dart.db at the test's path, with something in it."""
+    import paths
+    con = sqlite3.connect(paths.DART_DB_FILE)
+    try:
+        con.execute("CREATE TABLE fin_std (code TEXT, v REAL)")
+        con.executemany("INSERT INTO fin_std VALUES (?, ?)", [(f"{i:06d}", i * 1.5) for i in range(rows)])
+        con.commit()
+    finally:
+        con.close()
+
+
+class TestDartBackup(unittest.TestCase):
+    """The weekly compressed dart.db copy (user decision 2026-12-18)."""
+
+    def test_no_dart_db_is_neither_due_nor_written(self):
+        now = _dt.datetime(2026, 12, 20, 4, 30)
+        self.assertFalse(backup.dart_backup_due(now))
+        self.assertIsNone(backup.run_dart_backup(now))
+        self.assertEqual(_archive(), [])
+
+    def test_writes_a_gzip_that_opens_as_the_same_database(self):
+        import gzip
+        _make_dart_db()
+        dest = backup.run_dart_backup(_dt.datetime(2026, 12, 20, 4, 30, 1))
+        self.assertEqual(_archive(), ["dart_20261220_043001.db.gz"])     # no .tmp_dart_ file left
+        restored = os.path.join(os.path.dirname(backup.ARCHIVE_DIR), "restored.db")
+        with gzip.open(dest, "rb") as fin, open(restored, "wb") as fout:
+            fout.write(fin.read())
+        con = sqlite3.connect(restored)
+        try:
+            self.assertEqual(con.execute("SELECT COUNT(*), SUM(v) FROM fin_std").fetchone(),
+                             (50, sum(i * 1.5 for i in range(50))))
+        finally:
+            con.close()
+
+    def test_due_once_a_week(self):
+        _make_dart_db()
+        first = _dt.datetime(2026, 12, 20, 4, 30, 3)
+        self.assertTrue(backup.dart_backup_due(first))                  # none yet
+        backup.run_dart_backup(first)
+        self.assertFalse(backup.dart_backup_due(first + _dt.timedelta(days=6)))
+        # the 04:30 tick a week later is due though the last one ran seconds after its 04:30
+        self.assertTrue(backup.dart_backup_due(_dt.datetime(2026, 12, 27, 4, 30)))
+
+    def test_keeps_the_newest_four_and_never_touches_the_daily_folders(self):
+        _prepare()
+        backup.run_backup(_dt.datetime(2026, 12, 1, 4, 30))
+        _make_dart_db(rows=3)
+        for week in range(6):
+            backup.run_dart_backup(_dt.datetime(2026, 11, 1, 4, 30) + _dt.timedelta(weeks=week))
+        with open(os.path.join(backup.ARCHIVE_DIR, ".tmp_dart_20261101_000000.db"), "wb") as f:
+            f.write(b"torn")                                             # a run that was killed
+        backup.prune_dart_backups()
+        self.assertEqual(_archive(), ["auto_20261201_043000", "dart_20261115_043000.db.gz",
+                                      "dart_20261122_043000.db.gz", "dart_20261129_043000.db.gz",
+                                      "dart_20261206_043000.db.gz"])
+
+    def test_daily_run_asks_for_it_and_a_dart_failure_keeps_the_daily_result(self):
+        calls = []
+
+        def broken(now):
+            calls.append(now)
+            raise sqlite3.DatabaseError("disk image is malformed")
+
+        sched = backup.DailyBackup(backup=lambda now, keep: "daily", dart_backup=broken, dart_due=lambda now: True)
+        now = _dt.datetime(2026, 12, 20, 4, 30)
+        with self.assertLogs("services.backup", level="WARNING"):
+            self.assertEqual(sched.run(now), "daily")
+        self.assertEqual(calls, [now])
+
+    def test_daily_run_skips_it_when_not_due(self):
+        calls = []
+        sched = backup.DailyBackup(backup=lambda now, keep: "daily", dart_backup=calls.append,
+                                   dart_due=lambda now: False)
+        self.assertEqual(sched.run(_dt.datetime(2026, 12, 21, 4, 30)), "daily")
+        self.assertEqual(calls, [])
+
+
 class _Blocking(backup.DailyBackup):
     """A schedule whose backup waits until the test lets it go."""
     def __init__(self):
