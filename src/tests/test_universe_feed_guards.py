@@ -109,11 +109,11 @@ class TestLivePrices(unittest.TestCase):
 class TestSingleAdd(unittest.TestCase):
     def _add(self, bars, info):
         with patch.object(market, "get_usd_krw_rate", return_value=1000.0), \
-                patch.object(market, "get_historical_data", return_value=bars), \
+                patch.object(market, "get_valuation_history", return_value=bars), \
                 patch("data.indicators.get_historical_data", return_value=bars), \
                 patch.object(market, "_yf_name_and_marcap", return_value=("X", 1e9, info)), \
                 patch.object(market, "quote_current_year_eps", return_value={}), \
-                patch("data.collectors.yahoo.fetch_naver_us_bps_batch", return_value={}):
+                patch("data.collectors.yahoo.fetch_naver_us_bps_batch", return_value={}), patch.object(market, "attach_betas", side_effect=lambda rows, m: rows):
             return market.fetch_single_stock("NASDAQ 100", "X")
 
     def test_the_live_quote_alone_is_enough(self):

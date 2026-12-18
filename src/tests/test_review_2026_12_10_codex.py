@@ -83,7 +83,7 @@ class TestKrRows(_Clock):
 class TestListedMarket(unittest.TestCase):
     def _single(self, listed, requested):
         listing = pd.DataFrame([{"Code": "247540", "Name": "X", "Market": listed, "Marcap": 1e12}])
-        with patch.object(market, "get_stock_listing", return_value=listing), \
+        with patch.object(market, "get_stock_listing", return_value=listing), patch.object(market, "attach_betas", side_effect=lambda rows, m: rows), \
                 patch.object(market, "_build_kr_stock_res", side_effect=lambda c, n, m, cap: {"ticker": c, "market": m}):
             return market.fetch_single_stock(requested, "247540")[0]["market"]
 
@@ -98,7 +98,7 @@ class TestListedMarket(unittest.TestCase):
     def test_an_etf_keeps_the_request(self):
         empty = pd.DataFrame(columns=["Code", "Name", "Market", "NameNorm"])
         etf = pd.DataFrame([{"Symbol": "371160", "Name": "E", "NameNorm": "E"}])
-        with patch.object(market, "get_stock_listing", return_value=empty), \
+        with patch.object(market, "get_stock_listing", return_value=empty), patch.object(market, "attach_betas", side_effect=lambda rows, m: rows), \
                 patch.object(market, "_get_listing_with_norm", side_effect=lambda k: etf if k == "ETF/KR" else empty), \
                 patch.object(market, "_build_kr_stock_res", side_effect=lambda c, n, m, cap: {"ticker": c, "market": m}):
             self.assertEqual(market.fetch_single_stock("KOSPI", "371160")[0]["market"], "KOSPI")

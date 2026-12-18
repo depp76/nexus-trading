@@ -146,6 +146,26 @@ class Hub:
         await asyncio.gather(*(self._send(ws, message) for ws in list(self.sockets)))
 
 
+def _web_files(static_dir: str):
+    """web/dist with cache rules (2026-12-18): index.html is asked again every time
+    (`no-cache`, answered 304 when unchanged), so a deploy reaches every browser at its next
+    load -- without a Cache-Control header the browser guessed a lifetime from Last-Modified
+    and kept the old page, which named chunks the deploy had removed. Vite's `assets/` files
+    carry their content hash in their name and are kept a year."""
+    from fastapi.staticfiles import StaticFiles
+
+    class WebFiles(StaticFiles):
+        def file_response(self, full_path, stat_result, scope, status_code=200):
+            response = super().file_response(full_path, stat_result, scope, status_code)
+            name = os.path.basename(str(full_path))
+            if os.path.basename(os.path.dirname(str(full_path))) == "assets" and name != "index.html":
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.headers["Cache-Control"] = "no-cache"
+            return response
+    return WebFiles(directory=static_dir, html=True)
+
+
 def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                start_loop: bool = True, static_dir: str | None = None,
                secure_cookie: bool | None = None, backup: DailyBackup | None = None,
@@ -335,6 +355,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     app.state.history = history
     app.state.strategy = strategy
     app.state.dart = dart
+    app.state.signals = signals
     app.state.hub = hub
     app.state.run_and_announce = run_and_announce
     app.state.announce = announce
@@ -483,7 +504,6 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     routes_universe.register(app, deps, signals, hub.broadcast)
 
     if static_dir and os.path.isdir(static_dir):
-        from fastapi.staticfiles import StaticFiles
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")
+        app.mount("/", _web_files(static_dir), name="web")
 
     return app

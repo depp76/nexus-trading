@@ -139,7 +139,7 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
             raise HTTPException(status_code=400, detail=str(e)) from e
         if started == "busy":
             raise HTTPException(status_code=409, detail="다른 전략 신호를 계산하는 중입니다")
-        if started == "started" and signals.notice()["running"] == body.variant:
+        if started == "started":
             await deps.announce()
             deps.background(lambda: signals.run(body.variant))
             asyncio.ensure_future(watch_progress())

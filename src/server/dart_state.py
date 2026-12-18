@@ -45,6 +45,7 @@ class DartState:
         self._info: dict = {}
         self._progress: tuple | None = None
         self._running = False
+        self._last_force = False         # the last run was forced (next_run keeps it across a skip)
         self.last_out: dict | None = None
 
     # ---- what the page reads ---------------------------------------------------------------
@@ -69,6 +70,11 @@ class DartState:
         if self._cancel.is_set():
             return {"status": "failed", "error": "cancelled", "result": None, "info": None}
         self._idle.clear()
+        # The line before this run: a run skipped for another collector's lock keeps it, not the
+        # "수집 중" on_started put up meanwhile (gemini.md 2026-12-18 P1).
+        with self._lock:
+            before = self._view.get("text", "")
+            self._last_force = force
         try:
             codes = self._universe_codes()
             out = self._run(at_start, force, cancel=self._cancel, on_started=self._on_started,
@@ -80,7 +86,7 @@ class DartState:
             self._idle.set()
         with self._lock:
             self.last_out = out
-            self._set_view(svc.done_view(out, self._view.get("text", "")))
+            self._set_view(svc.done_view(out, before))
         status = out.get("status")
         if status not in ("not_due",):
             logger.info("DART auto sync: %s%s", status, f" ({out.get('error')})" if out.get("error") else "")
@@ -100,7 +106,7 @@ class DartState:
 
     def next_run(self) -> tuple[float, bool, bool]:
         """(seconds, at_start, force) for the run after the last one."""
-        return svc.next_run(self.last_out or {})
+        return svc.next_run(self.last_out or {}, forced=self._last_force)
 
     # ---- shutdown ----------------------------------------------------------------------
 

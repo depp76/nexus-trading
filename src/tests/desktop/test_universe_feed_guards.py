@@ -30,7 +30,8 @@ class TestLivePrices(unittest.TestCase):
                 patch("data_fetcher.fetch_us_quotes", return_value=us or {}), \
                 patch("data_fetcher.attach_market_pulse"), patch("data_fetcher.refresh_close_only_rows"), \
                 patch("data_fetcher.session_settled", return_value=False), \
-                patch("data_fetcher.fetch_historical_changes", return_value={"1d": 1.0}):
+                patch("data_fetcher.fetch_historical_changes", return_value={"1d": 1.0}), \
+                patch("data_fetcher.get_valuation_history", return_value=None):
             t.run()
         self.assertEqual(failed, [])
         return {r["ticker"]: r for r in done[0]}

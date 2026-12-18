@@ -1,9 +1,11 @@
 """tests/test_app_settings.py — app_settings.json (roadmap 4-1 step 1, 2026-12-17): the
 UI language and Trading History's 예수금 in a Qt-free JSON file in the data folder, and
 the one-time copy of the old QSettings values (qsettings_migration)."""
-import ast
 import json
 import os
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +16,7 @@ import app_settings
 import i18n
 import paths
 import qsettings_migration
+from tests.subprocess_isolation import child_env
 
 SRC = Path(__file__).resolve().parents[2]
 
@@ -39,17 +42,15 @@ class _Settings:
         self.writes += 1
 
 
-class TestLanguage(unittest.TestCase):
-    def tearDown(self):
-        i18n.set_language("ko")
-
-
-    def test_i18n_and_the_store_import_no_qt(self):
-        for name in ("i18n.py", "app_settings.py"):
-            tree = ast.parse((SRC / name).read_text(encoding="utf-8"))
-            mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | \
-                   {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-            self.assertEqual({m for m in mods if m.split(".")[0] in ("PyQt6", "ui", "data", "threads")}, set(), name)
+class TestMigrationModule(unittest.TestCase):
+    def test_importing_it_loads_no_qt(self):
+        """The half of the kept language test that names qsettings_migration (codex.md 2026-12-18 P1):
+        it asks QSettings only when called."""
+        code = "import sys, qsettings_migration; print(sorted({m.split('.')[0] for m in sys.modules} & {'PyQt6', 'ui', 'threads'}))"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=child_env(tmp),
+                                 capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip().splitlines()[-1], "[]")
 
 
 class TestMigration(unittest.TestCase):

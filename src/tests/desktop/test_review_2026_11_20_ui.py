@@ -113,7 +113,8 @@ class TestThreadsAlwaysEmit(unittest.TestCase):
         from threads.chart_threads import StockMaThread
         t, got = StockMaThread("005930", "Samsung", "KOSPI", "pct"), []
         t.finished.connect(lambda *a: got.append(a))
-        with patch("services.chart.fetch_stock_ma_multi", side_effect=ValueError("boom")):
+        with patch("services.chart.fetch_stock_ma_multi", side_effect=ValueError("boom")), \
+                patch("data_fetcher.fetch_investor_trend", return_value=[]):     # the panel, fetched beside it
             t.run()
         self.assertEqual(got, [("005930", "Samsung", None, "boom", [], "KOSPI", "pct", [], [])])
 

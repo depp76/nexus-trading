@@ -230,6 +230,19 @@ class TestAutoSync(unittest.TestCase):
         self.assertEqual(s.label.text(), "DART 대기")
         self.assertTrue(_pump(lambda: _FakeThread.runs == [True]))
 
+    def test_a_forced_run_skipped_for_the_lock_retries_forced(self):
+        """codex.md 2026-12-18 P1: the retry met the daily rule and left the backlog to the next evening."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        s = DartAutoSync(thread_factory=_FakeThread, start_delay_ms=10, check_interval_ms=60_000, retry_ms=50)
+        for forced in (True, False):
+            s.thread = SimpleNamespace(force=forced, isRunning=lambda: False)
+            s._on_done({"status": "skipped", "info": {}})
+            s._retry_timer.stop()
+            with patch.object(s, "_start") as start:
+                s._on_retry()
+            start.assert_called_once_with(at_start=True, force=forced)
+
     def test_disabled_never_runs(self):
         s, _ = self._sync(enabled=False)
         s.arm(universe_ready=True)

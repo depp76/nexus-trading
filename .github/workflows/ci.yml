@@ -56,6 +56,9 @@ jobs:
           sed 's/^-r requirements.txt$/-r requirements-noqt.txt/' requirements-dev.txt > requirements-dev-noqt.txt
           python -m pip install -r requirements-dev-noqt.txt
           python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('PyQt6') is not None)"
+      # Ruff here too, so the job keeps it when it is the only Python one (gemini.md 2026-12-18 P2).
+      - name: Ruff
+        run: ruff check src
       - name: Pytest
         run: python -m pytest src/tests -q
 

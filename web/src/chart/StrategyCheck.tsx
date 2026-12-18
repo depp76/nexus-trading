@@ -23,7 +23,8 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
   const [view, setView] = useState<StrategyCheckView | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [asked, setAsked] = useState("");          // the variant whose universe run this page started
+  const [asked, setAsked] = useState("");          // the variant whose universe run this page asked for
+  const [again, setAgain] = useState(0);           // ask again (a run that was already there: no notice comes)
   const seq = useRef(0);
 
   // A universe run that ended (the notice's version moves): ask again while one was needed.
@@ -50,14 +51,17 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
       },
     );
     // signalsVersion counts only while a universe run is needed (a finished run answers it).
-  }, [ticker, market, name, variant, waitingRun ? signalsVersion : 0, onLoginRequired]);
+  }, [ticker, market, name, variant, waitingRun ? signalsVersion : 0, again, onLoginRequired]);
 
   const compute = async () => {
     if (!view) return;
     setAsked(view.variant);
     try {
-      await api.runSignals(view.variant);
+      const got = await api.runSignals(view.variant);
       setError("");
+      // Another browser's run ended just now: no "signals" notice will follow, so ask at once
+      // (gemini.md 2026-12-18 P1).
+      if (got.status === "cached") setAgain((n) => n + 1);
     } catch (e) {
       if (e instanceof LoginRequired) { onLoginRequired(); return; }
       setAsked("");
@@ -70,7 +74,8 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
   }
   if (!view.variants.length) return <div className="fin-message">이 종목의 시장에 맞는 매매전략이 없습니다.</div>;
   const check = view.check;
-  const computing = asked === view.variant && running === view.variant;
+  // Whoever started it (this page, the Universe, another browser): the run of this variant is shown.
+  const computing = running === view.variant;
   const runError = asked === view.variant && !running && signals?.error ? String(signals.error) : "";
 
   return (
@@ -92,7 +97,7 @@ export default function StrategyCheck({ ticker, market, name, variant: first, si
               : "이 매매전략은 유니버스 전체 순위가 필요합니다. Trading Universe의 전략 신호 계산 결과를 씁니다."}
           </span>
           <span className="spacer" />
-          <button onClick={() => void compute()} disabled={computing || (!!running && running !== view.variant)}
+          <button onClick={() => void compute()} disabled={!!running}
                   title={`Trading Universe의 ${view.markets} 종목 전체로 계산합니다`}>계산</button>
         </div>
       )}

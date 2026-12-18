@@ -147,6 +147,11 @@ class _TmpMixin:
         self.cache = os.path.join(self.dir, "cache")
         self.lock = os.path.join(self.cache, "sync.lock")
         self.fake = FakeDart()
+        # The stocks after the priority list are ordered by the KRX market-cap file, a download
+        # (codex.md 2026-12-18 P0): none here unless a test gives one (a test's own patch wins).
+        caps = mock.patch("data.dart.sync.market_cap_priority", return_value=[])
+        caps.start()
+        self.addCleanup(caps.stop)
 
     def factory(self, **kw):
         def make(conn, key, run_id):

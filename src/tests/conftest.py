@@ -178,3 +178,52 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # network that is there; tests of it pass their own resolver.
     from services import network
     monkeypatch.setattr(network, "_resolve", lambda host, port: [("fake",)])
+
+
+# ---- no network (TESTING.md 4) ------------------------------------------------------------
+# Every host name lookup outside the machine fails the test (code review/codex.md 2026-12-18 P0:
+# eighteen tests reached Naver, Yahoo and GitHub and still passed when the lookup was refused, so
+# nothing noticed). The lookup raises, as an offline machine's would, and the test fails at its
+# teardown naming the hosts, whatever the code under test did with the error.
+import socket as _socket  # noqa: E402
+
+_SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_LOCAL_HOSTS = {None, "", "localhost", "127.0.0.1", "::1", "0.0.0.0", "testserver", "test"}
+_real_getaddrinfo = _socket.getaddrinfo
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    asked: list[str] = []
+
+    def refuse(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name in _LOCAL_HOSTS:
+            return _real_getaddrinfo(host, *args, **kwargs)
+        import traceback
+        here = [f for f in traceback.extract_stack()[:-1] if "site-packages" not in f.filename
+                and os.sep + "tests" + os.sep not in f.filename]
+        where = " <- ".join(f"{os.path.relpath(f.filename, _SRC_DIR)}:{f.lineno}" for f in reversed(here[-3:]))
+        asked.append(f"{name} from {where or '?'}")
+        raise _socket.gaierror(_socket.EAI_NONAME, f"network blocked in tests: {name}")
+    monkeypatch.setattr(_socket, "getaddrinfo", refuse)
+    # yfinance sends through curl_cffi, which looks the name up in C, past the socket module.
+    try:
+        from curl_cffi.requests import Session as _CurlSession
+        from curl_cffi.requests.exceptions import ConnectionError as _CurlConnectionError
+    except ImportError:
+        _CurlSession = None
+    if _CurlSession is not None:
+        def curl_refuse(self, method, url, *args, **kwargs):
+            from urllib.parse import urlsplit
+            try:
+                refuse(urlsplit(str(url)).hostname)
+            except _socket.gaierror as e:
+                raise _CurlConnectionError(str(e)) from e
+            return _real_curl_request(self, method, url, *args, **kwargs)
+        _real_curl_request = _CurlSession.request
+        monkeypatch.setattr(_CurlSession, "request", curl_refuse)
+    yield asked
+    if asked:
+        pytest.fail(f"the test tried the network: {sorted(set(asked))} (TESTING.md 4: patch the source)",
+                    pytrace=False)

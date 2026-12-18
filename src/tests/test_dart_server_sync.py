@@ -82,6 +82,11 @@ class TestNextRun(unittest.TestCase):
     def test_after_a_skip_look_again_in_five_minutes(self):
         self.assertEqual(svc.next_run({"status": "skipped"}), (300.0, True, False))
 
+    def test_a_forced_run_skipped_for_the_lock_stays_forced(self):
+        """codex.md 2026-12-18 P1: 19:01 done, 19:02 the backlog run meets another collector's lock;
+        the 19:07 retry must not meet the daily rule (tonight's run done) and wait for tomorrow."""
+        self.assertEqual(svc.next_run({"status": "skipped"}, forced=True), (300.0, True, True))
+
     def test_spent_limit_waits_for_a_minute_past_midnight(self):
         for out in ({"status": "limit"},
                     {"status": "partial", "result": _result("partial", stop_reason="daily_limit")},
@@ -180,6 +185,21 @@ class TestDartState(unittest.TestCase):
         self.assertGreater(notice["version"], before)
         self.assertEqual((notice["type"], notice["text"], notice["running"]), ("dart", "DART 12-18 19:00", False))
         self.assertEqual(state.next_run(), (60.0, False, True))
+
+    def test_a_skip_keeps_the_line_shown_before_the_run(self):
+        """gemini.md 2026-12-18 P1: on_started put up "수집 중" and the skip kept that for 5 minutes."""
+        outs = [{"status": "done", "result": _result(filings_added=1), "info": _info(last_run="2026-12-18T19:05:00")},
+                {"status": "skipped"}]
+
+        def run(at_start, force, *, cancel, on_started, on_progress, universe_codes):
+            on_started(_info())
+            return outs.pop(0)
+        state = DartState(enabled=True, run=run)
+        state.run(True)
+        self.assertEqual(state.notice()["text"], "DART 12-18 19:05")
+        state.run(False, True)
+        self.assertEqual((state.notice()["text"], state.notice()["running"]), ("DART 12-18 19:05", False))
+        self.assertEqual(state.next_run(), (300.0, True, True))            # still forced
 
     def test_stop_cancels_the_run_and_no_other_starts(self):
         entered, seen = threading.Event(), []

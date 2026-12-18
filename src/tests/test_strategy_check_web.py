@@ -107,3 +107,29 @@ class TestRoute(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWebFilesCacheRules(unittest.TestCase):
+    """The page is asked again on every load (a deploy reaches the browser); hashed assets are kept."""
+
+    def test_index_no_cache_assets_immutable(self):
+        import os
+        import tempfile
+
+        from server.app import create_app
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "assets"))
+            for name, text in (("index.html", "<html>page</html>"), ("assets/index-abc123.js", "x"),
+                               ("favicon.svg", "<svg/>")):
+                with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            app = create_app(UniverseState(("KOSPI",)), Auth(password="pw", secret="s"), start_loop=False,
+                             static_dir=tmp)
+            client = TestClient(app)
+            for path in ("/", "/index.html", "/favicon.svg"):
+                got = client.get(path)
+                self.assertEqual((got.status_code, got.headers["cache-control"]), (200, "no-cache"), path)
+            got = client.get("/assets/index-abc123.js")
+            self.assertEqual(got.headers["cache-control"], "public, max-age=31536000, immutable")
+            again = client.get("/", headers={"if-none-match": client.get("/").headers["etag"]})
+            self.assertEqual(again.status_code, 304)

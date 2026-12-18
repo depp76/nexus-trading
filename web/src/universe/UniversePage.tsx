@@ -155,7 +155,7 @@ export default function UniversePage(props: {
     try {
       const got = await api.runSignals(vid);
       if (got.status === "busy") { setPinned(null); setError("다른 전략 신호를 계산하는 중입니다"); }
-      else if (got.status === "started") setMessage(`${vid} 전략 신호 계산 중...`);
+      else if (got.status === "started" || got.status === "running") setMessage(`${vid} 전략 신호 계산 중...`);
     } catch (e) {
       setPinned(null);
       fail(e, "전략 신호 계산 실패");

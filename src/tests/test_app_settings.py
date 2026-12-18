@@ -77,6 +77,17 @@ class TestStore(unittest.TestCase):
         self.assertEqual(_file(), {"ui/language": "en"})
 
 
+class TestLayer(unittest.TestCase):
+    def test_i18n_and_the_store_import_no_qt(self):
+        """Back from tests/desktop (gemini.md 2026-12-18 P1): a layer rule of kept code."""
+        import ast
+        for name in ("i18n.py", "app_settings.py"):
+            tree = ast.parse((SRC / name).read_text(encoding="utf-8"))
+            mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | \
+                   {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+            self.assertEqual({m for m in mods if m.split(".")[0] in ("PyQt6", "ui", "data", "threads")}, set(), name)
+
+
 class TestLanguage(unittest.TestCase):
     def tearDown(self):
         i18n.set_language("ko")
@@ -96,7 +107,7 @@ class TestLanguage(unittest.TestCase):
 
     def test_loading_the_language_loads_no_qt(self):
         """What the server needs: load_language() before any ui import, without PyQt."""
-        code = ("import sys, i18n, qsettings_migration; i18n.save_language('en'); print(i18n.load_language()); "
+        code = ("import sys, i18n; i18n.save_language('en'); print(i18n.load_language()); "
                 "print(sorted({m.split('.')[0] for m in sys.modules} & {'PyQt6', 'ui', 'threads'}))")
         with tempfile.TemporaryDirectory() as tmp:
             env = child_env(tmp)

@@ -134,11 +134,15 @@ def got_something(out: dict) -> bool:
     return bool(res.filings_added or res.periods_fetched or res.segments_done)
 
 
-def next_run(out: dict, now: _dt.datetime | None = None) -> tuple[float, bool, bool]:
+def next_run(out: dict, now: _dt.datetime | None = None, forced: bool = False) -> tuple[float, bool, bool]:
     """(seconds to wait, at_start, force) for the run after `out` (DartAutoSync._on_done
-    and its timers)."""
+    and its timers). `forced`: `out` was a forced run (a backlog carried on); a lock
+    collision keeps it forced, or the retry would meet the daily rule -- tonight's run
+    already done -- and leave the backlog to the next evening (codex.md 2026-12-18 P1;
+    the desktop's DartAutoSync had the same gap). The limit and a cancel are checked by
+    the retried run itself."""
     if out.get("status") == "skipped":
-        return float(RETRY_AFTER_SKIP_S), True, False
+        return float(RETRY_AFTER_SKIP_S), True, forced
     if limit_reached(out):
         return seconds_until_limit_reset(now), False, True
     if got_something(out):

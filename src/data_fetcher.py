@@ -71,13 +71,40 @@ from data.fx import (
 # DART financial statements for the MA chart's 재무 tab (read-only, dart.db).
 from data.dart.query import company_financials
 # DART auto collection, run by the web server (services/dart_sync.py, desktop removal stage A).
-from data.dart.sync import DAILY_LIMIT as DART_DAILY_LIMIT
-from data.dart.sync import collection_status as dart_collection_status
-from data.dart.sync import ensure_schema as ensure_dart_schema
-from data.dart.sync import is_due as dart_is_due
-from data.dart.sync import is_initial_load as dart_is_initial_load
-from data.dart.sync import kst_now
-from data.dart.sync import run_sync as run_dart_sync
+# The collector (data.dart.sync: migrations, the segment readers) is imported at the first
+# call, not with this facade (code review/gemini.md 2026-12-18 P1; readonly.py keeps the
+# readers' query path free of it the same way).
+from data.dart.client import DAILY_LIMIT as DART_DAILY_LIMIT
+
+
+def run_dart_sync(*args, **kwargs):
+    from data.dart.sync import run_sync
+    return run_sync(*args, **kwargs)
+
+
+def dart_collection_status(*args, **kwargs):
+    from data.dart.sync import collection_status
+    return collection_status(*args, **kwargs)
+
+
+def ensure_dart_schema(*args, **kwargs):
+    from data.dart.sync import ensure_schema
+    return ensure_schema(*args, **kwargs)
+
+
+def dart_is_due(*args, **kwargs):
+    from data.dart.sync import is_due
+    return is_due(*args, **kwargs)
+
+
+def dart_is_initial_load(*args, **kwargs):
+    from data.dart.sync import is_initial_load
+    return is_initial_load(*args, **kwargs)
+
+
+def kst_now():
+    from data.dart.sync import kst_now as now
+    return now()
 from data.market import (
     INDEX_TICKERS,
     MARKET_INDEX_MARKETS,

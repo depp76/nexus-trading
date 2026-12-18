@@ -163,7 +163,7 @@ export const api = {
   strategyCheck: (ticker: string, market: string, name: string, variant: string) =>
     call<StrategyCheckView>(`/api/universe/check?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`
       + `&name=${encodeURIComponent(name)}&variant=${encodeURIComponent(variant)}`),
-  runSignals: (variant: string) => send<{ status: "started" | "cached" | "busy" }>("/api/universe/signals", { variant }),
+  runSignals: (variant: string) => send<{ status: "started" | "running" | "cached" | "busy" }>("/api/universe/signals", { variant }),
   atrChart: (ticker: string, period: number) =>
     call<{ ticker: string; data: AtrHistory | null; error: string }>(
       `/api/atr-chart?ticker=${encodeURIComponent(ticker)}&period=${period}`),

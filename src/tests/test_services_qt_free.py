@@ -25,7 +25,17 @@ def _imported_modules(path: Path) -> set[str]:
     return out
 
 
+FORBIDDEN = ("PyQt6", "matplotlib", "ui", "threads")
+
+
 class TestServicesLayer(unittest.TestCase):
+    def test_no_module_imports_qt_or_a_screen(self):
+        """Back from tests/desktop (gemini.md 2026-12-18 P1): a layer rule of kept code."""
+        files = list((SRC / "services").glob("*.py"))
+        self.assertTrue(files)
+        bad = {f"{p.name}: {m}" for p in files for m in _imported_modules(p)
+               if m.split(".")[0] in FORBIDDEN}
+        self.assertEqual(bad, set())
 
     def test_data_access_goes_through_data_fetcher(self):
         """As the thread modules (CLAUDE.md, gemini.md #1): no `data.*` import."""
@@ -35,8 +45,20 @@ class TestServicesLayer(unittest.TestCase):
 
     def test_importing_the_services_loads_no_qt(self):
         code = ("import sys, services.universe, services.chart, services.account, services.position_calc, "
-                "services.assets, services.asset_kpis, services.dashboard, services.history, services.strategy; "
+                "services.assets, services.asset_kpis, services.dashboard, services.history, services.strategy, "
+                "services.dart_sync, services.strategy_check; "
                 "print(sorted({m.split('.')[0] for m in sys.modules} & {'PyQt6', 'ui', 'threads'}))")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=child_env(tmp),
+                                 capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip().splitlines()[-1], "[]")
+
+    def test_the_dart_collector_loads_at_its_first_call(self):
+        """gemini.md 2026-12-18 P1: data_fetcher imported data.dart.sync (its migrations and the
+        segment readers) for every process; the collector is loaded when it runs."""
+        code = ("import sys, data_fetcher, services.dart_sync; "
+                "print(sorted(m for m in ('data.dart.sync', 'data.dart.migrations', 'data.dart.segments') "
+                "if m in sys.modules))")
         with tempfile.TemporaryDirectory() as tmp:
             out = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=child_env(tmp),
                                  capture_output=True, text=True, check=True)

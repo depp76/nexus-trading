@@ -87,8 +87,9 @@ class SignalsState:
             return hit[1] if hit and hit[0] == today else None
 
     def start(self, vid: str) -> str:
-        """"started", "cached" (today's run is there) or "busy" (another variant runs).
-        ValueError for an unknown variant."""
+        """"started" (the caller schedules run()), "running" (this variant is already being
+        computed: wait for its notice, schedule nothing -- codex.md 2026-12-18 P1), "cached"
+        (today's run is there) or "busy" (another variant runs). ValueError for an unknown variant."""
         if vid not in signal_api.variants():
             raise ValueError(f"unknown variant {vid}")
         with self._lock:
@@ -96,7 +97,7 @@ class SignalsState:
             if hit and hit[0] == self._clock().date():
                 return "cached"
             if self.running:
-                return "started" if self.running == vid else "busy"
+                return "running" if self.running == vid else "busy"
             self.running, self.progress, self.error = vid, "", ""
             self.version += 1
         return "started"

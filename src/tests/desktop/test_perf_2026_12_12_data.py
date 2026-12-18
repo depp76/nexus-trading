@@ -80,6 +80,7 @@ class TestLightweightTickAtOnce(unittest.TestCase):
             "fetch_historical_changes": lambda t, p, df_pd=None, mode="pct", quote_date=None: {"for": (t, p)},
             "refresh_close_only_rows": lambda rs: False,
             "attach_market_pulse": lambda rs: False,
+            "get_valuation_history": lambda ticker, start: None,     # the US row's closes (docs/ui.md 8.154)
         }
         defaults.update(patches)
         got = {}

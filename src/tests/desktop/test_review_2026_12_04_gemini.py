@@ -38,11 +38,6 @@ class TestLayers(unittest.TestCase):
                for m in _imported_modules(p) if m == "ui" or m.startswith("ui.")}
         self.assertEqual(bad, set())
 
-    def test_portfolio_imports_no_qt_and_no_screen(self):
-        for p in (SRC / "portfolio").glob("*.py"):
-            for m in _imported_modules(p):
-                self.assertFalse(m.split(".")[0] in ("PyQt6", "matplotlib", "ui", "threads"), f"{p.name}: {m}")
-
 
 class TestJsonStore(unittest.TestCase):
     def setUp(self):

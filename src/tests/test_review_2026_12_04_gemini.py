@@ -25,7 +25,11 @@ def _imported_modules(path: Path) -> set[str]:
 
 
 class TestLayers(unittest.TestCase):
-
+    def test_portfolio_imports_no_qt_and_no_screen(self):
+        """Back from tests/desktop (gemini.md 2026-12-18 P1): a layer rule of kept code."""
+        for p in (SRC / "portfolio").glob("*.py"):
+            for m in _imported_modules(p):
+                self.assertFalse(m.split(".")[0] in ("PyQt6", "matplotlib", "ui", "threads"), f"{p.name}: {m}")
 
     def test_portfolio_has_no_tr_at_import(self):
         """The language switch does not reload portfolio/: a tr() constant would
