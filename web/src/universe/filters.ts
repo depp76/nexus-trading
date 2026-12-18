@@ -1,5 +1,5 @@
 // The Trading Universe's row filters, ported from src/ui/universe_views.py (docs/ui.md 2.6, 8.9, 8.95):
-// the status filter (종목(전체) -> 종목(보유) -> 종목(관심)) and the 전략 신호 panel's range
+// the status filter (the 종목 menu: 전체 / 보유 / 관심, docs/ui.md 8.189) and the 전략 신호 panel's range
 // conditions. A row's value for a condition is what its cell shows (StockTable.row_values);
 // a row with no value never passes a condition on that column. Pure functions, tested in
 // filters.test.ts.
@@ -41,7 +41,8 @@ export const RANGE_FIELDS: RangeField[] = [
 const FIELD = new Map(RANGE_FIELDS.map((f) => [f.key, f]));
 
 /** The status filter's states: "" none, "On" 보유, "Tg" 관심 (UniverseTab._STATUS_FILTER_STATES). */
-export const STATUS_FILTERS: [string, string][] = [["", "종목(전체)"], ["On", "종목(보유)"], ["Tg", "종목(관심)"]];
+/** The 종목 menu's choices (docs/ui.md 8.189): the highlight status kept, and its label (the button: `종목: 전체 ▾`). */
+export const STATUS_FILTERS: [string, string][] = [["", "전체"], ["On", "보유"], ["Tg", "관심"]];
 
 function num(v: unknown): number | null {
   return v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v);

@@ -8,6 +8,8 @@ import { ApiError, call, errorText, LoginRequired, newRequestId, send, type Noti
 import { amountColor, fixed, namedColor, pctColor, signed } from "../numbers";
 import * as T from "../theme";
 import DataTable, { type Cell, type Column } from "../ui/DataTable";
+import { menuLabel } from "../ui/menu";
+import MenuButton from "../ui/MenuButton";
 import KpiStrip from "../ui/KpiStrip";
 import Modal from "../ui/Modal";
 import { noticeKey, useServerData } from "../useServerData";
@@ -308,14 +310,20 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
             {stockFilter} ✕
           </button>
         )}
-        <button className="toolbar-btn" onClick={() => setByMonth((v) => !v)}
-                title="매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행 (손익이 생긴 달은 Total Asset의 손익 분해)">
-          {byMonth ? "보기(매수월별)" : "보기(매수순)"}
-        </button>
-        <button className="toolbar-btn" onClick={() => setHideStale((v) => !v)}
-                title="시세(30일): 매도 후 30일이 지난 거래의 현재가 숨김 / 시세(전체): 모두 표시">
-          {hideStale ? "시세(30일)" : "시세(전체)"}
-        </button>
+        {/* One menu for the order and the sold lots' price (docs/ui.md 8.189; was 보기(…) and 시세(…)). */}
+        <MenuButton label={menuLabel("보기")} on={byMonth || !hideStale} ariaLabel="보기"
+                    title={"정렬 — 매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행"
+                           + " (손익이 생긴 달은 Total Asset의 손익 분해)\n매도 후 현재가 — 30일간: 매도 후 30일이 지난 거래는 현재가를 숨김 / 계속 표시"}
+                    groups={[
+                      { label: "정렬", items: [{ key: "buy", label: "매수순", checked: !byMonth },
+                                               { key: "month", label: "매수월별", checked: byMonth }] },
+                      { label: "매도 후 현재가", items: [{ key: "30d", label: "30일간", checked: hideStale },
+                                                        { key: "always", label: "계속 표시", checked: !hideStale }] },
+                    ]}
+                    onPick={(key) => {
+                      if (key === "buy" || key === "month") setByMonth(key === "month");
+                      else setHideStale(key === "30d");
+                    }} />
         <button className="toolbar-btn" disabled={busy || data.kis_busy} onClick={() => void kisQuery()}
                 title="KIS 계좌의 예수금·CMA 잔고와 새 체결 내역을 가져와 확인 후 반영합니다">KIS 조회</button>
         <button className="toolbar-btn primary" onClick={() => setAdding(true)}>거래 추가</button>

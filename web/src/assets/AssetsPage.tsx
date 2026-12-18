@@ -171,7 +171,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
         <button className={usd ? "toolbar-btn on" : "toolbar-btn"} onClick={() => setUsd((v) => !v)}
                 style={{ visibility: tab === "week" ? "visible" : "hidden" }} aria-hidden={tab !== "week"}
                 tabIndex={tab === "week" ? 0 : -1}
-                title="주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환.">
+                title={`주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환.\n누르면: ${usd ? "KRW" : "USD"}`}>
           구성 통화({usd ? "USD" : "KRW"})
         </button>
         <button className="toolbar-btn" onClick={onOpenLedger}>입출금 장부</button>

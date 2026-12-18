@@ -1,11 +1,13 @@
 // The Trading Universe tab (ported from the desktop's ui/universe_tab.py UniverseTab): the toolbar -- search | the
-// market toggles | the status filter, 전략 신호 (the strategy pin and the range conditions, docs/ui.md 8.95) and the
+// market toggles | the 종목 menu (전체 / 보유 / 관심, docs/ui.md 8.189), 전략 신호 (the strategy pin and the range conditions, docs/ui.md 8.95) and the
 // ATR period ····· 주간 등락, 종목 추가 (the primary action, right end; docs/ui.md 8.187) --, the table with
 // its right-click menu (docs/ui.md 1.8) and the footer with the heat legend. The rows, the market
 // toggles and the status are App's (the Dashboard reads them too); the rest is this page's.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe } from "../api";
 import { createGate } from "../requests";
+import { menuLabel } from "../ui/menu";
+import MenuButton from "../ui/MenuButton";
 import Modal from "../ui/Modal";
 import AddTickerDialog from "./AddTickerDialog";
 import ConditionsDialog from "./ConditionsDialog";
@@ -242,10 +244,10 @@ export default function UniversePage(props: {
           ))}
         </span>
         <span className="toolbar-sep" />
-        <button className={status ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={!!status} title="표시할 종목: 전체 → 보유 → 관심"
-                onClick={() => setStatusIdx((i) => (i + 1) % STATUS_FILTERS.length)}>
-          {STATUS_FILTERS[statusIdx][1]}
-        </button>
+        <MenuButton label={menuLabel(`종목: ${STATUS_FILTERS[statusIdx][1]}`)} on={!!status} ariaLabel="표시할 종목"
+                    title="표시할 종목: 전체 · 보유 · 관심 중 하나를 고릅니다"
+                    groups={[{ items: STATUS_FILTERS.map(([key, label]) => ({ key, label, checked: key === status })) }]}
+                    onPick={(key) => setStatusIdx(Math.max(0, STATUS_FILTERS.findIndex(([k]) => k === key)))} />
         <span className="signal-anchor">
           <button className={nSignals ? "toolbar-btn signal-btn on" : "toolbar-btn signal-btn"} title={signalTip}
                   onClick={() => setPanelOpen((o) => !o)}>
