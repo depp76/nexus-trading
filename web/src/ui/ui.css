@@ -99,6 +99,10 @@ button.link { background: none; border: none; padding: 0 4px; color: var(--accen
 .dialog-foot .lead { margin-right: auto; color: var(--muted); }
 /* Every dialog's buttons one width: the longest label (입출금 추가) with room (docs/ui.md 8.183). */
 .dialog-foot button { min-width: 90px; }
+/* The confirmation window (ui/ConfirmDialog.tsx, docs/ui.md 8.197): the focus rests on its text, not a button. */
+.confirm-dialog { min-width: 380px; max-width: min(640px, 96vw); }
+.confirm-body { display: flex; flex-direction: column; gap: 8px; outline: none; }
+.reclose-dialog .data-table-wrap { max-height: 50vh; }
 .form-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
 .form-grid label { text-align: right; color: var(--muted); }
 .form-grid input, .form-grid select { width: 100%; }

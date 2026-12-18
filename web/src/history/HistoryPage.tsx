@@ -15,7 +15,8 @@ import Modal from "../ui/Modal";
 import { noticeKey, useServerData } from "../useServerData";
 import { todayIso } from "../assets/EntryDialog";
 import { filterTrades, positionCells, stockFilterLabel, withMonthRows, type TableRow, type Trade, type Value } from "./rows";
-import "./history.css";
+import "./history.css";import ConfirmDialog from "../ui/ConfirmDialog";
+
 
 interface Kpi { key: string; label: string; text: string; color: string | null; tooltip: string }
 interface History {
@@ -165,22 +166,16 @@ function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
   const unanswered = useRef<{ fields: string; id: string } | null>(null);
   const set = (key: keyof typeof values) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setValues((v) => ({ ...v, [key]: e.target.value }));
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // The server's summary, asked before anything is saved, shown in the app's window (docs/ui.md 8.197) with the
+  // fields it was asked for: 저장 saves those, whatever was typed since.
+  const [check, setCheck] = useState<{ summary: string; values: typeof values } | null>(null);
+  const guard = async (work: () => Promise<void>) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
     try {
-      // The server checks the fields and looks the ticker up; nothing is saved without the confirmation.
-      const check = await send<{ summary: string }>("/api/history/trades", { ...values, confirm: false });
-      if (!window.confirm(check.summary)) return;
-      const fields = JSON.stringify(values);
-      if (unanswered.current?.fields !== fields) unanswered.current = { fields, id: newRequestId() };
-      await send("/api/history/trades", { ...values, confirm: true, request_id: unanswered.current.id });
-      unanswered.current = null;
-      onSaved(`거래 추가: ${values.ticker.toUpperCase()}`);
-      onClose();
+      await work();
     } catch (err) {
       if (err instanceof LoginRequired) onLoginRequired();
       else setError(err instanceof ApiError && err.status === 422 ? err.message : `거래를 저장하지 못했습니다 (${errorText(err)})`);
@@ -189,9 +184,33 @@ function AddTradeDialog({ markets, onClose, onLoginRequired, onSaved }: {
       setBusy(false);
     }
   };
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void guard(async () => {
+      // The server checks the fields and looks the ticker up; nothing is saved without the confirmation.
+      const got = await send<{ summary: string }>("/api/history/trades", { ...values, confirm: false });
+      setCheck({ summary: got.summary, values: { ...values } });
+    });
+  };
+  const save = (shown: typeof values) => {
+    setCheck(null);
+    void guard(async () => {
+      const fields = JSON.stringify(shown);
+      if (unanswered.current?.fields !== fields) unanswered.current = { fields, id: newRequestId() };
+      await send("/api/history/trades", { ...shown, confirm: true, request_id: unanswered.current.id });
+      unanswered.current = null;
+      onSaved(`거래 추가: ${shown.ticker.toUpperCase()}`);
+      onClose();
+    });
+  };
   const close = () => { if (!busyRef.current) onClose(); };
   return (
     <Modal title="거래 추가" onClose={close} className="entry-dialog">
+      {check && (
+        <ConfirmDialog title="거래 저장 확인" action="저장" onCancel={() => setCheck(null)} onConfirm={() => save(check.values)}>
+          <div className="pre-line">{check.summary}</div>
+        </ConfirmDialog>
+      )}
       <form onSubmit={submit} className="dialog-body">
         <div className="form-grid">
           <label>시장:</label>
@@ -236,6 +255,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const [kisError, setKisError] = useState("");
   const [note, setNote] = useState("");
   const [lastKis, setLastKis] = useState("");
+  const [kisFail, setKisFail] = useState("");     // the last KIS 체결 조회's error, until the next one
 
   const cols = useMemo(() => columns(hideStale), [hideStale]);
   const rows = useMemo((): TableRow[] => {
@@ -262,12 +282,13 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   };
 
   const kisQuery = () => guard(async () => {
+    setKisFail("");
     setNote("KIS에서 예수금·체결 내역 조회 중...");
     const out = await send<Preview>("/api/history/kis/preview");
     setLastKis(`${new Date().toTimeString().slice(0, 5)} ${out.status === "preview" ? "새 체결 미리보기" : out.message}`);
     setNote(out.status === "preview" ? "" : out.message + cashNote(out.cash_pending));
     if (out.status === "preview") { setKisError(""); setPreview(out); }
-    else if (out.status === "error") window.alert(out.message);
+    else if (out.status === "error") setKisFail(out.message);     // the alert line (docs/ui.md 8.197, 8.200)
     await reload();
   });
   const kisApply = () => guard(async () => {
@@ -346,6 +367,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
         <span>최근 시세 {data.updated_at?.slice(11, 16) ?? "-"}</span>
         {data.error && <span className="footer-error">{data.error}</span>}
         {error && <span className="footer-error">서버 연결 끊김 ({error})</span>}
+        {kisFail && <span className="footer-error">KIS 체결 조회 실패: {kisFail}</span>}
         {data.preview_waiting && !preview && (
           <span className="muted" title="확인하지 않은 KIS 체결 조회 미리보기가 있어 자동 반영을 미루고 있습니다">KIS 미리보기 대기 중</span>
         )}

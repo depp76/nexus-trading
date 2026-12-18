@@ -8,7 +8,7 @@ import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type
 import { createGate } from "../requests";
 import { menuLabel } from "../ui/menu";
 import MenuButton from "../ui/MenuButton";
-import Modal from "../ui/Modal";
+import ConfirmDialog from "../ui/ConfirmDialog";
 import AddTickerDialog from "./AddTickerDialog";
 import ConditionsDialog from "./ConditionsDialog";
 import { conditionCounts, describeRanges, rowPasses, STATUS_FILTERS } from "./filters";
@@ -309,12 +309,10 @@ export default function UniversePage(props: {
           onReport={() => setReportRow(menu.row)} onRemove={() => setRemoveRow(menu.row)} />
       )}
       {removeRow && (
-        <Modal title="목록에서 제거" onClose={() => setRemoveRow(null)} footer={<>
-          <button onClick={() => setRemoveRow(null)}>취소</button>
-          <button className="warn" onClick={() => void remove(removeRow)}>목록에서 제거</button>
-        </>}>
+        <ConfirmDialog title="목록에서 제거" action="목록에서 제거" danger onCancel={() => setRemoveRow(null)}
+                       onConfirm={() => void remove(removeRow)}>
           <div>{removeConfirmText(removeRow)}</div>
-        </Modal>
+        </ConfirmDialog>
       )}
       {addOpen && (
         <AddTickerDialog market={addMarket} onClose={() => setAddOpen(false)} onLoginRequired={onLoginRequired}

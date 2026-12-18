@@ -24,7 +24,7 @@ import {
   statusSummary, TARGET_MDD, targetText, toggled, validationErrors,
   type BadgeKind, type Detail, type Form, type HoldoutHistory, type Meta, type Run, type Selection, type StrategyView,
 } from "./model";
-import Modal from "../ui/Modal";
+import ConfirmDialog from "../ui/ConfirmDialog";
 import { TradesDialog, TradesView } from "./TradesView";
 import "./strategy.css";
 
@@ -417,9 +417,11 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       else setStopError(`중지 실패: ${errorText(e)}`);
     }
   };
+  // 결과 지우기 asks in the app's window first (docs/ui.md 8.197).
+  const [resetOpen, setResetOpen] = useState(false);
   const reset = async () => {
+    setResetOpen(false);
     if (!result || running) return;
-    if (!window.confirm("표시 중인 백테스트 결과를 지우고 처음 화면으로 돌아갈까요?\n저장하지 않은 결과는 다시 실행해야 볼 수 있습니다.")) return;
     try {
       await send("/api/strategy/clear");
       await reload();
@@ -494,7 +496,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       <div className="result-head" style={{ visibility: basis ? "visible" : "hidden" }}>
         <span className="basis" title={basis}>{basis}</span>
         {pending && <span className="warn" title="실행 설정이 표시 중인 결과와 다릅니다">다음 실행에 적용</span>}
-        <button className="toolbar-btn" disabled={!result || running} onClick={() => void reset()}
+        <button className="toolbar-btn" disabled={!result || running} onClick={() => setResetOpen(true)}
                 title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">결과 지우기</button>
         <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일(.md)로 내려받습니다">리포트 내려받기</button>
       </div>
@@ -584,17 +586,20 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       {confirm && (() => {
         const t = holdoutConfirmLines(form, meta.dev_end, confirm.history, confirm.error);
         return (
-          <Modal title="홀드아웃 포함 실행" className="holdout-confirm" onClose={() => setConfirm(null)} footer={<>
-            <button onClick={() => setConfirm(null)}>취소</button>
-            <button className="warn" disabled={confirm.loading || running || busy} onClick={() => void run(true)}>
-              홀드아웃 포함 실행</button>
-          </>}>
+          <ConfirmDialog title="홀드아웃 포함 실행" action="홀드아웃 포함 실행" danger className="holdout-confirm"
+                         busy={confirm.loading || running || busy} onCancel={() => setConfirm(null)} onConfirm={() => void run(true)}>
             <div>{t.what}</div>
             {t.rule.map((line) => <div key={line} className="muted">{line}</div>)}
             <div className={t.pastWarn ? "warn" : "muted"}>{confirm.loading ? "이전 실행 기록을 읽는 중..." : t.past}</div>
-          </Modal>
+          </ConfirmDialog>
         );
       })()}
+      {resetOpen && (
+        <ConfirmDialog title="결과 지우기" action="결과 지우기" danger onCancel={() => setResetOpen(false)} onConfirm={() => void reset()}>
+          <div>표시 중인 백테스트 결과를 지웁니다 (시장 · 기간 · 매매전략은 유지).</div>
+          <div className="muted">리포트를 내려받지 않은 결과는 다시 실행해야 볼 수 있습니다.</div>
+        </ConfirmDialog>
+      )}
       {dialog && (
         <ConditionsDialog meta={meta} value={form.conditions} onClose={() => setDialog(false)} onLoginRequired={onLoginRequired}
                           onApply={(c) => { setForm({ ...form, conditions: c }); setDialog(false); }} />

@@ -12,7 +12,8 @@ import DataTable, { type Cell, type Column } from "../ui/DataTable";
 import { noticeKey, useServerData } from "../useServerData";
 import { alertParts } from "./alerts";
 import CashCheckDialog from "./CashCheckDialog";
-import "./assets.css";
+import "./assets.css";import ConfirmDialog from "../ui/ConfirmDialog";
+
 
 interface Week {
   date: string; kospi: number | null; kospi_week: number | null; kospi_cum: number | null; total: number;
@@ -30,6 +31,14 @@ interface View {
 interface Assets {
   version: number; updated_at: string | null; error: string; loaded: boolean; cash_pending: number; view: View | null;
 }
+
+/** The 마감 값 바꾸기 window's table: the week, the saved and the current total, the difference. */
+const DIFF_COLS: Column<Diff>[] = [
+  { key: "date", header: "주", align: "center", cell: (d) => ({ text: d.date }) },
+  { key: "saved", header: "마감", cell: (d) => ({ text: fixed(d.saved) }) },
+  { key: "now", header: "지금", cell: (d) => ({ text: fixed(d.now) }) },
+  { key: "diff", header: "차이", cell: (d) => ({ text: fmtAmount(d.now - d.saved, true), color: amountColor(d.now - d.saved) }) },
+];
 
 const PART_KEYS = ["stocks", "cash", "cma", "withdrawal", "principal"] as const;
 const PART_HEAD: Record<string, string> = { stocks: "주식", cash: "예수금", cma: "CMA", withdrawal: "출금", principal: "원금" };
@@ -127,16 +136,19 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
     }
   };
 
+  // 마감 값 바꾸기 (docs/ui.md 8.197): the window lists the weeks; the token is what it showed.
+  const [recloseOpen, setRecloseOpen] = useState<{ diffs: Diff[]; token: string } | null>(null);
   const reclose = () => {
-    if (!view?.diffs.length) return;
-    const lines = view.diffs.map((d) => `${d.date}: 마감 ${fixed(d.saved)} → 지금 ${fixed(d.now)} (${fmtAmount(d.now - d.saved, true)})`);
-    if (!window.confirm(`마감한 주 ${view.diffs.length}개의 값이 지금 계산과 다릅니다.\n\n${lines.join("\n")}\n\n지금 값으로 마감 값을 바꿀까요?`)) return;
+    if (view?.diffs.length) setRecloseOpen({ diffs: view.diffs, token: view.diffs_token });
+  };
+  const recloseNow = (shown: { diffs: Diff[]; token: string }) => {
+    setRecloseOpen(null);
     void act("마감 갱신", async () => {
       // The token says what this confirmation showed: changed since, the server refuses (409).
       let out: { saved: number };
       try {
         out = await send<{ saved: number }>("/api/assets/snapshots",
-          { weeks: view.diffs.map((d) => d.week), token: view.diffs_token });
+          { weeks: shown.diffs.map((d) => d.week), token: shown.token });
       } catch (e) {
         if (!(e instanceof ApiError && e.status === 409)) throw e;
         await reload();
@@ -229,6 +241,13 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
         <span className="spacer" />
         <span className="muted">{message}</span>
       </footer>
+      {recloseOpen && (
+        <ConfirmDialog title="마감 값 바꾸기" action="마감 값 바꾸기" danger busy={busy} className="reclose-dialog"
+                       onCancel={() => setRecloseOpen(null)} onConfirm={() => recloseNow(recloseOpen)}>
+          <div>마감한 주 {recloseOpen.diffs.length}개의 저장된 값이 지금 계산과 다릅니다. 지금 값으로 바꿉니다.</div>
+          <DataTable columns={DIFF_COLS} rows={recloseOpen.diffs} rowKey={(d) => d.week} sortable={false} className="fit-content" />
+        </ConfirmDialog>
+      )}
       {cashOpen && (
         <CashCheckDialog onClose={() => { setCashOpen(false); void reload(); }}
                          onLoginRequired={onLoginRequired} onRecorded={setMessage} />
