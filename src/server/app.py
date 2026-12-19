@@ -329,7 +329,23 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             wait, at_start, force = dart.next_run()
             await asyncio.sleep(wait)
 
-    loops: list = [assets_loop, history_loop, dart_loop]   # started with start_loop, beside the minute and backup loops
+    connections = {"pruned": 0, "last_pruned": 0}
+
+    async def connections_loop() -> None:
+        """At every minute's :00, close the pooled HTTPS connections the far end has
+        closed (data.cache.prune_dropped_connections, docs/ui.md 8.202): left in the
+        pools they stayed open files, and at launchd's limit of 256 the server could
+        open no database any more (2026-12-19)."""
+        from data_fetcher import prune_dropped_connections
+        while True:
+            # The wall clock, not the app's `clock`: a housekeeping step on no schedule of
+            # the app's, and a test's scripted clock is the backup loop's alone.
+            await sleep_to_next_minute(_dt.datetime.now)
+            n = await asyncio.to_thread(prune_dropped_connections)
+            connections["last_pruned"] = n
+            connections["pruned"] += n
+
+    loops: list = [assets_loop, history_loop, dart_loop, connections_loop]   # started with start_loop, beside the minute and backup loops
     loop_restarts: dict = {}          # name -> times a loop died of an error and was started again
 
     async def supervised(loop) -> None:
@@ -421,9 +437,13 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     @app.get("/api/health")
     def health():
         snap = state.snapshot()
+        from data_fetcher import open_file_count
         return JSONResponse(to_jsonable({"ok": True, "loaded": snap["loaded"], "version": snap["version"],
                                          "error": snap["error"], "retry": snap["retry"],
-                                         "loop_restarts": dict(loop_restarts)}))
+                                         "loop_restarts": dict(loop_restarts),
+                                         # 8.202: the process's open files and the dropped
+                                         # connections closed (in all, at the last minute).
+                                         "open_files": open_file_count(), "connections": dict(connections)}))
 
     @app.post("/api/login")
     def login(body: _Login, response: Response):

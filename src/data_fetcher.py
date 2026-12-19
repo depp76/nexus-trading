@@ -17,6 +17,8 @@ unused `_to_polars` went on 2026-12-18: tests read them on `data.cache` / `data.
 
 from data.cache import (
     now_kst,
+    open_file_count,
+    prune_dropped_connections,
     start_date,
     is_kr_code,
     is_us_market,
