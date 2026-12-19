@@ -15,7 +15,7 @@ startFontGate();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ErrorBoundary label="Nexus Trading">
+    <ErrorBoundary label="Nexus Hub">
       <App />
     </ErrorBoundary>
   </StrictMode>,

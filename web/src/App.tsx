@@ -60,7 +60,7 @@ function Login({ onDone }: { onDone: () => void }) {
   };
   return (
     <form className="login" onSubmit={submit}>
-      <div className="login-title">Nexus Trading</div>
+      <div className="login-title">Nexus Hub</div>
       <input type="password" autoFocus placeholder="비밀번호" value={password} onChange={(e) => setPassword(e.target.value)} />
       <button className="primary" type="submit" disabled={busy}>로그인</button>
       {error && <div className="login-error">{error}</div>}
@@ -360,7 +360,7 @@ export default function App() {
     <div className="app">
       {/* One header line (docs/ui.md 8.192): the title, the tabs, the DART and update status, the account menu. */}
       <nav className="tabs">
-        <span className="app-title">Nexus Trading</span>
+        <span className="app-title">Nexus Hub</span>
         {/* All one width, the widest tab's (EqualWidthTabBar). */}
         <div className="tab-strip">
           {TABS.map(([key, label]) => (

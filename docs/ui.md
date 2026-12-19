@@ -3769,3 +3769,9 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - **전략(결과 불변, trend_following.md 9-38)**: C 행도 지수 이력이 짧으면 regime `None`; `beta_alpha` 분산 하한; factor IC 라벨이 실행의 `score_ma_long`을 따름; `ScoringPolicy`가 `regime` 플래그를 따름; hold-out 기록의 감사 필드는 덮어쓸 수 없음.
 - **웹**: 로그인 직후 목록 읽기가 실패하면 연결 재시도 화면으로; 로그인 잠금(429)은 "비밀번호를 여러 번 틀려 잠시 잠겼습니다 (N초 뒤 다시)", 요청 중 버튼 비활성(`web/src/ui/login.ts`); 상태 순환 실패가 뒤의 성공을 덮지 않음; 잔고 대조 창의 금액 수정은 소수 유지 · 결과 불명이면 다시 읽기 · 기록 중 닫기 잠금; 취소한 hold-out 확인창이 늦은 응답으로 다시 열리지 않음; 롱프레스 타이머 해제; 로그아웃 뒤 신호 목록을 다시 읽지 않음; 월 손익 색은 반올림 규칙(8.73); 차트 dispose 시 표시 키 초기화.
 - 테스트: `tests/test_review_2026_12_19_server.py` · `_data.py` · `_core.py`, `tests/strategy/trend_following/test_review_2026_12_19_strategy.py`, `test_server_assets.py` · `test_server_history.py` · `test_ported_account.py` 추가분, `web/src/ui/login.test.ts`.
+
+### 8.206 시스템 이름 Nexus Hub (2026-12-19, 사용자 지시)
+
+- 화면에 보이는 이름을 `Nexus Trading`에서 `Nexus Hub`로: 브라우저 탭 제목(`web/index.html`), 로그인 화면 제목, 탭 줄 왼쪽 앱 이름(`App.tsx`), 오류 경계 라벨(`main.tsx`), FastAPI 제목(`server/app.py`).
+- 바꾸지 않은 것(배포 · 데이터가 이 이름에 묶여 있음): 저장소 · 폴더 이름, launchd 라벨 `com.nexus-trading.server`와 plist 파일명, KIS 키 폴더 `~/.config/nexus-trading/kis`, `web/package.json`의 `nexus-trading-web`, 지난 기록 속의 이름.
+

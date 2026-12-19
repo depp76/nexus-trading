@@ -408,7 +408,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 logger.warning("DART run still going after %.0f s at shutdown; the next start resumes it",
                                DART_STOP_WAIT_S)
 
-    app = FastAPI(title="Nexus Trading", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Nexus Hub", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.universe = state
     app.state.assets = assets
     app.state.history = history

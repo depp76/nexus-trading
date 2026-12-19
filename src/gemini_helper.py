@@ -1,4 +1,4 @@
-"""gemini_helper.py — Gemini API helpers for Nexus Trading.
+"""gemini_helper.py — Gemini API helpers for Nexus Hub.
 
 Provides one feature:
   stock_report_summary(item) → str
