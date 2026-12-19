@@ -86,13 +86,15 @@ def record_holdout_open(start, end, source: str, details: dict | None = None,
     if end is None or _to_date(end) <= DEV_END:
         return None
     ledger = ledger or paths.HOLDOUT_LEDGER_FILE
+    # The caller's context first, so it can never override the audit fields below
+    # (code review/gemini.md 2026-12-19).
     rec = {
+        **(details or {}),
         "opened_at": (now or datetime.now()).isoformat(timespec="seconds"),
         "source": source,
         "spec_version": SPEC_VERSION,
         "start": _to_date(start).isoformat() if start is not None else None,
         "end": _to_date(end).isoformat(),
-        **(details or {}),
     }
     logger.warning("Hold-out opened by a research run: %s", rec)
     try:

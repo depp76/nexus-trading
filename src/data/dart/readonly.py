@@ -23,6 +23,10 @@ def open_readonly(path: str) -> sqlite3.Connection | None:
         return None
     uri = pathlib.Path(path).resolve().as_uri() + "?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=30000")
+    except BaseException:
+        conn.close()                    # not left open for the garbage collector (gemini.md 2026-12-19)
+        raise
     return conn

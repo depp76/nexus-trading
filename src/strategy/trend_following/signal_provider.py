@@ -46,7 +46,7 @@ from strategy.signal_api import (
     ChartLine, CheckRow, ListLabels, Metric, RegimeSpan, SignalName, SignalPicks, StockCheck,
 )
 from strategy.trend_following.config import VARIANTS, StrategyParams
-from strategy.trend_following.scoring import compute_scores, weekly_recommendation
+from strategy.trend_following.scoring import compute_scores, regime_at, weekly_recommendation
 from strategy.trend_following.signals import compute_features, rank_desc_score, regime_state, rolling, shift
 from strategy.trend_following.variant_info import describe_variant
 
@@ -69,22 +69,9 @@ def _f2(x) -> str:
 
 
 def _regime_on(f, index_close, p: StrategyParams, t: int) -> bool | None:
-    """The L1 state on session `t`, or None when it cannot be judged: no index series, or the
-    index close / MA / lagged MA missing on the session that decided it (the latest weekly check
-    day up to `t`; `t` itself before the first one). ``regime_state`` reads a missing value as
-    "off", which showed a short or empty index history as "L1 off" (review 2026-11-20 M9)."""
-    if index_close is None:
-        return None
-    close = np.asarray(index_close, dtype=float)
-    if close.shape[0] <= t:
-        return None
-    checks = np.flatnonzero(np.asarray(f.check_day[:t + 1], dtype=bool))
-    d = int(checks[-1]) if checks.size else t
-    ma = rolling(close, p.regime_ma, "mean")
-    lagged = shift(ma, p.regime_slope_lookback)
-    if not (np.isfinite(close[d]) and np.isfinite(ma[d]) and np.isfinite(lagged[d])):
-        return None
-    return bool(f.regime_on[t])
+    """The L1 state on session `t`, or None when it cannot be judged (``scoring.regime_at``,
+    the rule the C rows use too; review 2026-11-20 M9)."""
+    return regime_at(f.regime_on, f.check_day, index_close, p, t)
 
 
 def _won_floor(p: StrategyParams) -> tuple[str, str]:

@@ -31,19 +31,27 @@ _lock = threading.RLock()      # read-modify-write within the process
 
 
 class _Unreadable(Exception):
-    """The file exists and is not a JSON object."""
+    """The file exists and is not a JSON object (its content is corrupt)."""
+
+
+class _Unavailable(Exception):
+    """The file could not be opened or read just now (a permission error, a lock):
+    nothing is known about its content, so it is neither put aside nor written over
+    (code review/gemini.md 2026-12-19)."""
 
 
 def _read() -> dict:
     """The file's values; {} without the file. Raises _Unreadable for one that is there
-    and cannot be read as a JSON object."""
+    and cannot be read as a JSON object, _Unavailable when it cannot be read at all."""
     try:
         with open(paths.APP_SETTINGS_FILE, encoding="utf-8") as f:
             raw = json.load(f)
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as e:
+    except ValueError as e:              # JSONDecodeError and UnicodeDecodeError
         raise _Unreadable(str(e)) from e
+    except OSError as e:
+        raise _Unavailable(str(e)) from e
     if not isinstance(raw, dict):
         raise _Unreadable(f"not a JSON object: {type(raw).__name__}")
     return raw
@@ -54,7 +62,7 @@ def load() -> dict:
     with _lock:
         try:
             return _read()
-        except _Unreadable:
+        except (_Unreadable, _Unavailable):
             logger.warning("app_settings.json unreadable, using defaults", exc_info=True)
             return {}
 
@@ -79,18 +87,24 @@ def _write(values: dict) -> bool:
         return False
 
 
-def _read_for_update() -> dict:
-    """The values to change. An unreadable file is put aside as
-    app_settings.json.corrupt-<time> first -- never written over -- and {} is returned."""
+def _read_for_update() -> dict | None:
+    """The values to change, or None when nothing may be written now. A corrupt file is
+    put aside as app_settings.json.corrupt-<time> first -- never written over -- and {}
+    is returned; a file that cannot be read just now (OSError), or a corrupt one that
+    could not be put aside, gives None, so its other keys are not lost."""
     try:
         return _read()
+    except _Unavailable:
+        logger.warning("app_settings.json could not be read: not saved", exc_info=True)
+        return None
     except _Unreadable:
         aside = f"{paths.APP_SETTINGS_FILE}.corrupt-{_dt.datetime.now():%Y%m%d_%H%M%S}"
         logger.warning("app_settings.json unreadable: kept as %s", os.path.basename(aside), exc_info=True)
         try:
             os.replace(paths.APP_SETTINGS_FILE, aside)
         except OSError:
-            logger.warning("app_settings.json could not be put aside", exc_info=True)
+            logger.warning("app_settings.json could not be put aside: not saved", exc_info=True)
+            return None
         return {}
 
 
@@ -106,6 +120,8 @@ def update(values: dict, only_missing: bool = False) -> bool:
     True when the file holds them afterwards."""
     with _lock:
         current = _read_for_update()
+        if current is None:
+            return False
         merged = dict(current)
         for key, value in values.items():
             if only_missing and key in current:

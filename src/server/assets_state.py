@@ -83,12 +83,13 @@ class AssetState:
     def dashboard(self) -> dict:
         """The asset half of GET /api/dashboard."""
         with self._state_lock:
-            result, cache = self.result, self._mwr_cache
+            # The version and the result read together: the page keys its view by the version.
+            result, cache, status = self.result, self._mwr_cache, self._status()
         view, cache = dashboard.asset_view(result, self._clock().date().isoformat(), cache)
         with self._state_lock:
             if self.result is result:
                 self._mwr_cache = cache
-            return dict(self._status(), **view)
+        return dict(status, **view)
 
     # --- the computation ---
     def refresh(self) -> bool:
@@ -97,18 +98,29 @@ class AssetState:
         if not self._lock.acquire(blocking=False):
             with self._state_lock:
                 self._rerun = True
-            return False
-        try:
-            changed = False
-            while True:
-                with self._state_lock:
-                    self._rerun = False
-                changed = self._refresh() or changed
-                with self._state_lock:
-                    if not self._rerun:
-                        return changed
-        finally:
-            self._lock.release()
+            # Every holder asks _rerun again after its release; one that released just
+            # before the flag was set has gone, and the run is taken here.
+            if not self._lock.acquire(blocking=False):
+                return False
+        changed = False
+        while True:
+            try:
+                while True:
+                    with self._state_lock:
+                        self._rerun = False
+                    changed = self._refresh() or changed
+                    with self._state_lock:
+                        if not self._rerun:
+                            break
+            finally:
+                self._lock.release()
+            # A request between the last check and the release only set _rerun: it is run
+            # here, or by whoever took the run meanwhile (code review/codex.md 2026-12-19).
+            with self._state_lock:
+                if not self._rerun:
+                    return changed
+            if not self._lock.acquire(blocking=False):
+                return changed
 
     def _refresh(self) -> bool:
         got = self._job()

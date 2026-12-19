@@ -3756,3 +3756,22 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 
 - 창을 여는 버튼 끝의 `…`(8.193 G4)를 없앴다: `종목 추가`, `주간 등락`(Universe), `거래 추가`(History), `입출금 장부`(Total Asset), `매매전략`, 결과 매매 내역의 `자세히`(Strategy). 창을 연다는 것은 툴팁(`… 창을 엽니다`)이 말한다.
 - 우클릭 메뉴 `목록에서 제거…`(8.186)도 `목록에서 제거`로. 실행 중 표시(`조회 중…` 등)는 그대로. 공통 버튼 폭의 라벨 목록(`web/src/ui/toolbar.ts` `TOOLBAR_LABELS`)도 같이 바꿨다.
+
+### 8.205 코드 리뷰(codex.md · gemini.md, 2026-12-19) 후속 수정 (사용자 지시)
+
+두 리뷰의 지적을 코드와 대조해 확인한 것만 고쳤다(틀린 지적: 전략 실행 고착, dict 순회 경합, 호출부가 이미 막는 None/inf · record_date · 분할 계수 0 · 스냅샷 datetime · Marcap None). 변형 B의 이월 매수 주문 취소(`_high52_rebalance`)는 백테스트 결과가 바뀌므로 보류.
+
+- **KIS 반영 전 장부 읽기**(codex P0): 첫 장부 읽기가 실패했거나 아직이면 `_ensure_book`이 먼저 읽고, 그래도 못 읽으면 KIS 조회 · 자동 반영 · 적용이 계획도 저장도 하지 않는다(빈 보유로 계획하면 매도가 엉뚱한 매수분을 청산). 자동 반영은 `_kis_lock`을 잡은 뒤 미리보기 · 간격을 다시 확인.
+- **서버**: 로그인의 잠금 확인 · 비교 · 실패 집계를 한 잠금 안에서(`Auth.try_login`, 동시 요청으로 5회 잠금 우회 불가); 장부 삭제 id는 엄격한 양의 정수(`true` → 422); 자산 재계산 요청이 실행권 반납 직전에 와도 바로 다시 계산; `dashboard()`의 version과 결과를 함께 읽음; 전략 · 신호 실행은 알림 전에 등록; 알림 스냅샷 수집은 작업 스레드에서.
+- **입력 검증**: 금액 · 단가 · 수량의 쉼표는 천 단위 구분자로만(`12,50` · `1,2,3` 거부), `%` 거부(`1%2`), 아주 큰 정수 금액은 입력 오류, 날짜는 1900-01-01 이후만(이전 범위 밖 행이 있어도 자산 계산은 계속).
+- **데이터 계층**: 네트워크 복구 시 Yahoo 시세 차단기 · crumb · KR 3Y · 환율 실패 기록도 초기화; `safe_float`가 inf를 기본값으로; KIS가 꺼진 서버에서 KIS 일봉을 재시도하지 않음; `FeedBreaker.reset` 잠금; KIS 일봉 끝 날짜 · VKOSPI 주말 판단은 `now_kst()`; DART lock 인계 중 하드링크 실패 시 새 lock을 지우지 않고 되돌림; `open_readonly` 실패 시 연결을 닫음.
+- **포트폴리오 · DB**: `chain_twr`의 분모(`prev_s + inflow`)도 하한 검사; `app_settings`는 일시적 파일 오류를 손상으로 보지 않고 쓰지 않음(False); `_immediate`는 트랜잭션이 살아 있을 때만 ROLLBACK.
+- **전략(결과 불변, trend_following.md 9-38)**: C 행도 지수 이력이 짧으면 regime `None`; `beta_alpha` 분산 하한; factor IC 라벨이 실행의 `score_ma_long`을 따름; `ScoringPolicy`가 `regime` 플래그를 따름; hold-out 기록의 감사 필드는 덮어쓸 수 없음.
+- **웹**: 로그인 직후 목록 읽기가 실패하면 연결 재시도 화면으로; 로그인 잠금(429)은 "비밀번호를 여러 번 틀려 잠시 잠겼습니다 (N초 뒤 다시)", 요청 중 버튼 비활성(`web/src/ui/login.ts`); 상태 순환 실패가 뒤의 성공을 덮지 않음; 잔고 대조 창의 금액 수정은 소수 유지 · 결과 불명이면 다시 읽기 · 기록 중 닫기 잠금; 취소한 hold-out 확인창이 늦은 응답으로 다시 열리지 않음; 롱프레스 타이머 해제; 로그아웃 뒤 신호 목록을 다시 읽지 않음; 월 손익 색은 반올림 규칙(8.73); 차트 dispose 시 표시 키 초기화.
+- 테스트: `tests/test_review_2026_12_19_server.py` · `_data.py` · `_core.py`, `tests/strategy/trend_following/test_review_2026_12_19_strategy.py`, `test_server_assets.py` · `test_server_history.py` · `test_ported_account.py` 추가분, `web/src/ui/login.test.ts`.
+
+### 8.206 시스템 이름 Nexus Hub (2026-12-19, 사용자 지시)
+
+- 화면에 보이는 이름을 `Nexus Trading`에서 `Nexus Hub`로: 브라우저 탭 제목(`web/index.html`), 로그인 화면 제목, 탭 줄 왼쪽 앱 이름(`App.tsx`), 오류 경계 라벨(`main.tsx`), FastAPI 제목(`server/app.py`).
+- 바꾸지 않은 것(배포 · 데이터가 이 이름에 묶여 있음): 저장소 · 폴더 이름, launchd 라벨 `com.nexus-trading.server`와 plist 파일명, KIS 키 폴더 `~/.config/nexus-trading/kis`, `web/package.json`의 `nexus-trading-web`, 지난 기록 속의 이름.
+

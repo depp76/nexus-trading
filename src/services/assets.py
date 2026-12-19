@@ -267,16 +267,30 @@ def kind_labels() -> dict:
 # A typed amount: digits with an optional sign and decimal part. float() alone
 # also takes "1e9", "inf" and "nan" (review_codex.md #6; code review
 # 2026-12-12 P2: exponent notation turned a typo into a huge amount).
-_AMOUNT_RE = re.compile(r"-?\d+(\.\d+)?")
+# Commas only as thousands separators: stripping every comma first read "12,50"
+# as 1250 and "1,2,3" as 123 (code review/codex.md 2026-12-19).
+_AMOUNT_RE = re.compile(r"-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")
+
+# The earliest date a ledger row may carry: Total Asset subtracts days from the
+# first row, and 0001-01-01 minus 10 days raised OverflowError (codex.md 2026-12-19).
+MIN_DATE = "1900-01-01"
+
+
+def _finite(value) -> float | None:
+    """A JSON number as a finite float, else None (an int too large for a float too)."""
+    try:
+        v = float(value)
+    except OverflowError:
+        return None
+    return v if math.isfinite(v) else None
 
 
 def parse_amount(text: str) -> float | None:
     """The typed total ("1,234,567", "-12.5") as a finite float, else None."""
-    raw = str(text).replace(",", "").strip()
+    raw = str(text).strip()
     if not _AMOUNT_RE.fullmatch(raw):
         return None
-    value = float(raw)
-    return value if math.isfinite(value) else None
+    return _finite(raw.replace(",", ""))
 
 
 def check_cash_flow(values: dict, today: str) -> tuple[dict | None, str]:
@@ -290,6 +304,8 @@ def check_cash_flow(values: dict, today: str) -> tuple[dict | None, str]:
     # A ledger row records money that moved: never after today (code review 2026-12-12 P2).
     if date > today:
         return None, tr("날짜는 오늘까지만 입력할 수 있습니다.", "The date cannot be after today.")
+    if date < MIN_DATE:
+        return None, tr(f"날짜는 {MIN_DATE} 이후로 입력하세요.", f"The date cannot be before {MIN_DATE}.")
     kind = values.get("kind")
     if kind not in trade_db.CASH_FLOW_KINDS:
         return None, tr("종류를 고르세요.", "Pick a kind.")
@@ -297,7 +313,7 @@ def check_cash_flow(values: dict, today: str) -> tuple[dict | None, str]:
     if isinstance(raw, bool):
         amount = None
     elif isinstance(raw, (int, float)):
-        amount = float(raw) if math.isfinite(raw) else None
+        amount = _finite(raw)         # 10**400 raised OverflowError -> 500 (codex.md 2026-12-19)
     else:
         amount = parse_amount(raw or "")
     if amount is None or amount == 0:

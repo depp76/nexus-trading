@@ -40,7 +40,7 @@ export default function EChart({ option, className = "", style, onAxis }: {
     if (!box.current) return;
     const observer = new ResizeObserver(() => inst.current?.resize());
     observer.observe(box.current);
-    return () => { observer.disconnect(); inst.current?.dispose(); inst.current = null; };
+    return () => { observer.disconnect(); inst.current?.dispose(); inst.current = null; shownKey.current = ""; };
   }, []);
   return <div ref={box} className={`echart ${className}`} style={style} />;
 }

@@ -160,7 +160,9 @@ def beta_alpha(strat_rets: np.ndarray, bm_rets: np.ndarray, rf_period: np.ndarra
         return float("nan"), float("nan")
     xs, ys = xs[:n], ys[:n]
     var = np.var(xs, ddof=1)
-    if var <= 0:
+    # Same float-noise floor as sharpe / information_ratio: a benchmark that is flat up to
+    # rounding gives no beta worth reporting (code review/gemini.md 2026-12-19).
+    if var <= _SD_EPS ** 2:
         return float("nan"), float("nan")
     beta = float(np.cov(xs, ys, ddof=1)[0, 1] / var)
     alpha = float((np.mean(ys) - beta * np.mean(xs)) * TRADING_DAYS)

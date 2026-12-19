@@ -83,7 +83,11 @@ class ScoringPolicy(TrendFollowingPolicy):
             # names being sold, or with a trim still pending, are skipped there
             orders.extend(self._weight_trims(t, eng, exiting | trimming))
 
-        entry_ok = entry_regime(f, t, eng.book.N)     # each name's own market regime (spec 9-25)
+        # Each name's own market regime (spec 9-25) when the variant uses L1, as
+        # TrendFollowingPolicy does; every C row has regime=True, so no result changes
+        # (code review/gemini.md 2026-12-19).
+        entry_ok = (entry_regime(f, t, eng.book.N) if self.v.regime
+                    else np.ones(eng.book.N, dtype=bool))
         if not weekly or not entry_ok.any():
             return orders                       # buys only on a Risk-on check day
 

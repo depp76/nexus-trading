@@ -140,7 +140,10 @@ def _immediate(conn: sqlite3.Connection):
     try:
         yield conn
     except BaseException:
-        conn.execute("ROLLBACK")
+        # SQLite may already have rolled back (a disk-full or I/O error, for
+        # example); a ROLLBACK then would raise and mask the original error.
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
         raise
     conn.execute("COMMIT")
 

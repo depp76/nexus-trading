@@ -263,6 +263,29 @@ def _gate_reasons(sb: ScoreBook, t: int, j: int, p: StrategyParams) -> tuple[str
     return tuple(out)
 
 
+def regime_at(state: np.ndarray, check_day: np.ndarray, index_close, p: StrategyParams,
+              t: int) -> bool | None:
+    """The L1 state `state[t]` (``regime_state``'s weekly-held array), or None when it
+    cannot be judged: no index series, a series shorter than `t`, or the index close /
+    MA / lagged MA missing on the session that decided it (the latest weekly check day
+    up to `t`; `t` itself before the first one). ``regime_state`` reads a missing value
+    as "off", which showed a short or empty index history as "L1 off" (review 2026-11-20
+    M9; shared by the C rows' ``weekly_recommendation`` and signal_provider's A/B rows
+    since code review/gemini.md 2026-12-19)."""
+    if index_close is None:
+        return None
+    close = np.asarray(index_close, dtype=float)
+    if close.shape[0] <= t:
+        return None
+    checks = np.flatnonzero(np.asarray(check_day[:t + 1], dtype=bool))
+    d = int(checks[-1]) if checks.size else t
+    ma = rolling(close, p.regime_ma, "mean")
+    lagged = shift(ma, p.regime_slope_lookback)
+    if not (np.isfinite(close[d]) and np.isfinite(ma[d]) and np.isfinite(lagged[d])):
+        return None
+    return bool(state[t])
+
+
 def weekly_recommendation(sb: ScoreBook, book: PriceBook, params: StrategyParams | None = None,
                           n_top: int = 10, index_close: np.ndarray | None = None) -> Recommendation:
     """Top/Bottom `n_top` by the weekly average of the daily total score.
@@ -320,8 +343,8 @@ def weekly_recommendation(sb: ScoreBook, book: PriceBook, params: StrategyParams
 
     regime_on = None
     if index_close is not None and len(index_close) == sb.T and np.isfinite(index_close).any():
-        state, _ = regime_state(np.asarray(index_close, dtype=float), sb.dates, p)
-        regime_on = bool(state[t_last])
+        state, check_day = regime_state(np.asarray(index_close, dtype=float), sb.dates, p)
+        regime_on = regime_at(state, check_day, index_close, p, t_last)
 
     return Recommendation(
         as_of=sb.dates[t_last], week_dates=week_dates,

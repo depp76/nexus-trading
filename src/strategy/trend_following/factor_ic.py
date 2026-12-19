@@ -41,6 +41,12 @@ JUDGED_FACTORS: tuple[str, ...] = tuple(f for f in FACTORS if f != "r10")
 # "ma50_div" is the score_ma_long trend line (MA60Div since v07); the label follows the default.
 FACTOR_LABELS = {"r3": "R3", "r10": "R10", "range52": "Range52", "ma20_div": "MA20Div",
                  "ma50_div": f"MA{StrategyParams().score_ma_long}Div", "total": "Total"}
+
+
+def factor_labels(params: StrategyParams) -> dict[str, str]:
+    """FACTOR_LABELS with the trend line named by the run's own ``score_ma_long`` (a run
+    with another line was labelled with the default's; code review/gemini.md 2026-12-19)."""
+    return {**FACTOR_LABELS, "ma50_div": f"MA{params.score_ma_long}Div"}
 IC_HORIZONS: tuple[int, ...] = (5, 10, 20)
 CORR_FLAG = 0.8
 MIN_NAMES = 10             # a date needs this many names for a rank correlation
@@ -325,6 +331,7 @@ def render_markdown(result: FactorICResult, header: list[str] | None = None) -> 
     if header:
         out += list(header) + [""]
     info = result.info
+    labels_of = factor_labels(result.params)
     out += [
         f"- 분석 구간: {info.get('eval_start', '')} ~ {info.get('last_date', '')} "
         f"(세션 {info.get('n_sessions', 0)}개, 종목 {info.get('n_names', 0)}개, 일평균 유동성 충족 종목 "
@@ -341,13 +348,13 @@ def render_markdown(result: FactorICResult, header: list[str] | None = None) -> 
         f"공통 표본: 유동성 충족이고 다섯 열(R10 참고 열 포함)이 모두 있는 종목, 일 {result.corr_days}개 평균. "
         f"|ρ| > {CORR_FLAG} 쌍은 합치거나 하나를 제외 검토. R10은 v06부터 점수에 쓰지 않는 참고 열이다(R10↔MA20Div 0.90으로 제외, 9-15).",
     ]
-    labels = [FACTOR_LABELS[f] for f in FACTORS]
+    labels = [labels_of[f] for f in FACTORS]
     for tag, mat in (("정규화 전 (원값)", result.corr_before), ("정규화 후 (점수에 쓰는 값)", result.corr_after)):
         out += ["", f"### {tag}", ""]
         out += _table([""] + labels, [[labels[a]] + [_f(mat[a, b], 2) for b in range(len(FACTORS))]
                                       for a in range(len(FACTORS))])
     flagged = result.flagged_pairs()
-    out += ["", "**|ρ| > 0.8 쌍:** " + (", ".join(f"{FACTOR_LABELS[a]}↔{FACTOR_LABELS[b]} ({tag}, {_f(r, 2)})"
+    out += ["", "**|ρ| > 0.8 쌍:** " + (", ".join(f"{labels_of[a]}↔{labels_of[b]} ({tag}, {_f(r, 2)})"
                                                  for a, b, tag, r in flagged) if flagged else "없음")]
 
     out += ["", "## 2-3. Rank IC (전체 및 구간별)", ""]
@@ -358,7 +365,7 @@ def render_markdown(result: FactorICResult, header: list[str] | None = None) -> 
             for h in result.horizons:
                 s = result.ic[(label, h, f)]
                 tag = f"{h} (판정)" if h == IC_VERDICT_HORIZON else str(h)
-                rows.append([FACTOR_LABELS[f] + (' (참고)' if f == 'r10' else ''), tag, _f(s.mean), _f(s.std), _f(s.ir, 2), _pct(s.pos_ratio, 1), str(s.n)])
+                rows.append([labels_of[f] + (' (참고)' if f == 'r10' else ''), tag, _f(s.mean), _f(s.std), _f(s.ir, 2), _pct(s.pos_ratio, 1), str(s.n)])
         out += _table(["지표", "horizon(일)", "평균 IC", "표준편차", "IR", "IC>0 비율", "일수"], rows) + [""]
 
     out += ["## 4. 총점 5분위 (이후 수익률, t+1 시가 기준)", "",
@@ -375,7 +382,7 @@ def render_markdown(result: FactorICResult, header: list[str] | None = None) -> 
 
     out += [f"## 5. 판정 표 (horizon {IC_VERDICT_HORIZON}일 평균 IC, 6-1-2 규칙 기계 적용)", ""]
     plabels = [p[0] for p in PERIODS]
-    rows = [[FACTOR_LABELS[v.factor], "+" if v.hypothesis_sign > 0 else "−"]
+    rows = [[labels_of[v.factor], "+" if v.hypothesis_sign > 0 else "−"]
             + [_f(v.period_ic.get(pl)) for pl in plabels] + [v.status, v.action or "-"] for v in result.verdicts]
     out += _table(["지표", "가설 부호"] + [f"IC {pl}" for pl in plabels] + ["판정", "검토 내용"], rows)
     out += ["",

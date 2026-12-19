@@ -1,9 +1,9 @@
 // The 입출금 확인 window (ported from the desktop's ui/dialogs/cash_check.py CashCheckDialog): the rows a KIS cash
 // check proposes (the ledger does not explain these balances yet). The ticked rows are
 // recorded; a row can be edited first. The server checks again that each is still proposed.
-import { useEffect, useState } from "react";
-import { ApiError, call, errorText, LoginRequired, send } from "../api";
-import { fmtAmount } from "../numbers";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, call, errorText, LoginRequired, outcomeUnknown, send } from "../api";
+import { amountInput } from "../numbers";
 import Modal from "../ui/Modal";
 import EntryDialog, { type EntryValues, type Kind } from "./EntryDialog";
 
@@ -23,6 +23,7 @@ export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }
   const [editing, setEditing] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);        // set at once: a record under way keeps the window (its answer lands here)
 
   const load = async () => {
     try {
@@ -38,14 +39,15 @@ export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }
   useEffect(() => { void load(); }, []);
 
   const shown = (i: number): EntryValues => edits[i] ?? {
-    date: pending!.rows[i].date, kind: pending!.rows[i].kind, amount: fmtAmount(pending!.rows[i].amount),
+    date: pending!.rows[i].date, kind: pending!.rows[i].kind, amount: amountInput(pending!.rows[i].amount),
     name: pending!.rows[i].name ?? "", memo: pending!.rows[i].memo ?? "",
   };
   const kinds = pending?.kinds ?? [];
   const label = (key: string) => kinds.find((k) => k.key === key)?.label ?? key;
 
   const record = async () => {
-    if (!pending) return;
+    if (!pending || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const out = await send<{ saved: number; dropped: number; recheck?: boolean }>("/api/cash-check/record", {
@@ -54,20 +56,28 @@ export default function CashCheckDialog({ onClose, onLoginRequired, onRecorded }
       });
       onRecorded(`입출금 ${out.saved}건 기록${out.dropped ? ` · ${out.dropped}건은 장부에 이미 있어 제외` : ""}`
         + (out.recheck ? " · 남은 항목을 확인하지 못했습니다. KIS 잔고 확인을 다시 실행하세요" : ""));
+      busyRef.current = false;
       onClose();
     } catch (e) {
       if (e instanceof LoginRequired) onLoginRequired();
       else if (e instanceof ApiError && e.status === 409) { setError("목록이 바뀌었습니다. 다시 확인하세요."); await load(); }
-      else setError(errorText(e));
+      else {
+        setError(errorText(e));
+        // The record may have been saved without its answer: the list is read again (as LedgerDialog does).
+        if (outcomeUnknown(e)) await load();
+      }
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
+  // Not while a record is under way (as LedgerDialog's close).
+  const close = () => { if (!busyRef.current) onClose(); };
 
   return (
-    <Modal title="입출금 확인" onClose={onClose} className="cash-check-dialog" footer={<>
+    <Modal title="입출금 확인" onClose={close} className="cash-check-dialog" footer={<>
       <span className="lead">{error && <span className="page-error">{error}</span>}</span>
-      <button onClick={onClose}>나중에</button>
+      <button disabled={busy} onClick={close}>나중에</button>
       <button className="primary" disabled={busy || !checked.some(Boolean)} onClick={() => void record()}>기록</button>
     </>}>
       <div className="pre-line faint">{pending?.summary}</div>

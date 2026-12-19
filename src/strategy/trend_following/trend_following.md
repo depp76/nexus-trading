@@ -1196,6 +1196,20 @@ BM2·BM4와 개발 2구간(2021-22 / 2023-24)별 표, BM1 대비 알파·베타�
   NAV·현금·거래·비용 원장, 점수판 9개의 모든 배열, 모든 E2 주변값과 조합의 특성 묶음, `align_frame` 무작위 프레임 300개와 대체 경로, 세율·시장명,
   강건성 E2 실행).
 
+### 9-38. 코드 점검 후속 — 결과 불변 (2026-12-19, `code review/gemini.md`)
+
+백테스트 결과(NAV·거래·지표)는 바뀌지 않는다. `backtest.py` `_high52_rebalance`는 사용자 결정 대기로 건드리지 않았다.
+
+- **C 계열 L1 표시 (`scoring.py` `regime_at`, `weekly_recommendation`)**: 지수 이력이 짧거나 결정 세션의 종가·MA·지연 MA가 없으면
+  C 행도 `regime_on = None`(판단 불가)이다. 이전에는 `regime_state`가 결측을 "off"로 읽어 False였다. A/B 행의 `signal_provider._regime_on`과
+  같은 함수(`regime_at`)를 쓴다(10-15 M9와 같은 규칙). 표시용이며 주문에는 쓰이지 않는다.
+- **`metrics.beta_alpha`**: 벤치마크 초과수익의 분산이 `_SD_EPS²` 이하이면 NaN (sharpe·IR과 같은 부동소수 잡음 하한).
+- **팩터 IC 리포트 (`factor_ic.factor_labels`)**: 추세선 열 이름을 실행의 `score_ma_long`으로 만든다(이전에는 기본값 60으로 고정).
+- **`ScoringPolicy`**: `Variant.regime`을 따른다(`TrendFollowingPolicy`와 같음). C1~C3는 모두 `regime=True`라 결과가 같다.
+- **홀드아웃 원장 (`dataset.record_holdout_open`)**: 호출자의 `details`를 먼저 펼쳐, `opened_at`·`source`·`spec_version`·`start`·`end`를
+  덮어쓸 수 없다.
+- 테스트: `tests/strategy/trend_following/test_review_2026_12_19_strategy.py`.
+
 ## 10. v07 연구 계획 — C 계열 추세선 60일 통일 (등록, 미시행, 2026-11-18)
 
 > **기록 (2026-11-18 갱신)**: 이 장은 v07 연구의 등록(10-1~10-9)·구현(10-10)·결과(10-11)·성과 판정(10-12)·기본값 전환(10-13)의 기록이다.

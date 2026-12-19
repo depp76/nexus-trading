@@ -286,7 +286,7 @@ def _misses_last_weekday(pdf) -> bool:
     morning, KIS does not fill today), and _pdf_is_stale serves any frame on
     Sat/Sun, so the Dashboard showed Thursday's close all weekend (review fable
     2026-12-13 data #1). Checked at most once per _HIST_CACHE_STALE_TTL by the caller."""
-    now = datetime.now()
+    now = now_kst(datetime)            # the KRX day, whatever the machine's zone
     if now.weekday() < 5 or pdf is None or pdf.empty:
         return False
     friday = (now - timedelta(days=now.weekday() - 4)).date()
