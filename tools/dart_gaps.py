@@ -2,7 +2,7 @@
 
     python tools/dart_gaps.py [--tickers 005930 ...] [--out report/dart_gaps_2026-12-19.md]
 
-Reads dart.db read-only and writes the counts (E1-E3, S1-S7: stocks and periods, reasons, five example
+Reads dart.db read-only (and KRX's stock listing, to set ETFs, preferred shares and SPACs apart) and writes the counts (E1-E3, S1-S7: stocks and periods, reasons, five example
 stocks each) to report/dart_gaps_<date>.md. Targets: the Universe's KOSPI / KOSDAQ stocks and
 segment_targets.json, as the collector takes them. All logic is in data.dart.gaps.
 """
@@ -20,6 +20,16 @@ from data.dart.readonly import open_readonly  # noqa: E402
 REPORT_DIR = os.path.join(paths.BASE_DIR, "report")
 
 
+def krx_listing() -> dict | None:
+    """KRX's stock listing {code: name} (ETFs are not in it), None when it cannot be read."""
+    try:
+        from data.listing import get_stock_listing
+        df = get_stock_listing("KRX")
+        return dict(zip(df["Code"].astype(str), df["Name"])) or None
+    except Exception:  # kept broad: FinanceDataReader / network, the report is made without it
+        return None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Count why DART data is missing, by cause.")
     ap.add_argument("--tickers", nargs="*", help="stock codes (default: the segment targets)")
@@ -34,8 +44,11 @@ def main(argv=None) -> int:
         print("대상 종목 없음: Universe 캐시(universe_cache.json)와 segment_targets.json이 비어 있습니다.")
         return 1
     today = _dt.date.today()
+    listing = krx_listing()
+    if listing is None:
+        print("KRX 상장 목록을 못 읽어 ETF · 우선주 · 스팩을 따로 세지 않습니다.")
     try:
-        result = gaps.count_gaps(conn, targets, today)
+        result = gaps.count_gaps(conn, targets, today, listing=listing)
     finally:
         conn.close()
     text = gaps.render_markdown(result, today)

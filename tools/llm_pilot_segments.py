@@ -3,8 +3,8 @@
     python tools/llm_pilot_segments.py [-n 30] [--model qwen3.8:27b-mlx]
     python tools/llm_pilot_segments.py --regression [--receipts FILE]
 
-Takes up to N S1 / S2 periods (data.dart.gaps), asks the local LLM where each period's segment table is,
-reads the amounts there with the note parser and runs its check; with --regression, rule-ok note readings
+Takes up to N periods, S2 first and then S1 periods with nothing in (data.dart.gaps), asks the local LLM
+where each period's segment table is, reads the amounts there with the note parser and runs its check; with --regression, rule-ok note readings
 instead (58, or the receipt numbers in FILE, one a line), to see whether the LLM would read them otherwise.
 Each answer is kept in llm.db (the same input is not asked again). Report: report/llm_pilot_<date>.md
 (…_regression_… for --regression; the model's name is added when it is not the default). Periods whose

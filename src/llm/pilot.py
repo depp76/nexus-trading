@@ -1,6 +1,7 @@
 """The segment_locate pilot (docs/dart_llm_plan.md 6): the LLM places, the note parser reads, the check decides.
 
-Cases are periods the rules left as S1 (review) or S2 (sum_mismatch) -- `gaps.count_gaps` -- or, for the
+Cases are periods the rules left as S2 (sum_mismatch), then S1 (review) with nothing in -- `gaps.count_gaps`,
+`problem_cases` -- or, for the
 regression run, periods the rules read from a note table and reconciled (`regression_cases`). For each:
 the saved document slice (never a DART call: a period without one is skipped), the period's revenue from
 dart.db, `segment_locate`'s answer (llm.db: an input answered before is not asked again) and the parser's
@@ -55,24 +56,30 @@ def _case(conn, stock, corp, fy, q, rule, names) -> Case | None:
     return Case(stock, corp, names.get(stock, ""), fy, q, row[0], rule) if row and row[0] else None
 
 
-def problem_cases(conn, targets: list[str], limit: int, today: _dt.date | None = None) -> list[Case]:
-    """Up to `limit` S1 / S2 periods, the newest first, alternating between the two."""
-    g = gaps_mod.count_gaps(conn, targets, today)
+def _spread(periods: list) -> list:
+    """Each stock's newest period first, then each one's next: a sample of many companies, not a few."""
+    by_stock: dict = {}
+    for p in sorted(periods, key=lambda p: (-p[1], -p[2])):
+        by_stock.setdefault(p[0], []).append(p)
+    rounds = max((len(v) for v in by_stock.values()), default=0)
+    return [ps[i] for i in range(rounds) for _s, ps in sorted(by_stock.items()) if i < len(ps)]
+
+
+def problem_cases(conn, targets: list[str], limit: int, today: _dt.date | None = None,
+                  listing: dict | None = None) -> list[Case]:
+    """Up to `limit` periods: S2 first (a table was read and does not add up -- the locate task's best case),
+    then S1 periods with nothing in (an S1 period whose product breakdown is in is already on the tab)."""
+    g = gaps_mod.count_gaps(conn, targets, today, listing=listing)
     corps = {r["stock_code"]: r["corp_code"] for r in conn.execute("SELECT stock_code, corp_code FROM company")}
-    lists = []
-    for code, rule in (("S1", "review"), ("S2", "sum_mismatch")):
-        periods = sorted(g.gaps[code].periods, key=lambda p: (-p[1], -p[2], p[0]))
-        lists.append([(s, fy, q, rule) for s, fy, q, _r in periods])
+    s2 = [(p, "sum_mismatch") for p in _spread(g.gaps["S2"].periods)]
+    s1 = [(p, "review") for p in _spread([p for p in g.gaps["S1"].periods if p[3] == gaps_mod.S1_EMPTY])]
     out: list[Case] = []
-    i = 0
-    while len(out) < limit and any(i < len(lst) for lst in lists):
-        for lst in lists:
-            if i < len(lst) and len(out) < limit:
-                s, fy, q, rule = lst[i]
-                case = _case(conn, s, corps.get(s), fy, q, rule, g.names)
-                if case:
-                    out.append(case)
-        i += 1
+    for (s, fy, q, _r), rule in s2 + s1:
+        if len(out) >= limit:
+            break
+        case = _case(conn, s, corps.get(s), fy, q, rule, g.names)
+        if case:
+            out.append(case)
     return out
 
 
