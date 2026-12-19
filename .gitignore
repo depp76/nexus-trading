@@ -26,6 +26,9 @@ portfolio.db-shm
 dart.db
 dart.db-wal
 dart.db-shm
+llm.db
+llm.db-wal
+llm.db-shm
 custom_settings.json
 app_settings.json
 app_settings.json.*

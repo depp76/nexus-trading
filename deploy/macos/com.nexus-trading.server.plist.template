@@ -6,7 +6,7 @@
   result as /Library/LaunchDaemons/@LABEL@.plist. Do not edit or install it by hand.
 
   A LaunchDaemon (system domain) starts at boot with nobody logged in; UserName makes it
-  run as the user's own account, not root, so it reads the same ~/nexus folders and KIS
+  run as the user's own account, not root, so it reads the same ~/source-code/nexus folders and KIS
   key folder as a run from the terminal. The server reads .env from the repo root itself
   (python-dotenv), so no secret is in this file.
 -->

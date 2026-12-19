@@ -133,3 +133,59 @@ class TestScripts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LLM_LABEL = "com.nexus-trading.llm"
+LLM_TEMPLATE = DEPLOY / f"{LLM_LABEL}.plist.template"
+LLM_FAKE = {"LABEL": LLM_LABEL, "USER": "jane", "HOME": "/Users/jane", "LOG_DIR": "/Users/jane/source-code/nexus/logs"}
+
+
+class TestLlmPlist(unittest.TestCase):
+    """The local LLM's daemon (docs/dart_llm_plan.md 3): Ollama on the loopback, at boot, as the user."""
+
+    def _plist(self) -> dict:
+        text = LLM_TEMPLATE.read_text(encoding="utf-8")
+        for name, value in LLM_FAKE.items():
+            text = text.replace(f"@{name}@", value)
+        self.assertIsNone(PLACEHOLDER.search(text))
+        return plistlib.loads(text.encode("utf-8"))
+
+    def test_it_runs_ollama_on_the_loopback_only(self):
+        p = self._plist()
+        self.assertEqual(p["Label"], LLM_LABEL)
+        self.assertEqual(p["UserName"], "jane")
+        self.assertEqual(p["ProgramArguments"], ["/opt/homebrew/bin/ollama", "serve"])
+        env = p["EnvironmentVariables"]
+        self.assertEqual(env["OLLAMA_HOST"], "127.0.0.1:11434")
+        self.assertEqual((env["OLLAMA_MAX_LOADED_MODELS"], env["OLLAMA_NUM_PARALLEL"], env["OLLAMA_KEEP_ALIVE"]),
+                         ("1", "1", "10m"))
+        self.assertEqual(env["HOME"], "/Users/jane")
+        self.assertNotIn("OLLAMA_ORIGINS", env)
+        self.assertNotIn("0.0.0.0", LLM_TEMPLATE.read_text(encoding="utf-8"))
+
+    def test_it_starts_at_boot_comes_back_and_logs(self):
+        p = self._plist()
+        self.assertIs(p["RunAtLoad"], True)
+        self.assertIs(p["KeepAlive"], True)
+        self.assertGreaterEqual(p["ThrottleInterval"], 10)
+        self.assertEqual(p["StandardOutPath"], "/Users/jane/source-code/nexus/logs/llm.log")
+        self.assertNotIn(b"\r", LLM_TEMPLATE.read_bytes())
+
+    def test_install_has_the_llm_commands_and_fills_its_placeholders(self):
+        script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+        self.assertIn(f'LLM_LABEL="{LLM_LABEL}"', script)
+        self.assertEqual(set(PLACEHOLDER.findall(LLM_TEMPLATE.read_text(encoding="utf-8"))), set(LLM_FAKE))
+        llm_render = script[script.index("llm_render() {"):script.index("llm_loaded()")]
+        self.assertEqual(set(re.findall(r's\|@([A-Z_]+)@\|', llm_render)), set(LLM_FAKE))
+        for command in ("llm-install)", "llm-uninstall)", "llm-status)", "llm-render)"):
+            self.assertIn(command, script)
+        # brew services' Ollama is reported and the install stops; it is never stopped by the script.
+        install = script[script.index("llm_install() {"):script.index("llm_uninstall() {")]
+        self.assertIn("brew services stop ollama", install)
+        self.assertIn("exit 1", install)
+        self.assertNotRegex(script, r'(?m)^\s*\$\{AS_USER\} "\$\{BREW\}" services stop')
+
+    def test_the_readme_uses_the_source_code_folder(self):
+        readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
+        self.assertNotRegex(readme, r"~/nexus\b")
+        self.assertIn("llm-install", readme)
