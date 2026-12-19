@@ -1,6 +1,6 @@
 // What a Dashboard cell does when clicked (docs/ui.md 8.190, docs/Nexus_Trading_Tab_UX_Review.md D1 · D2): only the
 // cells with an action of their own -- an index its MA chart, the curve cell the yield curve, 원금 / 출금 the ledger.
-// The strips themselves no longer change the tab; the section heads' links (Trading Universe ›, Total Asset ›) do.
+// The strips themselves never change the tab; only the tab row does (the section heads' links went, docs/ui.md 8.203).
 
 export type CellAction = "chart" | "curve" | "ledger" | null;
 

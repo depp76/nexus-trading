@@ -1,5 +1,5 @@
 // Strategy › Trend Following (ported from the desktop's ui/trend_following_tab.py TrendFollowingTab, docs/ui.md 8.10):
-// the run toolbar (전략: 추세추종 | 시장 | 기간 | 매매전략… | 중지 백테스트) with its status line (the
+// the run toolbar (전략: 추세추종 | 시장 | 기간 | 매매전략 | 중지 백테스트) with its status line (the
 // summary or what to fix | 홀드아웃 포함 · 개발 구간만), the result head (basis, "다음 실행에
 // 적용", 결과 지우기, 리포트 내려받기), the 비교 대상 / 상세 기준 / 표시 비용 row, six KPI cards, the
 // target check, the NAV + drawdown chart and the result tabs (변형 비교, 전체 지표, 월별 수익률,
@@ -476,7 +476,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
                    onChange={(e) => setDates(form.start, e.target.value)} />
           </span>
           <button className={errors.rules ? "toolbar-btn invalid" : "toolbar-btn"} disabled={running} onClick={() => setDialog(true)}
-                  title="규칙(A0~A5, B, C1~C3)과 종목·보유·비용·평가 조건을 고릅니다">매매전략…</button>
+                  title="규칙(A0~A5, B, C1~C3)과 종목·보유·비용·평가 조건을 고릅니다">매매전략</button>
           <span className="spacer" />
           <button className="toolbar-btn" disabled={!running} onClick={() => void stop()}>중지</button>
           <button className="toolbar-btn primary" disabled={!!Object.keys(errors).length || running || busy}
@@ -570,7 +570,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
                         empty={focusRun && focusRun.kind !== "strategy" ? TRADES_EMPTY_BM : TRADES_EMPTY}
                         onOpen={() => detail?.trades.length && setTradesOpen(true)}
                         extra={<button disabled={!detail?.trades.length} onClick={() => setTradesOpen(true)}
-                                       title="매매 내역을 큰 창으로 엽니다 (종목 검색 · 청산 사유 필터 포함)">자세히…</button>} />
+                                       title="매매 내역을 큰 창으로 엽니다 (종목 검색 · 청산 사유 필터 포함)">자세히</button>} />
           )}
           {tab === 4 && (
             <div className="warnings">{warnings.length ? warnings.map((w, i) => <div key={i}>• {w}</div>) : "경고 없음."}</div>

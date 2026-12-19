@@ -363,7 +363,7 @@ export default function App() {
       {opened.has("dashboard") && (
         <TabPage on={tab === "dashboard"} label="Dashboard">
           <DashboardPage notices={notices} onLoginRequired={signOut} onOpenLedger={() => setLedgerOpen(true)}
-                         onOpenIndex={openIndexChart} onOpenTab={openTab} />
+                         onOpenIndex={openIndexChart} />
         </TabPage>
       )}
       {opened.has("assets") && (

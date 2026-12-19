@@ -1,4 +1,4 @@
-// "매매전략..." (ported from the desktop's ui/dialogs/trend_conditions.py TrendConditionsDialog over
+// "매매전략" (ported from the desktop's ui/dialogs/trend_conditions.py TrendConditionsDialog over
 // variant_picker.py VariantPickerDialog): the rules by group with a tick each and the
 // highlighted rule's description beside them, then the run conditions. The descriptions
 // quote the conditions' numbers, so they are asked again when those change. 취소 keeps the

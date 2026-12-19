@@ -3643,7 +3643,7 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 ### 8.190 Dashboard 클릭 영역 (2026-12-18, 사용자 지시 — 검토 문서 D1 · D2)
 
 - **띠 전체 클릭 삭제**: 시장 KPI 띠(→ Trading Universe 탭)와 자산 KPI 띠(→ Total Asset 탭)의 `onOpenTab` 클릭을 없앴다. 빈 곳이나 동작 없는 칸을 눌러도 탭이 바뀌지 않는다.
-- **섹션 제목 줄 링크**: `시장` 줄 오른쪽 끝 `Trading Universe ›`, `자산` 줄 오른쪽 끝 `Total Asset ›`(텍스트 링크). 탭 이동은 이 링크와 탭 줄로만.
+- **섹션 제목 줄 링크**: `시장` 줄 오른쪽 끝 `Trading Universe ›`, `자산` 줄 오른쪽 끝 `Total Asset ›`(텍스트 링크). 탭 이동은 이 링크와 탭 줄로만. **8.203에서 링크 삭제 — 탭 이동은 탭 줄로만.**
 - **동작이 있는 칸만 표시**: 지수 칸(→ 이평 차트, 8.119), 금리 곡선 칸(→ 곡선 창, 8.172), 원금 · 출금 칸(→ 입출금 장부, 8.77). 마우스를 올리거나 키보드 포커스가 오면 ACCENT 테두리와 오른쪽 위 `↗`, 툴팁 끝에 `누르면 이평 차트` 등. 이 칸들은 `role="button"`, Tab으로 오고 Enter · Space로 연다.
 - D2: Dashboard 칸은 한 번 클릭 유지(버튼), Universe 표는 더블클릭 · Enter 유지(1.8).
 - 순수 함수 `web/src/dashboard/clicks.ts`(`marketCellAction`, `assetCellAction`), 테스트 `clicks.test.ts`.
@@ -3662,7 +3662,7 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 
 ### 8.193 버튼 이름: 창을 여는 버튼 …, 실행 중 표시, KIS 두 버튼, Strategy (2026-12-18, 사용자 지시 — 검토 문서 G4 · G6 · H3 · S1 · S3 · S4)
 
-- **G4 창을 여는 버튼에 `…`**: `종목 추가…`, `주간 등락…`(Universe), `거래 추가…`(History), `입출금 장부…`(Total Asset), `매매전략…`(Strategy, `...` → `…`), 우클릭 `목록에서 제거…`(8.186). 메뉴 버튼은 `▾`(8.189). 바로 실행하는 버튼에는 붙이지 않는다.
+- **G4 창을 여는 버튼에 `…`** (**8.204에서 `…` 삭제** — 버튼과 우클릭 `목록에서 제거` 모두): `종목 추가…`, `주간 등락…`(Universe), `거래 추가…`(History), `입출금 장부…`(Total Asset), `매매전략…`(Strategy, `...` → `…`), 우클릭 `목록에서 제거…`(8.186). 메뉴 버튼은 `▾`(8.189). 바로 실행하는 버튼에는 붙이지 않는다.
 - **H3 KIS 두 버튼**: History `KIS 조회` → `KIS 체결 조회`(새 체결 가져오기), Total Asset `KIS 잔고 확인` → `KIS 잔고 대조`(장부와 맞춰 보기). History의 안내 · 확인 창 문구의 `KIS 조회`도 같이 바꿨다.
 - **G6 실행 중**: 두 KIS 버튼은 실행 중 같은 자리 라벨이 `조회 중…`(꺼진 모양). 결과는 바닥줄과 버튼 툴팁 끝 `최근: HH:MM …`에 남는다.
 - **S1**: 항목이 하나뿐인 전략 선택 상자를 `전략: 추세추종` 글자로(전략이 둘 이상이 되면 다시 상자).
@@ -3746,3 +3746,13 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - `/api/health`에 `open_files`(프로세스가 연 파일 수: macOS `/dev/fd`, Linux `/proc/self/fd`, Windows는 null)와 `connections`(`pruned` 누적, `last_pruned` 마지막 분)를 둔다.
 - 여유: plist에 `SoftResourceLimits` / `HardResourceLimits`의 `NumberOfFiles` 4096. 틀이 바뀐 것이므로 배포 뒤 `install.sh install`을 한 번 실행해야 적용된다(README 7).
 - 테스트: `tests/test_dropped_connections.py`(로컬 HTTP 서버가 0.2초 뒤 끊은 연결이 닫히고 풀은 계속 쓸 수 있음, 살아 있는 연결은 그대로, 풀 순서, 닫힌 풀, plist 한도), `tests/test_server.py` health.
+
+### 8.203 Dashboard 섹션 제목 줄의 탭 링크 삭제 (2026-12-19, 사용자 지시)
+
+- `시장` 줄의 `Trading Universe ›`, `자산` 줄의 `Total Asset ›` 링크(8.190)를 없앴다. 탭 이동은 탭 줄로만 한다. 칸의 동작(지수 → 이평 차트, 금리 곡선, 원금 · 출금 → 입출금 장부)은 그대로.
+- `DashboardPage`의 `onOpenTab` 속성과 `.section-link` 스타일도 함께 지웠다.
+
+### 8.204 버튼 이름의 `…` 삭제 (2026-12-19, 사용자 지시)
+
+- 창을 여는 버튼 끝의 `…`(8.193 G4)를 없앴다: `종목 추가`, `주간 등락`(Universe), `거래 추가`(History), `입출금 장부`(Total Asset), `매매전략`, 결과 매매 내역의 `자세히`(Strategy). 창을 연다는 것은 툴팁(`… 창을 엽니다`)이 말한다.
+- 우클릭 메뉴 `목록에서 제거…`(8.186)도 `목록에서 제거`로. 실행 중 표시(`조회 중…` 등)는 그대로. 공통 버튼 폭의 라벨 목록(`web/src/ui/toolbar.ts` `TOOLBAR_LABELS`)도 같이 바꿨다.

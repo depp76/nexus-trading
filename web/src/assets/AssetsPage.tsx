@@ -201,7 +201,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
                 title={`주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환.\n누르면: ${usd ? "KRW" : "USD"}`}>
           구성 통화({usd ? "USD" : "KRW"})
         </button>
-        <button className="toolbar-btn" onClick={onOpenLedger} title="입출금 장부 창을 엽니다">입출금 장부…</button>
+        <button className="toolbar-btn" onClick={onOpenLedger} title="입출금 장부 창을 엽니다">입출금 장부</button>
       </div>
       <AlertLine items={alerts.map((a) => ({ ...a, disabled: a.key === "reclose" && busy,
                                             onAction: a.key === "reclose" ? reclose : () => setCashOpen(true) }))} />
