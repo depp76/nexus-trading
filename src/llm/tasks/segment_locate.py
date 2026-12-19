@@ -19,8 +19,9 @@ from dataclasses import dataclass
 
 from data.dart import documents as docs
 from data.dart.segments import tables
-from data.dart.segments.base import normalise
-from data.dart.segments.candidates import Candidate
+from data.dart.segments.base import _ADJ as _ADJ_WORDS
+from data.dart.segments.base import is_total, normalise
+from data.dart.segments.candidates import Candidate, is_segment_reading
 
 TASK = "segment_locate"
 TASK_VERSION = 1
@@ -72,11 +73,16 @@ Never invent a name; never answer an amount. Answer with JSON only."""
 
 @dataclass
 class TableRef:
-    """One table offered to the model: `public` is what the model sees; `html` and `unit` stay here."""
+    """One table offered to the model: `public` is what the model sees; the rest stays here. `kind`, `caption`
+    and `by_region` are what the text before the table says, as the note reader takes it (`tables`):
+    customer / order / cost / product / revenue, its (when, span) and whether it is captioned by region."""
     no: int
     html: str
     unit: float
     public: dict
+    kind: str | None = None
+    caption: tuple = (None, None)
+    by_region: bool = False
 
 
 _TAGS = re.compile(r"<[^>]+>")
@@ -129,7 +135,10 @@ def candidate_tables(doc: str, consolidated: bool) -> list[TableRef]:
                       "columns": columns[:MAX_COLUMNS], "rows": rows[:MAX_ROWS]}
             if len(rows) > MAX_ROWS:
                 public["rows_left_out"] = len(rows) - MAX_ROWS
-            out.append(TableRef(len(out), table, tables._unit_before(region, tm.start()), public))
+            ctx = list(context)
+            by_region = any(tables._CTX_REGION.search(t.replace(" ", "")) for t in ctx[-1:])
+            out.append(TableRef(len(out), table, tables._unit_before(region, tm.start()), public,
+                                tables._context_kind(ctx), tables._context_period(ctx), by_region))
             if len(out) >= MAX_TABLES:
                 return out
     return out
@@ -171,15 +180,190 @@ def _keys(name: str) -> set[str]:
     return {_key(name)} | {_key(p) for p in parts}
 
 
+_AMBIGUOUS = object()
+
+
 def _find(pool: dict, name: str):
+    """The one item of `pool` (key -> list of (name, value)) the model's name meets; None when none does,
+    _AMBIGUOUS when it meets two (two rows of one name, or a path whose parts name different rows)."""
+    found = []
     for k in _keys(name):
-        if k in pool:
-            return pool[k]
+        for item in pool.get(k, ()):
+            if item not in found:
+                found.append(item)
+    if len(found) > 1:
+        return _AMBIGUOUS
+    return found[0] if found else None
+
+
+def _line_matches(label: str, line: str, last: str) -> bool:
+    """Whether a parser reading's label ("row 순매출액", "col 당분기 매출액") is at the model's amount line."""
+    tokens = label.split(" ")[1:]
+    keys = {normalise(t) for t in tokens} | {normalise("".join(tokens))}
+    return bool(line or last) and (line in keys or last in keys)
+
+
+def _readings(ref: TableRef, unit: float, rows: bool, seg_names: list, adj_names: list, line: str,
+              last: str) -> list:
+    """The parser's readings of the table at the model's amount line that hold every named segment once.
+    Periods are the table's own (its caption and column marks, never the model's guess); a prior period's
+    reading never counts. An adjustment the reading does not hold is left out -- the check still has to
+    pass exactly."""
+    out = []
+    for c in tables.table_candidates(ref.html, unit, True, ref.caption, ref.by_region):
+        if c.label.startswith("row ") == rows:
+            continue                             # "col X" readings list the rows, "row X" ones the columns
+        if c.when == "prev" or not _line_matches(c.label, line, last):
+            continue
+        # Roles kept: a segment is one of the reading's items, never a row it reads as an adjustment.
+        segs: dict = {}
+        pool: dict = {}
+        for item in c.items:
+            segs.setdefault(_key(item[0]), []).append(item)
+        for item in [*c.items, *c.adjust]:
+            pool.setdefault(_key(item[0]), []).append(item)
+        items = [_find(segs, n) for n in seg_names]
+        if any(_find(pool, n) is _AMBIGUOUS for n in seg_names):
+            continue
+        adjust = [_find(pool, n) for n in adj_names]
+        if any(x is None or x is _AMBIGUOUS for x in items) or any(x is _AMBIGUOUS for x in adjust):
+            continue
+        adjust = [x for x in adjust if x is not None]
+        if not _distinct(items + adjust):
+            continue
+        out.append(Candidate("html_segment", items, adjust, c.total, label=f"llm {c.label}",
+                             ops={n: c.ops[n] for n, _v in items if n in c.ops}, when=c.when, span=c.span,
+                             hint=c.hint))
+    return out
+
+
+def _distinct(lines: list) -> bool:
+    """No line of the table taken twice (as two segments, or as a segment and an adjustment)."""
+    seen = [id(x) for x in lines]
+    return len(seen) == len(set(seen))
+
+
+# A prior-period column label: the word alone ("전기", "전분기 누적", "(전기말)"), never inside a name -- "충전기부문",
+# "전기차" are segments.
+_PRIOR = re.compile(r"(^|[\s(\[])(전기말?|전분기|전반기|전년(도|동기)?|prior|previous)([\s)\]]|$)", re.I)
+
+
+def _covering(row, col):
+    for a, b, cell in row:
+        if a <= col <= b:
+            return cell
+    return None
+
+
+def _label_hits(grid, name: str) -> list:
+    """The distinct places (row index, a, b) of the label cells (no amount) the model's name meets."""
+    keys = _keys(name)
+    out = []
+    for i, row in enumerate(grid):
+        for a, b, cell in row:
+            if docs._amount(cell) is None and _key(cell) in keys and (i, a, b) not in out:
+                out.append((i, a, b))
+    return out
+
+
+def _cell_readings(ref: TableRef, unit: float, rows: bool, seg_names: list, adj_names: list, last: str) -> list:
+    """Readings taken from the table's cells at the place the model names, for tables whose layout the note
+    parser splits otherwise (a caption row inside the table, a "-" row taken for the header, sub-columns
+    per period): the amount line's row (segments as columns) or column (segments as rows) crossed with each
+    named line. Each name must meet one label cell, and no two names the same; a column under a prior-period
+    label, or a table captioned as a prior period, is never read. Numbers still come from the cells."""
+    if not last or ref.caption[0] == "prev":
+        return []
+    grid = docs._grid(ref.html)
+    places = {}
+    for n in seg_names + adj_names:
+        hits = _label_hits(grid, n)
+        if len(hits) > 1:
+            return []                            # ambiguous: two cells of that name
+        if hits:
+            places[n] = hits[0]
+    if any(n not in places for n in seg_names) or len(set(places.values())) < len(places):
+        return []
+    out = []
+    if not rows:
+        width = max(b - a for _i, a, b in places.values()) + 1
+        for r, row in enumerate(grid):
+            if not any(docs._amount(c) is None and _key(c) == last for _a, _b, c in row):
+                continue
+            for k in range(width):
+                vals = {}
+                for n, (_i, a, b) in places.items():
+                    col = a + min(k, b - a)
+                    if any(_PRIOR.search(_plain(_covering(grid[h], col) or "")) for h in range(r)):
+                        break
+                    cell = _covering(row, col)
+                    v = docs._amount(cell) if cell is not None else None
+                    vals[n] = None if v is None else v * unit
+                else:
+                    out.append(Candidate("html_segment", [(n, vals[n]) for n in seg_names],
+                                         [(n, vals[n]) for n in adj_names if vals.get(n) is not None], None,
+                                         label=f"llm cells row {r} +{k}", hint="region" if ref.by_region else None))
+    else:
+        top = min(places[n][0] for n in seg_names)
+        ncols = max((b for row in grid for _a, b, _x in row), default=0) + 1
+        for col in range(ncols):
+            path = [_plain(_covering(grid[h], col) or "") for h in range(top)]
+            if not any(_key(p) == last for p in path) or any(_PRIOR.search(p) for p in path):
+                continue
+            vals = {}
+            for n, (r, _a, _b) in places.items():
+                cell = _covering(grid[r], col)
+                v = docs._amount(cell) if cell is not None else None
+                vals[n] = None if v is None else v * unit
+            out.append(Candidate("html_segment", [(n, vals[n]) for n in seg_names],
+                                 [(n, vals[n]) for n in adj_names if vals.get(n) is not None], None,
+                                 label=f"llm cells col {col}", hint="region" if ref.by_region else None))
+    return out
+
+
+def _acceptable(reading: Candidate) -> str:
+    """Why a reconciling reading may still not stand as the company's segments ("" when it may): the rules'
+    own test (`is_segment_reading`: never kinds of sale; regions only from the segment note) and never a list
+    of customers -- adding up to the revenue says nothing about what a table lists (review 2026-12-19)."""
+    if reading.customers():
+        return "customers"
+    if not is_segment_reading(reading):
+        return f"not segments ({reading.axis()})"
+    return ""
+
+
+def _net_of(ref: TableRef, units: list, rows: bool, seg_names: list, gross: Candidate, revenue_q, revenue_ytd,
+            fiscal_q):
+    """(reading, hit) of the same segments on another line of the table that adds up to the revenue on its
+    own, at the same basis -- the external-revenue line beside the gross one the model named, as the rules
+    take it (`segments.candidates._net_reading`) -- else None."""
+    basis = gross.check(revenue_q, revenue_ytd, fiscal_q)[0]
+    for u in units:
+        for c in tables.table_candidates(ref.html, u, True, ref.caption, ref.by_region):
+            if c.label.startswith("row ") == rows or c.when == "prev" or c.label == gross.label[4:]:
+                continue
+            segs: dict = {}
+            for item in c.items:
+                segs.setdefault(_key(item[0]), []).append(item)
+            items = [_find(segs, n) for n in seg_names]
+            if any(x is None or x is _AMBIGUOUS for x in items) or not _distinct(items):
+                continue
+            net = Candidate("html_segment", items, (), c.total, label=f"llm {c.label} (net)", when=c.when,
+                            span=c.span, hint=c.hint)
+            hit = net.check(revenue_q, revenue_ytd, fiscal_q)
+            if hit is not None and not hit[1] and hit[0] == basis and not _acceptable(net):
+                return net, hit
     return None
 
 
 def read_answer(answer: dict, refs: list[TableRef], revenue_q, revenue_ytd, fiscal_q: int) -> Reading:
-    """The amounts at the place `answer` names, read by the note parser and checked against revenue."""
+    """The amounts at the place `answer` names, read by code and checked against revenue.
+
+    Binding: the model's table, orientation, segment names and amount line. Its unit is tried first, then the
+    parser's; its period is never used (the table's caption and column marks are -- the model follows a label,
+    "당분기" over a cumulative amount). A pass is the segments plus the named adjustments within 1 % of the
+    revenue themselves (never a residual against the table's total), each named line met once and only once,
+    and a reading that may stand as operating segments (`_acceptable`)."""
     t = answer.get("table", -1)
     if t == -1:
         return Reading("no_table", "the model found no segment revenue table")
@@ -188,36 +372,52 @@ def read_answer(answer: dict, refs: list[TableRef], revenue_q, revenue_ytd, fisc
     seg_names, adj_names = list(answer.get("segment_names") or []), list(answer.get("adjustment_names") or [])
     if len(seg_names) < 2:
         return Reading("bad_answer", "fewer than two segments named")
+    if any(_ADJ_WORDS.search(_plain(n).replace(" ", "")) or is_total(n) for n in seg_names):
+        return Reading("bad_answer", "an adjustment or a total is named as a segment")
+    keys = [_key(n) for n in seg_names + adj_names]
+    if len(set(keys)) < len(keys):
+        return Reading("bad_answer", "a line is named twice (as two segments, or as a segment and an adjustment)")
     ref = refs[t]
-    when = None if answer.get("when") == "unknown" else answer.get("when")
-    span = None if answer.get("span") == "unknown" else answer.get("span")
+    if ref.kind in ("order", "cost"):
+        # Order books and costs are no revenue breakdown. A "customer" caption is not refused: the segment
+        # note's opening sentence names the main customers (NHN, 아이티센엔텍, 2026-12-19 pilot); a list of
+        # customers is told by its own names (`_acceptable`).
+        return Reading("fail", f"the table is captioned as {ref.kind}s, not segments")
     unit = UNIT_FACTORS.get(answer.get("unit"), ref.unit)
     rows = answer.get("segments_are") == "rows"
-    line = _key(answer.get("amount_line") or "")
-    found: list[Candidate] = []
-    for c in tables.table_candidates(ref.html, unit, True, (when, span)):
-        if c.label.startswith("row ") == rows:
-            continue                             # "col X" readings list the rows, "row X" ones the columns
-        if (when and c.when not in (None, when)) or (span and c.span not in (None, span)):
-            continue
-        pool = {_key(n): (n, v) for n, v in [*c.items, *c.adjust]}
-        items = [_find(pool, n) for n in seg_names]
-        adjust = [_find(pool, n) for n in adj_names]
-        if any(x is None for x in items + adjust):
-            continue
-        reading = Candidate("html_segment", items, adjust, c.total, label=f"llm {c.label}",
-                            ops={n: c.ops[n] for n, _v in items if n in c.ops}, when=c.when or when,
-                            span=c.span or span)
-        found.append((line and line in _key(c.label.split(" ", 1)[-1]), reading))
-    if not found:
-        return Reading("fail", "the named lines are not all in one reading of the table")
-    # The model's amount line first, then the parser's order.
-    found.sort(key=lambda x: not x[0])
-    for _on_line, reading in found:
-        hit = reading.check(revenue_q, revenue_ytd, fiscal_q)
-        if hit is not None:
-            return Reading("pass", "", reading, hit[0], hit[1], len(found))
-    seg, total = found[0][1].sums()
+    amount_line = answer.get("amount_line") or ""
+    line, last = _key(amount_line), _key(amount_line.split(" > ")[-1])
+    units = list(dict.fromkeys([unit, ref.unit]))
+    attempts = [_readings(ref, u, rows, seg_names, adj_names, line, last) for u in units]
+    attempts += [_cell_readings(ref, u, rows, seg_names, adj_names, last) for u in units]
+    first = next((r for found in attempts for r in found), None)
+    count = max((len(found) for found in attempts), default=0)
+    passed, refused = [], ""
+    for t_i, found in enumerate(attempts):
+        for i, reading in enumerate(found):
+            hit = reading.check(revenue_q, revenue_ytd, fiscal_q)
+            if hit is None or hit[1]:
+                continue                         # no residual: the named lines themselves add up
+            why = _acceptable(reading)
+            if why:
+                refused = refused or why
+                continue
+            passed.append(((len(reading.adjust), t_i, i), reading, hit))
+    if passed:
+        # The net reading (external revenue, no adjustment) over the gross one with eliminations, as the rules
+        # choose (`segments.decide`): gross amounts are not each segment's revenue. Then the model's own unit,
+        # then the parser's order.
+        _rank, reading, hit = min(passed, key=lambda x: x[0])
+        if reading.adjust:
+            net = _net_of(ref, units, rows, seg_names, reading, revenue_q, revenue_ytd, fiscal_q)
+            if net is not None:
+                reading, hit = net
+        return Reading("pass", "", reading, hit[0], hit[1], count)
+    if refused:
+        return Reading("fail", f"reconciles, but {refused}", matched=count)
+    if first is None:
+        return Reading("fail", "the named lines are not all met, once each, at the amount line")
+    seg, total = first.sums()
     return Reading("fail", f"does not reconcile: segments {seg / 1e8:,.0f} + adjustments = {total / 1e8:,.0f} 억원 "
                            f"vs revenue {_amount_text(revenue_q)} / {_amount_text(revenue_ytd)}",
-                   found[0][1], matched=len(found))
+                   first, matched=count)

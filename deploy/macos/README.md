@@ -264,7 +264,8 @@ deploy/macos/install.sh llm-uninstall     # 내리기 (모델 파일은 그대�
 ```
 
 **설정** (`.env`, 없으면 기본값): `NEXUS_LLM_URL`(기본 `http://127.0.0.1:11434`, 루프백 주소만 허용),
-`NEXUS_LLM_MODEL`(기본 `qwen4:35b-a3b`), `NEXUS_LLM_CTX`(기본 16384), `NEXUS_LLM_TIMEOUT_S`(기본 300).
+`NEXUS_LLM_MODEL`(기본 `qwen4:35b-a3b`), `NEXUS_LLM_CTX`(기본 16384), `NEXUS_LLM_TIMEOUT_S`(기본 300),
+`NEXUS_LLM_THINK`(기본 `false`: 답 전에 추론하지 않음. 첫 파일럿에서 추론이 JSON 한 건에 최대 26,000토큰 · 290초를 썼다).
 
 **1단계 도구** (dart.db에는 쓰지 않음, 결과는 `report/`):
 

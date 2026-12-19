@@ -8,6 +8,7 @@ segment_targets.json, as the collector takes them. All logic is in data.dart.gap
 """
 import argparse
 import datetime as _dt
+import logging
 import os
 import sys
 
@@ -21,12 +22,14 @@ REPORT_DIR = os.path.join(paths.BASE_DIR, "report")
 
 
 def krx_listing() -> dict | None:
-    """KRX's stock listing {code: name} (ETFs are not in it), None when it cannot be read."""
+    """KRX's stock listing {code: name} (ETFs are not in it; codes as six characters), None when it cannot
+    be read."""
     try:
         from data.listing import get_stock_listing
         df = get_stock_listing("KRX")
-        return dict(zip(df["Code"].astype(str), df["Name"])) or None
-    except Exception:  # kept broad: FinanceDataReader / network, the report is made without it
+        return dict(zip(df["Code"].astype(str).str.zfill(6), df["Name"])) or None
+    except Exception:  # kept broad: FinanceDataReader / network raise arbitrary types; the report goes on without
+        logging.getLogger(__name__).warning("KRX stock listing not read", exc_info=True)
         return None
 
 

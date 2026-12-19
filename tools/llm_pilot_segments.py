@@ -28,9 +28,31 @@ from llm.store import LlmStore  # noqa: E402
 REPORT_DIR = os.path.join(paths.BASE_DIR, "report")
 
 
+def _run(args, conn, client, store, today) -> list:
+    """The cases of this run, each asked and read in turn."""
+    targets = args.tickers or gaps.default_targets()
+    if args.regression:
+        receipts = None
+        if args.receipts:
+            with open(args.receipts, encoding="utf-8") as f:
+                receipts = [line.strip() for line in f if line.strip()]
+        cases = pilot.regression_cases(conn, targets, receipts=receipts)
+    else:
+        cases = pilot.problem_cases(conn, targets, args.n, today)
+    print(f"{len(cases)}건, 모델 {client.model}")
+    results = []
+    for i, case in enumerate(cases, 1):
+        r = pilot.run_case(conn, paths.DART_CACHE_DIR, client, store, case, regression=args.regression)
+        secs = "캐시" if r.cached else ("" if r.seconds is None else f"{r.seconds:.1f}s")
+        print(f"[{i}/{len(cases)}] {case.stock} {case.name} {case.fiscal_year} Q{case.fiscal_q} "
+              f"{case.rule}: {r.outcome} {secs} {r.detail[:80]}")
+        results.append(r)
+    return results
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pilot: the LLM places segment tables, the parser reads and checks.")
-    ap.add_argument("-n", type=int, default=30, help="S1 / S2 periods at most (default 30)")
+    ap.add_argument("-n", type=int, default=30, help="periods at most (default 30): S2 first, then S1 with nothing in")
     ap.add_argument("--model", help="model (default NEXUS_LLM_MODEL or qwen4:35b-a3b)")
     ap.add_argument("--regression", action="store_true", help="rule-ok note readings instead of S1 / S2")
     ap.add_argument("--receipts", help="with --regression: a file of receipt numbers, one a line")
@@ -42,33 +64,21 @@ def main(argv=None) -> int:
     except ValueError as e:
         print(f"설정 오류: {e}")
         return 1
-    conn = open_readonly(paths.DART_DB_FILE)
-    if conn is None:
-        print(f"dart.db 없음: {paths.DART_DB_FILE}")
-        return 1
-    targets = args.tickers or gaps.default_targets()
-    store = LlmStore(paths.LLM_DB_FILE)
     today = _dt.date.today()
-    try:
-        if args.regression:
-            receipts = None
-            if args.receipts:
-                with open(args.receipts, encoding="utf-8") as f:
-                    receipts = [line.strip() for line in f if line.strip()]
-            cases = pilot.regression_cases(conn, targets, receipts=receipts)
-        else:
-            cases = pilot.problem_cases(conn, targets, args.n, today)
-        print(f"{len(cases)}건, 모델 {client.model}")
-        results = []
-        for i, case in enumerate(cases, 1):
-            r = pilot.run_case(conn, paths.DART_CACHE_DIR, client, store, case, regression=args.regression)
-            secs = "캐시" if r.cached else ("" if r.seconds is None else f"{r.seconds:.1f}s")
-            print(f"[{i}/{len(cases)}] {case.stock} {case.name} {case.fiscal_year} Q{case.fiscal_q} "
-                  f"{case.rule}: {r.outcome} {secs} {r.detail[:80]}")
-            results.append(r)
-    finally:
-        conn.close()
-        store.close()
+    with client:
+        conn = open_readonly(paths.DART_DB_FILE)
+        if conn is None:
+            print(f"dart.db 없음: {paths.DART_DB_FILE}")
+            return 1
+        try:
+            paths.ensure_runtime_dirs()
+            store = LlmStore(paths.LLM_DB_FILE)
+            try:
+                results = _run(args, conn, client, store, today)
+            finally:
+                store.close()
+        finally:
+            conn.close()
     text = pilot.render_markdown(results, client.model, args.regression, today)
     suffix = "_regression" if args.regression else ""
     if client.model != DEFAULT_MODEL:

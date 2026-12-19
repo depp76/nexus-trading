@@ -17,6 +17,8 @@ import os
 import sqlite3
 from dataclasses import dataclass
 
+import paths
+
 from llm.client import LlmContextExceeded, LlmError, LlmInvalid
 
 OUTCOMES = ("ok", "rejected", "invalid", "error")
@@ -65,7 +67,10 @@ class Extract:
 class LlmStore:
     def __init__(self, path: str):
         folder = os.path.dirname(os.path.abspath(path))
-        os.makedirs(folder, exist_ok=True)
+        if paths.POSIX_PRIVATE:
+            os.makedirs(folder, mode=paths.PRIVATE_DIR_MODE, exist_ok=True)     # the data folder's 0700 rule
+        else:
+            os.makedirs(folder, exist_ok=True)
         self.conn = sqlite3.connect(path, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
@@ -122,7 +127,11 @@ def extract(store: LlmStore, client, task, messages: list[dict], meta: dict | No
     """`task`'s answer to `messages` (`task`: a module or object with TASK, TASK_VERSION and SCHEMA):
     the stored one when this input was answered before by this task version and model, else a call.
     Never raises for the model's failures: they come back as outcome 'invalid' / 'error'."""
-    key = input_hash({"messages": messages, "schema": task.SCHEMA})
+    request = {"messages": messages, "schema": task.SCHEMA}
+    think = getattr(getattr(client, "settings", None), "think", None)
+    if think is not None:
+        request["think"] = think          # another way of answering: not the same input
+    key = input_hash(request)
     row = store.get(task.TASK, task.TASK_VERSION, client.model, key)
     if row is not None:
         return _extract_of(row, cached=True)

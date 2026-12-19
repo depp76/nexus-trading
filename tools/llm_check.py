@@ -32,8 +32,13 @@ def main(argv=None) -> int:
     except ValueError as e:
         print(f"설정 오류: {e}")
         return 1
+    with client:
+        return _check(client)
+
+
+def _check(client: OllamaClient) -> int:
     s = client.settings
-    print(f"서버: {s.url}  모델: {s.model}  num_ctx: {s.num_ctx}  시간 제한: {s.timeout_s:.0f}초")
+    print(f"서버: {s.url}  모델: {s.model}  num_ctx: {s.num_ctx}  시간 제한: {s.timeout_s:.0f}초  think: {s.think}")
     try:
         print(f"Ollama 버전: {client.version()}")
         models = client.models()

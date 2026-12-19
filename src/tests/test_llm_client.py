@@ -34,16 +34,20 @@ class FakeSession:
         self.script = list(script)
         self.posts = []
 
-    def post(self, url, json=None, timeout=None):
+    def post(self, url, json=None, timeout=None, allow_redirects=True):
         self.posts.append((url, json, timeout))
+        self.redirects = allow_redirects
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item
         if isinstance(item, int):
             return _Resp({"error": "boom"}, item)
+        if isinstance(item, list):
+            return _Resp(item)
         return _Resp(item)
 
-    def get(self, url, timeout=None):
+    def get(self, url, timeout=None, allow_redirects=True):
+        self.redirects = allow_redirects
         if url.endswith("/api/tags"):
             return _Resp({"models": [{"name": "qwen4:35b-a3b"}]})
         if url.endswith("/api/ps"):
@@ -74,7 +78,11 @@ class TestChat(unittest.TestCase):
         self.assertEqual(body["options"], {"num_ctx": 16384, "temperature": 0})
         self.assertEqual(body["format"], SCHEMA)
         self.assertIs(body["stream"], False)
+        self.assertIs(body["think"], False)            # no reasoning before a JSON answer (2026-12-19 pilot)
         self.assertEqual(timeout, 300.0)
+        c = make(ollama('{"table": 2, "names": []}'), think=None)
+        c.chat(MESSAGES, SCHEMA)
+        self.assertNotIn("think", c.session.posts[0][1])
 
     def test_an_answer_that_is_not_json_or_does_not_fit_is_invalid(self):
         for content in ("table 2", '{"table": "2", "names": []}', '{"table": 2}', '{"table": 2, "names": [], "x": 1}',
@@ -131,12 +139,82 @@ class TestChat(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lc.Settings.from_env()
         self.assertEqual(lc.Settings.from_env(model="x").model, "x")
+        for raw, want in (("", False), ("true", True), ("off", False), ("default", None)):
+            with patch.dict(os.environ, {"NEXUS_LLM_THINK": raw}):
+                self.assertIs(lc.Settings.from_env().think, want)
+        with patch.dict(os.environ, {"NEXUS_LLM_THINK": "maybe"}):
+            with self.assertRaises(ValueError):
+                lc.Settings.from_env()
 
     def test_models_and_loaded(self):
         c = make()
         self.assertEqual(c.version(), "0.9.0")
         self.assertEqual(c.models(), ["qwen4:35b-a3b"])
         self.assertEqual(c.loaded()[0]["name"], "qwen4:35b-a3b")
+
+
+class TestReview20261219(unittest.TestCase):
+    """code review/codex.md and gemini.md, 2026-12-19."""
+
+    def test_no_proxy_and_no_redirect(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"HTTP_PROXY": "http://proxy.example:3128", "NO_PROXY": ""}):
+            c = lc.OllamaClient(lc.Settings())
+        self.assertIs(c.session.trust_env, False)          # the environment's proxy is never used
+        c.close()
+        for status in (307, 308, 301):
+            with self.subTest(status=status):
+                fake = make(status)
+                with self.assertRaises(lc.LlmUnavailable):
+                    fake.chat(MESSAGES, SCHEMA)
+                self.assertIs(fake.session.redirects, False)
+                self.assertEqual(len(fake.session.posts), 1)
+
+    def test_a_malformed_reply_is_an_error_not_a_crash(self):
+        bad = ([], {"message": {"content": {"table": 1}}}, {"message": "text"}, {"no": "message"})
+        for body in bad:
+            with self.subTest(body=body):
+                c = make()
+                c.session.script.append(body)
+                with self.assertRaises(lc.LlmError):
+                    c.chat(MESSAGES, SCHEMA)
+        reply = make(dict(ollama('{"table": 1, "names": []}'), prompt_eval_count="many", eval_count=None,
+                          total_duration="x")).chat(MESSAGES, SCHEMA)
+        self.assertEqual((reply.prompt_tokens, reply.response_tokens), (None, None))
+
+    def test_a_malformed_reply_is_recorded_and_the_next_one_is_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            store = ls.LlmStore(f"{d}/llm.db")
+            c = make([], ollama('{"table": 0, "names": []}'))
+            self.assertEqual(ls.extract(store, c, _Task, MESSAGES).outcome, "error")
+            self.assertEqual(ls.extract(store, c, _Task, [{"role": "user", "content": "next"}]).outcome, "ok")
+            store.close()
+
+    def test_settings_are_checked_however_made(self):
+        self.assertEqual(lc.Settings(url="http://127.0.0.1:11434/").url, "http://127.0.0.1:11434")
+        c = make(ollama('{"table": 0, "names": []}'), url="http://127.0.0.1:11434/")
+        c.chat(MESSAGES, SCHEMA)
+        self.assertEqual(c.session.posts[0][0], "http://127.0.0.1:11434/api/chat")
+        for bad in ({"num_ctx": 0}, {"timeout_s": -1}, {"url": "http://10.1.1.1:11434"}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    lc.Settings(**bad)
+        with self.assertRaises(ValueError):
+            lc.Settings.from_env(num_ctx=0)
+        with self.assertRaises(ValueError):
+            make().chat(MESSAGES, SCHEMA, num_ctx=0)
+
+    def test_close_closes_only_its_own_session(self):
+        from unittest.mock import MagicMock
+        given = MagicMock()
+        with lc.OllamaClient(lc.Settings(), session=given):
+            pass
+        given.close.assert_not_called()
+        with lc.OllamaClient(lc.Settings()) as own:
+            own.session = MagicMock(wraps=own.session)
+        own.session.close.assert_called_once()
 
 
 class _Task:
@@ -179,6 +257,13 @@ class TestStore(unittest.TestCase):
         c.session.script.append(ollama('{"table": 1, "names": []}'))
         ls.extract(self.store, c, V2, MESSAGES)
         self.assertEqual(len(c.session.posts), 4)
+
+    def test_thinking_or_not_is_another_input(self):
+        c = make(ollama('{"table": 1, "names": []}'), ollama('{"table": 1, "names": []}'))
+        ls.extract(self.store, c, _Task, MESSAGES)
+        c.settings = lc.Settings(think=True)
+        self.assertFalse(ls.extract(self.store, c, _Task, MESSAGES).cached)
+        self.assertEqual(len(c.session.posts), 2)
 
     def test_a_failed_call_is_asked_again_and_an_invalid_answer_is_kept(self):
         c = make(requests.Timeout("a"), requests.Timeout("b"), ollama('{"table": 0, "names": []}'))

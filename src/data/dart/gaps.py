@@ -218,13 +218,14 @@ def count_gaps(conn, targets: list[str], today: _dt.date | None = None, years: i
 
     for corp, stock in corps.items():
         for r in conn.execute(
-                "SELECT fiscal_year, fiscal_q, level, MIN(COALESCE(check_status, '')) AS st, "
+                "SELECT fiscal_year, fiscal_q, level, SUM(COALESCE(check_status, '') <> 'ok') AS not_ok, "
                 "SUM(basis IS NOT NULL) AS based, SUM(axis = 'unknown') AS unknown FROM segment_rev "
                 "WHERE corp_code = ? AND fiscal_year >= ? AND rcept_no = (SELECT MAX(t.rcept_no) FROM segment_rev t "
                 "WHERE t.corp_code = segment_rev.corp_code AND t.fiscal_year = segment_rev.fiscal_year "
                 "AND t.fiscal_q = segment_rev.fiscal_q AND t.level = segment_rev.level) "
                 "GROUP BY fiscal_year, fiscal_q, level", (corp, first_year)):
-            if r["level"] == "segment" and r["st"] == "ok" and not r["based"]:
+            # Every row of the period reconciled (a MIN over the status text took 'ok' beside 'sum_mismatch').
+            if r["level"] == "segment" and not r["not_ok"] and not r["based"]:
                 _add(gaps["S4"], stock, r["fiscal_year"], r["fiscal_q"], "basis NULL")
             if r["unknown"]:
                 _add(gaps["S5"], stock, r["fiscal_year"], r["fiscal_q"], f"{r['level']} level")
