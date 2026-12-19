@@ -146,6 +146,7 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     import data.dart.sync as dart_sync
     monkeypatch.setattr(paths, "DART_DB_FILE", str(tmp_path / "dart.db"))
     monkeypatch.setattr(paths, "DART_CACHE_DIR", str(tmp_path / "dart_cache"))
+    monkeypatch.setattr(paths, "LLM_DB_FILE", str(tmp_path / "llm.db"))
     monkeypatch.setattr(dart_sync, "api_key_from_env", lambda: None)
     import data.dart.client as dart_client
     monkeypatch.setattr(dart_client, "api_key_from_env", lambda: None)

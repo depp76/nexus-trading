@@ -3,14 +3,15 @@
 웹 서버(`python -m server`)를 맥미니에서 **로그인 없이, 부팅하면 자동으로** 띄우고 관리하는 방법입니다(roadmap 4-1).
 명령은 모두 맥미니의 터미널에서 **본인 계정으로** 실행합니다(`sudo`가 필요한 단계는 스크립트가 암호를 묻습니다).
 
-전제(이미 해 둔 것): 저장소 `~/nexus/prod`, 가상환경 `~/nexus/prod/.venv`, 데이터 `~/nexus/data`,
-로그 `~/nexus/logs`, KIS 키 `~/.config/nexus-trading/kis`, 저장소 루트의 `.env`(`NEXUS_*_DIR`, `NEXUS_WEB_PASSWORD` 등),
+전제(이미 해 둔 것): 저장소 `~/source-code/nexus/prod`, 가상환경 `~/source-code/nexus/prod/.venv`, 데이터 `~/source-code/nexus/data`,
+로그 `~/source-code/nexus/logs`, KIS 키 `~/.config/nexus-trading/kis`, 저장소 루트의 `.env`(`NEXUS_*_DIR`, `NEXUS_WEB_PASSWORD` 등),
 `web/dist` 빌드, 터미널에서 직접 띄웠을 때 노트북에서 접속되는 것까지 확인.
 
 | 파일 | 역할 |
 |---|---|
 | `com.nexus-trading.server.plist.template` | LaunchDaemon 틀. 직접 고치거나 설치하지 않습니다 |
-| `install.sh` | 설치 · 제거 · 상태 · 재시작 (`install` / `uninstall` / `status` / `restart` / `render`) |
+| `com.nexus-trading.llm.plist.template` | 로컬 LLM(Ollama) LaunchDaemon 틀 (9장) |
+| `install.sh` | 설치 · 제거 · 상태 · 재시작 (`install` / `uninstall` / `status` / `restart` / `render`), 로컬 LLM은 `llm-install` / `llm-uninstall` / `llm-status` / `llm-render` |
 | `deploy.sh` | 업데이트: `git pull` → `pip install` → 웹 빌드 → 재시작 |
 
 > 이 스크립트들은 Windows 개발 PC에서 launchd로 실행해 볼 수 없어, 문법 검사와 plist 렌더링 테스트까지만 확인된 상태입니다.
@@ -24,7 +25,7 @@
 # 1) 터미널에서 직접 띄운 서버가 있으면 먼저 끕니다 (Ctrl+C). 포트 8765를 쓰고 있으면 설치가 멈춥니다.
 
 # 2) 설치 — plist를 만들어 /Library/LaunchDaemons/에 넣고 서버를 시작합니다.
-cd ~/nexus/prod
+cd ~/source-code/nexus/prod
 deploy/macos/install.sh install
 
 # 3) 확인
@@ -43,12 +44,12 @@ curl -s http://127.0.0.1:8765/api/health        # {"ok":true,"loaded":...}
 설치된 서비스의 동작:
 
 - **LaunchDaemon**(시스템 영역)이라 부팅하면 아무도 로그인하지 않아도 시작합니다. `UserName`이 본인 계정이라
-  root가 아니라 본인 권한으로 돌고, 터미널에서 띄울 때와 같은 `~/nexus` 폴더와 KIS 키를 씁니다.
+  root가 아니라 본인 권한으로 돌고, 터미널에서 띄울 때와 같은 `~/source-code/nexus` 폴더와 KIS 키를 씁니다.
 - 프로세스가 죽으면 launchd가 다시 띄웁니다(`KeepAlive`, 최소 30초 간격 `ThrottleInterval`).
 - 비밀번호 · API 키는 plist에 없습니다. 서버가 저장소 루트의 `.env`를 직접 읽습니다. **`.env`를 바꾼 뒤에는
   `deploy/macos/install.sh restart`** 로 다시 시작해야 반영됩니다.
 - 매분 :00에 시세를 갱신하고(접속자가 없어도), **매일 04:30에** `portfolio.db` · `custom_settings.json` ·
-  `app_settings.json`을 `~/nexus/data/archive/auto_<시각>/`에 백업합니다(최근 7개 보관, 수동 백업 폴더는 지우지 않음).
+  `app_settings.json`을 `~/source-code/nexus/data/archive/auto_<시각>/`에 백업합니다(최근 7개 보관, 수동 백업 폴더는 지우지 않음).
   서버를 시작할 때는 가장 새 백업이 24시간보다 오래됐을 때만 하나 만듭니다. `dart.db`(약 110 MB)는 따로 **주 1회** 압축해서 `archive/dart_<시각>.db.gz`(약 21 MB, 최근 4개, 약 85 MB)로 남깁니다.
   되살릴 때는 서버를 멈추고 `gunzip -c dart_<시각>.db.gz > dart.db`로 풀어 데이터 폴더에 둡니다.
   이 백업은 **같은 디스크 안의 사본**입니다 — 디스크 고장에 대비하려면 Time Machine이나 외부 복사가 따로 필요합니다.
@@ -138,22 +139,22 @@ tailscale serve status
 deploy/macos/install.sh status                         # launchd 상태(state, pid, 마지막 종료 코드)와 /api/health
 launchctl print system/com.nexus-trading.server        # 자세히
 
-tail -f ~/nexus/logs/server.log                        # 서버 로그 (5 MB마다 교체, 5개 보관)
-tail -n 50 ~/nexus/logs/server.stderr.log              # 시작 실패 · 경고 · 예외 (launchd가 받는 출력)
-ls -lt ~/nexus/data/archive | head                     # 자동 백업
+tail -f ~/source-code/nexus/logs/server.log                        # 서버 로그 (5 MB마다 교체, 5개 보관)
+tail -n 50 ~/source-code/nexus/logs/server.stderr.log              # 시작 실패 · 경고 · 예외 (launchd가 받는 출력)
+ls -lt ~/source-code/nexus/data/archive | head                     # 자동 백업
 ```
 
 - `state = running`과 `pid`가 보이면 정상입니다. `last exit code`가 0이 아니고 `runs`가 계속 늘면
   시작하자마자 죽는 것이니 `server.stderr.log`를 봅니다.
 - `server.stdout.log` / `server.stderr.log`는 자동으로 잘리지 않습니다. 평소에는 거의 쌓이지 않지만,
-  커졌으면 `: > ~/nexus/logs/server.stderr.log`로 비웁니다.
+  커졌으면 `: > ~/source-code/nexus/logs/server.stderr.log`로 비웁니다.
 
 ## 5. 업데이트
 
 Windows PC에서 `master`에 push한 뒤 맥미니에서:
 
 ```sh
-cd ~/nexus/prod
+cd ~/source-code/nexus/prod
 deploy/macos/deploy.sh            # git pull --ff-only → pip install → npm ci && npm run build → 재시작
 deploy/macos/deploy.sh --test     # 재시작 전에 테스트(pytest)까지
 ```
@@ -176,16 +177,16 @@ tailscale serve reset                  # (원하면) serve 설정도 제거
 | 증상 | 확인 · 조치 |
 |---|---|
 | `install`이 "port 8765 is in use"로 멈춤 | 터미널에서 띄운 서버가 남아 있음 → 그 터미널에서 Ctrl+C. 무엇이 쓰는지: `lsof -nP -iTCP:8765 -sTCP:LISTEN` |
-| `status`에서 `runs`가 계속 늘고 응답 없음 | `tail -n 50 ~/nexus/logs/server.stderr.log`. 흔한 원인: `.env` 오타(`NEXUS_*_DIR`가 가리키는 변수가 없으면 시작을 멈춤), 가상환경에 패키지 누락(`.venv/bin/python -m pip install -r requirements.txt`) |
+| `status`에서 `runs`가 계속 늘고 응답 없음 | `tail -n 50 ~/source-code/nexus/logs/server.stderr.log`. 흔한 원인: `.env` 오타(`NEXUS_*_DIR`가 가리키는 변수가 없으면 시작을 멈춤), 가상환경에 패키지 누락(`.venv/bin/python -m pip install -r requirements.txt`) |
 | 로그인 화면에서 비밀번호가 안 먹힘 | `.env`의 `NEXUS_WEB_PASSWORD` 확인 → `install.sh restart`. 설정이 없으면 아무도 로그인할 수 없음(`server.log`에 경고) |
 | 맥미니에서는 되는데 노트북에서 안 열림 | `tailscale status`(맥미니가 online인지), `tailscale serve status`(8765로 연결돼 있는지). 재부팅 직후라면 3-2(로그인 전에는 Tailscale 앱이 꺼져 있음) |
 | 재부팅 직후 지수 2개만 보이고 하단에 "네트워크 연결 대기 중" · "불러오기 실패 … 다음 시도 hh:mm:ss" | 서버가 Wi-Fi · DNS보다 먼저 떴을 때입니다. 시작 시 DNS를 최대 3분 기다리고, 그 뒤에도 빠진 시장은 30초 → 1 · 2 · 4 · 5분 간격으로 될 때까지 다시 받습니다(네트워크가 돌아오면 저절로 채워짐). 지수 몇 개만 빠졌으면 "지수 일부 없음 … · 다음 시도 hh:mm:ss"로 표시되고 그 지수만 같은 간격으로 다시 받습니다. 상태: `curl -s localhost:8765/api/health`의 `retry`. 계속 실패하면 `server.log`의 `Universe load missed …` 줄과 `scutil --dns` · `ping -c1 m.stock.naver.com` |
 | 화면은 뜨는데 시세가 비어 있음 | `server.log`에서 KIS · Naver 오류 확인. KIS 키 폴더(`~/.config/nexus-trading/kis`)와 권한(`chmod 600 kis_*.txt`) |
-| "Operation not permitted"로 파일을 못 읽음 | 데이터를 `~/Documents` · `~/Desktop` · `~/Downloads` · iCloud 폴더에 두면 macOS 개인정보 보호(TCC)가 백그라운드 프로세스를 막습니다. `~/nexus`처럼 홈 바로 아래에 둡니다 |
+| "Operation not permitted"로 파일을 못 읽음 | 데이터를 `~/Documents` · `~/Desktop` · `~/Downloads` · iCloud 폴더에 두면 macOS 개인정보 보호(TCC)가 백그라운드 프로세스를 막습니다. `~/source-code/nexus`처럼 홈 바로 아래에 둡니다 |
 | 재부팅 후 서버가 안 뜸 | `fdesetup status`(FileVault가 켜져 있으면 잠금 해제 전에는 뜨지 않음), `ls -l /Library/LaunchDaemons/com.nexus-trading.server.plist`(root:wheel, 644인지), `launchctl print-disabled system \| grep nexus`(disabled면 `sudo launchctl enable system/com.nexus-trading.server` 후 재설치) |
 | 저장소 폴더를 옮겼거나 계정 이름을 바꿈 | plist에 옛 경로가 들어 있음 → 새 위치에서 `deploy/macos/install.sh install` |
 | 장부 · 기업 정보가 "unable to open database file", KIS 자동 반영 · DART도 실패 | 열린 파일 수가 한도에 닿았을 때입니다(2026-12-19, docs/ui.md 8.202: 상대가 끊은 Naver 연결이 쌓임). `curl -s localhost:8765/api/health`의 `open_files`(지금 열린 수)와 `connections`(매분 정리한 수)를 봅니다. 한도는 plist의 `NumberOfFiles` 4096 — 바뀐 틀이므로 그 업데이트 뒤 `install.sh install`을 한 번 실행해야 적용됩니다. 무엇이 열려 있는지: `lsof -p $(pgrep -f "python -m server" \| head -1) -a -d 0-65535 \| awk 'NR>1{print $5}' \| sort \| uniq -c`. 당장은 `install.sh restart`로 풀립니다 |
-| 직접 띄워서 오류를 보고 싶음 | `install.sh uninstall` 후 `cd ~/nexus/prod/src && ../.venv/bin/python -m server`. 끝나면 다시 `install` |
+| 직접 띄워서 오류를 보고 싶음 | `install.sh uninstall` 후 `cd ~/source-code/nexus/prod/src && ../.venv/bin/python -m server`. 끝나면 다시 `install` |
 
 멈출 때의 동작: launchd가 SIGTERM을 보내면 서버(uvicorn)는 분 단위 갱신 · 백업 루프를 취소하고 끝냅니다. 그때 진행 중이던
 네트워크 호출이 30초(`ExitTimeOut`) 안에 끝나지 않으면 launchd가 강제 종료합니다. 백업은 임시 폴더에 만든 뒤 이름을
@@ -213,24 +214,71 @@ tailscale serve reset                  # (원하면) serve 설정도 제거
    ```powershell
    .\.venv\Scripts\python.exe -c "import sqlite3; s=sqlite3.connect('dart.db'); d=sqlite3.connect('dart_copy.db'); s.backup(d); d.close(); s.close()"
    ```
-3. **맥미니 서버 멈추고 옮기기**: `deploy/macos/install.sh uninstall`. 맥미니에 이미 `~/nexus/data/dart.db`가 있으면
+3. **맥미니 서버 멈추고 옮기기**: `deploy/macos/install.sh uninstall`. 맥미니에 이미 `~/source-code/nexus/data/dart.db`가 있으면
    지우지 말고 이름을 바꿔 둡니다(`mv dart.db dart.db.before-$(date +%Y%m%d)`, `dart.db-wal` · `-shm`이 있으면 함께).
-   `dart_copy.db`를 `~/nexus/data/dart.db`로 복사합니다. 응답 캐시 `cache/dart/`는 옮기지 않아도 됩니다.
+   `dart_copy.db`를 `~/source-code/nexus/data/dart.db`로 복사합니다. 응답 캐시 `cache/dart/`는 옮기지 않아도 됩니다.
 4. **맥미니 `.env`**: `DART_API_KEY=...`를 넣고(`NEXUS_DART_SYNC=0` 줄이 있으면 지움) `deploy/macos/install.sh install`.
 5. **확인**: 웹 화면 오른쪽 위 "최근 갱신" 왼쪽에 `DART …` 줄이 보입니다(첫 Universe 로드 뒤 10초에 시작).
-   마우스를 올리면 새 공시 · 호출 수 · 오늘 남은 한도가 나옵니다. `grep -i dart ~/nexus/logs/server.log | tail`.
+   마우스를 올리면 새 공시 · 호출 수 · 오늘 남은 한도가 나옵니다. `grep -i dart ~/source-code/nexus/logs/server.log | tail`.
 6. **백업**: 서버가 주 1회 `archive/dart_<시각>.db.gz`(최근 4개)를 만듭니다(이미 동작 중).
 
 **맥미니 → PC (되돌릴 때)** — 순서가 중요합니다. PC를 먼저 켜면 맥미니가 오늘 쓴 호출 수를 모르는 채로 수집합니다.
 PC에는 데스크톱 앱이 없으므로 PC 쪽 수집은 CLI(`tools/dart_sync.py --auto`)로 합니다.
 
 1. **맥미니 수집 끄기**: `.env`에 `NEXUS_DART_SYNC=0`을 넣고 `deploy/macos/install.sh restart`.
-   `grep -i dart ~/nexus/logs/server.log | tail`로 수집이 멈췄는지 봅니다(진행 중이던 수집은 재시작으로 끝남).
-2. **맥미니에서 사본 만들기** (`~/nexus/data`에서):
+   `grep -i dart ~/source-code/nexus/logs/server.log | tail`로 수집이 멈췄는지 봅니다(진행 중이던 수집은 재시작으로 끝남).
+2. **맥미니에서 사본 만들기** (`~/source-code/nexus/data`에서):
    ```sh
-   ~/nexus/prod/.venv/bin/python -c "import sqlite3; s=sqlite3.connect('dart.db'); d=sqlite3.connect('dart_copy.db'); s.backup(d); d.close(); s.close()"
+   ~/source-code/nexus/prod/.venv/bin/python -c "import sqlite3; s=sqlite3.connect('dart.db'); d=sqlite3.connect('dart_copy.db'); s.backup(d); d.close(); s.close()"
    ```
 3. **PC로 옮기기**: PC에서 DART CLI가 돌고 있지 않은 상태에서 PC의 `dart.db`(와 `-wal` · `-shm`)를
    `dart.db.before-<날짜>`로 바꿔 두고, `dart_copy.db`를 `dart.db`로 둡니다.
 4. **PC 수집**: 저장소 폴더에서 `.\.venv\Scripts\python.exe tools\dart_sync.py --auto`(필요하면 Windows 작업
    스케줄러에 저녁 7시 이후 하루 한 번으로 등록). 한도 · 사용량은 옮긴 `dart.db`의 `api_usage`를 그대로 따릅니다.
+
+## 9. 로컬 LLM (Ollama) — `docs/dart_llm_plan.md`
+
+DART 사업부 자료 정제에 쓰는 로컬 LLM입니다. 웹 서버와 같은 방식의 LaunchDaemon(`com.nexus-trading.llm`)으로,
+로그인 없이 부팅 시 시작하고 꺼지면 다시 뜹니다. **`127.0.0.1:11434`에서만 받습니다**(외부 공개 설정 없음).
+한 번에 모델 하나(`OLLAMA_MAX_LOADED_MODELS=1`) · 요청 하나(`OLLAMA_NUM_PARALLEL=1`), 쓰지 않으면 10분 뒤 메모리에서 내립니다.
+로그는 `~/source-code/nexus/logs/llm.log`, 모델은 `~/.ollama`에 있습니다.
+
+**설치** (한 번):
+
+```sh
+cd ~/source-code/nexus/prod
+brew services list | grep ollama          # started면 먼저: brew services stop ollama (로그인해야 뜨는 방식이라 쓰지 않음)
+                                          # 메뉴 막대의 Ollama 앱도 켜져 있으면 종료합니다 (같은 포트)
+deploy/macos/install.sh llm-install       # plist 설치 · 시작, 127.0.0.1:11434 응답 확인
+ollama list                               # qwen4:35b-a3b 가 없으면: ollama pull qwen4:35b-a3b
+.venv/bin/python tools/llm_check.py       # 연결 · 모델 · 짧은 JSON 응답 · 시간 · ollama ps
+```
+
+**확인 · 관리**:
+
+```sh
+deploy/macos/install.sh llm-status        # launchd 상태, brew services 중복 경고, Ollama 응답
+ollama ps                                 # 올라간 모델 · 메모리
+tail -n 50 ~/source-code/nexus/logs/llm.log
+deploy/macos/install.sh llm-uninstall     # 내리기 (모델 파일은 그대로)
+```
+
+**설정** (`.env`, 없으면 기본값): `NEXUS_LLM_URL`(기본 `http://127.0.0.1:11434`, 루프백 주소만 허용),
+`NEXUS_LLM_MODEL`(기본 `qwen4:35b-a3b`), `NEXUS_LLM_CTX`(기본 16384), `NEXUS_LLM_TIMEOUT_S`(기본 300).
+
+**1단계 도구** (dart.db에는 쓰지 않음, 결과는 `report/`):
+
+```sh
+.venv/bin/python tools/dart_gaps.py                     # 기업 정보에 안 나오는 원인별 건수 → report/dart_gaps_<날짜>.md
+.venv/bin/python tools/llm_pilot_segments.py -n 30      # S1 · S2 30건 판독 → report/llm_pilot_<날짜>.md
+.venv/bin/python tools/llm_pilot_segments.py --regression          # 규칙 ok 58건 회귀
+.venv/bin/python tools/llm_pilot_segments.py -n 30 --model qwen3.8:27b-mlx   # 비교 모델
+```
+
+| 증상 | 할 일 |
+|---|---|
+| `llm-install`이 "brew services"에서 멈춤 | `brew services stop ollama` 후 다시 |
+| "port 11434 is in use" | 메뉴 막대 Ollama 앱 종료, 터미널의 `ollama serve` 종료 |
+| `llm_check.py`가 연결 실패 | `llm-status`, `tail ~/source-code/nexus/logs/llm.log` |
+| 모델 없음 | `ollama pull qwen4:35b-a3b` (36 GB) |
+
