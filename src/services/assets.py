@@ -170,6 +170,10 @@ def _week_note(result: dict, w: dict) -> tuple[str, dict | None]:
         return tr("마감한 주, KOSPI 거래일을 읽지 못해 이 행은 주의 마지막 거래일이 아닐 수 있음: 저장 · 비교하지 않음",
                   "Closed week, but its KOSPI sessions are missing, so this row may not be the week's "
                   "last session: neither saved nor compared"), None
+    if w.get("close_fallback"):
+        return tr("마감한 주, 대체 종가로 평가해 이 값은 임시 값: 저장 · 비교하지 않음 (원래 종가가 들어오면 다시 계산)",
+                  "Closed week valued at stand-in closes, so a provisional value: neither saved nor compared "
+                  "(recomputed once the regular closes are in)"), None
     if snap is None:
         return tr("마감한 주, 아직 저장 전 (시세 없는 종목 또는 환율 대체가 풀리면 저장)",
                   "Closed week, not saved yet (saved once every price and the base rate are in)"), None

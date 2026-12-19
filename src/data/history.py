@@ -280,6 +280,23 @@ def krx_fallback_codes() -> set:
         return set(_KRX_FALLBACK)
 
 
+# (ticker, start) of the Yahoo tickers whose last valuation from `start` stood on
+# get_historical_data's dividend-adjusted closes (the listed ones could not be
+# fetched): Total Asset freezes no week they are held in (docs/ui.md 8.201).
+# Keyed by start too, so the Universe's US rows (another start) do not clear or
+# set what Total Asset's own fetch found.
+_ADJUSTED_FALLBACK: set = set()
+
+
+def adjusted_fallback_tickers(start: str) -> set:
+    """The Yahoo tickers now valued from `start` at the dividend-adjusted closes
+    instead of the listed ones (docs/ui.md 8.201): every closed week a lot of
+    them is held in is neither frozen nor held against its snapshot -- such a
+    week was saved about 90,000 won low on 2026-12-18 (QQQM) and then showed as changed."""
+    with _KRX_FALLBACK_LOCK:
+        return {ticker for ticker, s in _ADJUSTED_FALLBACK if s == start}
+
+
 def get_valuation_history(ticker: str, start: str, krx: bool = False) -> pl.DataFrame:
     """Daily history for valuing a holding on a past day (Total Assets, the
     split test of Trading History; docs/ui.md 8.57, 8.60): closes adjusted for
@@ -292,7 +309,8 @@ def get_valuation_history(ticker: str, start: str, krx: bool = False) -> pl.Data
     lists (auto_adjust=False: split-adjusted only). KR codes are Naver's
     수정주가 (splits and rights, no cash dividends) and go through
     get_historical_data unchanged, as does a Yahoo ticker whose unadjusted
-    fetch fails (logged) -- a slightly low close is better than none.
+    fetch fails (logged, and named by adjusted_fallback_tickers, docs/ui.md
+    8.201) -- a slightly low close is better than none.
 
     Trading Universe's US stock rows read it too (docs/ui.md 8.154): their
     changes, MA divergences and 52-week range are price moves, as a KR row's
@@ -312,7 +330,10 @@ def get_valuation_history(ticker: str, start: str, krx: bool = False) -> pl.Data
         df = get_historical_data(ticker, start)
         return _with_krx_closes(ticker, start, df) if krx else df
     df = _cached_fetch((ticker, start, "valuation"), lambda: _fetch_unadjusted_uncached(ticker, start))
-    if df.is_empty() or "Close" not in df.columns:
+    fallback = df.is_empty() or "Close" not in df.columns
+    with _KRX_FALLBACK_LOCK:
+        (_ADJUSTED_FALLBACK.add if fallback else _ADJUSTED_FALLBACK.discard)((ticker, start))
+    if fallback:
         logger.warning("No unadjusted history for %s; valuing with the dividend-adjusted closes", ticker)
         return get_historical_data(ticker, start)
     return df
