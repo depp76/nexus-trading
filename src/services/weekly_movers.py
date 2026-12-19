@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 MARKETS = ("KOSPI", "KOSDAQ", "NASDAQ 100", "S&P500")
 MONTHS = 3          # the window: from three months ago to now
-TOP_N = 20          # the risers and the fallers listed a week (10 until 2026-12-18's second change)
+TOP_N = 30          # the risers and the fallers listed a week (10 until 2026-12-18's second change, 20 until 2026-12-19)
 WORKERS = 8         # the history reads run in parallel; most are cache hits
 CACHE_TTL_S = 300   # a market's answer is kept this long (the bars move every few minutes at most)
 

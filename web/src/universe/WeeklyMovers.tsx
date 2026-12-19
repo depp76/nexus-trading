@@ -15,7 +15,7 @@ import { hitsText, markOf, repeatsOf, repeatText, type Repeats, type Side } from
 
 const US_MARKETS = new Set(["NASDAQ 100", "S&P500"]);
 /** The risers and fallers listed a week (services/weekly_movers.py TOP_N). */
-export const TOP_N = 20;
+export const TOP_N = 30;
 
 type Week = Movers["weeks"][number];
 
@@ -104,6 +104,9 @@ function Cell({ item, week, side, reps, hovered, onOpen, onTip }: {
   return (
     <td className={cls} onClick={() => onOpen(item.ticker)} onMouseEnter={show} onMouseMove={show}
         onMouseLeave={() => onTip(null)}>
+      {/* The repeat count as a badge before the name (docs/ui.md 8.207): outlined twice, filled from three times. */}
+      {mark > 0 && <span className="wm-badge" title={repeatText(reps[side].get(item.ticker), side)}>
+        {reps[side].get(item.ticker)?.count}</span>}
       <span className="wm-name">{item.name}</span>
       <span className="wm-ret" style={{ color: signColor(pct) }}>{signed(item.ret, 1)}%</span>
     </td>
