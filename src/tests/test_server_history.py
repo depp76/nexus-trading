@@ -171,6 +171,24 @@ class TestNewTradeRules(unittest.TestCase):
             self.assertIsNone(trade, change)
             self.assertIn(text, why, change)
 
+    def test_commas_only_as_thousands_separators_and_no_percent(self):
+        # code review/codex.md 2026-12-19: "12,50" was read as 1250 and "1%2" as 12.
+        for text in ("12,50", "1,2,3", "1%2", "5%", "1e3", "1,234,"):
+            with self.subTest(text=text):
+                trade, why = svc.check_new_trade(dict(self.OK, buy_price=text), "2026-12-17")
+                self.assertIsNone(trade)
+                self.assertIn("0보다 큰", why)
+        trade, _ = svc.check_new_trade(dict(self.OK, buy_price="1,234.50", qty="2"), "2026-12-17")
+        self.assertEqual((trade["buy_price"], trade["buy_amount"]), (1234.5, 2469.0))
+        self.assertEqual(svc.check_new_trade(dict(self.OK, qty=".5"), "2026-12-17")[0]["qty"], 0.5)
+
+    def test_a_buy_date_before_1900_is_refused(self):
+        # codex.md 2026-12-19: 0001-01-01 later overflowed Total Asset's start - 10 days.
+        trade, why = svc.check_new_trade(dict(self.OK, buy_date="0001-01-01"), "2026-12-17")
+        self.assertIsNone(trade)
+        self.assertIn("1900-01-01", why)
+        self.assertIsNotNone(svc.check_new_trade(dict(self.OK, buy_date="1900-01-01"), "2026-12-17")[0])
+
     def test_summary_is_the_dialog_s_line(self):
         trade, _ = svc.check_new_trade(self.OK, "2026-12-17")
         self.assertEqual(svc.new_trade_summary(trade, "Invesco NASDAQ 100 ETF").splitlines()[0],

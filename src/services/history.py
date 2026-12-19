@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 import math
+import re
 
 import trade_db
 from data_fetcher import is_kr_code
@@ -387,6 +388,16 @@ def plan_view(plan, deposit) -> dict:
 
 
 # --- 거래 추가 (ui/dialogs/trade_edit.py TradeEntryDialog) ----------------------------
+# A typed price / quantity / amount: commas only as thousands separators, no "%"
+# and no exponent -- stripping every comma and "%" read "12,50" as 1250 and "1%2"
+# as 12 (code review/codex.md 2026-12-19). "5." and ".5" stay accepted as before.
+_NUMBER_RE = re.compile(r"[-+]?((\d{1,3}(,\d{3})+|\d+)(\.\d*)?|\.\d+)")
+
+# The earliest buy date: Total Asset subtracts days from the first trade, and
+# 0001-01-01 minus 10 days raised OverflowError (codex.md 2026-12-19).
+MIN_BUY_DATE = _dt.date(1900, 1, 1)
+
+
 def _number(value) -> float | None:
     """A typed number ("1,234.5") or a JSON number; None when it is neither or not finite."""
     if isinstance(value, bool):
@@ -397,12 +408,12 @@ def _number(value) -> float | None:
         except OverflowError:         # an int too large for a float (codex.md 2026-12-18 P1)
             return None
     else:
-        text = str(value or "").replace(",", "").replace("%", "").strip()
-        if not text:
+        text = str(value or "").strip()
+        if not _NUMBER_RE.fullmatch(text):
             return None
         try:
-            v = float(text)
-        except ValueError:
+            v = float(text.replace(",", ""))
+        except (ValueError, OverflowError):
             return None
     return v if math.isfinite(v) else None
 
@@ -430,6 +441,9 @@ def check_new_trade(values: dict, today: str) -> tuple[dict | None, str]:
     if day is None or day.isoformat() > today:
         return None, tr("날짜 형식이 올바르지 않거나 미래 날짜입니다 (YYYY-MM-DD, 오늘까지)",
                         "Invalid date format or a future date (YYYY-MM-DD, today at the latest)")
+    if day < MIN_BUY_DATE:
+        return None, tr(f"매수일은 {MIN_BUY_DATE.isoformat()} 이후로 입력하세요",
+                        f"The buy date cannot be before {MIN_BUY_DATE.isoformat()}")
     price, qty = _number(values.get("buy_price")), _number(values.get("qty"))
     if price is None or price <= 0 or qty is None or qty <= 0:
         return None, tr("매수가와 수량에는 0보다 큰 숫자를 입력하세요", "Enter a price and a quantity greater than 0")

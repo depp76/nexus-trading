@@ -547,7 +547,10 @@ class AssetInputsJob:
             starts = [f["date"] for f in flows] + [t["buy_date"] for t in trades if t.get("buy_date")]
             start = min(starts) if starts else start_date()
             tickers = sorted({t["ticker"] for t in trades if t.get("ticker")})
-            fx_start = (_dt.date.fromisoformat(start) - _dt.timedelta(days=10)).isoformat()   # a rate for a weekend start
+            # A rate for a weekend start; a stored row before 1900 (from before the
+            # validators' lower bound) must not overflow the subtraction (codex.md 2026-12-19).
+            earliest = max(_dt.date.fromisoformat(start), _dt.date(1900, 1, 1))
+            fx_start = (earliest - _dt.timedelta(days=10)).isoformat()
             # The histories ASSET_FETCH_WORKERS at a time, the rates and KOSPI beside them
             # (code review/gemini.md 2026-12-12 P0: one after another). Each task runs in
             # a copy of this thread's context, so kis_history_fallback() holds in it.

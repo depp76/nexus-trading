@@ -324,7 +324,10 @@ class FeedBreaker:
         self.reset()
 
     def reset(self) -> None:
-        self.fails, self.retry_at, self.skipped, self.trips = 0, 0.0, 0, 0
+        # Under the lock: data.recovery resets a breaker other threads are using
+        # (code review/gemini.md 2026-12-19).
+        with self._lock:
+            self.fails, self.retry_at, self.skipped, self.trips = 0, 0.0, 0, 0
 
     def usable(self) -> bool:
         """True when a call may go out. Once the pause is over, the first caller
@@ -814,15 +817,16 @@ def _pdf_is_stale(pdf) -> bool:
 
 
 def safe_float(value, default=0.0):
-    """Safely converts a value to float. Returns default if conversion fails or value is None/NaN."""
+    """Safely converts a value to float. Returns default if conversion fails or the
+    value is None, NaN or infinite (code review/gemini.md 2026-12-19: "inf" passed)."""
     if value is None:
         return default
     if isinstance(value, (int, float)):
-        return default if math.isnan(value) else float(value)
+        return default if not math.isfinite(value) else float(value)
     try:
         val_str = str(value).replace(',', '').strip()
         f = float(val_str)
-        return default if math.isnan(f) else f
+        return default if not math.isfinite(f) else f
     except (ValueError, TypeError):
         return default
 

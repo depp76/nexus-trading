@@ -3,7 +3,7 @@
 // header click (numbers by value, not by text), a row double-click / Enter, and rows that span
 // every column (Trading History's month summary). Plain HTML: the tables here are a few hundred
 // rows at most.
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRowPress } from "./rowPress";
 
 export interface Cell {
@@ -85,6 +85,8 @@ export default function DataTable<R>({
   const activateRef = useRef(onActivate);
   activateRef.current = onActivate;
   const press = useMemo(() => createRowPress<R>((row) => activateRef.current?.(row)), []);
+  // A press still held when the table goes away fires nothing (code review/gemini.md 2026-12-19).
+  useEffect(() => () => press.up(), [press]);
   const shown = useMemo(() => (sortable ? sortRows(rows, columns, sort) : rows), [rows, columns, sort, sortable]);
   const groups = useMemo(() => headerGroups(columns), [columns]);
   const grouped = groups.some(([name]) => name);

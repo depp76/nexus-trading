@@ -4,6 +4,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, LoginRequired, watchServer, type Notice, type Row, type Universe } from "./api";
 import { createGate } from "./requests";
+import { loginErrorText } from "./ui/login";
 import UniversePage from "./universe/UniversePage";
 import { loadingMarkets, toggleMarket } from "./universe/markets";
 import { retryText } from "./universe/retry";
@@ -39,21 +40,29 @@ const RETRY_MS = 5000;
 function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);       // set at once: an Enter pressed twice sends one login
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       await api.login(password);
       onDone();
     } catch (e) {
-      // A 401 is the password; anything else (the server down, a proxy's 502) is not.
-      setError(e instanceof LoginRequired ? "비밀번호가 맞지 않습니다" : `서버에 연결하지 못했습니다 (${errorText(e)})`);
+      // A 401 is the password, a 429 the lockout after wrong ones; anything else is not the password (ui/login.ts).
+      setError(loginErrorText(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
   return (
     <form className="login" onSubmit={submit}>
       <div className="login-title">Nexus Trading</div>
       <input type="password" autoFocus placeholder="비밀번호" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <button className="primary" type="submit">로그인</button>
+      <button className="primary" type="submit" disabled={busy}>로그인</button>
       {error && <div className="login-error">{error}</div>}
     </form>
   );
@@ -261,6 +270,8 @@ export default function App() {
     } catch (e) {
       if (!ticket.live()) return;
       if (e instanceof LoginRequired) { signOut(); return; }
+      // A later read or press has answered: its state stands, this failure says nothing about it.
+      if (!ticket.take()) return;
       setStatusError(`상태를 저장하지 못했습니다 (${errorText(e)})`);
       void loadHighlights();
     }
@@ -338,7 +349,9 @@ export default function App() {
       </div>
     );
   }
-  if (!authed) return <Login onDone={() => void load()} />;
+  // After the login the rows are read under the connecting screen, so a failure there shows and is retried
+  // (code review/gemini.md 2026-12-19: on the login form it left the user with no message and no retry).
+  if (!authed) return <Login onDone={() => { setLoadError(""); setAuthed(null); void load(); }} />;
 
   // A market whose load failed waits for the retry (the footer says so): not "loading".
   const loading = data?.loaded ? loadingMarkets(data.rows, markets, data.retry?.failed_parts) : [];

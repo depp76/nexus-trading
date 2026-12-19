@@ -22,6 +22,7 @@ followed by a recomputation of the Total Asset result, announced over /ws when i
 import asyncio
 import logging
 import sqlite3
+from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -64,8 +65,14 @@ class _Edit(_Entry):
     read: _Read | None = None         # without it (an older page) the row is replaced as before
 
 
+# A ledger row id: strict (a JSON true is no id -- lax mode made it 1 and deleted row 1) and
+# within SQLite's INTEGER (code review/codex.md 2026-12-19). The whole body is checked before
+# anything is written: one bad id is a 422 and no row goes.
+_RowId = Annotated[StrictInt, Field(ge=1, le=2**63 - 1)]
+
+
 class _Ids(BaseModel):
-    ids: list[int]
+    ids: list[_RowId]
     read: list[_Read] | None = None   # one per id, in the same order
 
 

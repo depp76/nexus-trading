@@ -226,12 +226,17 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     announce_lock = asyncio.Lock()
 
+    def collect_notices() -> list[dict]:
+        # In a worker thread: every notice() takes its state's threading lock, which a
+        # worker may hold (history's over a book load), and the event loop must not wait
+        # on it (code review/codex.md 2026-12-19). The order of `sources` is kept.
+        return [source() for source in sources]
+
     async def announce() -> None:
         # One at a time: the loops and the routes announce at once, and a later notice must
         # not overtake an earlier one on a slow socket (code review/gemini.md 2026-12-18 P1).
         async with announce_lock:
-            for source in sources:
-                notice = source()
+            for notice in await asyncio.to_thread(collect_notices):
                 if notice != announced.get(notice["type"]):
                     announced[notice["type"]] = notice
                     await hub.broadcast(notice)
@@ -447,11 +452,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     @app.post("/api/login")
     def login(body: _Login, response: Response):
-        wait = auth.locked_for()
+        ok, wait = auth.try_login(body.password)        # the lock, the compare and the count at once
         if wait > 0:
             raise HTTPException(status_code=429, detail=f"too many wrong passwords: try again in {int(wait) + 1} s")
-        ok = auth.check_password(body.password)
-        auth.note_login(ok)
         if not ok:
             logger.warning("Login refused: wrong password")
             time.sleep(1.0)               # a worker thread (sync route): slows a guessing run down
@@ -555,8 +558,8 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         hub.add(socket)
         try:
             async with hub.lock(socket):         # a broadcast meanwhile waits for these
-                for source in sources:
-                    await socket.send_json(source())
+                for notice in await asyncio.to_thread(collect_notices):
+                    await socket.send_json(notice)
             while True:
                 # The browser sends nothing; this waits for its close -- or for the session's
                 # end: an open socket used to keep getting notices after the cookie expired

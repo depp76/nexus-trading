@@ -297,6 +297,20 @@ class TestAssetInputsJob(unittest.TestCase):
         r = run(pl.DataFrame({"Date": [dt.date(2026, 1, 5)], "Close": [3_000.0]}))
         self.assertFalse(r["kospi_missing"])
 
+    def test_a_stored_row_before_1900_does_not_overflow_the_rate_start(self):
+        # code review/codex.md 2026-12-19: 0001-01-01 minus 10 days raised OverflowError.
+        flows = [{"id": 1, "date": "0001-01-01", "kind": "deposit", "amount": 1_000.0, "source": "manual"}]
+        with patch.object(trade_db, "load_cash_flows", return_value=flows), \
+                patch.object(trade_db, "load_all_trades", return_value=[]), \
+                patch.object(trade_db, "load_split_factors", return_value={}), \
+                patch.object(trade_db, "load_weekly_snapshots", return_value={}), \
+                patch("services.account.get_historical_data", return_value=pl.DataFrame()), \
+                patch("data_fetcher.get_usd_krw_base_history", return_value={}) as base, \
+                patch("data_fetcher.get_usd_krw_history", return_value=pl.DataFrame()), \
+                patch("data_fetcher.get_kr_index_prices", return_value={}):
+            AssetInputsJob().run_job()
+        base.assert_called_once_with("1899-12-22")
+
     def test_the_job_sends_the_built_result(self):
         """Ported from tests.desktop.test_review_2026_12_12_p2_portfolio.
         TestAssetResultBuiltInTheThread.test_the_thread_sends_the_built_result."""

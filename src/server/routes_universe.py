@@ -160,7 +160,8 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
         if started == "busy":
             raise HTTPException(status_code=409, detail="다른 전략 신호를 계산하는 중입니다")
         if started == "started":
-            await deps.announce()
+            # Scheduled before the announce: a request cancelled in that await would otherwise
+            # leave the run "running" with nothing running it (code review/codex.md 2026-12-19).
             deps.background(lambda: signals.run(body.variant))
             # Kept with the app's background tasks, so the shutdown cancels and awaits it as the
             # Strategy tab's does (Fable review / gemini.md 2026-12-18).
@@ -168,6 +169,7 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
             tasks = request.app.state.background_tasks
             tasks.add(progress)
             progress.add_done_callback(tasks.discard)
+            await deps.announce()
         return {"status": started}
 
     @app.get("/api/universe/check")

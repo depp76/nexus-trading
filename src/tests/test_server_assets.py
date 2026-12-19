@@ -201,6 +201,29 @@ class TestCashFlowRules(unittest.TestCase):
         values, why = svc.check_cash_flow(dict(ok, kind="dividend", amount=-12.5), TODAY)
         self.assertEqual((values["amount"], why), (-12.5, ""))
 
+    def test_commas_only_as_thousands_separators(self):
+        # code review/codex.md 2026-12-19: every comma was stripped before the check.
+        for text in ("12,50", "1,2,3", ",123", "1,23", "1234,567", "1,234,", "1,,234"):
+            self.assertIsNone(svc.parse_amount(text), text)
+        self.assertEqual(svc.parse_amount("1,234.50"), 1234.5)
+        self.assertEqual(svc.parse_amount("-1,234"), -1234.0)
+        self.assertEqual(svc.parse_amount("1234"), 1234.0)
+
+    def test_a_huge_int_amount_is_no_amount(self):
+        # codex.md 2026-12-19: math.isfinite(10**400) raised OverflowError -> 500.
+        ok = {"date": "2026-01-10", "kind": "deposit", "amount": 10 ** 400, "name": "", "memo": ""}
+        values, why = svc.check_cash_flow(ok, TODAY)
+        self.assertIsNone(values)
+        self.assertIn("금액을 입력", why)
+
+    def test_a_date_before_1900_is_refused(self):
+        # codex.md 2026-12-19: 0001-01-01 later overflowed Total Asset's start - 10 days.
+        ok = {"date": "0001-01-01", "kind": "deposit", "amount": "1,000", "name": "", "memo": ""}
+        values, why = svc.check_cash_flow(ok, TODAY)
+        self.assertIsNone(values)
+        self.assertIn("1900-01-01", why)
+        self.assertIsNotNone(svc.check_cash_flow(dict(ok, date="1900-01-01"), TODAY)[0])
+
     def test_the_dialog_uses_the_same_parser(self):
         from services.assets import parse_amount
         self.assertIs(parse_amount, svc.parse_amount)

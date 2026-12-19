@@ -162,11 +162,13 @@ class HistoryState:
         return True
 
     def _ensure_book(self) -> bool:
-        """Under _kis_lock, before a plan or a save: a book left stale by a write is read
-        again first; False when it still cannot be."""
+        """Under _kis_lock, before a plan or a save: a book never read (the first load
+        failed or has not run yet) or left stale by a write is read first; False when it
+        still cannot be -- an empty book plans the fills against no lots and closes the
+        wrong ones (code review/codex.md 2026-12-19)."""
         with self._lock:
-            stale = self._stale
-        return not stale or self._load_book()
+            ready = self.loaded and not self._stale
+        return ready or self._load_book()
 
     def fetch_prices(self) -> bool:
         """The full price fetch (services.account.PositionPriceJob): names, markets,
@@ -296,8 +298,8 @@ class HistoryState:
         if not self._kis_lock.acquire(blocking=False):
             return {"status": "busy", "message": tr("KIS 조회가 진행 중입니다", "A KIS query is already running")}
         try:
-            self._kis_auto_last = self._monotonic()       # the unattended import waits a full interval after this
             with self._lock:
+                self._kis_auto_last = self._monotonic()   # the unattended import waits a full interval after this
                 self._preview = None                      # a new query replaces a preview left open
             if not self._ensure_book():
                 return self._kis_error(self._stale_text())
@@ -366,6 +368,10 @@ class HistoryState:
                     self._preview = None
                     raise LookupError("preview is no longer current")
                 plan, result, deposit_msg = p["plan"], p["result"], p["deposit_msg"]
+                if not self.loaded:
+                    # A plan is only made on a read book; a book not read now writes nothing.
+                    self._preview = None
+                    raise LookupError("preview is no longer current")
             if not plan.applicable:
                 raise ValueError(tr("반영할 체결이 없습니다", "Nothing to apply"))
             trade_db.apply_kis_import(plan.records, plan.imports, plan.skipped)
@@ -376,21 +382,30 @@ class HistoryState:
             pending = self._cash_check(result, False) if all(r.applied for r in plan.rows) else 0
             return {"applied": n, "message": text, "cash_pending": pending}
 
+    def _auto_due(self) -> bool:
+        """The unattended import may run: no preview waits and its interval has passed."""
+        with self._lock:
+            if self._live_preview() is not None:
+                return False
+            last = self._kis_auto_last
+            return last is None or self._monotonic() - last >= self.KIS_AUTO_INTERVAL_S
+
     def auto_sync(self) -> bool:
         """The unattended import (TradingHistoryTab.auto_kis_sync_tick /
         _on_kis_auto_fetched): at most every KIS_AUTO_INTERVAL_S, never while a
         preview waits or a KIS query runs. True when trades were imported."""
-        now = self._monotonic()
-        with self._lock:
-            if self._live_preview() is not None:
-                return False
-            if self._kis_auto_last is not None and now - self._kis_auto_last < self.KIS_AUTO_INTERVAL_S:
-                return False
+        if not self._auto_due():
+            return False
         if not self._kis_lock.acquire(blocking=False):
             return False
         imported = False
         try:
-            self._kis_auto_last = now
+            # Asked again under _kis_lock: a KIS 조회 that ended between the first check and
+            # the acquire left a preview, or set _kis_auto_last (code review/codex.md 2026-12-19).
+            with self._lock:
+                if not self._auto_due():
+                    return False
+                self._kis_auto_last = self._monotonic()
             if not self._ensure_book():
                 logger.error("KIS auto sync: the trades could not be read again; skipped")
                 self._say(self._stale_text())

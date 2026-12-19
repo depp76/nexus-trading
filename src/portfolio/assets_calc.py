@@ -470,7 +470,12 @@ def chain_twr(daily: list[dict]) -> list[dict]:
         s, flow, rate = row["securities"], row["flow"], row.get("fx")
         inflow = flow if flow > 0 else 0.0
         end = s - (flow - inflow)
-        if prev_s - prev_accruing + inflow > _TWR_MIN_BASE and end > 0:
+        # The divisor itself must clear the floor too: a negative `accruing`
+        # (a correction) raises the guarded base above the real one, and a zero or
+        # negative divisor would raise or flip the growth's sign (code review/gemini.md
+        # 2026-12-19).
+        if (prev_s - prev_accruing + inflow > _TWR_MIN_BASE and prev_s + inflow > _TWR_MIN_BASE
+                and end > 0):
             growth *= end / (prev_s + inflow)
             # The day before in USD; nothing was held then -> no rate needed.
             prev_usd = prev_s / prev_fx if prev_fx else (0.0 if not prev_s else None)

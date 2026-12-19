@@ -192,7 +192,7 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
     return () => window.removeEventListener("resize", resize);
   }, [chart, on, start, fonts]);
 
-  useEffect(() => () => { inst.current?.dispose(); inst.current = null; }, []);
+  useEffect(() => () => { inst.current?.dispose(); inst.current = null; shownKey.current = ""; }, []);
   // The canvas was hidden behind the other tab: its size again when it shows.
   useEffect(() => { if (page === "chart") inst.current?.resize(); }, [page]);
 

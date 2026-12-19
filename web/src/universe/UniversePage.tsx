@@ -164,16 +164,19 @@ export default function UniversePage(props: {
     setPinned(vid);
     setError("");
     asking.current = true;
+    let signedOut = false;
     try {
       const got = await api.runSignals(vid);
       if (got.status === "busy") { setPinned(null); setError("다른 전략 신호를 계산하는 중입니다"); }
       else if (got.status === "started" || got.status === "running") setMessage(`${vid} 전략 신호 계산 중...`);
     } catch (e) {
       setPinned(null);
+      signedOut = e instanceof LoginRequired;
       fail(e, "전략 신호 계산 실패");
     } finally {
       asking.current = false;
-      await loadSignals();
+      // After a 401 the page has signed out: nothing is asked again (code review/gemini.md 2026-12-19).
+      if (!signedOut) await loadSignals();
     }
   };
 

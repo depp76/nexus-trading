@@ -53,13 +53,31 @@ class Auth:
         """Count a wrong password; a right one clears the count."""
         now = self._clock()
         with self._lock:
-            if ok:
-                self._failures.clear()
-                return
-            self._failures = [t for t in self._failures if now - t < LOCK_WINDOW_S] + [now]
-            if len(self._failures) >= LOCK_AFTER:
-                self._locked_until = now + LOCK_S
-                self._failures.clear()
+            self._count(ok, now)
+
+    def _count(self, ok: bool, now: float) -> None:      # under _lock
+        if ok:
+            self._failures.clear()
+            return
+        self._failures = [t for t in self._failures if now - t < LOCK_WINDOW_S] + [now]
+        if len(self._failures) >= LOCK_AFTER:
+            self._locked_until = now + LOCK_S
+            self._failures.clear()
+
+    def try_login(self, given: str) -> tuple[bool, float]:
+        """One login attempt: (ok, seconds locked). The lock is asked, the password compared
+        and the result counted in one hold of the lock, so concurrent requests cannot all
+        pass the check before any failure is counted (code review/codex.md 2026-12-19:
+        separate calls let a burst try more than LOCK_AFTER passwords). While locked the
+        password is not compared: (False, seconds > 0)."""
+        with self._lock:
+            now = self._clock()
+            wait = self._locked_until - now
+            if wait > 0:
+                return False, wait
+            ok = self.check_password(given)
+            self._count(ok, now)
+            return ok, 0.0
 
     @property
     def enabled(self) -> bool:

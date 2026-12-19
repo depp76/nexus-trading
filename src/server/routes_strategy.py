@@ -99,13 +99,16 @@ def register(app: FastAPI, deps: Deps) -> None:
             raise HTTPException(status_code=422, detail=str(e)) from None
         except RuntimeError:
             raise HTTPException(status_code=409, detail="a backtest is already running") from None
-        await deps.announce()
+        # The run and its progress are scheduled before the announce: a request cancelled
+        # in that await would otherwise leave the state "running" with no run (code
+        # review/codex.md 2026-12-19).
         deps.background(state.run)
         # Among the app's background tasks, so the shutdown cancels it with them.
         tasks = request.app.state.background_tasks
         task = asyncio.ensure_future(watch_progress())
         tasks.add(task)
         task.add_done_callback(tasks.discard)
+        await deps.announce()
         return {"ok": True}
 
     @app.post("/api/strategy/cancel")

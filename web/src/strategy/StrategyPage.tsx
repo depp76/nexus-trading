@@ -276,6 +276,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   // The hold-out confirmation window (docs/ui.md 8.185): the ledger's openings, or why they could not be read.
   const [resetOpen, setResetOpen] = useState(false);     // 결과 지우기 asks in the app's window first (docs/ui.md 8.197)
   const [confirm, setConfirm] = useState<{ history: HoldoutHistory | null; error: string; loading: boolean } | null>(null);
+  const holdoutAsk = useRef(0);      // the latest hold-out ledger read; an older answer is dropped
 
   // Today in Seoul, read at every render (the tab may stay open for days; a notice re-renders it
   // every minute), not the server's meta.today of the day the tab opened.
@@ -386,12 +387,16 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   const askRun = async () => {
     if (Object.keys(errors).length || running) return;
     if (!holdout) { void run(false); return; }
+    // An answer after the window was closed (or opened again) does not open it again (code review/gemini.md 2026-12-19).
+    const ask = ++holdoutAsk.current;
+    const current = () => holdoutAsk.current === ask;
     setConfirm({ history: null, error: "", loading: true });
     try {
-      setConfirm({ history: await call<HoldoutHistory>("/api/strategy/holdout"), error: "", loading: false });
+      const history = await call<HoldoutHistory>("/api/strategy/holdout");
+      if (current()) setConfirm((cur) => (cur ? { history, error: "", loading: false } : cur));
     } catch (e) {
       if (e instanceof LoginRequired) { setConfirm(null); onLoginRequired(); return; }
-      setConfirm({ history: null, error: errorText(e), loading: false });
+      if (current()) setConfirm((cur) => (cur ? { history: null, error: errorText(e), loading: false } : cur));
     }
   };
   const run = async (holdoutConfirmed: boolean) => {

@@ -22,7 +22,8 @@ from datetime import date, datetime, timedelta
 
 import polars as pl
 
-from data.collectors.kis import KIS_ERRORS, _kis_get
+from data.cache import now_kst
+from data.collectors.kis import KIS_ERRORS, KisDisabled, _kis_get
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +87,10 @@ def _get_page(ticker: str, start: date, cursor: date, attempts: int = 4, adjuste
             if body.get("rt_cd") == "0":
                 return body
             err = RuntimeError(f"KIS daily prices for {ticker} failed: {body.get('msg1')}")
-        except FileNotFoundError:
-            raise                      # no KIS key files: waiting does not bring them (gemini.md 2026-12-08 P1)
+        except (FileNotFoundError, KisDisabled):
+            # No KIS key files, or KIS switched off in this process: waiting brings
+            # neither back (gemini.md 2026-12-08 P1, 2026-12-19).
+            raise
         except KIS_ERRORS as e:
             err = e
         if k == attempts - 1:
@@ -142,7 +145,7 @@ def get_kis_daily_history(ticker: str, start: str, market: str = "UN") -> pl.Dat
     valuation close (8.156). Today's bar is the session so far. Raises a
     KIS_ERRORS member when a page fails."""
     first = date.fromisoformat(start)
-    df = _get_daily_prices(ticker, first, None, date.today(), pause=0.0, adjusted=True, attempts=2,
+    df = _get_daily_prices(ticker, first, None, now_kst(datetime).date(), pause=0.0, adjusted=True, attempts=2,
                            market_div=market)
     if df.is_empty():
         return pl.DataFrame()

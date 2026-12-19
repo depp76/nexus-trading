@@ -240,6 +240,8 @@ export default function UniverseTable(props: {
     });
     press.current = state;
   }
+  // A press still held when the table goes away opens no menu (code review/gemini.md 2026-12-19).
+  useEffect(() => () => press.current?.lp.up(), []);
   useEffect(() => {
     grid.current?.api?.refreshCells({ columns: ["identity"], force: true });
   }, [context]);

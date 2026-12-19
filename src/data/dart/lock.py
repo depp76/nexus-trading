@@ -225,13 +225,44 @@ class SyncLock:
         if self._raw(aside) != raw:
             # Not the file judged stale: another collector took it over and wrote
             # its own lock in between. Put it back unless a newer one is there.
-            try:
-                os.link(aside, self.path)       # fails when the path exists: never overwrites
-            except OSError:
-                logger.warning("DART sync lock %s changed during the take-over; left to its owner", self.path)
-            self._discard(aside)
+            if self._put_back(aside):
+                self._discard(aside)
             return False
         self._discard(aside)
+        return True
+
+    def _put_back(self, aside: str) -> bool:
+        """Put the lock renamed to `aside` back at the lock's path without
+        overwriting one there; True when `aside` may be removed (put back, or a
+        newer lock holds the path). When a hard link is refused (a file system
+        without them, a permission), its content is written with O_EXCL instead;
+        when that fails too `aside` is kept, so the owner's lock is not lost
+        (code review/gemini.md 2026-12-19)."""
+        try:
+            os.link(aside, self.path)       # fails when the path exists: never overwrites
+            return True
+        except FileExistsError:
+            logger.warning("DART sync lock %s changed during the take-over; left to its owner", self.path)
+            return True
+        except OSError:
+            logger.warning("Could not link DART sync lock %s back; writing it", self.path, exc_info=True)
+        content = self._raw(aside)
+        if content is None:
+            return False
+        try:
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+        except FileExistsError:
+            logger.warning("DART sync lock %s changed during the take-over; left to its owner", self.path)
+            return True
+        except OSError:
+            logger.warning("Could not put DART sync lock %s back; kept at %s", self.path, aside, exc_info=True)
+            return False
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(content)
+        except OSError:
+            logger.warning("Could not write DART sync lock %s back; kept at %s", self.path, aside, exc_info=True)
+            return False
         return True
 
     @staticmethod

@@ -108,7 +108,7 @@ function MonthLine({ row }: { row: TableRow }) {
       <span className="month-name">{s.month}</span>
       {field("거래 수", String(s.trades))}
       {field("매수", fixed(s.buyAmount))}
-      {field("손익", signed(s.pl), s.pl > 0 ? T.PROFIT : s.pl < 0 ? T.LOSS : T.FLAT)}
+      {field("손익", signed(s.pl), amountColor(s.pl) ?? T.FLAT)}
       {field("승률", s.winRate === null ? "—" : `${s.winRate.toFixed(0)}%`)}
     </span>
   );
