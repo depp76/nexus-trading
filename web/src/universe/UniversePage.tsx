@@ -61,7 +61,7 @@ function RowMenu({ menu, status, onClose, onCycle, onChart, onReport, onRemove }
       {item("이평 차트 보기", onChart)}
       {item("AI 종목 리포트", onReport)}
       {/* An index row is no Universe member and could not be added back: no remove. */}
-      {!menu.row.is_index && <><div className="menu-sep" />{item("목록에서 제거…", onRemove)}</>}
+      {!menu.row.is_index && <><div className="menu-sep" />{item("목록에서 제거", onRemove)}</>}
     </div>
   );
 }
@@ -273,10 +273,10 @@ export default function UniversePage(props: {
         )}
         <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
                 onClick={() => setMoversOpen(true)}>
-          주간 등락…
+          주간 등락
         </button>
         <button className="toolbar-btn primary" title="유니버스에 없는 종목을 시장과 코드로 하나 추가합니다" onClick={() => setAddOpen(true)}>
-          종목 추가…
+          종목 추가
         </button>
       </div>
       {/* The rows' load failing or retried, under the toolbar (docs/ui.md 8.200); the server retries by itself. */}

@@ -212,11 +212,10 @@ function CompositionCard({ comp }: { comp: Composition | null }) {
 const MARKET_CELL_W = 138;
 const ASSET_CELL_W = 138;
 
-export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, onOpenIndex, onOpenTab }: {
+export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, onOpenIndex }: {
   notices: Record<string, Notice>; onLoginRequired: () => void; onOpenLedger: () => void;
   /** Opens the index row's MA chart; false when the Universe has no such row yet. */
   onOpenIndex: (ticker: string) => boolean;
-  onOpenTab: (tab: "universe" | "assets") => void;
 }) {
   const key = noticeKey([notices.universe, notices.assets]);
   const { data, error } = useServerData<Dashboard>(() => call("/api/dashboard"), key, onLoginRequired);
@@ -249,7 +248,6 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
           {/* In the alert line's shape (docs/ui.md 8.200), still in the section's head. */}
           <AlertLine inline items={[{ key: "market", text: data.market.error }, { key: "message", text: message }]} />
         </span>
-        <button className="link section-link" onClick={() => onOpenTab("universe")}>Trading Universe ›</button>
       </div>
       {data.market.strips.map((groups, i) => (
         <KpiStrip key={i} groups={marketCells(groups, openCurve, openIndex)} cellWidth={MARKET_CELL_W} className="market-strip" />
@@ -264,7 +262,6 @@ export default function DashboardPage({ notices, onLoginRequired, onOpenLedger, 
           <AlertLine inline items={[{ key: "assets", text: assets?.loaded ? assets.error : "" },
                                     { key: "conn", text: error && `서버 연결 끊김 (${error})` }]} />
         </span>
-        <button className="link section-link" onClick={() => onOpenTab("assets")}>Total Asset ›</button>
       </div>
       {assets && <KpiStrip groups={assetCells(assets.wealth, onOpenLedger)} cellWidth={ASSET_CELL_W} />}
       {assets && <KpiStrip groups={assetCells(assets.perf, onOpenLedger)} cellWidth={ASSET_CELL_W} />}

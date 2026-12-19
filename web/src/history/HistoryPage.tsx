@@ -351,7 +351,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
         <button className="toolbar-btn" disabled={busy || data.kis_busy} onClick={() => void kisQuery()}
                 title={`KIS 계좌의 새 체결 내역과 예수금·CMA 잔고를 가져와 확인 후 반영합니다${lastKis ? `\n최근: ${lastKis}` : ""}`}>
           {busy || data.kis_busy ? "조회 중…" : "KIS 체결 조회"}</button>
-        <button className="toolbar-btn primary" onClick={() => setAdding(true)} title="거래 추가 창을 엽니다">거래 추가…</button>
+        <button className="toolbar-btn primary" onClick={() => setAdding(true)} title="거래 추가 창을 엽니다">거래 추가</button>
       </div>
       {/* What needs a look, under the toolbar (docs/ui.md 8.200): a preview not confirmed, the last query's error. */}
       <AlertLine items={[
