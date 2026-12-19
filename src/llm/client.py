@@ -82,6 +82,19 @@ class Settings:
     model: str = DEFAULT_MODEL
     num_ctx: int = DEFAULT_CTX
     timeout_s: float = DEFAULT_TIMEOUT_S
+    # Ollama's `think` (a thinking model reasons before it answers): off by default -- in the first pilot
+    # (2026-12-19) qwen4's thinking took up to 26,000 tokens and 290 s for a 150-token JSON answer.
+    # None leaves the field out (the model's own default).
+    think: bool | None = False
+
+    def __post_init__(self):
+        # Every way in (from_env, a test, a tool) is checked: a loopback URL kept without its trailing slash, a
+        # positive context and time limit (review 2026-12-19, gemini P1).
+        object.__setattr__(self, "url", check_loopback(self.url))
+        if isinstance(self.num_ctx, bool) or not isinstance(self.num_ctx, int) or self.num_ctx <= 0:
+            raise ValueError(f"num_ctx must be a positive integer, not {self.num_ctx!r}")
+        if isinstance(self.timeout_s, bool) or not isinstance(self.timeout_s, (int, float)) or self.timeout_s <= 0:
+            raise ValueError(f"timeout_s must be above 0, not {self.timeout_s!r}")
 
     @classmethod
     def from_env(cls, **override) -> Settings:
@@ -96,10 +109,24 @@ class Settings:
             return value
         values = {"url": _env("NEXUS_LLM_URL") or DEFAULT_URL, "model": _env("NEXUS_LLM_MODEL") or DEFAULT_MODEL,
                   "num_ctx": number("NEXUS_LLM_CTX", DEFAULT_CTX, int),
-                  "timeout_s": number("NEXUS_LLM_TIMEOUT_S", DEFAULT_TIMEOUT_S, float)}
+                  "timeout_s": number("NEXUS_LLM_TIMEOUT_S", DEFAULT_TIMEOUT_S, float),
+                  "think": _flag("NEXUS_LLM_THINK", False)}
         values.update({k: v for k, v in override.items() if v is not None})
-        values["url"] = check_loopback(values["url"])
         return cls(**values)
+
+
+def _flag(name: str, default: bool | None) -> bool | None:
+    """true / false from the environment; "default" for the model's own (the field left out)."""
+    raw = (_env(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "on", "yes"):
+        return True
+    if raw in ("0", "false", "off", "no"):
+        return False
+    if raw == "default":
+        return None
+    raise ValueError(f"{name} is not true / false / default: {raw!r}")
 
 
 @dataclass
@@ -164,14 +191,38 @@ def _is_type(value, kind: str) -> bool:
     return python is not None and isinstance(value, python)
 
 
+def _count(value) -> int | None:
+    """A token count of Ollama's reply, None when it is missing or not an integer."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 class OllamaClient:
-    """One Ollama server. `session` and `clock` are for tests."""
+    """One Ollama server. `session` and `clock` are for tests. Use it in a `with` block, or close() it: the
+    session it makes is closed then (one given to it is the caller's).
+
+    Requests go to the loopback URL only: the session it makes ignores the environment's proxy settings
+    (HTTP_PROXY without the loopback in NO_PROXY would send the prompts through the proxy), and no request
+    follows a redirect (a 3xx is an error) -- review 2026-12-19, codex P0."""
 
     def __init__(self, settings: Settings | None = None, session=None, clock=time.monotonic):
         self.settings = settings or Settings.from_env()
-        check_loopback(self.settings.url)
-        self.session = session or requests.Session()
+        self._own_session = session is None
+        if session is None:
+            session = requests.Session()
+            session.trust_env = False
+        self.session = session
         self._clock = clock
+
+    def close(self) -> None:
+        if self._own_session:
+            self.session.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
     @property
     def model(self) -> str:
@@ -179,7 +230,9 @@ class OllamaClient:
 
     def chat(self, messages: list[dict], schema: dict, *, num_ctx: int | None = None) -> Reply:
         """The model's answer to `messages`, parsed and checked against `schema`."""
-        ctx = num_ctx or self.settings.num_ctx
+        if num_ctx is not None and (isinstance(num_ctx, bool) or not isinstance(num_ctx, int) or num_ctx <= 0):
+            raise ValueError(f"num_ctx must be a positive integer, not {num_ctx!r}")
+        ctx = num_ctx if num_ctx is not None else self.settings.num_ctx
         limit = int(ctx * CTX_LIMIT_SHARE)
         guess = estimate_tokens("".join(m.get("content", "") for m in messages) + json.dumps(schema))
         if guess > limit:
@@ -187,16 +240,22 @@ class OllamaClient:
                                      prompt_tokens=guess)
         body = {"model": self.settings.model, "messages": messages, "stream": False, "format": schema,
                 "options": {"num_ctx": ctx, "temperature": 0}}
+        if self.settings.think is not None:
+            body["think"] = self.settings.think
         start = self._clock()
         reply = self._post("/api/chat", body)
         seconds = self._clock() - start
-        if reply.get("total_duration"):
-            seconds = reply["total_duration"] / 1e9
-        prompt_tokens, response_tokens = reply.get("prompt_eval_count"), reply.get("eval_count")
+        total = reply.get("total_duration")
+        if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0:
+            seconds = total / 1e9
+        prompt_tokens, response_tokens = _count(reply.get("prompt_eval_count")), _count(reply.get("eval_count"))
         known = {"prompt_tokens": prompt_tokens, "response_tokens": response_tokens, "seconds": seconds}
         if prompt_tokens is not None and prompt_tokens > limit:
             raise LlmContextExceeded(f"the input took {prompt_tokens} tokens, over {limit} of num_ctx {ctx}", **known)
-        raw = ((reply.get("message") or {}).get("content") or "")
+        message = reply.get("message")
+        raw = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(raw, str):
+            raise LlmInvalid("the reply has no text answer (message.content)", raw=json.dumps(reply)[:2000], **known)
         try:
             data = json.loads(raw)
         except ValueError:
@@ -204,7 +263,8 @@ class OllamaClient:
         problems = validate(data, schema)
         if problems:
             raise LlmInvalid("the answer does not fit the schema: " + "; ".join(problems[:5]), raw=raw, **known)
-        return Reply(data=data, raw=raw, model=reply.get("model") or self.settings.model,
+        model = reply.get("model") if isinstance(reply.get("model"), str) else None
+        return Reply(data=data, raw=raw, model=model or self.settings.model,
                      prompt_tokens=prompt_tokens, response_tokens=response_tokens, seconds=seconds,
                      extra={k: reply[k] for k in ("load_duration", "prompt_eval_duration", "eval_duration")
                             if k in reply})
@@ -213,37 +273,46 @@ class OllamaClient:
         last: Exception | None = None
         for _attempt in range(RETRIES + 1):
             try:
-                resp = self.session.post(self.settings.url + path, json=body, timeout=self.settings.timeout_s)
+                resp = self.session.post(self.settings.url + path, json=body, timeout=self.settings.timeout_s,
+                                         allow_redirects=False)
             except (requests.ConnectionError, requests.Timeout) as e:
                 last = e
                 continue
             if resp.status_code != 200:
                 raise LlmUnavailable(f"Ollama answered {resp.status_code}: {resp.text[:300]}")
-            try:
-                return resp.json()
-            except ValueError:
-                raise LlmUnavailable("Ollama's reply is not JSON") from None
+            return _json_object(resp, path)
         raise LlmUnavailable(f"no answer from {self.settings.url} after {RETRIES + 1} tries: {last}")
 
     def _get(self, path: str) -> dict:
         try:
-            resp = self.session.get(self.settings.url + path, timeout=10)
+            resp = self.session.get(self.settings.url + path, timeout=10, allow_redirects=False)
         except (requests.ConnectionError, requests.Timeout) as e:
             raise LlmUnavailable(f"no answer from {self.settings.url}: {e}") from None
         if resp.status_code != 200:
             raise LlmUnavailable(f"Ollama answered {resp.status_code} to {path}")
-        try:
-            return resp.json()
-        except ValueError:
-            raise LlmUnavailable(f"Ollama's reply to {path} is not JSON") from None
+        return _json_object(resp, path)
 
     def version(self) -> str:
         return str(self._get("/api/version").get("version", ""))
 
     def models(self) -> list[str]:
         """The models Ollama has (GET /api/tags)."""
-        return [m.get("name", "") for m in self._get("/api/tags").get("models", [])]
+        models = self._get("/api/tags").get("models")
+        return [m["name"] for m in models if isinstance(m, dict) and isinstance(m.get("name"), str)] \
+            if isinstance(models, list) else []
 
     def loaded(self) -> list[dict]:
         """The models in memory (GET /api/ps, what `ollama ps` prints): name, size, size_vram, expires_at."""
-        return list(self._get("/api/ps").get("models", []))
+        models = self._get("/api/ps").get("models")
+        return [m for m in models if isinstance(m, dict)] if isinstance(models, list) else []
+
+
+def _json_object(resp, path: str) -> dict:
+    """The reply's JSON object; LlmUnavailable for anything else (a list, text): never a TypeError later."""
+    try:
+        data = resp.json()
+    except ValueError:
+        raise LlmUnavailable(f"Ollama's reply to {path} is not JSON") from None
+    if not isinstance(data, dict):
+        raise LlmUnavailable(f"Ollama's reply to {path} is not a JSON object: {type(data).__name__}")
+    return data

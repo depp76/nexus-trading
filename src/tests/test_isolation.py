@@ -39,6 +39,7 @@ class TestRuntimeFilesAreTemporary(unittest.TestCase):
             ("backup.ARCHIVE_DIR", backup.ARCHIVE_DIR), ("backup.DATA_DIR", backup.DATA_DIR),
             *[("backup_files()", p) for p in backup.backup_files()],
             ("paths.UNIVERSE_CACHE_FILE", paths.UNIVERSE_CACHE_FILE), ("paths.DART_DB_FILE", paths.DART_DB_FILE),
+            ("paths.LLM_DB_FILE", paths.LLM_DB_FILE),
             ("paths.DART_CACHE_DIR", paths.DART_CACHE_DIR), ("paths.HOLDOUT_LEDGER_FILE", paths.HOLDOUT_LEDGER_FILE),
             ("paths.APP_SETTINGS_FILE", paths.APP_SETTINGS_FILE),
             ("paths.CUSTOM_SETTINGS_FILE", paths.CUSTOM_SETTINGS_FILE),

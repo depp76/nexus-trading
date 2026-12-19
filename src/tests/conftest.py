@@ -96,6 +96,9 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, name, value)
     for key in SECRET_ENV:
         monkeypatch.delenv(key, raising=False)
+    # The local LLM's settings (llm/client.py): a shell that sets them (the Mac mini) must not change a test.
+    for key in ("NEXUS_LLM_URL", "NEXUS_LLM_MODEL", "NEXUS_LLM_CTX", "NEXUS_LLM_TIMEOUT_S", "NEXUS_LLM_THINK"):
+        monkeypatch.delenv(key, raising=False)
     # The server's DART collection is off in a test unless the test turns it on: on by default
     # since 2026-12-18 (server/dart_state.py), so the test sets it off explicitly.
     monkeypatch.setenv("NEXUS_DART_SYNC", "0")

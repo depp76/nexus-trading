@@ -74,6 +74,102 @@ class TestReadAnswer(unittest.TestCase):
                          "fail")
 
 
+class TestReadingFallbacks(unittest.TestCase):
+    """What the 2026-12-19 pilot showed: right answers lost to the model's period label, to an adjustment the
+    parser does not list and to layouts the parser splits otherwise."""
+
+    def _refs(self, note):
+        return sl.candidate_tables(_doc(note), True)
+
+    def test_the_models_period_label_does_not_block_amounts_that_reconcile(self):
+        # "당분기" over cumulative amounts: the model answers span q, the amounts fit the cumulative revenue.
+        answer = dict(ANSWER, segments_are="columns", adjustment_names=[], amount_line="순매출액", span="q")
+        note = "<P>(단위 : 백만원)</P>" + _table([["순매출액", "300", "77"]], [["구 분", "가부문", "나부문"]])
+        r = sl.read_answer(answer, self._refs(note), 177 * E, 377 * E, 3)
+        self.assertEqual((r.status, r.basis), ("pass", "ytd"))
+
+    def test_an_adjustment_the_reading_lacks_is_left_out(self):
+        r = sl.read_answer(dict(ANSWER, adjustment_names=["연결조정"]), self._refs(NOTE), None, 1050 * E, 4)
+        self.assertEqual(r.status, "pass")
+        self.assertEqual(r.candidate.adjust, [])
+
+    def test_a_caption_row_inside_the_table_is_read_from_the_cells(self):
+        html = ("<TABLE><TR><TD COLSPAN=\"4\">(단위: 천원)</TD></TR>"
+                "<TR><TD>구분</TD><TD>장비부문</TD><TD>충전기부문</TD><TD>합계</TD></TR>"
+                "<TR><TD COLSPAN=\"4\">부문별 손익</TD></TR>"
+                "<TR><TD>매출액</TD><TD>184,811,407</TD><TD>12,408,370</TD><TD>197,219,777</TD></TR>"
+                "<TR><TD>영업이익</TD><TD>3,913,856</TD><TD>715,546</TD><TD>4,629,402</TD></TR></TABLE>")
+        answer = dict(ANSWER, segments_are="columns", segment_names=["장비부문", "충전기부문"], adjustment_names=[],
+                      amount_line="매출액", unit="thousand")
+        r = sl.read_answer(answer, self._refs(html), None, 197_219_777e3, 4)
+        self.assertEqual(r.status, "pass")
+        self.assertEqual([v for _n, v in r.candidate.items], [184_811_407e3, 12_408_370e3])
+
+    def test_a_prior_period_sub_column_is_never_read(self):
+        # Each segment over two sub-columns, 당반기 and 전기; the prior one would reconcile with this revenue.
+        html = ("<TABLE><TR><TD ROWSPAN=\"2\">구 분</TD><TD COLSPAN=\"2\">가부문</TD><TD COLSPAN=\"2\">나부문</TD></TR>"
+                "<TR><TD>당반기</TD><TD>전기</TD><TD>당반기</TD><TD>전기</TD></TR>"
+                "<TR><TD>매출액</TD><TD>100</TD><TD>600</TD><TD>50</TD><TD>400</TD></TR></TABLE>")
+        answer = dict(ANSWER, segments_are="columns", adjustment_names=[], amount_line="매출액")
+        self.assertEqual(sl.read_answer(answer, self._refs("<P>(단위 : 백만원)</P>" + html), None, 1000 * E, 2).status,
+                         "fail")
+        r = sl.read_answer(answer, self._refs("<P>(단위 : 백만원)</P>" + html), None, 150 * E, 2)
+        self.assertEqual(r.status, "pass")
+        self.assertEqual([v for _n, v in r.candidate.items], [100 * E, 50 * E])
+
+    def test_only_the_named_amount_line_is_read(self):
+        # Review 2026-12-19 (codex P1): another line adding up is no pass for an answer naming a line that is
+        # not there, or one that does not add up.
+        note = "<P>(단위 : 백만원)</P>" + _table(
+            [["가부문", "700", "100", "600"], ["나부문", "450", "50", "400"]], [["구분", "총매출액", "내부매출액", "순매출액"]])
+        refs = self._refs(note)
+        answer = dict(ANSWER, adjustment_names=[], amount_line="순매출액")
+        self.assertEqual(sl.read_answer(answer, refs, None, 1000 * E, 4).status, "pass")
+        for line in ("총매출액", "missing", ""):
+            with self.subTest(line=line):
+                self.assertEqual(sl.read_answer(dict(answer, amount_line=line), refs, None, 1000 * E, 4).status,
+                                 "fail")
+
+    def test_the_net_line_of_the_same_segments_is_taken_over_the_gross_one(self):
+        note = "<P>(단위 : 백만원)</P>" + _table(
+            [["가부문", "700", "100", "600"], ["나부문", "450", "50", "400"], ["내부거래 제거", "(150)", "", ""]],
+            [["구분", "총매출액", "내부매출액", "외부매출액"]])
+        answer = dict(ANSWER, adjustment_names=["내부거래 제거"], amount_line="총매출액")
+        r = sl.read_answer(answer, self._refs(note), None, 1000 * E, 4)
+        self.assertEqual(r.status, "pass")
+        self.assertEqual(([v for _n, v in r.candidate.items], r.candidate.adjust), ([600 * E, 400 * E], []))
+
+    def test_a_residual_against_the_tables_total_is_no_pass(self):
+        # Review 2026-12-19 (codex P0): 600 + 450 against revenue 1,000 is 5 % off, though the total line says
+        # 1,000; only with the elimination row named do the lines themselves add up.
+        refs = self._refs(NOTE)
+        self.assertEqual(sl.read_answer(dict(ANSWER, adjustment_names=[]), refs, None, 1000 * E, 4).status, "fail")
+        self.assertEqual(sl.read_answer(ANSWER, refs, None, 1000 * E, 4).status, "pass")
+
+    def test_a_line_named_twice_is_refused(self):
+        # Review 2026-12-19 (codex P0, gemini P0): one row counted twice must never add up to a pass.
+        refs = self._refs(NOTE)
+        for seg, adj, revenue in ((["가부문", "가부문", "나부문"], [], 1650), (["가부문", "나부문", "부문간 내부거래 제거"], [], 1000),
+                                  (["가부문", "나부문"], ["가부문"], 1650), (["가부문", "가 부문", "나부문"], [], 1650)):
+            with self.subTest(seg=seg, adj=adj):
+                r = sl.read_answer(dict(ANSWER, segment_names=seg, adjustment_names=adj), refs, None, revenue * E, 4)
+                self.assertNotEqual(r.status, "pass")
+
+    def test_a_prior_period_caption_and_kinds_of_sale_are_no_pass(self):
+        # Review 2026-12-19 (gemini P0): the table's own caption decides the period, and a split by kind of sale
+        # adds up to the revenue in every company.
+        prior = "<P>(단위 : 백만원)</P><P>&lt;전기&gt;</P>" + _table([["가부문", "600"], ["나부문", "400"]], [["구분", "매출액"]])
+        answer = dict(ANSWER, adjustment_names=[], when="cur")
+        self.assertNotEqual(sl.read_answer(answer, self._refs(prior), None, 1000 * E, 4).status, "pass")
+        sales = "<P>(단위 : 백만원)</P>" + _table([["제품매출", "600"], ["상품매출", "400"]], [["구분", "매출액"]])
+        r = sl.read_answer(dict(answer, segment_names=["제품매출", "상품매출"]), self._refs(sales), None, 1000 * E, 4)
+        self.assertEqual(r.status, "fail")
+        self.assertIn("not segments", r.reason)
+        customers = "<P>(단위 : 백만원)</P><P>매출처별 정보</P>" + _table([["주요고객 A", "600"], ["주요고객 B", "400"]], [["고객", "매출액"]])
+        r = sl.read_answer(dict(answer, segment_names=["주요고객 A", "주요고객 B"]), self._refs(customers), None, 1000 * E, 4)
+        self.assertEqual(r.status, "fail")
+
+
 class TestPilot(unittest.TestCase):
     """run_case end to end on a temporary dart.db and slice cache, with a fake Ollama."""
 

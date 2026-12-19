@@ -131,9 +131,6 @@ class TestScripts(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stderr), (0, ""))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 LLM_LABEL = "com.nexus-trading.llm"
 LLM_TEMPLATE = DEPLOY / f"{LLM_LABEL}.plist.template"
@@ -189,3 +186,7 @@ class TestLlmPlist(unittest.TestCase):
         readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
         self.assertNotRegex(readme, r"~/nexus\b")
         self.assertIn("llm-install", readme)
+
+
+if __name__ == "__main__":
+    unittest.main()

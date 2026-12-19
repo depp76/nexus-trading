@@ -87,6 +87,30 @@ class TestGaps(unittest.TestCase):
         self.assertIn("회사 주식이 아닌 대상 3종목", text)
         self.assertIn("대상 종목 밖 회사 1곳", text)
 
+    def test_s4_needs_every_row_reconciled(self):
+        # Review 2026-12-19 (gemini P1): MIN over the status text took 'ok' beside 'sum_mismatch'.
+        self.db.execute("INSERT INTO segment_rev(corp_code, fiscal_year, fiscal_q, level, segment_raw, segment_code, "
+                        "revenue, basis, source, check_status, rcept_no, rcept_dt, axis) VALUES ('C4', 2024, 4, "
+                        "'segment', 'D', 'D', 1, NULL, 'html_segment', 'sum_mismatch', 'R4B', '2026-03-10', 'segment')")
+        g = gaps.count_gaps(self.db, ["000004"], TODAY, years=4)
+        self.assertEqual(g.gaps["S4"].periods, [])
+
+    def test_the_listings_codes_are_six_characters(self):
+        import sys
+        from pathlib import Path
+        from unittest.mock import patch
+        import pandas as pd
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+        try:
+            import dart_gaps
+        finally:
+            sys.path.pop(0)
+        frame = pd.DataFrame({"Code": [5930, "000660"], "Name": ["삼성전자", "SK하이닉스"]})
+        with patch("data.listing.get_stock_listing", return_value=frame):
+            self.assertEqual(dart_gaps.krx_listing(), {"005930": "삼성전자", "000660": "SK하이닉스"})
+        with patch("data.listing.get_stock_listing", side_effect=RuntimeError("down")):
+            self.assertIsNone(dart_gaps.krx_listing())
+
     def test_without_a_listing_nothing_is_set_apart(self):
         g = gaps.count_gaps(self.db, ["069500"], TODAY)
         self.assertEqual(dict(g.gaps["E1"].reasons), {gaps.E1_UNKNOWN: 1})
