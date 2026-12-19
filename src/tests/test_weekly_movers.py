@@ -57,9 +57,12 @@ class TestWeeks(unittest.TestCase):
         self.assertEqual([e["ret"] for e in week["bottom"]], [-12.0 + i for i in range(10)])
         self.assertEqual(week["top"][0], {"ticker": "000024", "name": "S24", "ret": 12.0, "base": 900.0, "close": 1024.0})
         # The week is over on Saturday.
-        (week,) = wm.rank_weeks(stocks, [monday], today=D(2026, 12, 19))
+        many = [({"ticker": f"{i:06d}", "name": f"S{i}"}, {monday: (float(i - 30), 1000.0 + i, D(2026, 12, 18), 900.0)})
+                for i in range(70)]
+        (week,) = wm.rank_weeks(many, [monday], today=D(2026, 12, 19))
         self.assertFalse(week["partial"])
-        self.assertEqual((len(week["top"]), len(week["bottom"])), (20, 20))    # TOP_N a side
+        self.assertEqual(wm.TOP_N, 30)
+        self.assertEqual((len(week["top"]), len(week["bottom"])), (30, 30))    # TOP_N a side
 
     def test_in_market(self):
         self.assertTrue(wm.in_market({"market": "KOSPI"}, "KOSPI"))

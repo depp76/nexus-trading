@@ -263,11 +263,24 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 /* Repeat marks (universe/repeats.ts, docs/ui.md 8.184): a tint and a left bar in PROFIT (up) / LOSS (down), stronger
    from three times; no width taken from the name. The window's weeks get an accent line on their header; the
    hovered stock is outlined in every week. */
-.wm-rep1.wm-up { background: rgba(165, 201, 255, 0.10); box-shadow: inset 2px 0 0 #a5c9ff; }
-.wm-rep2.wm-up { background: rgba(165, 201, 255, 0.20); box-shadow: inset 3px 0 0 #a5c9ff; }
-.wm-rep1.wm-down { background: rgba(255, 177, 168, 0.10); box-shadow: inset 2px 0 0 #ffb1a8; }
-.wm-rep2.wm-down { background: rgba(255, 177, 168, 0.20); box-shadow: inset 3px 0 0 #ffb1a8; }
-.wm-rep2 .wm-name { font-weight: 600; }
+/* Repeat marks (docs/ui.md 8.184, stronger since 8.207): a tint, a left bar and a count badge; from three times a
+   stronger tint, a thicker bar, a filled badge and a bold name. */
+.wm-rep1.wm-up { background: rgba(165, 201, 255, 0.16); box-shadow: inset 3px 0 0 #a5c9ff; }
+.wm-rep2.wm-up { background: rgba(165, 201, 255, 0.32); box-shadow: inset 5px 0 0 #a5c9ff; }
+.wm-rep1.wm-down { background: rgba(255, 177, 168, 0.16); box-shadow: inset 3px 0 0 #ffb1a8; }
+.wm-rep2.wm-down { background: rgba(255, 177, 168, 0.32); box-shadow: inset 5px 0 0 #ffb1a8; }
+.wm-rep1.wm-up:hover { background: rgba(165, 201, 255, 0.24); }
+.wm-rep2.wm-up:hover { background: rgba(165, 201, 255, 0.40); }
+.wm-rep1.wm-down:hover { background: rgba(255, 177, 168, 0.24); }
+.wm-rep2.wm-down:hover { background: rgba(255, 177, 168, 0.40); }
+.wm-rep2 .wm-name { font-weight: 700; }
+.wm-badge { display: inline-block; min-width: 15px; height: 15px; margin-right: 4px; padding: 0 3px; border-radius: 8px;
+  font-size: 8pt; font-weight: 700; line-height: 13px; text-align: center; vertical-align: middle; border: 1px solid; }
+.wm-rep1.wm-up .wm-badge { color: #a5c9ff; border-color: #a5c9ff; }
+.wm-rep1.wm-down .wm-badge { color: #ffb1a8; border-color: #ffb1a8; }
+.wm-rep2.wm-up .wm-badge { color: var(--bg); background: #a5c9ff; border-color: #a5c9ff; }
+.wm-rep2.wm-down .wm-badge { color: var(--bg); background: #ffb1a8; border-color: #ffb1a8; }
+.wm-badge + .wm-name { max-width: 70px; }
 .wm-same { outline: 1px solid var(--accent); outline-offset: -1px; }
 .wm-table thead th.wm-recent { box-shadow: inset 0 2px 0 var(--accent); }
 .wm-tip-reps { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
