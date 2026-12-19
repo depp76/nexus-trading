@@ -252,5 +252,75 @@ class TestFallbackClosesFreezeNoWeek(unittest.TestCase):
         self.assertNotIn("005930", dh.krx_fallback_codes())
 
 
+class TestAdjustedFallbackFreezesNoWeek(unittest.TestCase):
+    """docs/ui.md 8.201: a US lot valued at the dividend-adjusted closes because
+    the listed ones could not be fetched freezes no week it is held in and is
+    held against no snapshot. On 2026-12-18 such a run's QQQM weeks (W17..W30)
+    were saved about 90,000 won low and then showed as 14 changed weeks."""
+    FLOWS = [{"id": 1, "date": "2026-04-20", "kind": "deposit", "amount": 5e6, "source": "manual"}]
+    TRADES = [{"orig_key": "q", "ticker": "QQQM", "market": "US", "company": "QQQM", "buy_date": "2026-04-21",
+               "buy_price": 392200.0, "qty": 10.0, "buy_amount": 3_922_000.0, "sell_date": "2026-05-06",
+               "sell_price": 400000.0, "sell_qty": 10.0, "sell_amount": 4_000_000.0}]
+    DAYS = ["2026-04-20", "2026-04-21", "2026-04-24", "2026-05-01", "2026-05-06", "2026-05-08"]
+    FX = {d: 1480.0 for d in DAYS}
+    KOSPI = {d: 3000.0 for d in DAYS}
+    CLOSES = {"2026-04-21": 265.0, "2026-04-24": 268.0, "2026-05-01": 270.0, "2026-05-06": 270.0}
+
+    def _build(self, adjusted, snapshots=None):
+        return build({"flows": self.FLOWS, "trades": self.TRADES, "prices": {"QQQM": self.CLOSES},
+                      "kospi": self.KOSPI, "fx": self.FX, "snapshots": snapshots or {},
+                      "adjusted_fallback": adjusted}, "2026-05-18")
+
+    def test_held_weeks_are_neither_saved_nor_compared(self):
+        listed = self._build([])
+        saved = {s["week"]: s for s in listed["snapshot_new"]}
+        self.assertEqual(sorted(saved), ["2026-W17", "2026-W18", "2026-W19"])
+        got = self._build(["QQQM"])
+        # W17 and W18 hold QQQM on their last day; W19 (sold on Wednesday) does not.
+        self.assertEqual([s["week"] for s in got["snapshot_new"]], ["2026-W19"])
+        low = {k: dict(v, total=v["total"] - 90_000.0) for k, v in saved.items()}
+        self.assertEqual(sorted(self._build(["QQQM"], low)["snapshot_diffs"]), ["2026-W19"])
+        self.assertEqual(sorted(self._build([], low)["snapshot_diffs"]), sorted(saved))
+
+    def test_before_the_combined_bars_boundary_too(self):
+        """Unlike the KR fallback (8.156), every held week counts: the adjustment
+        lowers all the closes before an ex-dividend day, however old."""
+        rows = {w["date"]: w["close_fallback"] for w in self._build(["QQQM"])["weekly"]}
+        self.assertTrue(rows["2026-04-24"])
+        self.assertFalse(rows["2026-05-08"])
+
+    def test_the_data_layer_reports_the_fallback_by_start(self):
+        adjusted = pl.DataFrame({"Date": [dt.date(2026, 6, 18)], "Close": [303.0]})
+        _reset_hist_cache()
+        self.addCleanup(_reset_hist_cache)
+        dh._EMPTY_AT.clear()
+        with patch("yfinance.Ticker", side_effect=RuntimeError("yahoo down")), \
+                patch("data.history._fetch_historical_uncached", return_value=adjusted), \
+                self.assertLogs("data.history", level="WARNING"):
+            dh.get_valuation_history("QQQM", "2026-04-20")
+        self.assertEqual(dh.adjusted_fallback_tickers("2026-04-20"), {"QQQM"})
+        self.assertEqual(dh.adjusted_fallback_tickers("2025-12-01"), set())     # another caller's start
+        _reset_hist_cache()
+        dh._EMPTY_AT.clear()
+        ticker = MagicMock()
+        ticker.history.return_value = _yahoo_frame({"2026-06-18": 303.85})
+        with patch("yfinance.Ticker", return_value=ticker):
+            dh.get_valuation_history("QQQM", "2026-04-20")
+        self.assertEqual(dh.adjusted_fallback_tickers("2026-04-20"), set())
+
+    def test_the_row_s_note_says_why(self):
+        from services import assets as svc
+        built = self._build(["QQQM"])
+        result = dict(built, today="2026-05-18", snapshots={})
+        row = next(w for w in built["weekly"] if w["date"] == "2026-04-24")
+        note, diff = svc._week_note(result, row)
+        self.assertIn("대체 종가", note)
+        self.assertIsNone(diff)
+
+    def test_the_job_passes_it_on(self):
+        import data_fetcher
+        self.assertIs(data_fetcher.adjusted_fallback_tickers, dh.adjusted_fallback_tickers)
+
+
 if __name__ == "__main__":
     unittest.main()

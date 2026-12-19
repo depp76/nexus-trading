@@ -59,7 +59,8 @@ from data.market_pulse import attach_market_pulse
 # The web server's retry after a time without the network (services.network).
 from data.recovery import forget_network_failures
 from data.history import (
-    COMBINED_BARS_FROM, get_historical_data, get_valuation_history, kis_history_fallback, krx_fallback_codes,
+    COMBINED_BARS_FROM, adjusted_fallback_tickers, get_historical_data, get_valuation_history, kis_history_fallback,
+    krx_fallback_codes,
 )
 
 from data.fx import (

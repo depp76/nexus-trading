@@ -319,7 +319,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so services and server code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (61 as of 2026-12-18; trimmed from 79 on
+  lists only the names callers outside `data/` use (62 as of 2026-12-19; trimmed from 79 on
   2026-09-19), so add a name there when a new caller needs it rather than
   importing `data.*` directly.
 - **`src/app_settings.py`** (since 2026-12-17, roadmap 4-1): the UI language (`ui/language`) and Trading History's

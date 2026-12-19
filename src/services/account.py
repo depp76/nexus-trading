@@ -518,6 +518,9 @@ class AssetInputsJob:
     "prices" (ticker -> {date: close}), "kospi", "fx", "fx_source", "splits"
     (orig_key -> the split factor the KIS balance settled, docs/ui.md 8.58),
     "snapshots" (week -> the closed week's saved snapshot, 8.59),
+    "close_fallback" / "adjusted_fallback" (the KR tickers valued at the combined
+    KRX + NXT closes, 8.156, and the US ones at the dividend-adjusted closes, 8.201:
+    no week holding them is frozen or compared),
     "kospi_missing" (KOSPI's daily history came back empty: it is the trading
     calendar, so assets_calc.build freezes and compares no week without it;
     code review 2026-12-12), "built" (assets_calc.build of the rest for
@@ -579,11 +582,13 @@ class AssetInputsJob:
                 logger.warning("KOSPI daily history is empty: Total Assets has no trading calendar")
             today = _dt.date.today().isoformat()
             self._overlay_live(trades, prices, kospi, today)
-            from data_fetcher import krx_fallback_codes
+            from data_fetcher import adjusted_fallback_tickers, krx_fallback_codes
             result = {"flows": flows, "trades": trades, "prices": prices,
                       "kospi": kospi, "fx": fx, "fx_source": fx_source, "kospi_missing": kospi_missing,
                       # Held KR tickers valued at the combined closes for want of KRX's (8.156).
                       "close_fallback": sorted(krx & krx_fallback_codes()),
+                      # US tickers valued at the dividend-adjusted closes for want of the listed ones (8.201).
+                      "adjusted_fallback": sorted(set(tickers) & adjusted_fallback_tickers(start)),
                       "splits": trade_db.load_split_factors(),
                       "snapshots": trade_db.load_weekly_snapshots()}
             result["built"] = build(result, today), today
