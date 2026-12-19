@@ -203,6 +203,21 @@ def _line_matches(label: str, line: str, last: str) -> bool:
     return bool(line or last) and (line in keys or last in keys)
 
 
+# The net revenue line: the rules' external-sales words (`base._EXTERNAL`) and the net operating revenue an agency
+# shows (제일기획 "순영업수익" beside "총영업수익").
+_NET = re.compile(r"(외부|순매출|순영업수익|순수익)")
+# A revenue line the net one may stand in for ("총매출액", "수익(매출액)", "총부문수익"); never 내부매출 or a profit line.
+_GROSS = re.compile(r"(매출|수익)")
+
+
+def _group(ref: TableRef, name: str) -> bool:
+    """Whether the model's name is a heading over two or more of the table's columns or rows -- "부문간 제거한
+    금액" above one elimination column per segment (한솔케미칼, 2026-12-19 pilot) -- not a line of its own."""
+    key = _key(name)
+    paths = [*ref.public["columns"], *ref.public["rows"]]
+    return sum(1 for p in paths if key in {_key(x) for x in p.split(" > ")[:-1]}) >= 2
+
+
 def _readings(ref: TableRef, unit: float, rows: bool, seg_names: list, adj_names: list, line: str,
               last: str) -> list:
     """The parser's readings of the table at the model's amount line that hold every named segment once.
@@ -228,6 +243,10 @@ def _readings(ref: TableRef, unit: float, rows: bool, seg_names: list, adj_names
         adjust = [_find(pool, n) for n in adj_names]
         if any(x is None or x is _AMBIGUOUS for x in items) or any(x is _AMBIGUOUS for x in adjust):
             continue
+        if any(x is None and _group(ref, n) for x, n in zip(adjust, adj_names)):
+            # A heading named for its elimination lines: the reading's own adjustments under it are taken.
+            adjust = [x for x in adjust if x is not None]
+            adjust += [x for x in c.adjust if x not in adjust and _ADJ_WORDS.search(x[0].replace(" ", ""))]
         adjust = [x for x in adjust if x is not None]
         if not _distinct(items + adjust):
             continue
@@ -332,15 +351,16 @@ def _acceptable(reading: Candidate) -> str:
     return ""
 
 
-def _net_of(ref: TableRef, units: list, rows: bool, seg_names: list, gross: Candidate, revenue_q, revenue_ytd,
-            fiscal_q):
-    """(reading, hit) of the same segments on another line of the table that adds up to the revenue on its
-    own, at the same basis -- the external-revenue line beside the gross one the model named, as the rules
-    take it (`segments.candidates._net_reading`) -- else None."""
-    basis = gross.check(revenue_q, revenue_ytd, fiscal_q)[0]
+def _net_of(ref: TableRef, units: list, rows: bool, seg_names: list, gross: Candidate, basis, revenue_q,
+            revenue_ytd, fiscal_q):
+    """(reading, hit) of the same segments on the table's external-revenue line ("순매출액", "외부고객으로부터의
+    수익") that adds up to the revenue on its own, at `basis` (any when None) -- the net line beside the gross
+    one the model named, as the rules take it (`segments.candidates._net_reading`) -- else None. Only a line so
+    labelled: another line that happens to add up is not the model's place."""
     for u in units:
         for c in tables.table_candidates(ref.html, u, True, ref.caption, ref.by_region):
-            if c.label.startswith("row ") == rows or c.when == "prev" or c.label == gross.label[4:]:
+            if c.label.startswith("row ") == rows or c.when == "prev" or c.label == gross.label[4:] \
+                    or not _NET.search(c.label.replace(" ", "")):
                 continue
             segs: dict = {}
             for item in c.items:
@@ -351,7 +371,7 @@ def _net_of(ref: TableRef, units: list, rows: bool, seg_names: list, gross: Cand
             net = Candidate("html_segment", items, (), c.total, label=f"llm {c.label} (net)", when=c.when,
                             span=c.span, hint=c.hint)
             hit = net.check(revenue_q, revenue_ytd, fiscal_q)
-            if hit is not None and not hit[1] and hit[0] == basis and not _acceptable(net):
+            if hit is not None and not hit[1] and (basis is None or hit[0] == basis) and not _acceptable(net):
                 return net, hit
     return None
 
@@ -409,7 +429,7 @@ def read_answer(answer: dict, refs: list[TableRef], revenue_q, revenue_ytd, fisc
         # then the parser's order.
         _rank, reading, hit = min(passed, key=lambda x: x[0])
         if reading.adjust:
-            net = _net_of(ref, units, rows, seg_names, reading, revenue_q, revenue_ytd, fiscal_q)
+            net = _net_of(ref, units, rows, seg_names, reading, hit[0], revenue_q, revenue_ytd, fiscal_q)
             if net is not None:
                 reading, hit = net
         return Reading("pass", "", reading, hit[0], hit[1], count)
@@ -417,6 +437,11 @@ def read_answer(answer: dict, refs: list[TableRef], revenue_q, revenue_ytd, fisc
         return Reading("fail", f"reconciles, but {refused}", matched=count)
     if first is None:
         return Reading("fail", "the named lines are not all met, once each, at the amount line")
+    if _GROSS.search(last) and not _NET.search(last) and "내부" not in last:
+        # The gross line named without its eliminations (기아, 휴림로봇): the same segments' net line, alone.
+        net = _net_of(ref, units, rows, seg_names, first, None, revenue_q, revenue_ytd, fiscal_q)
+        if net is not None:
+            return Reading("pass", "", net[0], net[1][0], net[1][1], count)
     seg, total = first.sums()
     return Reading("fail", f"does not reconcile: segments {seg / 1e8:,.0f} + adjustments = {total / 1e8:,.0f} 억원 "
                            f"vs revenue {_amount_text(revenue_q)} / {_amount_text(revenue_ytd)}",

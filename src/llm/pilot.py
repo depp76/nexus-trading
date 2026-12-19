@@ -115,6 +115,15 @@ def _revenue(conn, case: Case):
                         (case.corp, case.fiscal_year, case.fiscal_q, ff["src_rcept_no"])).fetchone()
 
 
+def _lost(conn, case: Case) -> str:
+    """lost, or lost_region when the rules stored a regional breakdown (a company of one operating segment
+    and its entity-wide region table): the task looks for operating segments only, so the model answering
+    "no segment table" there is not a miss (2026-12-19 pilot)."""
+    axes = {r[0] for r in conn.execute("SELECT DISTINCT axis FROM segment_rev WHERE rcept_no = ? AND level = 'segment' "
+                                       "AND segment_code NOT LIKE '\\_%' ESCAPE '\\'", (case.rcept_no,))}
+    return "lost_region" if axes == {"region"} else "lost"
+
+
 def _same_as_stored(conn, case: Case, reading) -> str:
     """same / changed: the LLM's reading against the rules' stored segment rows of that receipt."""
     stored = {normalise(r["segment_raw"]): r["revenue"] for r in conn.execute(
@@ -137,22 +146,22 @@ def run_case(conn, cache_dir: str, client, store, case: Case, regression: bool =
     refs = task.candidate_tables(doc, rev["fs_div"] == "CFS")
     if not refs:
         return Result(case, "거부", "부문 주석에 표 없음",
-                      regression="lost" if regression else "")
+                      regression=_lost(conn, case) if regression else "")
     messages = task.build_messages(refs, case.name, case.fiscal_year, case.fiscal_q, rev["value_q"], rev["value_ytd"])
     meta = {"rcept_no": case.rcept_no, "corp_code": case.corp, "fiscal_year": case.fiscal_year,
             "fiscal_q": case.fiscal_q}
     ex = store_mod.extract(store, client, task, messages, meta)
     base = {"seconds": ex.seconds, "prompt_tokens": ex.request_tokens, "cached": ex.cached}
     if ex.outcome == "invalid":
-        return Result(case, "형식 오류", ex.error or "JSON 형식 오류", **base, regression="lost" if regression else "")
+        return Result(case, "형식 오류", ex.error or "JSON 형식 오류", **base, regression=_lost(conn, case) if regression else "")
     if ex.outcome == "error" or ex.data is None:
-        return Result(case, "오류", ex.error or "응답 없음", **base, regression="lost" if regression else "")
+        return Result(case, "오류", ex.error or "응답 없음", **base, regression=_lost(conn, case) if regression else "")
     reading = task.read_answer(ex.data, refs, rev["value_q"], rev["value_ytd"], case.fiscal_q)
     store.set_outcome(ex.id, "ok" if reading.status == "pass" else "rejected")
     table = ex.data.get("table")
     if reading.status != "pass":
         return Result(case, "거부", f"{reading.status}: {reading.reason}", **base, table=table,
-                      regression="lost" if regression else "")
+                      regression=_lost(conn, case) if regression else "")
     items = ", ".join(n for n, _v in reading.candidate.items[:6])
     detail = f"basis {reading.basis or '미확정'}; {items}" + (" …" if len(reading.candidate.items) > 6 else "")
     return Result(case, "통과", detail, **base, table=table,
@@ -181,7 +190,8 @@ def render_markdown(results: list[Result], model: str, regression: bool, today: 
         for r in results:
             reg[r.regression or "-"] = reg.get(r.regression or "-", 0) + 1
         lines.append("\n회귀: " + ", ".join(f"{k} {v}" for k, v in sorted(reg.items())) +
-                     " (same = 규칙의 저장 결과와 같은 부문 · 금액)")
+                     " (same = 규칙의 저장 결과와 같은 부문 · 금액; lost_region = 규칙은 지역 표를 저장한 건 -- 영업부문이 "
+                     "하나인 회사 등, 이 작업은 영업부문 표만 찾으므로 놓친 것이 아님)")
     lines += ["", "| 종목 | 회사 | 기간 | 규칙 | 결과 | 표 | 시간(초) | 입력 토큰 | 내용 |" + (" 회귀 |" if regression else ""),
               "|---|---|---|---|---|---:|---:|---:|---|" + ("---|" if regression else "")]
     for r in results:

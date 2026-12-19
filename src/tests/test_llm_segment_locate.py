@@ -119,13 +119,13 @@ class TestReadingFallbacks(unittest.TestCase):
 
     def test_only_the_named_amount_line_is_read(self):
         # Review 2026-12-19 (codex P1): another line adding up is no pass for an answer naming a line that is
-        # not there, or one that does not add up.
+        # not there, or one that does not add up. (A gross revenue line named alone: see the net-line test.)
         note = "<P>(단위 : 백만원)</P>" + _table(
             [["가부문", "700", "100", "600"], ["나부문", "450", "50", "400"]], [["구분", "총매출액", "내부매출액", "순매출액"]])
         refs = self._refs(note)
         answer = dict(ANSWER, adjustment_names=[], amount_line="순매출액")
         self.assertEqual(sl.read_answer(answer, refs, None, 1000 * E, 4).status, "pass")
-        for line in ("총매출액", "missing", ""):
+        for line in ("내부매출액", "missing", ""):
             with self.subTest(line=line):
                 self.assertEqual(sl.read_answer(dict(answer, amount_line=line), refs, None, 1000 * E, 4).status,
                                  "fail")
@@ -138,6 +138,37 @@ class TestReadingFallbacks(unittest.TestCase):
         r = sl.read_answer(answer, self._refs(note), None, 1000 * E, 4)
         self.assertEqual(r.status, "pass")
         self.assertEqual(([v for _n, v in r.candidate.items], r.candidate.adjust), ([600 * E, 400 * E], []))
+
+    def test_a_gross_line_named_alone_passes_on_the_net_line(self):
+        # 기아, 휴림로봇 (2026-12-19 pilot): 총매출액 named, no elimination; 순매출액 adds up on its own.
+        note = "<P>(단위 : 백만원)</P>" + _table(
+            [["가부문", "700", "(100)", "600"], ["나부문", "450", "(50)", "400"]],
+            [["구분", "총매출액", "내부매출액", "순매출액"]])
+        answer = dict(ANSWER, adjustment_names=[], amount_line="총매출액")
+        r = sl.read_answer(answer, self._refs(note), None, 1000 * E, 4)
+        self.assertEqual(r.status, "pass")
+        self.assertEqual([v for _n, v in r.candidate.items], [600 * E, 400 * E])
+        agency = note.replace("총매출액", "총영업수익").replace("순매출액", "순영업수익")
+        r = sl.read_answer(dict(answer, amount_line="총영업수익"), self._refs(agency), None, 1000 * E, 4)
+        self.assertEqual((r.status, r.candidate.label), ("pass", "llm col 순영업수익 (net)"))
+        # Only a line labelled as net revenue: another one that happens to add up is not taken.
+        other = note.replace("순매출액", "영업이익")
+        self.assertEqual(sl.read_answer(answer, self._refs(other), None, 1000 * E, 4).status, "fail")
+
+    def test_an_elimination_named_by_its_heading(self):
+        # 한솔케미칼 (2026-12-19 pilot): "부문간 제거한 금액" heads one elimination column per segment.
+        note = "<P>(단위 : 백만원)</P>" + _table(
+            [["수익(매출액)", "600", "450", "0", "(50)", "1,000"]],
+            [["구분", ("영업부문", 2), ("부문간 제거한 금액", 2), ("합계", 1, 2)],
+             ["", "가부문", "나부문", "가부문", "나부문"]])
+        answer = dict(ANSWER, segments_are="columns", adjustment_names=["부문간 제거한 금액"],
+                      amount_line="수익(매출액)")
+        r = sl.read_answer(answer, self._refs(note), None, 1000 * E, 4)
+        self.assertEqual(r.status, "pass")
+        self.assertEqual(sum(v for _n, v in r.candidate.adjust), -50 * E)
+        # A name that heads nothing is still left out, and the gross amounts alone do not add up.
+        stray = dict(answer, adjustment_names=["연결조정"])
+        self.assertEqual(sl.read_answer(stray, self._refs(note), None, 1000 * E, 4).status, "fail")
 
     def test_a_residual_against_the_tables_total_is_no_pass(self):
         # Review 2026-12-19 (codex P0): 600 + 450 against revenue 1,000 is 5 % off, though the total line says
@@ -225,6 +256,19 @@ class TestPilot(unittest.TestCase):
         other = pilot.Case(**dict(self.case.__dict__, name="다른 이름"))       # another input: asked again
         bad = pilot.run_case(self.db, self.cache, self._client(ollama("{oops")), self.store, other)
         self.assertEqual(bad.outcome, "형식 오류")
+
+    def test_a_regional_breakdown_of_the_rules_is_counted_apart(self):
+        self.db.row_factory = __import__("sqlite3").Row
+        self.db.execute("INSERT INTO segment_rev(corp_code, fiscal_year, fiscal_q, level, segment_raw, segment_code, "
+                        "revenue, source, check_status, rcept_no, rcept_dt, axis) VALUES ('00000001', 2025, 4, "
+                        "'segment', '국내', '국내', 1, 'html_segment', 'ok', '20260310000001', '2026-03-10', 'region')")
+        client = self._client(ollama(json.dumps(dict(ANSWER, table=-1))))
+        r = pilot.run_case(self.db, self.cache, client, self.store, self.case, regression=True)
+        self.assertEqual(r.regression, "lost_region")
+        self.assertIn("lost_region 1", pilot.render_markdown([r], "qwen4:35b-a3b", True))
+        self.db.execute("UPDATE segment_rev SET axis = 'segment'")
+        again = pilot.run_case(self.db, self.cache, client, self.store, self.case, regression=True)
+        self.assertEqual(again.regression, "lost")
 
     def test_no_slice_is_skipped_without_asking(self):
         self.db.row_factory = __import__("sqlite3").Row
