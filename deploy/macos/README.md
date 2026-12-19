@@ -184,6 +184,7 @@ tailscale serve reset                  # (원하면) serve 설정도 제거
 | "Operation not permitted"로 파일을 못 읽음 | 데이터를 `~/Documents` · `~/Desktop` · `~/Downloads` · iCloud 폴더에 두면 macOS 개인정보 보호(TCC)가 백그라운드 프로세스를 막습니다. `~/nexus`처럼 홈 바로 아래에 둡니다 |
 | 재부팅 후 서버가 안 뜸 | `fdesetup status`(FileVault가 켜져 있으면 잠금 해제 전에는 뜨지 않음), `ls -l /Library/LaunchDaemons/com.nexus-trading.server.plist`(root:wheel, 644인지), `launchctl print-disabled system \| grep nexus`(disabled면 `sudo launchctl enable system/com.nexus-trading.server` 후 재설치) |
 | 저장소 폴더를 옮겼거나 계정 이름을 바꿈 | plist에 옛 경로가 들어 있음 → 새 위치에서 `deploy/macos/install.sh install` |
+| 장부 · 기업 정보가 "unable to open database file", KIS 자동 반영 · DART도 실패 | 열린 파일 수가 한도에 닿았을 때입니다(2026-12-19, docs/ui.md 8.202: 상대가 끊은 Naver 연결이 쌓임). `curl -s localhost:8765/api/health`의 `open_files`(지금 열린 수)와 `connections`(매분 정리한 수)를 봅니다. 한도는 plist의 `NumberOfFiles` 4096 — 바뀐 틀이므로 그 업데이트 뒤 `install.sh install`을 한 번 실행해야 적용됩니다. 무엇이 열려 있는지: `lsof -p $(pgrep -f "python -m server" \| head -1) -a -d 0-65535 \| awk 'NR>1{print $5}' \| sort \| uniq -c`. 당장은 `install.sh restart`로 풀립니다 |
 | 직접 띄워서 오류를 보고 싶음 | `install.sh uninstall` 후 `cd ~/nexus/prod/src && ../.venv/bin/python -m server`. 끝나면 다시 `install` |
 
 멈출 때의 동작: launchd가 SIGTERM을 보내면 서버(uvicorn)는 분 단위 갱신 · 백업 루프를 취소하고 끝냅니다. 그때 진행 중이던

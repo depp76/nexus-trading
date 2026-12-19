@@ -5,14 +5,17 @@ from collections import OrderedDict
 import json
 import math
 import os
+import queue
 import ssl
 import threading
 import time as _clock
 import logging
+import weakref
 import polars as pl
 import urllib3
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.util.connection import is_connection_dropped
 
 import paths
 
@@ -512,6 +515,84 @@ class SharedTlsAdapter(HTTPAdapter):
         if verify is True:
             conn.ca_certs = None
             conn.ca_cert_dir = None
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        with _ADAPTERS_LOCK:
+            _ADAPTERS.add(self)          # for prune_dropped_connections
+
+
+# Every live SharedTlsAdapter (and subclass), so the server can close the pooled
+# connections the far end has closed (prune_dropped_connections). Weak: a session
+# that goes away (a DART run's) takes its adapter out by itself.
+_ADAPTERS: "weakref.WeakSet[SharedTlsAdapter]" = weakref.WeakSet()
+_ADAPTERS_LOCK = threading.Lock()
+
+
+def _prune_pool(pool) -> int:
+    """Close the idle connections of one urllib3 pool whose far end has closed them
+    (CLOSE_WAIT); returns how many. The queue is drained and put back in its order
+    (a LifoQueue: the newest stays on top), a dropped one as the None placeholder
+    urllib3 itself leaves. A thread that asks the pool meanwhile finds it empty and
+    opens a new connection (the pools do not block); a connection that no longer fits
+    when the queue is refilled is closed."""
+    q = getattr(pool, "pool", None)
+    if q is None:                        # a closed pool
+        return 0
+    kept, closed = [], 0
+    while True:
+        try:
+            conn = q.get(block=False)
+        except queue.Empty:
+            break
+        if conn is not None and is_connection_dropped(conn):
+            conn.close()
+            closed += 1
+            conn = None
+        kept.append(conn)
+    for conn in reversed(kept):          # oldest first, so the newest is on top again
+        try:
+            q.put(conn, block=False)
+        except queue.Full:
+            if conn is not None:
+                conn.close()
+    return closed
+
+
+def prune_dropped_connections() -> int:
+    """Close every pooled HTTPS connection of the SharedTlsAdapter sessions that the
+    far end has closed; returns how many (docs/ui.md 8.202).
+
+    urllib3 checks a pooled connection only when it takes it out, and takes the
+    newest first. A burst (a full Universe load: dozens of Naver requests at once)
+    leaves that many connections in the pool; Naver closes them while idle, the next
+    ticks reuse only the top few, and the rest stayed below in CLOSE_WAIT for good --
+    each an open file. On 2026-12-19 the server held 195 of them (86 to one Naver
+    address) and, at launchd's limit of 256 files, could open no database or key file
+    any more ("unable to open database file"). The server calls this every minute."""
+    with _ADAPTERS_LOCK:
+        adapters = list(_ADAPTERS)
+    closed = 0
+    for adapter in adapters:
+        pools = getattr(getattr(adapter, "poolmanager", None), "pools", None)
+        if pools is None:
+            continue
+        for key in pools.keys():
+            pool = pools.get(key)
+            if pool is not None:
+                closed += _prune_pool(pool)
+    return closed
+
+
+def open_file_count() -> int | None:
+    """How many files (sockets and pipes included) this process has open, or None
+    where that cannot be read (/dev/fd on macOS, /proc/self/fd on Linux; not Windows)."""
+    for folder in ("/proc/self/fd", "/dev/fd"):
+        try:
+            return len(os.listdir(folder))
+        except OSError:
+            continue
+    return None
 
 
 class YFTlsAdapter(SharedTlsAdapter):

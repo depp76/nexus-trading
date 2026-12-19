@@ -66,6 +66,21 @@
     <key>ExitTimeOut</key>
     <integer>30</integer>
 
+    <!-- Open files (sockets included): launchd's default for a daemon is 256, and on
+         2026-12-19 the server reached it with connections Naver had closed (docs/ui.md
+         8.202) and could open no database. The server now closes those every minute;
+         this is the margin. -->
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
+
     <!-- Files the server creates are the user's alone (0077). -->
     <key>Umask</key>
     <integer>63</integer>

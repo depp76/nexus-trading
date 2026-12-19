@@ -189,7 +189,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   notice (`{"type": "universe", "version", "error"}`, sent when either changes, so failures and recoveries reach the
   page; a refused session is accepted then closed with 4401, and so is an open socket when its session ends (2026-12-18); notices go out one announce at a time; a socket that does not take a notice in 5 s is dropped)
   and the minute loop (every loop waits with `sleep_to_next_minute`, which sleeps on until the wall clock's :00 -- asyncio woke 3 ms early once and the step ran twice, 2026-12-18), beside which a second task asks `services.backup.DailyBackup` at every minute's :00 and runs
-  the daily backup (04:30) in a worker thread; every loop runs under `supervised` (a loop that dies of an error is started again after 5 s, counted in `/api/health` `loop_restarts`, 2026-12-18); all are cancelled and awaited when the app stops (SIGTERM through
+  the daily backup (04:30) in a worker thread, and `connections_loop` closes, at every :00, the pooled HTTPS connections the far end has closed (`data.cache.prune_dropped_connections`; left there they were open files, and at launchd's limit of 256 -- now 4096 in the plist -- no database could be opened, docs/ui.md 8.202; `/api/health` `open_files`); every loop runs under `supervised` (a loop that dies of an error is started again after 5 s, counted in `/api/health` `loop_restarts`, 2026-12-18); all are cancelled and awaited when the app stops (SIGTERM through
   uvicorn), `auth.py` the one password (`NEXUS_WEB_PASSWORD`; five wrong ones in 15 minutes lock the login for 15, 429, 2026-12-18) and an HMAC-signed session cookie whose key
   is derived from `NEXUS_WEB_SECRET` and the password (changing or removing the password ends every session),
   `jsonable.py` NaN-free JSON, `__main__.py` `prepare_data()` (`trade_db.init_db()` before serving). It imports no Qt
@@ -319,7 +319,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so services and server code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (62 as of 2026-12-19; trimmed from 79 on
+  lists only the names callers outside `data/` use (64 as of 2026-12-19; trimmed from 79 on
   2026-09-19), so add a name there when a new caller needs it rather than
   importing `data.*` directly.
 - **`src/app_settings.py`** (since 2026-12-17, roadmap 4-1): the UI language (`ui/language`) and Trading History's

@@ -3737,3 +3737,12 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - 대가: Yahoo가 오래 막히면 그 종목을 보유한 주는 그동안 마감되지 않는다(8.156과 같음). 틀린 값으로 굳는 것보다 낫다.
 - 이번 14주는 정상 종가로 계산된 지금 값으로 마감 갱신하면 된다.
 - 테스트: `tests/test_valuation_history.py` `TestAdjustedFallbackFreezesNoWeek`(보유 주만 제외 · 매도 뒤 주는 그대로, 경계 없음, 데이터 층의 시작일별 표시와 복구, 툴팁).
+
+### 8.202 끊긴 연결 정리 · 열린 파일 수 한도 (2026-12-19, 사용자 보고)
+
+- 보고: 서버의 입출금 장부 · 기업 정보 · Total Asset 재계산 · DART 수집이 `unable to open database file`, History의 KIS 자동 반영도 실패. 12-18 22시쯤 시작한 서버가 12-19 08:23쯤부터.
+- 원인: 서버 프로세스가 연 파일 254개 — launchd 데몬의 기본 한도 256. 그중 195개가 상대가 이미 끊은 HTTPS 연결(`CLOSE_WAIT`; 86개가 Naver 주소 하나). Naver 세션은 호스트마다 최대 100개의 연결을 풀에 둔다(`pool_maxsize=100`). urllib3는 풀의 연결을 꺼낼 때만 끊겼는지 보고 최근 것부터 꺼낸다. 전체 로드처럼 한꺼번에 많이 요청한 뒤 남은 연결은 Naver가 쉬는 동안 끊어도, 매분 갱신은 위쪽 몇 개만 다시 써서 아래쪽은 끊긴 채 계속 열린 파일로 남았다. 한도에 닿자 SQLite · 키 파일 · 토큰 파일을 열 수 없었다. 이미 열린 연결만 쓰는 Universe 시세는 계속 됐다.
+- 규칙: `data.cache.prune_dropped_connections()`가 살아 있는 모든 `SharedTlsAdapter`(그 하위 클래스 포함, 약한 참조로 모음 — DART 실행의 세션도)의 풀에서 상대가 끊은 연결을 닫는다(풀 순서 유지, 자리는 urllib3처럼 빈 자리로). 서버의 `connections_loop`가 매분 :00에 부른다.
+- `/api/health`에 `open_files`(프로세스가 연 파일 수: macOS `/dev/fd`, Linux `/proc/self/fd`, Windows는 null)와 `connections`(`pruned` 누적, `last_pruned` 마지막 분)를 둔다.
+- 여유: plist에 `SoftResourceLimits` / `HardResourceLimits`의 `NumberOfFiles` 4096. 틀이 바뀐 것이므로 배포 뒤 `install.sh install`을 한 번 실행해야 적용된다(README 7).
+- 테스트: `tests/test_dropped_connections.py`(로컬 HTTP 서버가 0.2초 뒤 끊은 연결이 닫히고 풀은 계속 쓸 수 있음, 살아 있는 연결은 그대로, 풀 순서, 닫힌 풀, plist 한도), `tests/test_server.py` health.
