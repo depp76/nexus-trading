@@ -34,11 +34,17 @@
 .kpi-strip { display: inline-flex; align-items: stretch; background: var(--surface); border: 1px solid var(--line);
   border-radius: 6px; padding: 8px 16px; align-self: flex-start; max-width: 100%; overflow-x: auto; }
 .kpi-strip.clickable, .kpi-cell.clickable { cursor: pointer; }
-/* A cell that acts (docs/ui.md 8.190): on hover or focus a frame and ↗ at its top right; other cells stay still. */
-.kpi-cell.clickable { position: relative; border-radius: 4px; outline: 1px solid transparent; outline-offset: 2px; }
-.kpi-cell.clickable:hover, .kpi-cell.clickable:focus-visible { outline-color: var(--accent); }
-.kpi-cell.clickable:hover::after, .kpi-cell.clickable:focus-visible::after { content: "↗"; position: absolute; top: -2px;
-  right: 4px; font-size: 8pt; color: var(--accent); }
+/* A cell that acts (docs/ui.md 8.190): on hover or focus a frame and ↗ at its top right; other cells stay still.
+   The cells touch, each with its 14 px gap on the right only (.kpi-cell padding-right), so the frame is drawn
+   half that gap out on either side (--kpi-frame-x): it sits in the middle of the gap to each neighbour and never
+   over the next cell's figures (an outline around the cell's own box crossed 2 px into it, 8.209). */
+.kpi-cell { --kpi-frame-x: 7px; }
+.kpi-cell.clickable { position: relative; outline: none; }
+.kpi-cell.clickable::before { content: ""; position: absolute; top: -4px; bottom: -4px; left: calc(-1 * var(--kpi-frame-x));
+  right: var(--kpi-frame-x); border: 1px solid transparent; border-radius: 4px; pointer-events: none; }
+.kpi-cell.clickable:hover::before, .kpi-cell.clickable:focus-visible::before { border-color: var(--accent); }
+.kpi-cell.clickable:hover::after, .kpi-cell.clickable:focus-visible::after { content: "↗"; position: absolute; top: -3px;
+  right: calc(var(--kpi-frame-x) + 3px); font-size: 8pt; color: var(--accent); pointer-events: none; }
 .kpi-group { display: flex; }
 .kpi-group + .kpi-group { border-left: 1px solid var(--line); margin-left: 14px; padding-left: 14px; }
 .kpi-cell { display: flex; flex-direction: column; gap: 2px; padding-right: 14px; flex-shrink: 0; white-space: nowrap; }
