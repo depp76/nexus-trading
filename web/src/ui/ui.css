@@ -54,10 +54,14 @@
 .data-table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
 .data-table th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: var(--header-font-weight);
   font-size: var(--header-font-size);
-  height: 22px; padding: 0 6px; border-right: 1px solid #47535f; border-bottom: 1px solid var(--line-group);
+  height: 22px; padding: 0 6px; border-right: 1px solid #47535f; border-bottom: 2px solid var(--line-rule);
   white-space: nowrap; user-select: none; }
 .data-table thead tr:nth-child(2) th { top: 23px; }
-.data-table th.group { color: #dce1e9; background: #46525f; }
+/* The group band (docs/ui.md 8.208): darker than the column labels under it, which are darker than the rows. */
+.data-table th.group { color: var(--band-text); background: var(--band); border-bottom: 1px solid #47535f; }
+/* A grouped table draws its vertical lines at the groups' edges only (DataTable groupStarts). */
+.data-table.grouped th, .data-table.grouped td { border-right: none; }
+.data-table.grouped .group-start { border-left: 1px solid var(--line-rule); }
 .data-table th.sortable { cursor: pointer; }
 .data-table th.sortable:hover { color: var(--text); }
 .data-table .sort-mark { color: var(--accent); font-size: 9px; }
@@ -66,7 +70,8 @@
 .data-table tbody tr:nth-child(even) td { background: #3e4857; }
 .data-table tbody tr:hover td { background: rgba(196, 184, 241, 0.08); }
 .data-table tbody tr.selected td { background: var(--accent-bg); }
-.data-table tr.full-row td { background: #46525f !important; padding-left: 12px; text-align: left; }
+.data-table tr.full-row td { background: var(--index-row) !important; padding-left: 12px; text-align: left;
+  border-top: 1px solid var(--line-rule); border-bottom: 1px solid var(--line-rule); }
 .data-table td.dash { color: var(--empty); text-align: center !important; }
 .data-table td.wrap { white-space: normal; }
 .data-table-empty { position: absolute; inset: 40px 0 0; display: grid; place-items: center; color: var(--empty);

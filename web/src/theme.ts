@@ -6,13 +6,27 @@
 export const BG = "#303844";
 export const SURFACE = "#3a4452";
 export const ZEBRA = "#3e4857";
-export const HDR_BG = "#424e5e";
+// Table headers (docs/ui.md 8.208, 2026-12-20): darker than the rows, so the header reads as the table's frame
+// and the rows as its content (the desktop's #424e5e was lighter than the rows, 1.17:1, and read as a first row).
+// styles.css --hdr is the same.
+export const HDR_BG = "#2b333e";
+// The column-group band above a header row (styles.css --band): darker again than HDR_BG.
+export const BAND_BG = "#262d37";
+export const BAND_TEXT = "#c6ceda";
+// The one strong rule: under the header (2 px) and between column groups (1 px). styles.css --line-rule.
+export const LINE_RULE = "#66768a";
+// The Universe table's groups by nature (8.208): a 2 px line over the group's band.
+export const NATURE_FUND = "#6fd3c4";     // size and valuation, from the statements
+export const NATURE_TECH = "#c4b8f1";     // indicators computed from the price history (ACCENT)
+export const NATURE_QUOTE = "#e3c86a";    // the live quote and period returns
+// An index row (KOSPI, KOSDAQ ...) in the Universe table: set apart from the stocks.
+export const INDEX_ROW_BG = "#343d4a";
 export const TEXT = "#f0f2f6";
 export const TEXT_SUB = "#dce1e9";
 export const TEXT_MUTED = "#c6ceda";
-// Table header labels: TEXT_SUB, one step brighter than the desktop's TEXT_MUTED (QHeaderView), which
-// in the browser read as faint (user report 2026-12-17). styles.css --header-text is the same.
-export const HEADER_TEXT = "#dce1e9";
+// Table header labels: one step behind the cells on the darker header (7.15:1 on HDR_BG; it was #dce1e9 on
+// #424e5e, 6.44:1, after a user report on 2026-12-17 that the desktop's color read faint). styles.css --header-text.
+export const HEADER_TEXT = "#b8c3d1";
 // Table header labels one px under the cells (12 px = the desktop's 9 pt), weight 500 (Malgun Gothic Regular on
 // Windows, Pretendard Medium elsewhere): Pretendard SemiBold at the
 // cells' size read larger than the content (user report 2026-12-18), and 11 px SemiBold smudged in Korean
