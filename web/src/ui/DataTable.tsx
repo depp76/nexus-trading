@@ -59,6 +59,16 @@ export function headerGroups<R>(columns: Column<R>[]): [string, number][] {
   return out;
 }
 
+/** Which columns open a group (docs/ui.md 8.208): a grouped table draws its vertical lines only there. A column
+ *  without a group is a group of its own. The first column opens none (the table's border is its edge). */
+export function groupStarts<R>(columns: Column<R>[]): boolean[] {
+  return columns.map((c, i) => {
+    if (i === 0) return false;
+    const prev = columns[i - 1];
+    return !c.group || !prev.group || c.group !== prev.group;
+  });
+}
+
 export default function DataTable<R>({
   columns, rows, rowKey, initialSort = null, sortable = true, onActivate, empty, fullRow, rowTitle, className = "",
   selected, onSelect, rowAction,
@@ -90,20 +100,23 @@ export default function DataTable<R>({
   const shown = useMemo(() => (sortable ? sortRows(rows, columns, sort) : rows), [rows, columns, sort, sortable]);
   const groups = useMemo(() => headerGroups(columns), [columns]);
   const grouped = groups.some(([name]) => name);
+  const starts = useMemo(() => (grouped ? groupStarts(columns) : columns.map(() => false)), [columns, grouped]);
+  const startOf = (c: Column<R>) => starts[columns.indexOf(c)];
   const click = (c: Column<R>) => {
     if (!sortable || !c.sort) return;
     setSort((s) => (s?.key === c.key ? { key: c.key, desc: !s.desc } : { key: c.key, desc: true }));
   };
   const head = (c: Column<R>, rowSpan?: number) => (
     <th key={c.key} rowSpan={rowSpan} title={c.headerTitle} style={{ width: c.width, minWidth: c.width }}
-        className={sortable && c.sort ? "sortable" : undefined} onClick={() => click(c)}>
+        className={[sortable && c.sort ? "sortable" : "", startOf(c) ? "group-start" : ""].join(" ").trim() || undefined}
+        onClick={() => click(c)}>
       {c.header}{sort?.key === c.key && sortable ? <span className="sort-mark">{sort.desc ? " ▼" : " ▲"}</span> : null}
     </th>
   );
   let at = 0;
   return (
     <div className={`data-table-wrap ${className}${rowAction ? " with-row-action" : ""}`}>
-      <table className="data-table">
+      <table className={grouped ? "data-table grouped" : "data-table"}>
         <thead>
           {grouped && (
             <tr>
@@ -111,7 +124,9 @@ export default function DataTable<R>({
                 const first = columns[at];
                 at += span;
                 // A column without a group is one header cell over both rows (날짜, 총자산).
-                return name ? <th key={`g${i}`} colSpan={span} className="group">{name}</th> : head(first, 2);
+                return name
+                  ? <th key={`g${i}`} colSpan={span} className={startOf(first) ? "group group-start" : "group"}>{name}</th>
+                  : head(first, 2);
               })}
             </tr>
           )}
@@ -139,7 +154,8 @@ export default function DataTable<R>({
                   const cell = c.cell(row);
                   const last = rowAction && ci === columns.length - 1;
                   return (
-                    <td key={c.key} title={cell.title} className={`${cell.className ?? ""}${last ? " has-row-action" : ""}` || undefined}
+                    <td key={c.key} title={cell.title}
+                        className={[cell.className ?? "", last ? "has-row-action" : "", starts[ci] ? "group-start" : ""].join(" ").trim() || undefined}
                         style={{ textAlign: c.align ?? "right", color: cell.color, fontWeight: cell.bold ? 500 : undefined }}>
                       {cell.node ?? cell.text}
                       {last && (

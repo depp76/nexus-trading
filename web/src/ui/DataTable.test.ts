@@ -1,6 +1,6 @@
 // DataTable's pure parts: the sort (numbers by value, none lowest, stable) and the grouped header.
 import { describe, expect, it } from "vitest";
-import { headerGroups, sortRows, type Column } from "./DataTable";
+import { groupStarts, headerGroups, sortRows, type Column } from "./DataTable";
 
 interface R { name: string; v: number | null }
 const columns: Column<R>[] = [
@@ -26,5 +26,15 @@ describe("sortRows", () => {
 describe("headerGroups", () => {
   it("joins the neighbours of one group and leaves the others single", () => {
     expect(headerGroups(columns)).toEqual([["", 1], ["수치", 2], ["", 1]]);
+  });
+});
+
+describe("groupStarts", () => {
+  it("opens a group where the group changes and at every column without one, never at the first", () => {
+    expect(groupStarts(columns)).toEqual([false, true, false, true]);
+  });
+  it("puts two ungrouped neighbours in groups of their own", () => {
+    const two: Column<R>[] = [columns[0], columns[3], columns[0]];
+    expect(groupStarts(two)).toEqual([false, true, true]);
   });
 });

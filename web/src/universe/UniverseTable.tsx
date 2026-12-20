@@ -1,6 +1,8 @@
 // The Trading Universe table (ported from the desktop's ui/universe_table.py StockTable, column spec
-// ui/universe_columns.py COLUMNS): the same columns, numbers and heat colors; the groups
-// (GROUP_START_COLS) are a divider line on their first column's left, no header row.
+// ui/universe_columns.py COLUMNS): the same columns, numbers and heat colors. Since 2026-12-20 (docs/ui.md 8.208)
+// the groups are named in a band over the headers, with a 2 px line of their nature (size and valuation / price
+// indicators / quote and returns), and a group's edge is the table's only vertical line; a one-column group
+// (종목 / 코드, 추세) is one header over both rows.
 import { useEffect, useMemo, useRef } from "react";
 import { AgGridReact } from "ag-grid-react";
 import {
@@ -10,6 +12,7 @@ import {
   type CellClassParams,
   type CellStyle,
   type ColDef,
+  type ColGroupDef,
   type ValueFormatterParams,
   type ValueGetterParams,
 } from "ag-grid-community";
@@ -32,8 +35,11 @@ const gridTheme = themeQuartz.withParams({
   headerTextColor: T.HEADER_TEXT,
   borderColor: T.LINE_GROUP,
   rowBorder: { color: T.LINE_GRID },
-  columnBorder: { color: T.LINE_GRID },
-  headerColumnBorder: { color: T.LINE_GRID },
+  // No line between the columns of a group: the group's edge (.group-start, styles.css) is the one vertical line.
+  columnBorder: false,
+  headerColumnBorder: false,
+  headerRowBorder: { color: T.LINE_GRID },
+  pinnedColumnBorder: { color: T.LINE_RULE },
   selectedRowBackgroundColor: T.ACCENT_BG,
   rowHoverColor: T.ROW_HOVER,
   accentColor: T.ACCENT,
@@ -42,12 +48,14 @@ const gridTheme = themeQuartz.withParams({
   headerFontSize: T.HEADER_FONT_PX,
   headerFontWeight: T.HEADER_FONT_WEIGHT,
   rowHeight: 28,
-  headerHeight: 31,          // QHeaderView::section: 9 pt bold + 5 px padding (31 px measured on the desktop)
+  headerHeight: 28,          // the column labels; the group band above them is GROUP_HEADER_HEIGHT
   headerColumnResizeHandleColor: "transparent",   // the desktop header has the section border only
   cellHorizontalPadding: 6,
   spacing: 4,
   wrapperBorderRadius: 0,
 });
+
+const INDEX_ROW = { "index-row": (p: { data?: Row }) => !!p.data?.is_index };
 
 const NUM: CellStyle = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
 const EMPTY = { color: T.TEXT_EMPTY };
@@ -80,8 +88,8 @@ function divCol(field: string, header: string): ColDef<Row> {
   return {
     colId: field,
     headerName: header,
-    width: 76,
-    minWidth: 76,
+    width: 64,          // 76 with "MA20 Div" in the header; "Div" is the band's now (8.208)
+    minWidth: 64,
     valueGetter: (p) => {
       const v = num(p.data?.changes?.[field]);
       return v === null || v === 0 ? null : v;
@@ -113,11 +121,21 @@ function ratioCol(field: string, header: string, text: (v: number) => string,
   };
 }
 
+const GROUP_HEADER_HEIGHT = 24;
+
 function groupStart(col: ColDef<Row>): ColDef<Row> {
   return { ...col, cellClass: "group-start", headerClass: "group-start" };
 }
 
-export function columnDefs(atrPeriod: number): ColDef<Row>[] {
+type Nature = "nature-fund" | "nature-tech" | "nature-quote";
+
+/** A named group: its band cell carries the nature line; its first column the group's edge. */
+function group(headerName: string, nature: Nature, children: ColDef<Row>[]): ColGroupDef<Row> {
+  const [first, ...rest] = children;
+  return { headerName, headerClass: ["group-start", nature], marryChildren: true, children: [groupStart(first), ...rest] };
+}
+
+export function columnDefs(atrPeriod: number): (ColDef<Row> | ColGroupDef<Row>)[] {
   return [
     {
       colId: "identity",
@@ -133,20 +151,20 @@ export function columnDefs(atrPeriod: number): ColDef<Row>[] {
       getQuickFilterText: (p) => identitySearchText(p.data),
       cellRenderer: IdentityCell,
     },
-    groupStart({
+    group("규모 · 밸류에이션", "nature-fund", [{
       colId: "cap",
       headerName: "시총",
       width: 80,
       valueGetter: (p) => capEok(p.data!),
       valueFormatter: (p) => capText(p.data!),
       cellStyle: (p) => (p.value === null ? { ...NUM, ...EMPTY } : NUM),
-    }),
+    },
     ratioCol("trailing_per", "tPER", (v) => v.toFixed(1), perColor),
     ratioCol("forward_per", "fPER", (v) => v.toFixed(1)),
     ratioCol("trailing_pbr", "tPBR", pbrText, pbrColor),
     ratioCol("forward_pbr", "fPBR", pbrText),
-    ratioCol("beta", "Beta", (v) => v.toFixed(2)),
-    groupStart({
+    ratioCol("beta", "Beta", (v) => v.toFixed(2))]),
+    group("변동성 · 위치", "nature-tech", [{
       colId: "atr",
       headerName: `ATR%(${atrPeriod})`,
       headerTooltip: `ATR%(${atrPeriod}): ${atrPeriod}일 평균 진폭 ÷ 종가 (Wilder 평활), 막대는 1년 범위 안의 위치\n`
@@ -156,7 +174,7 @@ export function columnDefs(atrPeriod: number): ColDef<Row>[] {
       valueGetter: (p) => atrBar(p.data!, atrPeriod),
       cellRenderer: BarCell,
       comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
-    }),
+    },
     {
       colId: "range52w",
       headerName: "52주 범위",
@@ -165,31 +183,35 @@ export function columnDefs(atrPeriod: number): ColDef<Row>[] {
       valueGetter: (p) => rangeBar(p.data!),
       cellRenderer: BarCell,
       comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
-    },
-    groupStart(divCol("ma20_div", "MA20 Div")),
-    divCol("ma60_div", "MA60 Div"),
-    groupStart({
+    }]),
+    // "Div" moved to the band: the column says which average (8.208).
+    group("이격도 %", "nature-tech", [divCol("ma20_div", "MA20"), divCol("ma60_div", "MA60")]),
+    group("시세", "nature-quote", [{
       colId: "price",
       headerName: "가격",
       width: 80,
       valueGetter: (p) => priceValue(p.data!),
       valueFormatter: (p) => priceText(p.data!),
       cellStyle: NUM,
-    }),
-    changeCol("1d", "등락", 5),
-    groupStart(changeCol("1w", "1주", 10)),
-    changeCol("2w", "2주", 10),
-    changeCol("1m", "1개월", 10),
-    changeCol("3m", "3개월", 10),
-    changeCol("6m", "6개월", 10),
-    groupStart({
+    },
+    changeCol("1d", "등락", 5)]),
+    group("기간 수익률 %", "nature-quote", [
+      changeCol("1w", "1주", 10),
+      changeCol("2w", "2주", 10),
+      changeCol("1m", "1개월", 10),
+      changeCol("3m", "3개월", 10),
+      changeCol("6m", "6개월", 10),
+    ]),
+    {
       colId: "trend",
       headerName: "추세",
+      cellClass: "group-start",
+      headerClass: ["group-start", "nature-tech"],
       minWidth: 80,
       flex: 1,
       valueGetter: (p) => num(p.data?.changes?.["6m"]) ?? -Infinity,
       cellRenderer: TrendCell,
-    }),
+    },
   ];
 }
 
@@ -268,6 +290,9 @@ export default function UniverseTable(props: {
         theme={gridTheme}
         rowData={props.rows}
         columnDefs={cols}
+        groupHeaderHeight={GROUP_HEADER_HEIGHT}
+        // KOSPI, KOSDAQ ...: the reference rows set apart from the stocks (8.208).
+        rowClassRules={INDEX_ROW}
         getRowId={(p) => p.data.ticker}
         defaultColDef={{ sortable: true, resizable: true, suppressMovable: true, sortingOrder: ["desc", "asc", null] }}
         quickFilterText={props.quickFilter}

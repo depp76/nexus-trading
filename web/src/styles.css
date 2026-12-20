@@ -27,7 +27,10 @@
   unicode-range: U+0000-33FF, U+A960-A97F, U+AC00-D7FF, U+FB00-FFFF;
 }
 :root {
-  --bg: #303844; --surface: #3a4452; --hdr: #424e5e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #dce1e9; --header-font-size: 11px; --header-font-weight: 500; --muted: #c6ceda;
+  --bg: #303844; --surface: #3a4452; --hdr: #2b333e; --text: #f0f2f6; --text-sub: #dce1e9; --header-text: #b8c3d1; --header-font-size: 11px; --header-font-weight: 500; --muted: #c6ceda;
+  /* Table headers (docs/ui.md 8.208): the group band, the rule under the header and between groups, the index rows. */
+  --band: #262d37; --band-text: #c6ceda; --line-rule: #66768a; --index-row: #343d4a;
+  --nature-fund: #6fd3c4; --nature-tech: #c4b8f1; --nature-quote: #e3c86a;
   --faint: #afb9c6; --empty: #8592a3; --line: #526071; --line-soft: #465263; --line-strong: #66768a;
   --line-group: #5d6b7d; --accent: #c4b8f1; --accent-bg: #514b69; --primary: #675a94;
   --primary-hover: #75689f; --primary-line: #b8a9e3; --danger: #ff9e94;
@@ -94,10 +97,20 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 
 .grid-wrap { flex: 1; min-height: 0; border: 1px solid var(--line-group); }
 .grid-wrap .ag-root-wrapper { border: none; }
-.grid-wrap .group-start { border-left: 1px solid var(--line-group) !important; }
+/* Column groups (docs/ui.md 8.208): the only vertical lines, from the band down to the last row. */
+.grid-wrap .group-start { border-left: 1px solid var(--line-rule) !important; }
 .grid-wrap .ag-header-cell-text { font-weight: var(--header-font-weight); }
-/* Qt centers a header section's text (QHeaderView's default alignment). */
-.grid-wrap .ag-header-cell-label { justify-content: center; }
+/* Header labels centered (Qt's QHeaderView default, kept by user decision 2026-12-20); the group band too. */
+.grid-wrap .ag-header-cell-label, .grid-wrap .ag-header-group-cell-label { justify-content: center; }
+.grid-wrap .ag-header { border-bottom: 2px solid var(--line-rule); }
+.grid-wrap .ag-header-group-cell { background: var(--band); color: var(--band-text); font-size: var(--header-font-size);
+  font-weight: var(--header-font-weight); }
+/* A group's nature: a 2 px line over its band (or over a one-column group's header, which spans both rows). */
+.grid-wrap .nature-fund { box-shadow: inset 0 2px 0 var(--nature-fund); }
+.grid-wrap .nature-tech { box-shadow: inset 0 2px 0 var(--nature-tech); }
+.grid-wrap .nature-quote { box-shadow: inset 0 2px 0 var(--nature-quote); }
+.grid-wrap .ag-row.index-row { background: var(--index-row); }
+.grid-wrap .index-row .identity-name { font-weight: 600; }
 
 .identity { display: flex; align-items: center; height: 100%; overflow: hidden; white-space: nowrap; position: relative; }
 /* The row menu's ⋯ (docs/ui.md 8.191): over the name's end, left of the status button, on the hovered or focused row. */
@@ -175,7 +188,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .fin-table.tall td { height: 36px; line-height: 1.2; }
 .fin-table thead th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: var(--header-font-weight);
-  font-size: var(--header-font-size); text-align: center; }
+  font-size: var(--header-font-size); text-align: center; border-bottom: 2px solid var(--line-rule); }
 .fin-table .fin-name { position: sticky; left: 0; z-index: 1; width: 132px; min-width: 132px; max-width: 132px;
   background: var(--hdr); color: var(--text); text-align: left; font-weight: normal; }
 .fin-table thead .fin-name { z-index: 3; }
@@ -240,7 +253,8 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .wm-table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .wm-table th, .wm-table td { border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
 .wm-table thead th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text);
-  font-size: var(--header-font-size); font-weight: var(--header-font-weight); padding: 4px 6px; white-space: nowrap; }
+  font-size: var(--header-font-size); font-weight: var(--header-font-weight); padding: 4px 6px; white-space: nowrap;
+  border-bottom: 2px solid var(--line-rule); }
 .wm-rank { position: sticky; left: 0; z-index: 1; background: var(--hdr); color: var(--header-text); font-weight: 500;
   font-size: var(--header-font-size); padding: 0 8px; white-space: nowrap; text-align: left; }
 .wm-table thead th.wm-rank { z-index: 3; }
