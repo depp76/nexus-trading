@@ -170,7 +170,9 @@ def raw_closes_path(ticker: str) -> str:
     return os.path.join(paths.cache_path("raw_closes"), f"{ticker}.json")
 
 
-def _last_settled(now: datetime) -> date:
+def last_settled_krx(now: datetime) -> date:
+    """The newest KRX session day whose close is final at `now` (Korea's wall clock): today from 16:00, else
+    yesterday (a calendar day; a weekend or a holiday simply has no bar)."""
     today = now.date()
     return today if now.time() >= _RAW_SETTLED_KST else today - timedelta(days=1)
 
@@ -186,7 +188,7 @@ def get_krx_raw_closes(ticker: str, start: date, now: datetime | None = None) ->
     those before `since` when `start` is earlier. Raises a KIS_ERRORS member when a needed page fails --
     nothing is served then, so a lot is never valued on a series with a gap at its end."""
     now = now or now_kst(datetime)
-    stop = _last_settled(now)
+    stop = last_settled_krx(now)
     path = raw_closes_path(ticker)
     since, kept = load_json_cache(path, _parse_raw_closes, default=lambda: (None, {}),
                                   log=logger, what=f"raw closes {ticker}")

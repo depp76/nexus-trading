@@ -1,12 +1,9 @@
 """tests/test_weekly_returns.py — Trading History's 주간 수익률 (docs/ui.md 8.221): portfolio/weekly_returns.py's
 arithmetic on synthetic lots, the raw-close cache (data.raw_prices.get_krx_raw_closes), the server state and
-route, and -- when the 2026-12-20 export is on this machine -- the user's regression figures on real trades.
-
-No network, and never the real portfolio.db: the export's portfolio_snapshot.db is opened read-only."""
+route. No network and no user data (TESTING.md 4): the user's figures on the 2026-12-20 export are checked by
+tools/weekly_returns_verify.py; lot 2256 is here as a fixture of its reference-day closes."""
 import datetime as dt
-import sqlite3
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import polars as pl
@@ -19,7 +16,12 @@ from server.auth import Auth
 from server.state import UniverseState
 from server.weekly_state import WeeklyState
 
-EXPORT = Path(__file__).resolve().parents[2] / "export" / "pnl_analysis" / "20261220"
+# Lot 2256 of the brief (005930, 2025-02-24 -> 2025-05-12, 35 shares at 57,300; KRX closes as traded): the buy
+# day and each week's reference day, all a lot's weeks read.
+LOT_2256_CLOSES = {"2025-02-24": 57300.0, "2025-02-28": 54500.0, "2025-03-07": 53700.0, "2025-03-14": 54700.0,
+                   "2025-03-21": 61700.0, "2025-03-28": 60200.0, "2025-04-04": 56100.0, "2025-04-11": 55200.0,
+                   "2025-04-18": 55300.0, "2025-04-25": 55700.0, "2025-05-02": 54300.0, "2025-05-09": 54800.0,
+                   "2025-05-12": 57600.0}
 
 
 def _sessions(first: str, last: str, closed=()) -> list[str]:
@@ -132,6 +134,139 @@ class TestLots(unittest.TestCase):
         self.assertEqual([(x["seq"], x["part"]) for x in view["held"]], [(3, "held")])
 
 
+class TestReviewFixes(unittest.TestCase):
+    """code review/codex.md 2026-12-21."""
+
+    def test_lot_2256_of_the_brief(self):
+        trade = {**_trade(2256, "2025-02-24", 35, 2005800.0, "2025-05-12", 35, 1939319.0), "buy_price": 57300.0}
+        lot = calc.weekly_lots([trade], {"005930": LOT_2256_CLOSES})[0]
+        self.assertEqual([f"{w.wk * 100:+.2f}" for w in lot.weeks],
+                         ["-4.90", "-1.47", "+1.86", "+12.80", "-2.43", "-6.81", "-1.60", "+0.18", "+0.72",
+                          "-2.51", "+0.92", "+1.11"])
+        self.assertEqual([f"{w.cum * 100:+.2f}" for w in lot.weeks],
+                         ["-4.90", "-6.30", "-4.55", "+7.66", "+5.05", "-2.11", "-3.68", "-3.50", "-2.81",
+                          "-5.25", "-4.38", "-3.31"])
+        self.assertEqual((round(lot.weeks[-1].pl), lot.weeks[-1].kind), (-66481, "sell"))
+
+    def _split_closes(self, after: float) -> dict:
+        # 140,000 in the week of 2025-03-03, `after` (as traded) from the split on 2025-03-10 on.
+        return {**{d: 140000.0 for d in _sessions("2025-03-03", "2025-03-07")},
+                **{d: after for d in _sessions("2025-03-10", "2025-03-14")},
+                **{d: after * 1.1 for d in _sessions("2025-03-17", "2025-03-19")}}
+
+    def test_a_split_in_the_holding_keeps_the_value(self):
+        # #1: 1 share at 140,000, a 2:1 split to 70,000, sold for 154,000: 0 %, 0 %, +10 %.
+        trade = _trade(1, "2025-03-03", 1, 140000.0, "2025-03-19", 1, 154000.0, buy_price=140000.0)
+        lot = calc.weekly_lots([trade], {"005930": self._split_closes(70000.0)})[0]
+        self.assertEqual([round(w.wk * 100, 6) for w in lot.weeks], [0.0, 0.0, 10.0])
+
+    def test_a_record_already_in_the_split_shares(self):
+        # A KIS import may rewrite a lot bought before a split in today's shares (2 at 70,000).
+        trade = _trade(1, "2025-03-03", 2, 140000.0, buy_price=70000.0)
+        lot = calc.weekly_lots([trade], {"005930": self._split_closes(70000.0)})[0]
+        self.assertEqual([round(w.cum * 100, 6) for w in lot.weeks], [0.0, 0.0, 10.0])
+
+    def test_a_move_no_split_explains_holds_the_lot(self):
+        lot = calc.weekly_lots([_trade(1, "2025-03-03", 1, 140000.0, buy_price=140000.0)],
+                               {"005930": self._split_closes(40000.0)})[0]
+        self.assertEqual((lot.weeks, lot.note), ([], "분할 비율 확인 불가 (2025-03-10)"))
+
+    def test_a_limit_down_day_is_not_a_split(self):
+        closes = {**self._split_closes(140000.0), "2025-03-12": 98000.0, "2025-03-13": 127400.0}   # -30 %, +30 %
+        lot = calc.weekly_lots([_trade(1, "2025-03-03", 1, 140000.0, buy_price=140000.0)], {"005930": closes})[0]
+        self.assertAlmostEqual(lot.weeks[1].wk, 0.0)                          # 03-14 is back at 140,000
+
+    def test_missing_closes_are_not_one_week_of_the_whole_return(self):
+        # #4: a lot bought 12-17 and sold 12-28 with no closes: no "+10 %" first week, the ticker counted.
+        errors: dict = {}
+        lots = calc.weekly_lots([_trade(1, "2026-12-17", 1, 100.0, "2026-12-28", 1, 110.0),
+                                 _trade(2, "2026-12-01", 1, 100.0, ticker="000660")],
+                                {"005930": {}, "000660": {"2026-12-01": 100.0, "2026-12-29": 100.0}}, errors=errors)
+        lot = next(x for x in lots if x.ticker == "005930")
+        self.assertEqual((lot.weeks, lot.note), ([], "가격 없음"))
+        self.assertEqual(errors, {"005930": "종가 없음"})
+
+    def test_a_lot_bought_after_the_newest_close_waits(self):
+        errors: dict = {}
+        lots = calc.weekly_lots([_trade(1, "2026-12-21", 1, 100.0), _trade(2, "2026-12-01", 1, 100.0, ticker="000660")],
+                                {"005930": {}, "000660": {"2026-12-01": 100.0, "2026-12-18": 100.0}}, errors=errors)
+        self.assertEqual((lots[1].note, errors), ("첫 종가 전", {}))
+
+    def test_a_us_lot_without_its_buy_day_close_waits_for_none(self):
+        # #5: a neighbouring day's close is not used, whatever else the series holds.
+        trade = _trade(1, "2026-04-21", 1, 280_000.0, ticker="QQQM", market="US", buy_price=280_000.0)
+        for closes in ({"2026-04-22": 200.0, "2026-04-24": 210.0},
+                       {"2026-04-20": 199.0, "2026-04-22": 200.0, "2026-04-24": 210.0}):
+            lot = calc.weekly_lots([trade], {"QQQM": closes})[0]
+            self.assertEqual((lot.weeks, lot.note), ([], "매수일 달러 종가 없음"))
+
+    def test_dividend_adjusted_closes_are_not_used(self):
+        # #6: get_valuation_history's fallback to the dividend-adjusted closes makes the ticker "no prices".
+        from services import weekly_returns as svc
+        frame = pl.DataFrame({"Date": [dt.date(2026, 4, 21)], "Close": [200.0]})
+        with patch.object(svc, "get_valuation_history", return_value=frame), \
+                patch.object(svc, "adjusted_fallback_tickers", return_value={"QQQM"}):
+            closes, errors = svc.fetch_closes([_trade(1, "2026-04-21", 1, 1.0, ticker="QQQM", market="US")],
+                                              dt.datetime(2026, 12, 21, 10))
+        self.assertEqual((closes, errors), ({}, {"QQQM": "상장 종가 없음"}))
+
+    def test_the_us_close_settles_on_its_own_clock(self):
+        # #3: computed 12-18 18:00 KST (the US 12-18 session not yet closed), asked 12-19 10:00 KST: due.
+        from services import weekly_returns as svc
+        us = [_trade(1, "2026-12-01", 1, 1.0, ticker="QQQM", market="US")]
+        kr = [_trade(1, "2026-12-01", 1, 1.0)]
+        self.assertEqual(svc.settled_days(us, dt.datetime(2026, 12, 18, 18)), (dt.date(2026, 12, 18), dt.date(2026, 12, 17)))
+        self.assertEqual(svc.settled_days(us, dt.datetime(2026, 12, 19, 10)), (dt.date(2026, 12, 18), dt.date(2026, 12, 18)))
+        self.assertEqual(svc.settled_days(kr, dt.datetime(2026, 12, 19, 10)), (dt.date(2026, 12, 18), None))
+        for trades, due in ((us, True), (kr, False)):
+            now = [dt.datetime(2026, 12, 18, 18)]
+            state = WeeklyState(clock=lambda now=now: now[0], load_trades=lambda trades=trades: trades,
+                                build=lambda t, n: {"errors": {}})
+            state.compute()
+            now[0] = dt.datetime(2026, 12, 19, 10)
+            self.assertEqual(state.due(), due)
+
+    def test_failed_tickers_are_tried_again_after_the_retry_time(self):
+        # #7
+        now = [dt.datetime(2026, 12, 21, 17)]
+        results = [{"errors": {"005930": "KIS 500"}}, {"errors": {}}]
+        trades = [_trade(1, "2026-12-01", 1, 1.0)]
+        state = WeeklyState(clock=lambda: now[0], load_trades=lambda: list(trades), build=lambda t, n: results.pop(0))
+        state.compute()
+        self.assertFalse(state.due())
+        now[0] += WeeklyState.RETRY
+        self.assertTrue(state.due())
+        state.compute()
+        self.assertEqual(state.view()["result"]["errors"], {})
+        now[0] += WeeklyState.RETRY
+        self.assertFalse(state.due())
+
+    def test_new_trades_do_not_wait_for_a_ticker_s_retry(self):
+        now = [dt.datetime(2026, 12, 21, 17)]
+        trades = [_trade(1, "2026-12-01", 1, 1.0)]
+        state = WeeklyState(clock=lambda: now[0], load_trades=lambda: list(trades),
+                            build=lambda t, n: {"errors": {"005930": "KIS 500"}})
+        state.compute()
+        trades.append(_trade(2, "2026-12-02", 1, 1.0))
+        self.assertTrue(state.due())
+
+    def test_a_failed_computation_waits_for_its_retry_time(self):
+        # #8: a portfolio.db that keeps failing is not read again at every notice.
+        now = [dt.datetime(2026, 12, 21, 17)]
+
+        def broken():
+            raise OSError("disk I/O error")
+
+        state = WeeklyState(clock=lambda: now[0], load_trades=broken, build=lambda t, n: {})
+        state.compute()
+        self.assertIn("disk I/O error", state.view()["error"])
+        self.assertFalse(state.due())
+        now[0] += WeeklyState.RETRY - dt.timedelta(seconds=1)
+        self.assertFalse(state.due())
+        now[0] += dt.timedelta(seconds=1)
+        self.assertTrue(state.due())
+
+
 class TestRawClosesCache(unittest.TestCase):
     """data.raw_prices.get_krx_raw_closes: past closes kept, only the missing sessions asked."""
 
@@ -197,6 +332,8 @@ class TestWeeklyState(unittest.TestCase):
         view = self.state.view()
         self.assertEqual(view["result"]["as_of"], "x")
         self.assertIn("ZeroDivisionError", view["error"])
+        self.assertFalse(self.state.due())                  # not before the retry time (codex.md #8)
+        self.now[0] += WeeklyState.RETRY
         self.assertTrue(self.state.due())
 
     def test_the_route_needs_the_session_and_starts_the_computation(self):
@@ -210,62 +347,6 @@ class TestWeeklyState(unittest.TestCase):
             second = client.get("/api/history/weekly").json()
         self.assertEqual(len(self.builds), 1)
         self.assertEqual(second["result"]["as_of"], "x")
-
-
-@unittest.skipUnless((EXPORT / "portfolio_snapshot.db").exists(), "the 2026-12-20 export is not on this machine")
-class TestExportRegression(unittest.TestCase):
-    """The user's figures on the real trades (the 2026-12-20 export, read-only; never committed)."""
-
-    @classmethod
-    def setUpClass(cls):
-        conn = sqlite3.connect(f"file:{EXPORT / 'portfolio_snapshot.db'}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            cls.trades = [dict(r) for r in conn.execute("SELECT * FROM trades ORDER BY buy_date, id")]
-        finally:
-            conn.close()
-        raw = pl.read_parquet(EXPORT / "prices_daily_raw.parquet")
-        cls.closes = {}
-        for (ticker,), g in raw.group_by("ticker"):
-            cls.closes[ticker] = {str(d)[:10]: float(c) for d, c in zip(g["date"], g["close"])}
-        cls.lots = calc.weekly_lots(cls.trades, cls.closes)
-
-    def test_lot_2256(self):
-        lot = next(x for x in self.lots if x.trade_id == 2256)
-        self.assertEqual([f"{w.wk * 100:+.2f}" for w in lot.weeks],
-                         ["-4.90", "-1.47", "+1.86", "+12.80", "-2.43", "-6.81", "-1.60", "+0.18", "+0.72",
-                          "-2.51", "+0.92", "+1.11"])
-        self.assertEqual([f"{w.cum * 100:+.2f}" for w in lot.weeks],
-                         ["-4.90", "-6.30", "-4.55", "+7.66", "+5.05", "-2.11", "-3.68", "-3.50", "-2.81",
-                          "-5.25", "-4.38", "-3.31"])
-        self.assertEqual(round(lot.weeks[-1].pl), -66481)
-        self.assertEqual(lot.weeks[-1].kind, "sell")
-
-    def test_every_closed_lot_compounds_to_its_realized_return(self):
-        closed = [x for x in self.lots if x.closed]
-        self.assertEqual(len(closed), 94)
-        for lot in closed:
-            product = 1.0
-            for w in lot.weeks:
-                product *= 1 + w.wk
-            realized = (lot.sell_amount - lot.cost) / lot.cost
-            self.assertAlmostEqual(product - 1, realized, delta=1e-6, msg=lot.trade_id)
-            self.assertAlmostEqual(lot.weeks[-1].cum, realized, delta=1e-6, msg=lot.trade_id)
-
-    def test_held_lots_end_at_the_newest_close(self):
-        for lot in (x for x in self.lots if not x.closed):
-            closes = self.closes[lot.ticker]
-            newest = max(closes)
-            fx = 1.0
-            if lot.market == "US":
-                fx = calc.usd_rate(lot, next(t["buy_price"] for t in self.trades if t["id"] == lot.trade_id), closes)
-            self.assertAlmostEqual(lot.weeks[-1].cum, (lot.qty * closes[newest] * fx - lot.cost) / lot.cost,
-                                   delta=1e-9)
-
-    def test_week_counts(self):
-        closed = [x for x in self.lots if x.closed]
-        self.assertEqual(sum(len(x.weeks) for x in closed), 779)
-        self.assertEqual(sum(1 for x in closed for w in x.weeks if w.friday_closed), 30)
 
 
 if __name__ == "__main__":

@@ -66,7 +66,7 @@ from data.history import (
 )
 
 # Trading History's 주간 수익률 (docs/ui.md 8.221): KRX closes as traded, cached per code.
-from data.raw_prices import get_krx_raw_closes
+from data.raw_prices import get_krx_raw_closes, last_settled_krx
 
 from data.fx import (
     get_usd_krw_base_history,
