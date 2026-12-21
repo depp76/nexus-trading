@@ -19,12 +19,13 @@
 .wr-wrap { overflow-x: hidden; }
 .wr-hbar { flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: 14px; }
 .wr-table { width: auto; }
-.wr-table th, .wr-table td { text-align: right; }
-.wr-table .wr-sticky { position: sticky; z-index: 1; background: var(--surface); text-align: left; }
+/* # to the last week centred (docs/ui.md 8.223); 최종/현재 stays right-aligned. */
+.wr-table th, .wr-table td { text-align: center; }
+.wr-table .wr-sticky { position: sticky; z-index: 1; background: var(--surface); }
 .wr-table th.wr-sticky { z-index: 3; background: var(--hdr); }
 .wr-table tbody tr:nth-child(even) td.wr-sticky { background: #3e4857; }
 .wr-table tbody tr:hover td.wr-sticky { background: #434b5f; }
-.wr-table .wr-seq { left: 0; width: 40px; min-width: 40px; max-width: 40px; text-align: right; color: var(--faint); }
+.wr-table .wr-seq { left: 0; width: 40px; min-width: 40px; max-width: 40px; color: var(--faint); }
 .wr-table .wr-name { left: 40px; width: 150px; min-width: 150px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .wr-table .wr-date { left: 190px; width: 86px; min-width: 86px; max-width: 86px; border-right: 1px solid var(--line-rule) !important; }
 .wr-table .wr-part { color: var(--faint); font-size: 8pt; }
@@ -32,7 +33,7 @@
 /* The sale week: a bold frame; a held lot's last week (not final): dotted. */
 .wr-table td.wr-cell.sell { outline: 2px solid var(--text-sub); outline-offset: -2px; font-weight: 600; }
 .wr-table td.wr-cell.open { outline: 1px dotted var(--text-sub); outline-offset: -2px; }
-.wr-table td.wr-note { color: var(--empty); text-align: left; }
+.wr-table td.wr-note { color: var(--empty); }
 .wr-table .wr-final { position: sticky; right: 0; z-index: 1; background: var(--surface); min-width: 228px;
   border-left: 1px solid var(--line-rule); text-align: right; }
 .wr-table th.wr-final { z-index: 3; background: var(--hdr); }
