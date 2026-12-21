@@ -499,34 +499,37 @@ export default function StrategyPage({ notices, onLoginRequired }: {
         </div>
       </div>
 
-      <div className="result-head" style={{ visibility: basis ? "visible" : "hidden" }}>
-        <span className="basis" title={basis}>{basis}</span>
-        {pending && <span className="warn" title="실행 설정이 표시 중인 결과와 다릅니다">다음 실행에 적용</span>}
-        <button className="toolbar-btn" disabled={!result || running} onClick={() => setResetOpen(true)}
-                title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">결과 지우기</button>
-        <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일(.md)로 내려받습니다">리포트 내려받기</button>
-      </div>
-
-      <div className="selector-row" style={{ visibility: rows.length ? "visible" : "hidden" }}>
-        <span className="muted" title="차트·비교표에 함께 그릴 실행. 버튼으로 추가·제외(마지막 하나는 남음), 비교표에서는 Ctrl/Shift 클릭.">비교 대상</span>
-        <span className="segs">
-          {rows.map((r) => (
-            <button key={r.id} title={r.label}
-                    className={`seg ${sel?.ids.includes(r.id) ? "on" : ""} ${sel?.focus === r.id ? "focus" : ""} ${r.id === firstBm ? "gap" : ""}`}
-                    onClick={() => sel && setSel(toggled(sel, r.id, !sel.ids.includes(r.id)))}>{r.id}</button>
-          ))}
+      {/* One result line (docs/ui.md 8.216; was the result head over the selector row): the selector on the left, the
+          result's basis and its buttons on the right. Hidden parts keep their room (8.11-16): the cards below never move. */}
+      <div className="result-line">
+        <span className="selector-part" style={{ visibility: rows.length ? "visible" : "hidden" }}>
+          <span className="muted" title="차트·비교표에 함께 그릴 실행. 버튼으로 추가·제외(마지막 하나는 남음), 비교표에서는 Ctrl/Shift 클릭.">비교 대상</span>
+          <span className="segs">
+            {rows.map((r) => (
+              <button key={r.id} title={r.label}
+                      className={`seg ${sel?.ids.includes(r.id) ? "on" : ""} ${sel?.focus === r.id ? "focus" : ""} ${r.id === firstBm ? "gap" : ""}`}
+                      onClick={() => sel && setSel(toggled(sel, r.id, !sel.ids.includes(r.id)))}>{r.id}</button>
+            ))}
+          </span>
+          <span className="muted" title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)">상세 기준</span>
+          {/* A menu like the toolbars' (docs/ui.md 8.199), its label's own width in this line of segments. */}
+          <MenuButton compact label={menuLabel(sel?.focus ?? "-")} ariaLabel="상세 기준"
+                      title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)"
+                      groups={[{ items: (sel?.ids ?? []).map((id) => ({ key: id, label: id, checked: id === sel?.focus })) }]}
+                      onPick={(id) => sel && setSel({ ...sel, focus: id })} />
+          <span className="muted" title="결과를 보여 줄 비용 배수(실행 비용에 포함된 것만 고를 수 있음)">표시 비용</span>
+          <span className="segs">
+            {allCosts.map((m) => (
+              <button key={m} className={`seg ${mult === m ? "on" : ""}`} disabled={!costs.includes(m)} onClick={() => pickCost(m)}>{m}x</button>
+            ))}
+          </span>
         </span>
-        <span className="muted" title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)">상세 기준</span>
-        {/* A menu like the toolbars' (docs/ui.md 8.199), its label's own width in this line of segments. */}
-        <MenuButton compact label={menuLabel(sel?.focus ?? "-")} ariaLabel="상세 기준"
-                    title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)"
-                    groups={[{ items: (sel?.ids ?? []).map((id) => ({ key: id, label: id, checked: id === sel?.focus })) }]}
-                    onPick={(id) => sel && setSel({ ...sel, focus: id })} />
-        <span className="muted" title="결과를 보여 줄 비용 배수(실행 비용에 포함된 것만 고를 수 있음)">표시 비용</span>
-        <span className="segs">
-          {allCosts.map((m) => (
-            <button key={m} className={`seg ${mult === m ? "on" : ""}`} disabled={!costs.includes(m)} onClick={() => pickCost(m)}>{m}x</button>
-          ))}
+        <span className="result-part" style={{ visibility: basis ? "visible" : "hidden" }}>
+          <span className="basis" title={basis}>{basis}</span>
+          {pending && <span className="warn" title="실행 설정이 표시 중인 결과와 다릅니다">다음 실행에 적용</span>}
+          <button className="toolbar-btn" disabled={!result || running} onClick={() => setResetOpen(true)}
+                  title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">결과 지우기</button>
+          <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일(.md)로 내려받습니다">리포트 내려받기</button>
         </span>
       </div>
 
