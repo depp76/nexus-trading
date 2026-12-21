@@ -55,8 +55,9 @@
 .kpi-sep { color: var(--faint); }
 
 /* --- DataTable --- */
+/* The scrollbar's room is kept when a filter leaves few rows (docs/ui.md 8.212): the columns do not widen by it. */
 .data-table-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line-group); background: var(--surface);
-  position: relative; }
+  position: relative; scrollbar-gutter: stable; }
 .data-table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
 .data-table th { position: sticky; top: 0; z-index: 2; background: var(--hdr); color: var(--header-text); font-weight: var(--header-font-weight);
   font-size: var(--header-font-size);
@@ -74,6 +75,10 @@
 .data-table td { height: 24px; padding: 0 6px; border-right: 1px solid #47535f; border-bottom: 1px solid #47535f;
   white-space: nowrap; }
 .data-table tbody tr:nth-child(even) td { background: #3e4857; }
+/* DataTable sizeRows (8.212): rows that only widen the columns, never seen. */
+.data-table tbody.sizer td { height: 0; padding-top: 0; padding-bottom: 0; border-top: none; border-bottom: none;
+  background: none !important; }
+.data-table tbody.sizer .sizer-cell { height: 0; overflow: hidden; }
 .data-table tbody tr:hover td { background: rgba(196, 184, 241, 0.08); }
 .data-table tbody tr.selected td { background: var(--accent-bg); }
 .data-table tr.full-row td { background: var(--index-row) !important; padding-left: 12px; text-align: left;

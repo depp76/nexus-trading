@@ -264,6 +264,9 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
     const shown = filterTrades(data?.rows ?? [], stockFilter, true);
     return byMonth ? withMonthRows(shown) : shown.map((trade) => ({ type: "trade", trade }));
   }, [data?.rows, stockFilter, byMonth]);
+  // A stock filter keeps the columns as wide as the whole book makes them (docs/ui.md 8.212).
+  const sizeRows = useMemo((): TableRow[] | undefined => (stockFilter
+    ? (data?.rows ?? []).map((trade) => ({ type: "trade", trade })) : undefined), [data?.rows, stockFilter]);
 
   /** One KIS request at a time: a second while one is under way is ignored, and busy ends only
    *  with the request that set it. `onError` takes a failure first (true: handled). */
@@ -364,7 +367,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
       {/* Right over the table it filters (docs/ui.md 8.194, 8.200; was a "005930 ✕" button among the toolbar's). */}
       <FilterBar items={stockFilter ? [{ key: "stock", text: `${filterName} 거래만 표시 중`, action: "전체 보기",
                                          onAction: onClearFilter, title: `코드 ${stockFilter}` }] : []} />
-      <DataTable columns={cols} rows={rows} sortable={false} onActivate={activate} className="history-table"
+      <DataTable columns={cols} rows={rows} sizeRows={sizeRows} sortable={false} onActivate={activate} className="history-table"
                  rowKey={(row, i) => (row.type === "trade" ? `t${row.trade.orig_key ?? row.trade.id ?? i}` : `m${row.summary.month}`)}
                  fullRow={(row) => (row.type === "month" ? <MonthLine row={row} /> : null)}
                  empty={data.loaded ? "거래 기록이 없습니다" : "서버가 거래 기록을 불러오는 중입니다..."} />

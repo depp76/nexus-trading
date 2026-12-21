@@ -10,8 +10,8 @@ export interface FilterItem {
   title?: string;
 }
 
+/** Drawn without a filter too, empty (docs/ui.md 8.212): a filter set or cleared leaves the table where it is. */
 export default function FilterBar({ items }: { items: FilterItem[] }) {
-  if (!items.length) return null;
   return (
     <div className="filter-line" role="status">
       {items.map((f) => (

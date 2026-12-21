@@ -7,8 +7,8 @@ import FilterBar from "./FilterBar";
 const noop = () => undefined;
 
 describe("FilterBar", () => {
-  it("draws nothing without a filter", () => {
-    expect(renderToStaticMarkup(<FilterBar items={[]} />)).toBe("");
+  it("keeps its empty line without a filter, so the table does not move", () => {
+    expect(renderToStaticMarkup(<FilterBar items={[]} />)).toBe('<div class="filter-line" role="status"></div>');
   });
   it("draws each filter with its undo link, in order", () => {
     const html = renderToStaticMarkup(<FilterBar items={[
