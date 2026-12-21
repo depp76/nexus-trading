@@ -13,16 +13,24 @@ the holdout year cannot enter through them.
 up to today in Naver's frame shape, the fallback of ``data.history`` when Naver's chart API gives
 nothing -- for the MA chart and Total Asset only (``history.kis_history_fallback``), never the
 strategy datasets, so the hold-out guard above is not involved.
+
+``get_krx_raw_closes`` (docs/ui.md 8.221) is the other: Trading History's 주간 수익률 values each lot at the
+KRX regular-session close as traded (no adjustment, no NXT), up to the last settled session. Past closes
+never change, so they are kept per code in ``cache/raw_closes/<code>.json`` and only the sessions after the
+last one kept are asked again. Not a strategy dataset either.
 Every page goes through ``collectors.kis._kis_get``: paced with every other KIS call, the token
 and the per-second limit retried there (docs/ui.md 8.101).
 """
 import logging
+import os
 import time
 from datetime import date, datetime, timedelta
+from datetime import time as dtime
 
 import polars as pl
 
-from data.cache import now_kst
+import paths
+from data.cache import load_json_cache, now_kst, save_json_cache
 from data.collectors.kis import KIS_ERRORS, KisDisabled, _kis_get
 
 logger = logging.getLogger(__name__)
@@ -151,3 +159,53 @@ def get_kis_daily_history(ticker: str, start: str, market: str = "UN") -> pl.Dat
         return pl.DataFrame()
     return df.select(pl.col("Date").cast(pl.Date),
                      *(pl.col(c).cast(pl.Float64) for c in ("Open", "High", "Low", "Close", "Volume")))
+
+
+# A KRX session's close is final once KIS has the day's bar (15:30 close, the closing auction and KIS's own
+# update; docs/ui.md 8.221): a bar dated today before this is the session so far and is never kept.
+_RAW_SETTLED_KST = dtime(16, 0)
+
+
+def raw_closes_path(ticker: str) -> str:
+    return os.path.join(paths.cache_path("raw_closes"), f"{ticker}.json")
+
+
+def _last_settled(now: datetime) -> date:
+    today = now.date()
+    return today if now.time() >= _RAW_SETTLED_KST else today - timedelta(days=1)
+
+
+def _parse_raw_closes(raw) -> tuple[date, dict[str, float]]:
+    return date.fromisoformat(raw["since"]), {str(k): float(v) for k, v in raw["closes"].items()}
+
+
+def get_krx_raw_closes(ticker: str, start: date, now: datetime | None = None) -> dict[str, float]:
+    """{YYYY-MM-DD: close} of a KRX code from `start` to the last settled session: KIS's daily bars,
+    market "J" (KRX regular session, no NXT), unadjusted (docs/ui.md 8.221). Cached per code with the
+    first day asked (`since`); a call asks KIS only for the sessions after the newest one kept, and for
+    those before `since` when `start` is earlier. Raises a KIS_ERRORS member when a needed page fails --
+    nothing is served then, so a lot is never valued on a series with a gap at its end."""
+    now = now or now_kst(datetime)
+    stop = _last_settled(now)
+    path = raw_closes_path(ticker)
+    since, kept = load_json_cache(path, _parse_raw_closes, default=lambda: (None, {}),
+                                  log=logger, what=f"raw closes {ticker}")
+    if since is None:
+        asks = [(start, stop)]
+    else:
+        asks = [(start, since - timedelta(days=1))]
+        newest = date.fromisoformat(max(kept)) if kept else since - timedelta(days=1)
+        asks.append((newest + timedelta(days=1), stop))
+    asks = [(a, b) for a, b in asks if a <= b]
+    if asks:
+        for first, last in asks:
+            df = _get_daily_prices(ticker, first, last, stop, pause=0.0, adjusted=False, attempts=2,
+                                   market_div="J")
+            for d, c in zip(df["Date"].to_list(), df["Close"].to_list()):
+                if c and float(c) > 0:
+                    kept[d.isoformat()] = float(c)
+        since = start if since is None else min(start, since)
+        save_json_cache(path, {"since": since.isoformat(), "closes": dict(sorted(kept.items()))},
+                        log=logger, what=f"raw closes {ticker}")
+    first_key, last_key = start.isoformat(), stop.isoformat()
+    return {d: c for d, c in kept.items() if first_key <= d <= last_key}

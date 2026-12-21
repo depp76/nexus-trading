@@ -55,6 +55,7 @@ from server.jsonable import frame_columns, to_jsonable
 from server.signals_state import SignalsState
 from server.state import UniverseState
 from server.strategy_state import StrategyState
+from server.weekly_state import WeeklyState
 from services import dart_sync
 from services.backup import DailyBackup
 
@@ -179,16 +180,17 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                secure_cookie: bool | None = None, backup: DailyBackup | None = None,
                clock=_dt.datetime.now, assets: AssetState | None = None,
                history: HistoryState | None = None, strategy: StrategyState | None = None,
-               dart: DartState | None = None) -> FastAPI:
+               dart: DartState | None = None, weekly: WeeklyState | None = None) -> FastAPI:
     """`backup` is the daily backup's schedule (a DailyBackup by default; it runs only
     with start_loop) and `clock` the time its loop reads -- the tests pass their own.
     `assets` is the Total Asset result's state (server/assets_state.py), `history`
     Trading History's (server/history_state.py), `strategy` the Strategy tab's research
     run (server/strategy_state.py), `dart` the DART auto collection (server/dart_state.py; off
-    unless NEXUS_DART_SYNC=1)."""
+    unless NEXUS_DART_SYNC=1), `weekly` Trading History's 주간 수익률 (server/weekly_state.py)."""
     state = state or UniverseState()
     assets = assets or AssetState()
     history = history or HistoryState(assets)
+    weekly = weekly or WeeklyState()
 
     def _universe_codes():
         snap = state.snapshot()
@@ -204,7 +206,8 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         secure_cookie = os.environ.get("NEXUS_WEB_SECURE_COOKIE", "") == "1"
 
     # What each state last told the browsers, by notice type; `sources` are the states' notice().
-    sources: list = [state.notice, assets.notice, history.notice, strategy.notice, signals.notice, dart.notice]
+    sources: list = [state.notice, assets.notice, history.notice, strategy.notice, signals.notice, dart.notice,
+                     weekly.notice]
     # The states beside the Universe start as told: a connecting browser hears their
     # notice anyway, and only a change is worth a broadcast.
     announced: dict = {n["type"]: n for n in (source() for source in sources[1:])}
@@ -412,6 +415,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     app.state.universe = state
     app.state.assets = assets
     app.state.history = history
+    app.state.weekly = weekly
     app.state.strategy = strategy
     app.state.dart = dart
     app.state.signals = signals
@@ -579,7 +583,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     deps = Deps(require_session=require_session, announce=announce, run_and_announce=run_and_announce,
                 background=background, universe=state, assets=assets, history=history,
-                strategy=strategy)
+                strategy=strategy, weekly=weekly)
     routes_assets.register(app, deps)
     routes_history.register(app, deps)
     routes_strategy.register(app, deps)

@@ -1,6 +1,8 @@
 """server/routes_history.py — Trading History's routes (roadmap 4-1 step 3).
 
 - GET  /api/history                 the lots, the stock account's KPIs, the footer line
+- GET  /api/history/weekly          주간 수익률 (docs/ui.md 8.221): the lots' weekly returns as last computed;
+                                    when out of date a computation starts behind the answer ("weekly" notice)
 - POST /api/history/kis/preview     KIS 조회: 예수금 and the new executions' import plan (nothing saved to the trades)
 - POST /api/history/kis/apply {token}    추가: save the previewed plan
 - POST /api/history/kis/cancel {token}   취소: drop it
@@ -53,6 +55,14 @@ def register(app: FastAPI, deps: Deps) -> None:
     async def get_history(request: Request):
         deps.require_session(request)
         return JSONResponse(to_jsonable(await asyncio.to_thread(history.view)))
+
+    @app.get("/api/history/weekly")
+    async def get_weekly(request: Request):
+        deps.require_session(request)
+        weekly = deps.weekly
+        if await asyncio.to_thread(weekly.due):
+            deps.background(weekly.compute)
+        return JSONResponse(to_jsonable(weekly.view()))
 
     @app.post("/api/history/kis/preview")
     async def kis_preview(request: Request):
