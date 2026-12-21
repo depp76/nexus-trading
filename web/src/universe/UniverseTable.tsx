@@ -47,8 +47,9 @@ const gridTheme = themeQuartz.withParams({
   fontSize: 12,
   headerFontSize: T.HEADER_FONT_PX,
   headerFontWeight: T.HEADER_FONT_WEIGHT,
-  rowHeight: 28,
-  headerHeight: 28,          // the column labels; the group band above them is GROUP_HEADER_HEIGHT
+  // One table height on every tab (docs/ui.md 8.215): rows 24, column labels 22, the group band 22 -- as DataTable.
+  rowHeight: 24,
+  headerHeight: 22,          // the column labels; the group band above them is GROUP_HEADER_HEIGHT
   headerColumnResizeHandleColor: "transparent",   // the desktop header has the section border only
   cellHorizontalPadding: 6,
   spacing: 4,
@@ -121,7 +122,7 @@ function ratioCol(field: string, header: string, text: (v: number) => string,
   };
 }
 
-const GROUP_HEADER_HEIGHT = 24;
+const GROUP_HEADER_HEIGHT = 22;
 
 function groupStart(col: ColDef<Row>): ColDef<Row> {
   return { ...col, cellClass: "group-start", headerClass: "group-start" };

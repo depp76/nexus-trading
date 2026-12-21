@@ -64,7 +64,7 @@ DANGER = "#d1453b"   # 삭제/경고 등 가격 방향과 무관한 빨강 (PROF
 ### 1.4 밀도
 
 행 높이 토글을 제공하고 기본은 컴팩트.
-→ 현재: 토글은 2026-09-19 사용자 결정으로 삭제. 행 높이는 하나(24px, `TABLE_ROW_H`)이고 Trading Universe만 28px(8.2).
+→ 현재: 토글은 2026-09-19 사용자 결정으로 삭제. 행 높이는 하나(24px)이고, Trading Universe만 28px이던 것(8.2)도 2026-12-21 24px로 통일(8.215).
 
 | 단계 | 행 높이 | 셀 세로 패딩 |
 | --- | --- | --- |
@@ -3834,3 +3834,20 @@ Trading History · Trading Universe에서 툴바(텍스트 · 버튼)와 표 사
 
 - 공용 `.filter-line`(`web/src/ui/ui.css`): 높이 22 px(최소) → 18 px(고정), 위아래 `margin: -4px`로 페이지 간격을 2 px씩만 남김. 툴바와 표 사이 22 px.
 - 8.212의 자리 확보는 그대로: 필터(`… 거래만 표시 중 · 전체 보기`, `… 전략 신호 순서로 고정 중 · 고정 해제`)가 생기고 사라져도 줄 높이가 같아 표가 움직이지 않는다.
+
+### 8.214 경고 줄도 촘촘하게 (2026-12-21, 사용자 지시)
+
+Total Asset 탭의 표 위 간격도 줄였다. 경고 줄이 없을 때는 하위 탭과 표 사이가 이미 6 px이고, 넓어 보이던 것은 경고 줄(`! 마감 값과 다른 주 … [검토]` 등, 최소 22 px + 위아래 간격 6 px씩 = 34 px)이 있을 때였다.
+
+- 공용 `.alert-line`(`web/src/ui/ui.css`): 최소 높이 22 → 18 px, `margin: -4px 0 -2px`. Total Asset의 하위 탭과 표 사이는 경고 줄이 있을 때 24 px(34 px였음). History · Universe에서 경고 줄 바로 아래 필터 줄(8.213)과는 겹치지 않고 붙는다.
+- Dashboard 섹션 제목 안의 `inline` 경고는 그대로(`margin: 0`).
+- 확인: 임시 서버에서 Total Asset(하위 탭 74 → 경고 줄 76-94 → 표 98), History(툴바 95.4 → 경고 줄 97.4-115.4 → 필터 줄 115.4-133.4 → 표 135.4)를 쟀다.
+
+### 8.215 모든 표의 높이 통일 (2026-12-21, 사용자 결정)
+
+탭마다 표의 높이를 점검해 하나로 맞췄다. 글꼴은 이미 같았다(셀 12 px / 400, 머리글 11 px / 500, `"Nexus UI"`). 달랐던 것은 높이로, Trading Universe(AG Grid)만 행 28 / 머리글 28 / 묶음 띠 24 px이고 나머지(공용 DataTable: History, Total Asset, Strategy, 각 창)는 행 24 / 머리글 22 / 띠 22 px였다.
+
+- **24 px로 통일**(사용자 결정): Universe `rowHeight` 28 → 24, `headerHeight` 28 → 22, 띠(`GROUP_HEADER_HEIGHT`) 24 → 22 (`web/src/universe/UniverseTable.tsx`). 한 화면에 행이 더 들어간다.
+- Universe 셀: 52주 범위 막대(`.bar`)는 위 6 px 여백 대신 행 가운데에, 숫자 줄 높이 13 → 11 px. 추세 선(`.trend`) 위아래 여백 5 → 3 px. 상태 버튼(18 px)은 그대로 들어간다.
+- 다른 표의 머리글도 22 px로: 기업 정보 표(`.fin-table thead th`), 주간 등락 창(`.wm-table thead th`, 위아래 4 px 여백 대신 높이 22 px). 두 줄 셀(`.fin-table.tall`, 36 px)과 주간 등락 창의 구역 줄(20 px)은 그대로.
+- 확인: 임시 서버에서 Universe(AG Grid)와 Total Asset(DataTable) 모두 행 24 / 머리글 22 · 22 px, 셀 12 px / 400, 머리글 11 px / 500.
