@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import AlertLine from "./AlertLine";
-import FilterBar, { countText } from "./FilterBar";
+import FilterBar from "./FilterBar";
 
 const noop = () => undefined;
 
@@ -13,11 +13,11 @@ describe("FilterBar", () => {
   it("draws each filter with its undo link, in order", () => {
     const html = renderToStaticMarkup(<FilterBar items={[
       { key: "pin", text: "A3 전략 신호 순서로 고정 중", action: "고정 해제", onAction: noop },
-      { key: "count", text: countText(12, 1300), action: "조건 지우기", onAction: noop },
+      { key: "stock", text: "종목: 삼성전자", action: "전체 보기", onAction: noop },
     ]} />);
     expect(html).toContain("A3 전략 신호 순서로 고정 중");
-    expect(html).toContain("표시 12 / 전체 1,300개");
-    expect(html.indexOf("고정 해제")).toBeLessThan(html.indexOf("조건 지우기"));
+    expect(html).toContain("종목: 삼성전자");
+    expect(html.indexOf("고정 해제")).toBeLessThan(html.indexOf("전체 보기"));
   });
 });
 
