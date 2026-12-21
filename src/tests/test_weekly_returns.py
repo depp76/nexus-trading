@@ -113,6 +113,15 @@ class TestLots(unittest.TestCase):
         self.assertEqual(([x["seq"] for x in view["held"]], [x["seq"] for x in view["closed"]]), ([2], [1]))
         self.assertEqual(view["max_weeks"], 4)
 
+    def test_the_columns_grow_with_the_longest_holding(self):
+        # A lot held past the longest so far adds its weeks: the columns follow max_weeks (no fixed limit).
+        closes = {d: 10.0 for d in _sessions("2025-01-06", "2025-12-31")}
+        lots = calc.weekly_lots([_trade(1, "2025-01-06", 1, 10.0, "2025-03-28", 1, 10.0),
+                                 _trade(2, "2025-01-06", 1, 10.0)], {"005930": closes})
+        view = calc.to_view(lots)
+        self.assertEqual((len(view["closed"][0]["weeks"]), len(view["held"][0]["weeks"])), (12, 52))
+        self.assertEqual(view["max_weeks"], 52)
+
     def test_the_view_lists_the_newest_buy_first(self):
         closes = {d: 10.0 for d in _sessions("2025-03-03", "2025-03-28")}
         lots = calc.weekly_lots([_trade(1, "2025-03-03", 1, 10.0, "2025-03-12", 1, 10.0),
