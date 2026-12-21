@@ -7,9 +7,16 @@ export interface SideColumn {
   key: string;
   header: string;
   align: "center" | "right";
-  /** Investor groups: drawn one width, signed in PROFIT / LOSS. */
-  flow?: boolean;
+  /** Fixed (docs/ui.md 8.220): every stock's table has the same columns at the same widths, so its size never
+   *  follows the figures (a 7-digit close, an 8-digit net buy). */
+  width: number;
 }
+
+/** The columns' widths, from the widest text each can hold in the table font (12 px; measured in Chrome) plus the
+ *  cell's 12 px padding and 1 px line: a date "2026.12.18" (58 px), a close "1,849,000" (52), a net buy
+ *  "-123,456,789" (70). */
+export const SIDE_COL_W = { date: 76, close: 76, flow: 84, wtiName: 104, wtiCode: 104, wtiPrice: 84 } as const;
+const KR_INDEX = new Set(["KS11", "KQ11", "^KS11", "^KQ11"]);
 
 export interface SideCell { text: string; color?: string }
 
@@ -44,8 +51,9 @@ export function sideTable(ticker: string, rows: SideRow[] | null | undefined): S
   if (ticker === "CL=F" && "Contract" in rows[0]) {
     return {
       title: "선물 가격",
-      columns: [{ key: "name", header: "종목명", align: "center" }, { key: "code", header: "코드", align: "center" },
-                { key: "price", header: "가격", align: "right" }],
+      columns: [{ key: "name", header: "종목명", align: "center", width: SIDE_COL_W.wtiName },
+                { key: "code", header: "코드", align: "center", width: SIDE_COL_W.wtiCode },
+                { key: "price", header: "가격", align: "right", width: SIDE_COL_W.wtiPrice }],
       rows: rows.map((r) => [
         { text: `WTI ${String(r.Contract ?? "")}` },
         { text: String(r.Symbol ?? "") },
@@ -53,14 +61,16 @@ export function sideTable(ticker: string, rows: SideRow[] | null | undefined): S
       ]),
     };
   }
-  // 투신 · 사모 only when some row has them (Naver's stock trend has none; the desktop's rule).
-  const details = rows.some((r) => num(r.InvestmentTrust) !== 0 || num(r.PrivateEquity) !== 0);
+  // The same three groups for every stock (8.220): 투신 · 사모 came only from KIS, the fallback when Naver gives
+  // nothing, and widened that stock's table by two columns. The unit is in the title: shares for a stock, 억원 for
+  // KOSPI / KOSDAQ (Naver's index trend).
   const groups: [string, string][] = [["Foreigner", "외국인"], ["Institution", "기관"], ["Retail", "개인"]];
-  if (details) groups.push(["InvestmentTrust", "투신"], ["PrivateEquity", "사모"]);
+  const unit = KR_INDEX.has(ticker) ? "억원" : "주";
   return {
-    title: `투자자별 순매수 (최근 ${rows.length}일)`,
-    columns: [{ key: "date", header: "날짜", align: "center" }, { key: "close", header: "종가", align: "right" },
-              ...groups.map(([key, header]): SideColumn => ({ key, header, align: "right", flow: true }))],
+    title: `투자자별 순매수 (${unit}, 최근 ${rows.length}일)`,
+    columns: [{ key: "date", header: "날짜", align: "center", width: SIDE_COL_W.date },
+              { key: "close", header: "종가", align: "right", width: SIDE_COL_W.close },
+              ...groups.map(([key, header]): SideColumn => ({ key, header, align: "right", width: SIDE_COL_W.flow }))],
     rows: rows.map((r) => [
       { text: String(r.Date ?? "").slice(0, 10) },
       { text: closeText(num(r.Close)) },

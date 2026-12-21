@@ -144,13 +144,15 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .modal-back { position: fixed; inset: 0; background: rgba(20, 24, 30, 0.55); display: grid; place-items: center; z-index: 10; }
 .modal { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); }
 .chart-modal { width: min(1280px, 94vw); height: min(860px, 92vh); display: flex; flex-direction: column; padding: 10px 14px; gap: 8px; }
-/* With the side table (8.217) the window is wider by the table and its gap (~404 px), so the chart keeps the
-   width it had without one (8.219): as far as the screen allows. */
-.chart-modal.with-side { width: min(1690px, 96vw); }
+/* With the side table (8.217) the window is wider by the table and its gap (~430 px, its columns fixed since
+   8.220), so the chart keeps the width it had without one (8.219): as far as the screen allows. */
+.chart-modal.with-side { width: min(1710px, 96vw); }
 .chart-head { display: flex; align-items: baseline; gap: 8px; }
 .chart-title { font-size: 12pt; }
 .chart-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .chart-tools .check { margin-left: 10px; }
+/* Between the periods and the line toggles (8.220: the toggles moved left, next to the periods). */
+.chart-tools-sep { width: 1px; height: 20px; margin: 0 6px 0 10px; background: var(--line); }
 .seg { padding: 0 10px; }
 .seg.on { background: var(--accent-bg); border-color: var(--accent); }
 /* One width a button group, its widest label's with room (user direction 2026-12-18, docs/ui.md 8.183): the MA
@@ -163,17 +165,21 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .fin-head .seg { width: 56px; padding: 0; text-align: center; }
 /* The chart and, for a KR stock / index or WTI, its side table (docs/ui.md 8.217). */
 .chart-body { flex: 1; min-height: 0; display: flex; gap: 10px; }
+.chart-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .chart-canvas { flex: 1; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 4px; }
-.chart-side { flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; max-width: 46%; }
-.chart-side-title { font-weight: 600; text-align: center; }
+/* The side table (8.220): its title on the tools' line, its columns fixed (chart/side.ts SIDE_COL_W), so every
+   stock's table is one size; it scrolls inside the chart's height. */
+.chart-side { flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.chart-side-title { height: 28px; line-height: 28px; font-weight: 600; text-align: center; }
 .chart-side .data-table-wrap { flex: 1; }
+.chart-side .data-table { table-layout: fixed; width: auto; }
 .chart-error { color: var(--danger); }
 .chart-loading { color: var(--muted); }
 
 /* The MA chart's 차트 | 기업 정보 switch and the 기업 정보 tab (chart/CompanyInfo.tsx; the desktop's
    StockFinancialsTab geometry: charts 300 px high, tables 282, item names 132, periods 104). */
 .chart-pages { display: inline-flex; gap: 2px; margin-left: 16px; }
-.chart-tools[hidden], .chart-canvas[hidden], .chart-body[hidden] { display: none; }
+.chart-body[hidden] { display: none; }
 .fin-page { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 8px; }
 .fin-message { flex: 1; display: grid; place-items: center; color: var(--muted); text-align: center; white-space: pre-line; }
 .fin-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
