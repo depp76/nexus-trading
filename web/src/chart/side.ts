@@ -30,6 +30,14 @@ const grouped = (n: number): string => Math.round(n).toLocaleString("en-US");
 const closeText = (n: number): string =>
   Number.isInteger(n) ? grouped(n) : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** Whether the server sends a side table for this chart (services/chart.side_data's rule): known before the chart
+ *  loads, so the window opens at its width at once (docs/ui.md 8.219) instead of widening when the data arrives. */
+export function expectsSide(ticker: string, market: string): boolean {
+  if (market === "KOSPI" || market === "KOSDAQ") return true;
+  if (market === "Index" && ["KS11", "KQ11", "^KS11", "^KQ11"].includes(ticker)) return true;
+  return ticker === "CL=F";
+}
+
 /** null when there is nothing to show (a US stock, an empty reply). */
 export function sideTable(ticker: string, rows: SideRow[] | null | undefined): SideTable | null {
   if (!rows?.length) return null;

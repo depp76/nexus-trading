@@ -9,7 +9,7 @@ import * as echarts from "echarts";
 import { api, errorText, LoginRequired, type Notice, type Row, type StockChart } from "../api";
 import * as T from "../theme";
 import { startIndex } from "./period";
-import { sideTable, type SideCell } from "./side";
+import { expectsSide, sideTable, type SideCell } from "./side";
 import DataTable, { type Column } from "../ui/DataTable";
 import { useFontsVersion, withChartFont } from "../ui/fonts";
 import { useModalLayer } from "../ui/Modal";
@@ -216,7 +216,7 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
 
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal chart-modal">
+      <div className={expectsSide(row.ticker, row.market || "") ? "modal chart-modal with-side" : "modal chart-modal"}>
         <div className="chart-head">
           <span className="chart-title">{row.name || row.ticker}</span>
           <span className="identity-meta">{row.ticker} · {row.market}</span>

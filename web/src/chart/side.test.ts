@@ -1,7 +1,7 @@
 // docs/ui.md 8.217: the MA chart's side table.
 import { describe, expect, it } from "vitest";
 import * as T from "../theme";
-import { sideTable } from "./side";
+import { expectsSide, sideTable } from "./side";
 
 describe("sideTable", () => {
   it("is null without rows", () => {
@@ -30,5 +30,16 @@ describe("sideTable", () => {
     const t = sideTable("CL=F", [{ Contract: "2027-01", Symbol: "CLF27.NYM", Close: 71.5 }])!;
     expect(t.title).toBe("선물 가격");
     expect(t.rows[0].map((c) => c.text)).toEqual(["WTI 2027-01", "CLF27.NYM", "$71.50"]);
+  });
+});
+
+describe("expectsSide", () => {
+  it("follows the server's rule: KR stocks, KOSPI / KOSDAQ, WTI", () => {
+    expect(expectsSide("005930", "KOSPI")).toBe(true);
+    expect(expectsSide("091990", "KOSDAQ")).toBe(true);
+    expect(expectsSide("^KS11", "Index")).toBe(true);
+    expect(expectsSide("CL=F", "Index")).toBe(true);
+    expect(expectsSide("^GSPC", "Index")).toBe(false);
+    expect(expectsSide("AAPL", "NASDAQ")).toBe(false);
   });
 });
