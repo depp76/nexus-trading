@@ -29,8 +29,6 @@ const TOGGLES: [string, string][] = [
 const MA_COLOR: Record<string, string> = { MA20: T.MA_RAMP.SMA20, MA60: T.MA_RAMP.SMA60, MA200: T.MA_RAMP.SMA200 };
 const INDEX_COLOR = T.SERIES_PALETTE[1];
 const BUY_COLOR = T.SERIES_PALETTE[5];
-/** The investor groups' columns, one width (the desktop's equal_cols): "-12,345,678" fits. */
-const FLOW_COL_W = 84;
 
 type Col = (number | string | null)[];
 
@@ -205,7 +203,7 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
 
   const side = useMemo(() => (chart ? sideTable(chart.ticker, chart.side) : null), [chart]);
   const sideColumns = useMemo((): Column<SideCell[]>[] => (side?.columns ?? []).map((c, i) => ({
-    key: c.key, header: c.header, align: c.align, width: c.flow ? FLOW_COL_W : undefined, cell: (r) => r[i],
+    key: c.key, header: c.header, align: c.align, width: c.width, cell: (r) => r[i],
   })), [side]);
 
   const toggle = (key: string) => setOn((prev) => {
@@ -241,21 +239,25 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
                            signals={notices?.signals} onLoginRequired={onLoginRequired} />
           </Suspense>
         )}
-        <div className="chart-tools" hidden={page !== "chart"}>
-          {PERIODS.map(([label, months]) => (
-            <button key={label} className={period === months ? "seg on" : "seg"} onClick={() => setPeriod(months)}>{label}</button>
-          ))}
-          <span className="spacer" />
-          {TOGGLES.map(([key, label]) => (
-            <label key={key} className="check">
-              <input type="checkbox" checked={on.has(key)} onChange={() => toggle(key)} /> {label}
-            </label>
-          ))}
-        </div>
-        {page === "chart" && error && <div className="chart-error">{error}</div>}
-        {page === "chart" && !chart && !error && <div className="chart-loading">불러오는 중...</div>}
+        {/* The chart's column (tools, then the canvas) beside the side table, whose top is level with the tools
+            (docs/ui.md 8.220; the table started under them). The line toggles follow the periods, on the left. */}
         <div className="chart-body" hidden={page !== "chart"}>
-          <div ref={box} className="chart-canvas" />
+          <div className="chart-main">
+            <div className="chart-tools">
+              {PERIODS.map(([label, months]) => (
+                <button key={label} className={period === months ? "seg on" : "seg"} onClick={() => setPeriod(months)}>{label}</button>
+              ))}
+              <span className="chart-tools-sep" />
+              {TOGGLES.map(([key, label]) => (
+                <label key={key} className="check">
+                  <input type="checkbox" checked={on.has(key)} onChange={() => toggle(key)} /> {label}
+                </label>
+              ))}
+            </div>
+            {error && <div className="chart-error">{error}</div>}
+            {!chart && !error && <div className="chart-loading">불러오는 중...</div>}
+            <div ref={box} className="chart-canvas" />
+          </div>
           {side && (
             // The investor flows (KR) or WTI's futures curve beside the chart (docs/ui.md 8.217; the desktop's right panel).
             <div className="chart-side">
