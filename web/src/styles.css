@@ -158,14 +158,19 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .wm-head .seg { width: 100px; padding: 0 6px; text-align: center; white-space: nowrap; }
 .chart-tools .seg { width: 52px; padding: 0; text-align: center; }
 .fin-head .seg { width: 56px; padding: 0; text-align: center; }
-.chart-canvas { flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 4px; }
+/* The chart and, for a KR stock / index or WTI, its side table (docs/ui.md 8.217). */
+.chart-body { flex: 1; min-height: 0; display: flex; gap: 10px; }
+.chart-canvas { flex: 1; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 4px; }
+.chart-side { flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; max-width: 46%; }
+.chart-side-title { font-weight: 600; text-align: center; }
+.chart-side .data-table-wrap { flex: 1; }
 .chart-error { color: var(--danger); }
 .chart-loading { color: var(--muted); }
 
 /* The MA chart's 차트 | 기업 정보 switch and the 기업 정보 tab (chart/CompanyInfo.tsx; the desktop's
    StockFinancialsTab geometry: charts 300 px high, tables 282, item names 132, periods 104). */
 .chart-pages { display: inline-flex; gap: 2px; margin-left: 16px; }
-.chart-tools[hidden], .chart-canvas[hidden] { display: none; }
+.chart-tools[hidden], .chart-canvas[hidden], .chart-body[hidden] { display: none; }
 .fin-page { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 8px; }
 .fin-message { flex: 1; display: grid; place-items: center; color: var(--muted); text-align: center; white-space: pre-line; }
 .fin-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

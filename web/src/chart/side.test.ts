@@ -1,0 +1,34 @@
+// docs/ui.md 8.217: the MA chart's side table.
+import { describe, expect, it } from "vitest";
+import * as T from "../theme";
+import { sideTable } from "./side";
+
+describe("sideTable", () => {
+  it("is null without rows", () => {
+    expect(sideTable("AAPL", [])).toBeNull();
+    expect(sideTable("005930", undefined)).toBeNull();
+  });
+  it("draws a stock's investor flows, signed in colour, newest first as given", () => {
+    const t = sideTable("005930", [
+      { Date: "2026-12-19", Close: 71200, Foreigner: 1234567, Institution: -89000, Retail: 0 },
+      { Date: "2026-12-18", Close: 70800, Foreigner: -5, Institution: 6, Retail: -1 },
+    ])!;
+    expect(t.title).toBe("투자자별 순매수 (최근 2일)");
+    expect(t.columns.map((c) => c.header)).toEqual(["날짜", "종가", "외국인", "기관", "개인"]);
+    expect(t.rows[0].map((c) => c.text)).toEqual(["2026-12-19", "71,200", "1,234,567", "-89,000", "0"]);
+    expect(t.rows[0][2].color).toBe(T.PROFIT);
+    expect(t.rows[0][3].color).toBe(T.LOSS);
+    expect(t.rows[0][4].color).toBeUndefined();
+  });
+  it("adds 투신 · 사모 only when a row has them, and keeps an index's decimals", () => {
+    const t = sideTable("KS11", [{ Date: "2026-12-19", Close: 2501.5, Foreigner: 1, Institution: 2, Retail: 3,
+                                   InvestmentTrust: 4, PrivateEquity: 0 }])!;
+    expect(t.columns.map((c) => c.header)).toEqual(["날짜", "종가", "외국인", "기관", "개인", "투신", "사모"]);
+    expect(t.rows[0][1].text).toBe("2,501.50");
+  });
+  it("draws WTI's futures curve", () => {
+    const t = sideTable("CL=F", [{ Contract: "2027-01", Symbol: "CLF27.NYM", Close: 71.5 }])!;
+    expect(t.title).toBe("선물 가격");
+    expect(t.rows[0].map((c) => c.text)).toEqual(["WTI 2027-01", "CLF27.NYM", "$71.50"]);
+  });
+});
