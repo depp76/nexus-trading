@@ -113,6 +113,15 @@ class TestLots(unittest.TestCase):
         self.assertEqual(([x["seq"] for x in view["held"]], [x["seq"] for x in view["closed"]]), ([2], [1]))
         self.assertEqual(view["max_weeks"], 4)
 
+    def test_the_view_lists_the_newest_buy_first(self):
+        closes = {d: 10.0 for d in _sessions("2025-03-03", "2025-03-28")}
+        lots = calc.weekly_lots([_trade(1, "2025-03-03", 1, 10.0, "2025-03-12", 1, 10.0),
+                                 _trade(2, "2025-03-04", 1, 10.0, "2025-03-13", 1, 10.0),
+                                 _trade(3, "2025-03-05", 2, 20.0, "2025-03-14", 1, 10.0)], {"005930": closes})
+        view = calc.to_view(lots)
+        self.assertEqual([(x["seq"], x["part"]) for x in view["closed"]], [(3, "sold"), (2, ""), (1, "")])
+        self.assertEqual([(x["seq"], x["part"]) for x in view["held"]], [(3, "held")])
+
 
 class TestRawClosesCache(unittest.TestCase):
     """data.raw_prices.get_krx_raw_closes: past closes kept, only the missing sessions asked."""

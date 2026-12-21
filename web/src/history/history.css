@@ -13,6 +13,11 @@
 .kis-dialog tr.held-back td { color: var(--empty); }
 .kis-warnings { color: #f2b866; }
 /* 주간 수익률 (docs/ui.md 8.221): #, 종목명 and 매수일 stay while the weeks scroll; the header stays on top. */
+/* The table scrolls up and down only; the weeks move with .wr-hbar, a scrollbar under the week columns alone
+   (docs/ui.md 8.222). */
+.wr-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wr-wrap { overflow-x: hidden; }
+.wr-hbar { flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: 14px; }
 .wr-table { width: auto; }
 .wr-table th, .wr-table td { text-align: right; }
 .wr-table .wr-sticky { position: sticky; z-index: 1; background: var(--surface); text-align: left; }

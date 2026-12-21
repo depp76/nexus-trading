@@ -1,7 +1,7 @@
 // Trading History's 주간 수익률 sub-tab (docs/ui.md 8.221): every lot's weekly or cumulative return at the
 // Friday close, one row a lot in buy order, the held lots first. The server computes it in the background
 // (GET /api/history/weekly, the "weekly" notice); the page only draws it.
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call, type Notice } from "../api";
 import { noticeKey, useServerData } from "../useServerData";
 import { cellBg, cellClass, cellTitle, lotTitle, pctText, weekColumns, wonText, type Mode, type WeeklyLot,
@@ -50,11 +50,56 @@ function Group({ title, lots, mode, cols }: { title: string; lots: WeeklyLot[]; 
   );
 }
 
+/** Where the weeks scroll (docs/ui.md 8.222): the table's own horizontal scrollbar spans the fixed columns
+ *  too, so the table scrolls only vertically and a scrollbar of its own, between the fixed #-매수일 columns
+ *  and 최종/현재, moves the weeks. */
+interface Band { left: number; right: number; view: number; content: number }
+
+function useWeekScroll(deps: unknown[]) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const table = useRef<HTMLTableElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const [band, setBand] = useState<Band>({ left: 0, right: 0, view: 0, content: 0 });
+  useEffect(() => {
+    const w = wrap.current, t = table.current;
+    if (!w || !t) return;
+    const measure = () => {
+      const date = t.querySelector<HTMLElement>("th.wr-date");
+      const final = t.querySelector<HTMLElement>("th.wr-final");
+      const left = date ? date.offsetLeft + date.offsetWidth : 0;
+      const right = (final?.offsetWidth ?? 0) + (w.offsetWidth - w.clientWidth);   // + the vertical scrollbar
+      const next = { left, right, view: Math.max(w.clientWidth - left - (final?.offsetWidth ?? 0), 0),
+                     content: Math.max(t.offsetWidth - left - (final?.offsetWidth ?? 0), 0) };
+      setBand((b) => (b.left === next.left && b.right === next.right && b.view === next.view && b.content === next.content
+        ? b : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(w);
+    ro.observe(t);
+    // A sideways wheel (a trackpad, Shift + wheel) over the table moves the weeks too.
+    const wheel = (e: WheelEvent) => {
+      const dx = e.deltaX || (e.shiftKey ? e.deltaY : 0);
+      if (!dx || !bar.current) return;
+      bar.current.scrollLeft += dx;
+      e.preventDefault();
+    };
+    w.addEventListener("wheel", wheel, { passive: false });
+    return () => { ro.disconnect(); w.removeEventListener("wheel", wheel); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  const onBarScroll = () => { if (wrap.current && bar.current) wrap.current.scrollLeft = bar.current.scrollLeft; };
+  return { wrap, table, bar, band, onBarScroll };
+}
+
 function WeeklyTable({ result, mode }: { result: WeeklyResult; mode: Mode }) {
   const cols = weekColumns(result);
+  const { wrap, table, bar, band, onBarScroll } = useWeekScroll([result, mode]);
+  const scrolls = band.content > band.view + 1;
   return (
-    <div className="data-table-wrap wr-wrap">
-      <table className="data-table wr-table">
+    <div className="wr-frame">
+    <div className="data-table-wrap wr-wrap" ref={wrap}>
+      <table className="data-table wr-table" ref={table}>
         <thead>
           <tr>
             <th className="wr-sticky wr-seq">#</th>
@@ -70,6 +115,11 @@ function WeeklyTable({ result, mode }: { result: WeeklyResult; mode: Mode }) {
         </tbody>
       </table>
       {!result.held.length && !result.closed.length && <div className="data-table-empty">거래 기록이 없습니다</div>}
+    </div>
+    <div className="wr-hbar" ref={bar} onScroll={onBarScroll}
+         style={{ marginLeft: band.left, marginRight: band.right, visibility: scrolls ? "visible" : "hidden" }}>
+      <div style={{ width: band.content, height: 1 }} />
+    </div>
     </div>
   );
 }
