@@ -35,6 +35,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _Server(http.server.ThreadingHTTPServer):
+    # The burst connects up to 8 at once. socketserver's listen backlog is 5, and macOS
+    # answers a connect past a full backlog with a reset (Errno 54) where Windows and Linux
+    # let it wait: the burst failed now and then on the Mac mini (2026-12-21).
+    request_queue_size = 64
+    daemon_threads = True
+
+
 def _idle(pool) -> int:
     """Connections (not placeholders) waiting in a pool."""
     return sum(1 for c in list(pool.pool.queue) if c is not None)
@@ -42,8 +50,7 @@ def _idle(pool) -> int:
 
 class TestPruneDroppedConnections(unittest.TestCase):
     def setUp(self):
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        self.server.daemon_threads = True
+        self.server = _Server(("127.0.0.1", 0), _Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
