@@ -184,15 +184,17 @@ def weekly_lots(trades: list[dict], closes_by_ticker: dict[str, dict[str, float]
 
 
 def to_view(lots: list[Lot], as_of: str = "") -> dict:
-    """The JSON the page reads (GET /api/history/weekly): the held lots and the closed ones, each in buy
-    order, and the most weeks any lot has (the table's columns)."""
+    """The JSON the page reads (GET /api/history/weekly): the held lots and the closed ones, each the newest
+    buy first (user direction 2026-12-21; `seq` keeps the buy-order number), and the most weeks any lot has
+    (the table's columns)."""
     def one(lot: Lot) -> dict:
         return {"seq": lot.seq, "id": lot.trade_id, "part": lot.part, "ticker": lot.ticker, "company": lot.company,
                 "market": lot.market, "buy_date": lot.buy_date, "qty": lot.qty, "cost": lot.cost,
                 "closed": lot.closed, "sell_date": lot.sell_date, "note": lot.note,
                 "weeks": [{"n": w.n, "ref": w.ref, "label": w.label, "kind": w.kind, "wk": w.wk, "cum": w.cum,
                            "pl": w.pl} for w in lot.weeks]}
-    return {"held": [one(lot) for lot in lots if not lot.closed],
-            "closed": [one(lot) for lot in lots if lot.closed],
+    newest = sorted(lots, key=lambda lot: lot.seq, reverse=True)
+    return {"held": [one(lot) for lot in newest if not lot.closed],
+            "closed": [one(lot) for lot in newest if lot.closed],
             "max_weeks": max((len(lot.weeks) for lot in lots), default=0),
             "as_of": as_of}
