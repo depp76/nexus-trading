@@ -2,7 +2,9 @@
 in a worker thread when the page asks and they are out of date, kept in memory for every browser.
 
 Out of date: never computed, the trades changed (a KIS import, 거래 추가), or a newer session has settled
-since. GET /api/history/weekly answers at once with what there is and starts the computation behind it;
+since -- KRX's at 16:00 KST, and the US one when a US ticker is in the trades (services.weekly_returns
+settled_days). A result with tickers whose closes failed, and a failed computation, are tried again after
+RETRY, not sooner. GET /api/history/weekly answers at once with what there is and starts the computation behind it;
 the "weekly" notice tells the page when it is done. The trades are only read (trade_db.load_all_trades):
 nothing is written to portfolio.db.
 """
@@ -17,23 +19,21 @@ from services import weekly_returns as svc
 
 logger = logging.getLogger(__name__)
 
-# A KRX session's close is final after this (data.raw_prices._RAW_SETTLED_KST): the day the result is for
-# moves on then, and a page asking afterwards gets the day's closes.
-_SETTLED = _dt.time(16, 0)
-
 _KEY_FIELDS = ("id", "ticker", "buy_date", "qty", "buy_price", "buy_amount", "sell_date", "sell_qty", "sell_amount")
 
 
-def _settled_day(now: _dt.datetime) -> _dt.date:
-    return now.date() if now.time() >= _SETTLED else now.date() - _dt.timedelta(days=1)
-
-
 class WeeklyState:
-    def __init__(self, clock=None, load_trades=None, build=None):
+    # A result with tickers whose closes failed, or a computation that failed, is tried again after this
+    # (code review/codex.md 2026-12-21 #7, #8): a passing KIS error is not kept until the next close, and a
+    # lasting one is not retried at every notice.
+    RETRY = _dt.timedelta(minutes=10)
+
+    def __init__(self, clock=None, load_trades=None, build=None, settled=None):
         from data_fetcher import now_kst
         self._clock = clock or now_kst
         self._load_trades = load_trades or trade_db.load_all_trades
         self._build = build or svc.build_view
+        self._settled = settled or svc.settled_days
         self._lock = threading.Lock()          # the fields below
         self._run = threading.Lock()           # one computation at a time
         self.version = 0
@@ -41,6 +41,7 @@ class WeeklyState:
         self.error = ""
         self.result: dict | None = None
         self._key = None                       # what `result` was computed from
+        self._retry_at: _dt.datetime | None = None   # a failure's (or failed tickers') next try
 
     def notice(self) -> dict:
         with self._lock:
@@ -50,19 +51,28 @@ class WeeklyState:
         with self._lock:
             return {"version": self.version, "running": self.running, "error": self.error, "result": self.result}
 
-    def _key_of(self, trades: list[dict]) -> tuple:
+    def _key_of(self, trades: list[dict], now: _dt.datetime) -> tuple:
         rows = tuple(sorted(tuple(str(t.get(f, "")) for f in _KEY_FIELDS) for t in trades))
-        return rows, _settled_day(self._clock())
+        return rows, self._settled(trades, now)
 
     def due(self) -> bool:
-        """True when the page should get a new computation: none yet, or its trades or day are not the
-        result's. False while one runs. A portfolio.db that cannot be read is due (compute says why)."""
+        """True when the page should get a new computation: none yet, its trades or settled closes are not
+        the result's, or the retry time of a failure (or of failed tickers) has come. False while one runs,
+        and after a failed computation until its retry time. A portfolio.db that cannot be read is due
+        (compute says why)."""
+        now = self._clock()
         with self._lock:
             if self.running:
                 return False
-            key = self._key
+            key, retry_at, failed = self._key, self._retry_at, bool(self.error)
+        if retry_at is not None:
+            if now >= retry_at:
+                return True
+            if failed:          # a failed computation waits for its retry time whatever else changed
+                return False
+            # Failed tickers wait for the retry time too, but new trades are computed at once.
         try:
-            return key is None or self._key_of(self._load_trades()) != key
+            return key is None or self._key_of(self._load_trades(), now) != key
         except Exception:
             # boundary: an unreadable portfolio.db is reported by compute(), not here.
             logger.warning("weekly returns: trades unreadable", exc_info=True)
@@ -76,10 +86,11 @@ class WeeklyState:
             with self._lock:
                 self.running = True
                 self.version += 1
+            now = self._clock()
             try:
                 trades = self._load_trades()
-                key = self._key_of(trades)
-                result = self._build(trades, self._clock())
+                key = self._key_of(trades, now)
+                result = self._build(trades, now)
                 error = ""
             except Exception as e:
                 # boundary: a server worker -- the page shows the error and the last result stays.
@@ -89,6 +100,8 @@ class WeeklyState:
                 if result is not None:
                     self.result, self._key = result, key
                 self.error = error
+                failed = bool(error) or bool(result and result.get("errors"))
+                self._retry_at = now + self.RETRY if failed else None
                 self.running = False
                 self.version += 1
             return True

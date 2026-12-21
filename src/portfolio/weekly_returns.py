@@ -9,8 +9,10 @@ a file or the network.
 Rules (the user's brief of 2026-12-21):
 - Lots in buy order: buy date, then the trade id. That position is the screen's `#`. A row partly sold is
   two lots, the part sold (closed) and the rest (held), the cost split by quantity, the same `#`.
-- A lot's value on a session d is qty x close(d) (x the buy day's KRW/USD rate for a US ticker, fixed for
-  the whole holding: buy price in KRW / that day's close in USD). Its cost C is buy_amount (the buy fee in).
+- A lot's value on a session d is shares(d) x close(d) (x the buy day's KRW/USD rate for a US ticker, fixed
+  for the whole holding: buy price in KRW / that day's close in USD). Its cost C is buy_amount (the buy fee
+  in). KRX closes are as traded, so shares(d) follows the splits in the holding (`share_factors`); a US
+  ticker's listed closes are split-adjusted, so its shares are the record's.
 - Weeks are ISO weeks (Mon-Fri). A week's reference day is the lot's last session in it; a week whose
   reference is not a Friday (Friday a holiday) says so ("금 휴장 → 목").
 - wk_n = V(ref_n) / V(ref_{n-1}) - 1 with V(ref_0) = C. A closed lot's last week ends at sell_amount (the
@@ -20,11 +22,11 @@ Rules (the user's brief of 2026-12-21):
 """
 from __future__ import annotations
 
-import bisect
 import datetime as _dt
 from dataclasses import dataclass, field
 
 from i18n import tr
+from portfolio.split_calc import split_factor
 
 
 def _weekday(day: _dt.date) -> str:
@@ -106,27 +108,55 @@ def split_lots(trades: list[dict]) -> list[Lot]:
     return lots
 
 
-def _close_on_or_before(days: list[str], closes: dict[str, float], day: str) -> float | None:
-    i = bisect.bisect_right(days, day)
-    return closes[days[i - 1]] if i else None
-
-
 def usd_rate(lot: Lot, buy_price: float, closes: dict[str, float]) -> float | None:
-    """KRW per USD for a US lot, fixed for the holding: the buy price (KRW a share) over the buy day's close
-    in USD (the last close before it when the buy day has none, then the first after)."""
-    days = sorted(closes)
-    usd = _close_on_or_before(days, closes, lot.buy_date)
-    if usd is None:
-        later = [d for d in days if d >= lot.buy_date]
-        usd = closes[later[0]] if later else None
-    return buy_price / usd if usd and buy_price > 0 else None
+    """KRW per USD for a US lot, fixed for the holding: the buy price (KRW a share) over the buy day's own
+    close in USD. None when the buy day has no close: a neighbouring day's close would make the same lot's
+    return depend on which days the series happens to hold (code review/codex.md 2026-12-21 #5)."""
+    usd = closes.get(lot.buy_date)
+    return buy_price / usd if usd and usd > 0 and buy_price > 0 else None
 
 
-def lot_weeks(lot: Lot, closes: dict[str, float], fx: float = 1.0) -> list[Week]:
+# KRX's daily price limit is +-30 % of the previous close: a move past this band between two sessions is a
+# split, a bonus issue or a reverse split (or a consolidation that has no step: unresolved).
+_LIMIT_BAND = (0.69, 1.31)
+
+
+class SplitUnresolved(ValueError):
+    """A raw-close move past the daily limit that no split step explains."""
+
+
+def share_factors(days: list[str], closes: dict[str, float], buy_price: float) -> dict[str, float]:
+    """{day: shares per recorded share} over `days` (the lot's sessions, ascending) for KRX closes as traded
+    (code review/codex.md 2026-12-21 #1). The record may be in the shares of its buy day or, rewritten by a
+    KIS import, in today's: the buy price against the buy day's close says which (split_calc.split_factor).
+    Every later move past the daily limit is a split by its nearest step. Raises SplitUnresolved for a move
+    no step explains."""
+    if not days:
+        return {}
+    factor = split_factor(buy_price, closes[days[0]]) if buy_price > 0 else 1.0
+    out = {days[0]: factor}
+    for prev, day in zip(days, days[1:]):
+        move = closes[day] / closes[prev]
+        if not _LIMIT_BAND[0] <= move <= _LIMIT_BAND[1]:
+            step = split_factor(closes[prev], closes[day])
+            if step == 1.0:
+                raise SplitUnresolved(day)
+            factor *= step
+        out[day] = factor
+    return out
+
+
+def lot_weeks(lot: Lot, closes: dict[str, float], fx: float = 1.0, buy_price: float = 0.0,
+              raw: bool = False) -> list[Week]:
     """The lot's weeks from its closes ({YYYY-MM-DD: close}, in the ticker's currency; `fx` turns them into
-    KRW). Empty when the lot has no session yet (bought today, before the close is settled)."""
+    KRW). `raw`: the closes are as traded (KRX), so the shares follow the splits in the holding
+    (`share_factors`, from `buy_price`); a US ticker's listed closes are split-adjusted already. Empty when
+    the lot has no close in its holding. Raises SplitUnresolved."""
     end = lot.sell_date if lot.closed else "9999-12-31"
     days = sorted(d for d in closes if lot.buy_date <= d <= end and closes[d] > 0)
+    if not days:
+        return []
+    shares = share_factors(days, closes, buy_price) if raw else dict.fromkeys(days, 1.0)
     by_week: dict[tuple[int, int], list[str]] = {}
     for d in days:
         y, w, _ = _dt.date.fromisoformat(d).isocalendar()
@@ -136,8 +166,6 @@ def lot_weeks(lot: Lot, closes: dict[str, float], fx: float = 1.0) -> list[Week]
         y, w, _ = _dt.date.fromisoformat(lot.sell_date).isocalendar()
         by_week.setdefault((y, w), [])
         by_week = {k: v for k, v in by_week.items() if k <= (y, w)}
-    if not by_week or (not lot.closed and not days):
-        return []
     keys = sorted(by_week)
     weeks: list[Week] = []
     prev = lot.cost
@@ -147,7 +175,7 @@ def lot_weeks(lot: Lot, closes: dict[str, float], fx: float = 1.0) -> list[Week]
             ref, value, kind = lot.sell_date, lot.sell_amount, "sell"
         else:
             ref = by_week[key][-1]
-            value, kind = lot.qty * closes[ref] * fx, ("open" if last else "week")
+            value, kind = lot.qty * shares[ref] * closes[ref] * fx, ("open" if last else "week")
         friday = _dt.date.fromisocalendar(key[0], key[1], 5).isoformat()
         weeks.append(Week(n=i + 1, ref=ref, kind=kind,
                           wk=value / prev - 1 if prev else 0.0,
@@ -158,28 +186,52 @@ def lot_weeks(lot: Lot, closes: dict[str, float], fx: float = 1.0) -> list[Week]
     return weeks
 
 
+def _is_us(lot: Lot) -> bool:
+    return lot.market == "US"
+
+
 def weekly_lots(trades: list[dict], closes_by_ticker: dict[str, dict[str, float]],
-                is_us=lambda lot: lot.market == "US", errors: dict[str, str] | None = None) -> list[Lot]:
+                errors: dict[str, str] | None = None) -> list[Lot]:
     """Every lot with its weeks. `closes_by_ticker` holds each ticker's closes; a ticker missing from it
-    (its fetch failed: `errors` says why) leaves its lots without weeks and with a note."""
-    errors = errors or {}
+    (its fetch failed: `errors` says why) leaves its lots without weeks and with a note.
+
+    A lot with no close in its holding is waiting for its first one only when it is held and bought after
+    the newest close of its market (KR / US); otherwise the closes are missing -- its weeks are not made
+    from the sell amount alone -- and its ticker is added to `errors` (codex.md 2026-12-21 #4)."""
+    errors = errors if errors is not None else {}
     buy_price = {int(t.get("id") or 0): _num(t.get("buy_price")) for t in trades}
     lots = split_lots(trades)
+    newest = {us: max((max(c) for t, c in closes_by_ticker.items() if c and
+                       any(lot.ticker == t and _is_us(lot) == us for lot in lots)), default="")
+              for us in (False, True)}
     for lot in lots:
         closes = closes_by_ticker.get(lot.ticker)
         if closes is None:
             lot.note = tr("가격 없음", "no prices") + (f" ({errors[lot.ticker]})" if errors.get(lot.ticker) else "")
             continue
+        us = _is_us(lot)
+        price = buy_price.get(lot.trade_id, 0.0)
         fx = 1.0
-        if is_us(lot):
-            rate = usd_rate(lot, buy_price.get(lot.trade_id, 0.0), closes)
+        if us:
+            rate = usd_rate(lot, price, closes)
             if rate is None:
-                lot.note = tr("매수일 달러 종가 없음", "no USD close on the buy day")
+                if not lot.closed and lot.buy_date > newest[True]:
+                    lot.note = tr("첫 종가 전", "before its first close")
+                else:
+                    lot.note = tr("매수일 달러 종가 없음", "no USD close on the buy day")
                 continue
             fx = rate
-        lot.weeks = lot_weeks(lot, closes, fx)
+        try:
+            lot.weeks = lot_weeks(lot, closes, fx, buy_price=price, raw=not us)
+        except SplitUnresolved as e:
+            lot.note = tr(f"분할 비율 확인 불가 ({e})", f"split ratio unknown ({e})")
+            continue
         if not lot.weeks:
-            lot.note = tr("첫 종가 전", "before its first close")
+            if not lot.closed and lot.buy_date > newest[us]:
+                lot.note = tr("첫 종가 전", "before its first close")
+            else:
+                lot.note = tr("가격 없음", "no prices")
+                errors.setdefault(lot.ticker, tr("종가 없음", "no closes"))
     return lots
 
 

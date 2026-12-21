@@ -78,7 +78,8 @@ A change is verified when **all** of these hold:
   `tests.subprocess_isolation.child_env(tmp)`, the child script calls `isolate(tmp)` before any app import and prints
   `isolation_flag(tmp)`, which the parent asserts as `ISOLATED True`.
 - Checks against the user's own collected data are tools, not tests: `tools/dart_verify.py` compares `dart.db` with
-  the 2025 verification figures (read-only, run on request).
+  the 2025 verification figures, `tools/weekly_returns_verify.py` Trading History's 주간 수익률 with the 2026-12-20
+  export's figures (both read-only, run on request).
 - Tests never load the saved UI-language setting and run in Korean; tests that assert the Korean UI strings or the
   Korean variant descriptions (`variant_info.py`) assert those literals as written.
 - Test code, like all code, is written in English (identifiers, comments, docstrings, messages); the Korean literals

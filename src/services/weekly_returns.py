@@ -13,20 +13,52 @@ import datetime as _dt
 import logging
 from zoneinfo import ZoneInfo
 
-from data_fetcher import get_krx_raw_closes, get_valuation_history, is_kr_code, kis_error_text, now_kst, session_settled
+from data_fetcher import (
+    adjusted_fallback_tickers, get_krx_raw_closes, get_valuation_history, is_kr_code, kis_error_text, last_settled_krx,
+    now_kst, session_settled,
+)
+from i18n import tr
 from portfolio import weekly_returns as calc
 
 logger = logging.getLogger(__name__)
 _KST = ZoneInfo("Asia/Seoul")
 
 
+class NoListedCloses(ValueError):
+    """Yahoo gave no listed (dividend-unadjusted) closes; the dividend-adjusted ones are not used here."""
+
+
+def _aware(now: _dt.datetime) -> _dt.datetime:
+    # session_settled reads a naive time as the exchange's own clock: `now` is Korea's, so it says so.
+    return now if now.tzinfo else now.replace(tzinfo=_KST)
+
+
+def last_settled_us(now: _dt.datetime) -> _dt.date:
+    """The newest US calendar day whose close is final at `now` (session_settled's rule)."""
+    aware = _aware(now)
+    day = aware.astimezone(_dt.UTC).date() + _dt.timedelta(days=1)
+    while not session_settled("SPY", day, aware):
+        day -= _dt.timedelta(days=1)
+    return day
+
+
+def settled_days(trades: list[dict], now: _dt.datetime) -> tuple:
+    """What a result's closes depend on besides the trades: the newest settled KRX day and, when a US ticker
+    is held or was, the newest settled US day (code review/codex.md 2026-12-21 #3)."""
+    us = any(not is_kr_code(str(t.get("ticker") or "")) for t in trades if t.get("ticker"))
+    return last_settled_krx(now), (last_settled_us(now) if us else None)
+
+
 def _us_closes(ticker: str, start: str, now: _dt.datetime) -> dict[str, float]:
     df = get_valuation_history(ticker, start)
+    # get_valuation_history falls back to the dividend-adjusted closes when the listed ones fail: those
+    # would move every week that crosses an ex-dividend day (code review/codex.md 2026-12-21 #6).
+    if ticker in adjusted_fallback_tickers(start):
+        raise NoListedCloses(tr("상장 종가 없음", "no listed closes"))
     if df is None or df.is_empty() or "Date" not in df.columns or "Close" not in df.columns:
         return {}
     out = {}
-    # session_settled reads a naive time as the exchange's own clock: `now` is Korea's, so it says so.
-    aware = now if now.tzinfo else now.replace(tzinfo=_KST)
+    aware = _aware(now)
     for d, c in zip(df["Date"], df["Close"]):
         day = str(d)[:10]
         if c is None or not float(c) > 0 or day < start:
