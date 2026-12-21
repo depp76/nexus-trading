@@ -9,6 +9,8 @@ import * as echarts from "echarts";
 import { api, errorText, LoginRequired, type Notice, type Row, type StockChart } from "../api";
 import * as T from "../theme";
 import { startIndex } from "./period";
+import { sideTable, type SideCell } from "./side";
+import DataTable, { type Column } from "../ui/DataTable";
 import { useFontsVersion, withChartFont } from "../ui/fonts";
 import { useModalLayer } from "../ui/Modal";
 import { readZoom, withZoom, zoomKey } from "../ui/zoom";
@@ -27,6 +29,8 @@ const TOGGLES: [string, string][] = [
 const MA_COLOR: Record<string, string> = { MA20: T.MA_RAMP.SMA20, MA60: T.MA_RAMP.SMA60, MA200: T.MA_RAMP.SMA200 };
 const INDEX_COLOR = T.SERIES_PALETTE[1];
 const BUY_COLOR = T.SERIES_PALETTE[5];
+/** The investor groups' columns, one width (the desktop's equal_cols): "-12,345,678" fits. */
+const FLOW_COL_W = 84;
 
 type Col = (number | string | null)[];
 
@@ -199,6 +203,11 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
   // Escape closes this window, or a window opened over it first (ui/Modal.tsx).
   useModalLayer(onClose);
 
+  const side = useMemo(() => (chart ? sideTable(chart.ticker, chart.side) : null), [chart]);
+  const sideColumns = useMemo((): Column<SideCell[]>[] => (side?.columns ?? []).map((c, i) => ({
+    key: c.key, header: c.header, align: c.align, width: c.flow ? FLOW_COL_W : undefined, cell: (r) => r[i],
+  })), [side]);
+
   const toggle = (key: string) => setOn((prev) => {
     const next = new Set(prev);
     if (next.has(key)) next.delete(key); else next.add(key);
@@ -245,7 +254,16 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
         </div>
         {page === "chart" && error && <div className="chart-error">{error}</div>}
         {page === "chart" && !chart && !error && <div className="chart-loading">불러오는 중...</div>}
-        <div ref={box} className="chart-canvas" hidden={page !== "chart"} />
+        <div className="chart-body" hidden={page !== "chart"}>
+          <div ref={box} className="chart-canvas" />
+          {side && (
+            // The investor flows (KR) or WTI's futures curve beside the chart (docs/ui.md 8.217; the desktop's right panel).
+            <div className="chart-side">
+              <div className="chart-side-title">{side.title}</div>
+              <DataTable columns={sideColumns} rows={side.rows} rowKey={(_r, i) => i} sortable={false} className="fit-content" />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
