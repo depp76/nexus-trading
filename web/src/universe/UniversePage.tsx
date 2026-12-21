@@ -20,7 +20,7 @@ import StockReport from "./StockReport";
 import { statusOf, type Highlights } from "./status";
 import UniverseTable from "./UniverseTable";
 import { removeConfirmText, removedText, removeFailedText } from "./removal";import AlertLine from "../ui/AlertLine";
-import FilterBar, { countText } from "../ui/FilterBar";
+import FilterBar from "../ui/FilterBar";
 
 
 // The ATR chart (ECharts) is loaded the first time one opens.
@@ -285,14 +285,12 @@ export default function UniversePage(props: {
       {/* The rows' load failing or retried, under the toolbar (docs/ui.md 8.200); the server retries by itself. */}
       {data?.loaded && <AlertLine items={[{ key: "load", text: props.retry || (data.error ? `Universe 일부를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "") }]} />}
       {/* What narrows the table, right over it (docs/ui.md 8.200): the pinned 전략 신호 order (was a chip in the
-          toolbar, 8.195) and the rows a search or the 종목 filter left. A column sort unpins too. */}
+          toolbar, 8.195). A column sort unpins too. A search or the 종목 filter adds no line here (8.210): the table
+          keeps its place, and the footer's `종목 n / m개` gives the count. */}
       <FilterBar items={[
         ...(pinnedRun ? [{ key: "pin", text: `${pinnedRun.variant} 전략 신호 순서로 고정 중`, action: "고정 해제",
                            onAction: () => void pick(null),
                            title: "Top / Bottom 종목이 표 맨 위에 있습니다. 열 머리를 눌러 정렬해도 풀립니다." }] : []),
-        ...(search || status ? [{ key: "count", text: countText(gridStocks ?? shownStocks, stocks), action: "조건 지우기",
-                                  onAction: () => { setSearch(""); setStatusIdx(0); },
-                                  title: "검색어와 종목 필터를 지웁니다 (시장 선택 · ATR 기간 · 전략 신호 조건은 그대로)" }] : []),
       ]} />
       {data && !data.loaded ? (
         <div className="center">
