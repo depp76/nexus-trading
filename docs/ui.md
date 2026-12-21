@@ -3827,3 +3827,10 @@ Trading Universe에서 종목 필터(보유 등)나 검색어를 걸면 표 위�
 - **스크롤바 자리**: 공용 DataTable의 틀(`.data-table-wrap`)에 `scrollbar-gutter: stable`. 행이 적어 스크롤바가 사라져도 열이 그 폭만큼 넓어지지 않는다(Universe의 AG Grid는 8.211).
 - **열 폭을 전체 행에서**: HTML 표는 열 폭이 내용에 따라 정해져, 필터로 긴 이름 · 금액의 행이 빠지면 열 폭이 바뀌었다. DataTable `sizeRows`: 필터 전의 행을 높이 0인 숨은 `tbody.sizer`(`aria-hidden`)에 그려 열 폭은 늘 전체 행 기준. Trading History 종목 필터(전체 거래), Strategy 매매 내역 창의 검색 · 청산 사유 필터(전체 매매)에 적용. 필터가 없으면 숨은 행을 그리지 않는다.
 - 확인: Chrome에서 같은 CSS의 표로 필터 전 · 후 열 폭이 같고(307.5 / 94.2 / 130.8 / 354.0 px) 숨은 행이 높이를 더하지 않음을 쟀다. 테스트 `web/src/ui/DataTable.sizer.test.tsx`, `lines.test.tsx`(빈 필터 줄).
+
+### 8.213 표 위 빈 자리 줄이기 (2026-12-21, 사용자 지시)
+
+Trading History · Trading Universe에서 툴바(텍스트 · 버튼)와 표 사이가 넓던 것을 줄였다. 8.212의 빈 필터 줄(22 px)과 그 위아래 페이지 간격(6 px씩)이 합쳐 34 px였다.
+
+- 공용 `.filter-line`(`web/src/ui/ui.css`): 높이 22 px(최소) → 18 px(고정), 위아래 `margin: -4px`로 페이지 간격을 2 px씩만 남김. 툴바와 표 사이 22 px.
+- 8.212의 자리 확보는 그대로: 필터(`… 거래만 표시 중 · 전체 보기`, `… 전략 신호 순서로 고정 중 · 고정 해제`)가 생기고 사라져도 줄 높이가 같아 표가 움직이지 않는다.

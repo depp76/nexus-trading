@@ -23,7 +23,11 @@
 .alert-part { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .alert-sep { color: var(--faint); margin-right: 2px; }
 .alert-line button.link { color: #f2b866; }
-.filter-line { display: flex; align-items: center; gap: 18px; color: var(--accent); min-height: 22px; }
+/* Its room is kept without a filter (8.212), but tight (8.213): 18 px, and it eats 4 px of the page's 6 px gap on
+   either side, so the toolbar and the table are 22 px apart (were 34). One fixed height: a filter shown or cleared
+   never moves the table. */
+.filter-line { display: flex; align-items: center; gap: 18px; color: var(--accent); height: 18px; margin: -4px 0;
+  flex-shrink: 0; }
 .filter-part { display: inline-flex; align-items: center; gap: 6px; }
 .faint { color: var(--faint); }
 .section-title { font-size: 12pt; }
