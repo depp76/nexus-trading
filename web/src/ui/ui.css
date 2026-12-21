@@ -17,8 +17,11 @@
 .page-error { color: var(--danger); }
 /* The alert line (ui/AlertLine.tsx, docs/ui.md 8.200; Total Asset's colours of 8.188) and the filter line
    (ui/FilterBar.tsx; History's of 8.194), on every tab. */
-.alert-line { display: flex; align-items: center; gap: 8px; color: #f2b866; min-height: 22px; }
-.alert-line.inline { display: inline-flex; min-height: 0; gap: 6px; }
+/* Tight like the filter line (8.213): 18 px, 4 px of the gap above eaten, 2 px below (so an alert line right over
+   the filter line touches it without overlapping). */
+.alert-line { display: flex; align-items: center; gap: 8px; color: #f2b866; min-height: 18px; margin: -4px 0 -2px;
+  flex-shrink: 0; }
+.alert-line.inline { display: inline-flex; min-height: 0; margin: 0; gap: 6px; }
 .alert-mark { font-weight: 700; }
 .alert-part { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .alert-sep { color: var(--faint); margin-right: 2px; }
