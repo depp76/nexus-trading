@@ -297,6 +297,9 @@ export default function UniverseTable(props: {
         defaultColDef={{ sortable: true, resizable: true, suppressMovable: true, sortingOrder: ["desc", "asc", null] }}
         quickFilterText={props.quickFilter}
         animateRows={false}
+        // The scrollbar's room is kept when a filter leaves few rows: without it the flex columns widened by its width
+        // on 전체 -> 보유 / 관심 and back (docs/ui.md 8.211).
+        alwaysShowVerticalScroll
         suppressCellFocus={false}
         preventDefaultOnContextMenu
         enableBrowserTooltips
