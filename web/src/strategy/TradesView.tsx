@@ -39,6 +39,7 @@ export function TradesView({ trades, empty, filters, extra, onOpen }: {
   }, [trades]);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
+    if (!q && !reason) return trades;   // the same array: DataTable draws no sizer rows then
     return trades.filter((t) => (!q || t.ticker.toLowerCase().includes(q) || t.name.toLowerCase().includes(q))
       && (!reason || t.reason === reason));
   }, [trades, search, reason]);
@@ -60,7 +61,7 @@ export function TradesView({ trades, empty, filters, extra, onOpen }: {
       </>) : (
         <div className="toolbar"><span className="muted trades-line">{line}</span><span className="spacer" />{extra}</div>
       )}
-      <DataTable columns={COLUMNS} rows={shown} rowKey={(t, i) => `${t.ticker}-${t.exit_date}-${i}`}
+      <DataTable columns={COLUMNS} rows={shown} sizeRows={trades} rowKey={(t, i) => `${t.ticker}-${t.exit_date}-${i}`}
                  initialSort={{ key: "exit", desc: true }} empty={empty} onActivate={onOpen && (() => onOpen())} />
     </div>
   );

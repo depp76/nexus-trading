@@ -71,7 +71,7 @@ export function groupStarts<R>(columns: Column<R>[]): boolean[] {
 
 export default function DataTable<R>({
   columns, rows, rowKey, initialSort = null, sortable = true, onActivate, empty, fullRow, rowTitle, className = "",
-  selected, onSelect, rowAction,
+  selected, onSelect, rowAction, sizeRows,
 }: {
   columns: Column<R>[];
   rows: R[];
@@ -89,6 +89,9 @@ export default function DataTable<R>({
   /** A link shown just right of the hovered row (docs/ui.md 8.194: Total Asset 종목별 `거래 보기 ›`), the same
    *  action as its double-click, so it is not hidden. Outside the last cell: no column is added, nothing covered. */
   rowAction?: { label: string; run: (row: R) => void };
+  /** The rows the column widths are taken from when `rows` is a filter's part of them (docs/ui.md 8.212): drawn in
+   *  a tbody of zero-height rows, so a filter leaves every column as wide as without it. */
+  sizeRows?: R[];
 }) {
   const [sort, setSort] = useState<Sort | null>(initialSort);
   // A long press on a touch screen is the double-click (docs/ui.md 8.198).
@@ -169,6 +172,26 @@ export default function DataTable<R>({
             );
           })}
         </tbody>
+        {sizeRows && sizeRows !== rows && (
+          <tbody className="sizer" aria-hidden="true">
+            {sizeRows.map((row, r) => {
+              if (fullRow?.(row) != null) return null;
+              return (
+                <tr key={rowKey(row, r)}>
+                  {columns.map((c, ci) => {
+                    const cell = c.cell(row);
+                    return (
+                      <td key={c.key} className={[cell.className ?? "", starts[ci] ? "group-start" : ""].join(" ").trim() || undefined}
+                          style={{ fontWeight: cell.bold ? 500 : undefined }}>
+                        <div className="sizer-cell">{cell.node ?? cell.text}</div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        )}
       </table>
       {!shown.length && empty && <div className="data-table-empty">{empty}</div>}
     </div>
