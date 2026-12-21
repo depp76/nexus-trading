@@ -1,5 +1,9 @@
 /* The Dashboard page (src/ui/dashboard_tab.py). */
-.dashboard { overflow: auto; gap: 8px; }
+/* The tabs' 6 px between blocks (8.218; was 8). A section's title sits on its strips (4 px) and apart from the
+   section above it (12 px), not halfway between the two. */
+.dashboard { overflow: auto; gap: 6px; }
+.dashboard > .section-head { margin-bottom: -2px; }
+.dashboard > .section-head:not(:first-child) { margin-top: 6px; }
 /* The 시장 / 자산 strips one step larger than the other tabs' KpiStrip and as wide as the page, the charts
    below in what is left (user request 2026-12-18: smaller charts, larger market and asset figures). The
    cells keep fixed widths (DashboardPage MARKET_CELL_W / ASSET_CELL_W), so a kind of figure stays in its column. */

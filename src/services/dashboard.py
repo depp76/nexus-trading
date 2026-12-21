@@ -31,7 +31,8 @@ def pulse_labels() -> dict:
     return {"breadth": tr("상승 비율 KS · KQ", "Advancers KS · KQ"),
             "foreign": tr("외국인 억 KS · KQ", "Foreign KS · KQ"),
             "institutional": tr("기관 억 KS · KQ", "Institutions KS · KQ"),
-            "futures": tr("K200 선물 억 외 · 기", "K200 futures F · I"),
+            # Was "K200 선물 억 외 · 기", cut at the cell's 138 px (8.218); the tooltip names KOSPI 200.
+            "futures": tr("선물 억 외 · 기", "Futures F · I"),
             "program": tr("프로그램 억 KS · KQ", "Program KS · KQ"),
             "curve": "Yield Curve"}
 
