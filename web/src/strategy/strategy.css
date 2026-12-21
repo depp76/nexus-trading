@@ -11,12 +11,18 @@
 .status-summary.field-error { color: var(--danger); }
 .strategy-page .warn { color: #f2b866; }
 .holdout { display: inline-flex; align-items: center; gap: 8px; }
-.result-head { display: flex; align-items: center; gap: 10px; height: 28px; }
-.result-head .basis { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.selector-row { display: flex; align-items: center; gap: 8px; height: 28px; }
-.selector-row > .muted { margin-left: 8px; }
+/* The result line (8.216): selector left, the result's basis and buttons right, one 28 px line. */
+.result-line { display: flex; align-items: center; gap: 16px; height: 28px; }
+.selector-part { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.selector-part > .muted:not(:first-child) { margin-left: 8px; }
+.result-part { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.result-part .basis { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text);
+  text-align: right; }
+/* Gives way after the basis: the line never overflows (its full text is the tooltip). */
+.result-part > .warn { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-part > .toolbar-btn { flex-shrink: 0; }
 .segs { display: inline-flex; gap: 2px; }
-.segs .seg { min-width: 44px; padding: 0 6px; }
+.segs .seg { min-width: 36px; padding: 0 5px; }   /* 36 (was 44): 14 runs and the result's buttons in one line at 1,280 px (8.216) */
 .segs .seg.focus { border-width: 2px; border-color: var(--accent); font-weight: 600; }
 .segs .seg.gap { margin-left: 14px; }
 
