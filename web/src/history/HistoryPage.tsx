@@ -3,7 +3,7 @@
 // summary rows, the KIS 체결 조회 (a preview of the new executions, saved only on 추가) and
 // 거래 추가. Trades are read-only (docs/ui.md 8.54): a double-click on a stock still held
 // opens its MA chart.
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, call, errorText, LoginRequired, newRequestId, send, type Notice, type Row } from "../api";
 import { amountColor, fixed, namedColor, pctColor, signed } from "../numbers";
 import * as T from "../theme";
@@ -15,6 +15,8 @@ import Modal from "../ui/Modal";
 import { noticeKey, useServerData } from "../useServerData";
 import { todayIso } from "../assets/EntryDialog";
 import { filterTrades, positionCells, stockFilterLabel, withMonthRows, type TableRow, type Trade, type Value } from "./rows";
+import WeeklyView from "./WeeklyView";
+import type { Mode as WeeklyMode } from "./weekly";
 import "./history.css";import ConfirmDialog from "../ui/ConfirmDialog";import AlertLine from "../ui/AlertLine";
 import FilterBar from "../ui/FilterBar";
 
@@ -258,6 +260,10 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const [note, setNote] = useState("");
   const [lastKis, setLastKis] = useState("");
   const [kisFail, setKisFail] = useState("");     // the last KIS 체결 조회's error, until the next one
+  const [tab, setTab] = useState<"trades" | "weekly">("trades");     // docs/ui.md 8.221
+  const [weeklyMode, setWeeklyMode] = useState<WeeklyMode>("wk");
+  // Total Asset's 종목별 asks for one stock's trades: they are on 거래 내역.
+  useEffect(() => { if (stockFilter) setTab("trades"); }, [stockFilter]);
 
   const cols = useMemo(() => columns(hideStale), [hideStale]);
   const rows = useMemo((): TableRow[] => {
@@ -331,8 +337,35 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
   const kpis = data.kpis.map((group) => group.map((c) => ({
     key: c.key, caption: c.label, value: c.text, color: namedColor(c.color), title: c.tooltip || undefined,
   })));
+  const subtabs = (
+    <div className="subtabs">
+      <div className="subtab-bar">
+        {([["trades", "거래 내역"], ["weekly", "주간 수익률"]] as const).map(([key, label]) => (
+          <button key={key} className={tab === key ? "subtab on" : "subtab"} onClick={() => setTab(key)}>{label}</button>
+        ))}
+      </div>
+      {tab === "weekly" && <>
+        <span className="muted">건별 주간 · 누적 수익률 (금요일 종가 기준, 매수 순)</span>
+        <span className="spacer" />
+        {([["wk", "주간 수익률"], ["cum", "누적 수익률"]] as const).map(([key, label]) => (
+          <button key={key} className={weeklyMode === key ? "toolbar-btn on" : "toolbar-btn"} onClick={() => setWeeklyMode(key)}
+                  title={key === "wk" ? "그 주의 수익률: 이번 주 기준일 평가액 ÷ 지난주 기준일 평가액 − 1 (첫 주는 매수 금액 대비)"
+                                      : "매수 이후 누적 수익률: (평가액 − 매수 금액) ÷ 매수 금액"}>{label}</button>
+        ))}
+      </>}
+    </div>
+  );
+  if (tab === "weekly") {
+    return (
+      <div className="page history-page">
+        {subtabs}
+        <WeeklyView notices={notices} mode={weeklyMode} onLoginRequired={onLoginRequired} />
+      </div>
+    );
+  }
   return (
     <div className="page history-page">
+      {subtabs}
       <div className="history-toolbar">
         <KpiStrip groups={kpis} cellWidth={112} />
         <span className="spacer" />

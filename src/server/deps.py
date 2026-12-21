@@ -16,3 +16,4 @@ class Deps:
     assets: Any
     history: Any = None
     strategy: Any = None
+    weekly: Any = None         # Trading History's 주간 수익률 (server/weekly_state.py)
