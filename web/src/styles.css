@@ -144,6 +144,9 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .modal-back { position: fixed; inset: 0; background: rgba(20, 24, 30, 0.55); display: grid; place-items: center; z-index: 10; }
 .modal { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); }
 .chart-modal { width: min(1280px, 94vw); height: min(860px, 92vh); display: flex; flex-direction: column; padding: 10px 14px; gap: 8px; }
+/* With the side table (8.217) the window is wider by the table and its gap (~404 px), so the chart keeps the
+   width it had without one (8.219): as far as the screen allows. */
+.chart-modal.with-side { width: min(1690px, 96vw); }
 .chart-head { display: flex; align-items: baseline; gap: 8px; }
 .chart-title { font-size: 12pt; }
 .chart-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
