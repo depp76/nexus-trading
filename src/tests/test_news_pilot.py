@@ -2,6 +2,7 @@
 titles and a fake model. The Korean titles are the rules' data."""
 import csv
 import json
+import os
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -363,7 +364,7 @@ def test_percentile():
 
 # ---- the tool -------------------------------------------------------------------------------
 
-def test_the_tool_asks_no_kis_without_leave_and_runs_on_what_is_stored(tmp_path, monkeypatch, capsys):
+def test_the_tool_asks_no_kis_here_and_runs_on_what_is_stored(tmp_path, monkeypatch, capsys):
     import importlib.util
     from pathlib import Path
 
@@ -375,7 +376,14 @@ def test_the_tool_asks_no_kis_without_leave_and_runs_on_what_is_stored(tmp_path,
     spec.loader.exec_module(tool)
     work = str(tmp_path / "work")
     monkeypatch.setattr(kis_titles, "fetch_page", lambda *a: pytest.fail("KIS was asked"))
-    assert tool.main(["collect", "--stocks", "053800", "--work", work]) == 1
+    # On the PC it asks nothing; elsewhere (the Mac mini) an unlisted code ends it before KIS. The listing is
+    # the network's: a test that ran past the PC's check asked KRX for it on the Mac (2026-12-22).
+    monkeypatch.setattr(tool, "_listed_names", lambda: {"005930": "삼성전자"})
+    for system, said in (("nt", "맥미니에서만"), ("posix", "상장 목록에 없는 코드: 053800")):
+        monkeypatch.setattr(tool, "os", SimpleNamespace(name=system, path=os.path))
+        assert tool.main(["collect", "--stocks", "053800", "--work", work]) == 1
+        assert said in capsys.readouterr().out
+    monkeypatch.setattr(tool, "os", os)
     assert tool.main(["run", "--work", work]) == 1
 
     db = PilotStore(str(tmp_path / "work" / "titles.db"))
