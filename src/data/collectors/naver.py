@@ -370,7 +370,7 @@ _NO_ANSWER = object()   # a fetch that failed: not cached, the next refresh asks
 
 
 def _book_cached(key, fetch):
-    today = _date.today()
+    today = now_kst(datetime).date()
     with _BOOK_LOCK:
         hit = _BOOK_DAY_CACHE.get(key)
     if hit is not None and hit[0] == today:

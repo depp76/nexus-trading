@@ -11,7 +11,7 @@ Windows, Python 3.11, the repo's `.venv`. Run from the repo root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest src\tests -q      # ~2,100 tests, no network, ~70 s
-.\.venv\Scripts\ruff.exe check src                      # pyflakes rules only (ruff.toml)
+.\.venv\Scripts\ruff.exe check src tools                # pyflakes rules only (ruff.toml)
 ```
 
 - pytest also runs from `src/` (`tests/conftest.py` puts `src/` on `sys.path`; the `tests/` folder is a package).

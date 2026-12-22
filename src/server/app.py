@@ -535,9 +535,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         DART results and segments from dart.db, read-only."""
         from services.company_info import company_info as build
         require_session(request)
-        ticker = ticker.strip()
-        if not ticker or len(ticker) > 32:
-            raise HTTPException(status_code=400, detail="bad ticker")
+        ticker = routes_universe.check_ticker(ticker.strip())
         try:
             got = await asyncio.to_thread(build, ticker)
         except Exception as e:
@@ -556,9 +554,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     async def cycle_highlight(request: Request, body: _Ticker):
         from services.highlights import cycle_highlight as cycle
         require_session(request)
-        ticker = body.ticker.strip()
-        if not ticker or len(ticker) > 32:
-            raise HTTPException(status_code=400, detail="bad ticker")
+        ticker = routes_universe.check_ticker(body.ticker.strip())
         try:
             state_now = await asyncio.to_thread(cycle, ticker)
         except (OSError, ValueError) as e:

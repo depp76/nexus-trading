@@ -61,7 +61,15 @@ class ProviderHealth:
         self.down_since: datetime | None = None
 
     def usable(self, now: float) -> bool:
-        return self.fails < FAILS_TO_SKIP or now >= self.retry_at
+        """Whether to ask it. Once the pause is over the first caller claims the retry (the next
+        pause starts now), so the others do not all wait on a provider that is still down
+        (code review/gemini.md 2026-12-22 IMP-05; data.cache.FeedBreaker does the same)."""
+        if self.fails < FAILS_TO_SKIP:
+            return True
+        if now < self.retry_at:
+            return False
+        self.retry_at = now + RETRY_AFTER_S
+        return True
 
     def ok(self) -> None:
         self.fails, self.retry_at, self.down_since = 0, 0.0, None
