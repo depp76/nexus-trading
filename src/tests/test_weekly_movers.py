@@ -200,6 +200,51 @@ class TestCache(unittest.TestCase):
         run.assert_not_called()
 
 
+class TestStrength(unittest.TestCase):
+    """주간 강세 (docs/ui.md 8.225): risers in two of the last four finished weeks, fallers in none."""
+    W = [D(2026, 11, 23), D(2026, 11, 30), D(2026, 12, 7), D(2026, 12, 14)]
+
+    def week(self, monday, top=(), bottom=()):
+        def side(items):
+            return [{"ticker": t, "name": t, "ret": r, "base": 100.0, "close": 100.0 + r} for t, r in items]
+        return {"start": monday, "end": monday + dt.timedelta(days=4), "partial": False, "count": 9,
+                "top": side(top), "bottom": side(bottom)}
+
+    def test_finished_weeks(self):
+        self.assertEqual(wm.finished_weeks("KOSPI", D(2026, 12, 22)), self.W)            # Tuesday: this week is not over
+        self.assertEqual(wm.finished_weeks("KOSPI", D(2026, 12, 18))[-1], D(2026, 12, 7))
+        self.assertEqual(wm.finished_weeks("KOSPI", D(2026, 12, 19)), self.W)            # Saturday
+        # Friday's US session is still open on Saturday morning in Korea.
+        self.assertEqual(wm.finished_weeks("S&P500", D(2026, 12, 19))[-1], D(2026, 12, 7))
+        self.assertEqual(wm.finished_weeks("S&P500", D(2026, 12, 20)), self.W)
+
+    def test_two_risers_weeks_and_no_fallers_week(self):
+        answer = {"weeks": [
+            self.week(D(2026, 11, 16), top=[("OLD", 9.0)]),                              # before the window
+            self.week(self.W[0], top=[("A", 9.0), ("B", 8.0), ("OLD", 7.0), ("FLAT", 0.0)]),
+            self.week(self.W[1], top=[("B", 9.0), ("A", 3.0), ("C", 2.0), ("FLAT", 0.0)], bottom=[("D", -5.0)]),
+            self.week(self.W[2], top=[("C", 9.0), ("D", 8.0)], bottom=[("A", 1.0)]),      # up, though in the bottom list
+            self.week(self.W[3], top=[("D", 9.0), ("B", 8.0)], bottom=[("C", -1.0)]),
+            self.week(D(2026, 12, 21), top=[("OLD", 9.0)], bottom=[("B", -9.0)]),         # the running week: not looked at
+        ]}
+        got = wm.strong_stocks(answer, self.W)
+        self.assertEqual([(s["ticker"], s["count"]) for s in got], [("B", 3), ("A", 2)])
+        self.assertEqual(got[1]["hits"], [
+            {"start": self.W[0], "end": D(2026, 11, 27), "rank": 1, "ret": 9.0},
+            {"start": self.W[1], "end": D(2026, 12, 4), "rank": 2, "ret": 3.0}])
+
+    def test_each_market_from_the_window_s_own_answer(self):
+        answers = {"KOSPI": {"weeks": [self.week(w, top=[("A", 1.0)]) for w in self.W], "funds_unknown": True},
+                   "S&P500": {"weeks": [], "funds_unknown": False}}
+        with patch.object(wm, "cached_weekly_movers", side_effect=lambda rows, m, today: answers[m]) as asked:
+            got = wm.weekly_strength([], ("KOSPI", "S&P500"), today=D(2026, 12, 22))
+        self.assertEqual([c.args[1] for c in asked.call_args_list], ["KOSPI", "S&P500"])
+        self.assertEqual((got["weeks"], got["top_n"]), (4, 30))
+        self.assertEqual([s["count"] for s in got["markets"]["KOSPI"]["stocks"]], [4])
+        self.assertTrue(got["markets"]["KOSPI"]["funds_unknown"])
+        self.assertEqual(got["markets"]["S&P500"], {"stocks": [], "funds_unknown": False})
+
+
 class TestFundCodes(unittest.TestCase):
     """ETFs from the ETF listing, ETNs by their code; a stock listing is never asked (codex.md 2026-12-18
     P1: with only the ETF listing an ETN stayed, and a day-old stock listing took a stock listed today
@@ -254,6 +299,14 @@ class TestRoute(unittest.TestCase):
             self.assertFalse(build.call_args.kwargs["exclude_funds"])
         self.assertEqual([r["ticker"] for r in build.call_args.args[0]], ["005930"])
         self.assertEqual(first["from"], "2026-09-14")
+
+    def test_strength_route(self):
+        self.assertEqual(self.client.get("/api/universe/weekly-strength").status_code, 401)
+        self.client.post("/api/login", json={"password": "pw"})
+        with patch.object(wm, "weekly_movers", return_value={"weeks": [], "funds_unknown": False}) as build:
+            got = self.client.get("/api/universe/weekly-strength").json()
+        self.assertEqual(got, {"weeks": 4, "top_n": 30, "markets": {"KOSPI": {"stocks": [], "funds_unknown": False}}})
+        self.assertTrue(build.call_args.kwargs["exclude_funds"])
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ import * as T from "../theme";
 import { atrBar, BarCell, IdentityCell, rangeBar, TrendCell, type IdentityContext } from "./cells";
 import { createLongPress } from "../ui/longpress";
 import type { Highlights } from "./status";
+import type { StrongMap } from "./strength";
 import {
   capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
 } from "./format";
@@ -223,6 +224,8 @@ export default function UniverseTable(props: {
   onOpenChart: (row: Row) => void;
   highlights: Highlights;
   onCycleStatus: (ticker: string) => void;
+  /** The 주간 강세 stocks, tagged in the identity cell (docs/ui.md 8.225). */
+  strong?: StrongMap;
   /** A right click on a row (the desktop's context menu, docs/ui.md 1.8). */
   onContextMenu?: (row: Row, x: number, y: number) => void;
   /** A double-click on a stock's ATR% cell: that figure's one-year chart (docs/ui.md 8.177). */
@@ -242,12 +245,12 @@ export default function UniverseTable(props: {
   };
   const cols = useMemo(() => columnDefs(props.atrPeriod), [props.atrPeriod]);
   const grid = useRef<AgGridReact<Row>>(null);
-  // The status is not in the rows: the identity cells read it from the context, and are
-  // redrawn when it changes.
+  // The status and the 주간 강세 tag are not in the rows: the identity cells read it from the context, and are
+  // redrawn when they change.
   const onMenu = props.onContextMenu;
   const context = useMemo<IdentityContext>(
-    () => ({ highlights: props.highlights, onCycle: props.onCycleStatus, onMore: onMenu }),
-    [props.highlights, props.onCycleStatus, onMenu],
+    () => ({ highlights: props.highlights, onCycle: props.onCycleStatus, onMore: onMenu, strong: props.strong }),
+    [props.highlights, props.onCycleStatus, onMenu, props.strong],
   );
   // A long press on a touch screen opens the right-click menu (docs/ui.md 8.191); the row is the one under the finger.
   const onMenuRef = useRef(onMenu);

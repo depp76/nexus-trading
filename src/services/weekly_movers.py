@@ -1,5 +1,5 @@
 """services/weekly_movers.py — Trading Universe's 주간 등락 window (docs/ui.md 8.182): for one market,
-every week from three months ago to now, the twenty stocks that rose most and the twenty that
+every week from three months ago to now, the thirty stocks that rose most and the thirty that
 fell most over the week, with their returns and the week's last close.
 
 Exchange-traded products (ETFs and ETNs, which the Universe files under KOSPI / KOSDAQ) are left
@@ -16,6 +16,9 @@ which since 2026-09-14 are the combined KRX + NXT bars -- so a stock NXT trades 
 NXT price (data.history COMBINED_BARS_FROM, docs/ui.md 8.106) -- and a US stock's
 split-adjusted, dividend-unadjusted closes (get_valuation_history, 8.154). Both are mostly in the
 history cache after a Universe load.
+
+`weekly_strength` reads the same answer for the 종목 menu's 주간 강세 (docs/ui.md 8.225): the stocks that
+kept coming up among the risers in the last four finished weeks.
 
 Imports data access from data_fetcher only, nothing from Qt (tests/test_services_qt_free.py).
 """
@@ -34,6 +37,9 @@ MARKETS = ("KOSPI", "KOSDAQ", "NASDAQ 100", "S&P500")
 MONTHS = 3          # the window: from three months ago to now
 TOP_N = 30          # the risers and the fallers listed a week (10 until 2026-12-18's second change, 20 until 2026-12-19)
 WORKERS = 8         # the history reads run in parallel; most are cache hits
+STRENGTH_WEEKS = 4      # 주간 강세 (docs/ui.md 8.225): the finished calendar weeks looked at
+STRENGTH_MIN_HITS = 2   # ... and in how many of them the stock is among the risers
+US_MARKETS = ("NASDAQ 100", "S&P500")
 CACHE_TTL_S = 300   # a market's answer is kept this long (the bars move every few minutes at most)
 
 _cache: dict = {}     # (market, exclude_funds) -> (signature, time, answer)
@@ -202,3 +208,48 @@ def cached_weekly_movers(rows: list, market: str, exclude_funds: bool = True, to
         if sig[1] and _wanted.get(key) == sig:
             _cache[key] = (sig, now, got)
     return got
+
+
+def finished_weeks(market: str, today: _dt.date, n: int = STRENGTH_WEEKS) -> list:
+    """The Mondays of the newest `n` finished calendar weeks, oldest first (`today` is Korea's date).
+    A KR week is over on Saturday; a US one on Sunday, since Friday's session there runs into
+    Saturday morning in Korea."""
+    monday = week_start(today)
+    if today.weekday() < (6 if market in US_MARKETS else 5):
+        monday -= _dt.timedelta(days=7)
+    return [monday - _dt.timedelta(days=7 * i) for i in reversed(range(n))]
+
+
+def strong_stocks(answer: dict, window: list) -> list:
+    """[{ticker, count, hits: [{start, end, rank, ret}]}] of a weekly_movers answer: the stocks among the
+    risers (a return above 0) in at least STRENGTH_MIN_HITS weeks of `window` and among the fallers
+    (below 0) in none, most weeks first. A week without a column counts for nobody and no
+    earlier week takes its place (the 8.184 marks' rule)."""
+    hits: dict = {}
+    fell = set()
+    wanted = set(window)
+    for week in answer["weeks"]:
+        if week["start"] not in wanted:
+            continue
+        for rank, e in enumerate(week["top"], 1):
+            if e["ret"] > 0:
+                hits.setdefault(e["ticker"], []).append(
+                    {"start": week["start"], "end": week["end"], "rank": rank, "ret": e["ret"]})
+        fell.update(e["ticker"] for e in week["bottom"] if e["ret"] < 0)
+    out = [{"ticker": t, "count": len(h), "hits": h} for t, h in hits.items()
+           if len(h) >= STRENGTH_MIN_HITS and t not in fell]
+    return sorted(out, key=lambda s: (-s["count"], s["ticker"]))
+
+
+def weekly_strength(rows: list, markets, today: _dt.date | None = None) -> dict:
+    """{weeks, top_n, markets: {market: {stocks, funds_unknown}}}: the 주간 강세 stocks of each of `markets`,
+    ETFs / ETNs left out. The rule's last part, the price above its 60-day average, moves with the
+    quotes and is the page's (web/src/universe/strength.ts). It narrows the list to look at;
+    it is no buy signal (docs/ui.md 8.225 has the test that found no edge)."""
+    today = today or now_kst().date()
+    out = {}
+    for market in markets:
+        got = cached_weekly_movers(rows, market, today=today)
+        out[market] = {"stocks": strong_stocks(got, finished_weeks(market, today)),
+                       "funds_unknown": got["funds_unknown"]}
+    return {"weeks": STRENGTH_WEEKS, "top_n": TOP_N, "markets": out}

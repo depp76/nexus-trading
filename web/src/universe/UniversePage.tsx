@@ -1,10 +1,10 @@
 // The Trading Universe tab (ported from the desktop's ui/universe_tab.py UniverseTab): the toolbar -- search | the
-// market toggles | the 종목 menu (전체 / 보유 / 관심, docs/ui.md 8.189), 전략 신호 (the strategy pin and the range conditions, docs/ui.md 8.95) and the
+// market toggles | the 종목 menu (전체 / 보유 / 관심 / 주간 강세, docs/ui.md 8.189, 8.225), 전략 신호 (the strategy pin and the range conditions, docs/ui.md 8.95) and the
 // ATR period ····· 주간 등락, 종목 추가 (the primary action, right end; docs/ui.md 8.187) --, the table with
 // its right-click menu (docs/ui.md 1.8) and the footer with the heat legend. The rows, the market
 // toggles and the status are App's (the Dashboard reads them too); the rest is this page's.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe } from "../api";
+import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe, type WeeklyStrength } from "../api";
 import { createGate } from "../requests";
 import { menuLabel } from "../ui/menu";
 import MenuButton from "../ui/MenuButton";
@@ -19,7 +19,9 @@ import SignalPanel from "./SignalPanel";
 import StockReport from "./StockReport";
 import { statusOf, type Highlights } from "./status";
 import UniverseTable from "./UniverseTable";
-import { removeConfirmText, removedText, removeFailedText } from "./removal";import AlertLine from "../ui/AlertLine";
+import { removeConfirmText, removedText, removeFailedText } from "./removal";
+import { STRONG, strengthKey, strongRows, type StrongMap } from "./strength";
+import AlertLine from "../ui/AlertLine";
 import FilterBar from "../ui/FilterBar";
 
 
@@ -28,6 +30,16 @@ const AtrChart = lazy(() => import("./AtrChart"));
 const WeeklyMovers = lazy(() => import("./WeeklyMovers"));
 
 const ATR_PERIODS = [14, 20];
+const STRENGTH_RETRY_MS = 60_000;
+
+/** `next`, or the last map while it says the same: the quotes rebuild it every minute, and a new map redraws
+ *  the identity cells. */
+function useSameStrong(next: StrongMap): StrongMap {
+  const kept = useRef(next);
+  const text = (m: StrongMap) => JSON.stringify([...m]);
+  if (kept.current !== next && text(kept.current) !== text(next)) kept.current = next;
+  return kept.current;
+}
 
 interface Menu { row: Row; x: number; y: number }
 
@@ -218,9 +230,34 @@ export default function UniversePage(props: {
 
   const status = STATUS_FILTERS[statusIdx][0];
   const marketRows = useMemo(() => rowsForMarkets(data?.rows ?? [], markets), [data, markets]);
+  // 주간 강세 (docs/ui.md 8.225): asked for once the rows are in and whenever strengthKey changes; a failure is asked
+  // again after a minute, the last list kept meanwhile.
+  const [strength, setStrength] = useState<WeeklyStrength | null>(null);
+  const [strengthError, setStrengthError] = useState("");
+  const [strengthTry, setStrengthTry] = useState(0);
+  const strengthAsk = useMemo(() => (data?.loaded ? strengthKey(marketRows, markets, data.updated_at) : ""), [data, marketRows, markets]);
+  useEffect(() => {
+    if (!strengthAsk) return;
+    let live = true;
+    let timer: number | undefined;
+    api.weeklyStrength().then(
+      (got) => { if (live) { setStrength(got); setStrengthError(""); } },
+      (e) => {
+        if (!live) return;
+        if (e instanceof LoginRequired) { onLoginRequired(); return; }
+        setStrengthError(errorText(e));
+        timer = window.setTimeout(() => setStrengthTry((n) => n + 1), STRENGTH_RETRY_MS);
+      });
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [strengthAsk, strengthTry, onLoginRequired]);
+  const strong = useSameStrong(useMemo(() => strongRows(marketRows, strength, markets), [marketRows, strength, markets]));
+  const strengthNote = status !== STRONG ? ""
+    : strengthError ? `주간 강세를 계산하지 못했습니다 (${strengthError}). 1분 뒤 다시 시도합니다.`
+      : !strength ? "주간 강세 계산 중..."
+        : markets.some((m) => strength.markets[m]?.funds_unknown) ? "ETF 목록을 받지 못해 주간 강세에 ETF가 섞여 있을 수 있습니다." : "";
   const shownRows = useMemo(
-    () => pinRows(marketRows, pinnedRun).filter((r) => rowPasses(r, status, highlights, on, atrPeriod)),
-    [marketRows, pinnedRun, status, highlights, on, atrPeriod]);
+    () => pinRows(marketRows, pinnedRun).filter((r) => rowPasses(r, status, highlights, on, atrPeriod, strong)),
+    [marketRows, pinnedRun, status, highlights, on, atrPeriod, strong]);
   const counts = useMemo(() => (panelOpen ? conditionCounts(marketRows, { ...off, ...on }, atrPeriod) : {}),
     [panelOpen, marketRows, on, off, atrPeriod]);
   const stocks = marketRows.filter((r) => !r.is_index).length;
@@ -250,8 +287,8 @@ export default function UniversePage(props: {
           ))}
         </span>
         <span className="toolbar-sep" />
-        <MenuButton label={menuLabel(`종목: ${STATUS_FILTERS[statusIdx][1]}`)} on={!!status} ariaLabel="표시할 종목"
-                    title="표시할 종목: 전체 · 보유 · 관심 중 하나를 고릅니다"
+        <MenuButton label={menuLabel(`종목: ${STATUS_FILTERS[statusIdx][2] ?? STATUS_FILTERS[statusIdx][1]}`)} on={!!status} ariaLabel="표시할 종목"
+                    title={"표시할 종목: 전체 · 보유 · 관심 · 주간 강세 중 하나를 고릅니다\n주간 강세: 끝난 최근 4주 중 2주 이상 상승 상위 30, 하락 하위 30에는 없음, MA60 위 (ETF 제외, 진행 중인 주 제외).\n살펴볼 종목을 줄이는 조건이며 매매 권유가 아닙니다."}
                     groups={[{ items: STATUS_FILTERS.map(([key, label]) => ({ key, label, checked: key === status })) }]}
                     onPick={(key) => setStatusIdx(Math.max(0, STATUS_FILTERS.findIndex(([k]) => k === key)))} />
         <span className="signal-anchor">
@@ -274,7 +311,7 @@ export default function UniversePage(props: {
         {props.loading.length > 0 && (
           <span className="muted">{props.loading.map((m) => MARKETS.find(([k]) => k === m)?.[1] ?? m).join(" · ")} 불러오는 중...</span>
         )}
-        <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 20종목을 주차별로 봅니다"
+        <button className="toolbar-btn" title="켜 둔 시장마다 최근 3개월의 주간 등락률 상위 · 하위 30종목을 주차별로 봅니다"
                 onClick={() => setMoversOpen(true)}>
           주간 등락
         </button>
@@ -299,7 +336,7 @@ export default function UniversePage(props: {
       ) : (
         <UniverseTable rows={shownRows} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={props.onOpenChart}
           onShownStocks={setGridStocks}
-          highlights={highlights} onCycleStatus={props.onCycleStatus}
+          strong={strong} highlights={highlights} onCycleStatus={props.onCycleStatus}
           onContextMenu={(row, x, y) => setMenu({ row, x, y })}
           onOpenAtr={setAtrRow}
           orderKey={pinnedRun ? `${pinnedRun.variant} ${pinnedRun.as_of}` : ""}
@@ -308,6 +345,7 @@ export default function UniversePage(props: {
       <footer className="footer">
         <span>종목 {(gridStocks ?? shownStocks) === stocks ? stocks.toLocaleString()
           : `${(gridStocks ?? shownStocks).toLocaleString()} / ${stocks.toLocaleString()}`}개</span>
+        {strengthNote && <span className={strengthError ? "footer-error" : "muted"}>{strengthNote}</span>}
         {progress ? <span className="muted footer-msg">{progress}</span>
           : message && <span className="muted footer-msg" title={message}>{message}</span>}
         {[...props.errors, error].filter(Boolean).map((e) => <span key={e} className="footer-error">{e}</span>)}
