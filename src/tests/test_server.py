@@ -193,7 +193,7 @@ class TestRoutes(unittest.TestCase):
             # Since 2026-12-19 (docs/ui.md 8.202): open files and the dropped connections closed.
             "open_files": 41, "connections": {"pruned": 0, "last_pruned": 0},
             # Always there since 2026-12-22 (docs/ui.md 8.228), off in the tests (conftest).
-            "news": {"enabled": False, "running": False, "last_run": None, "error": ""}})
+            "news": {"enabled": False, "running": False, "labels": None, "last_run": None, "error": ""}})
 
     def test_universe_needs_the_login_and_gives_plain_json(self):
         self.assertEqual(self.client.get("/api/universe").status_code, 401)

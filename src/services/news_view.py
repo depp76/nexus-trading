@@ -2,7 +2,7 @@
 (docs/ui.md 8.230, docs/news_llm_plan.md 10.6).
 
 The titles of news.db after the rules of services/news.py (what is dropped, grouped and kept), by week,
-the newest first. No model takes part and nothing is fetched but the day's KRX listing (the names: a title
+the newest first. No model is called here (its labels, made at night, are read) and nothing is fetched but the day's KRX listing (the names: a title
 that names 삼성전자우 or another company whose name contains this one's is not this one's).
 """
 from __future__ import annotations
@@ -10,10 +10,14 @@ from __future__ import annotations
 import datetime as _dt
 from collections import Counter
 
-from data_fetcher import kr_fund_codes, kr_stock_names, news_of_stock, now_kst
+from data_fetcher import kr_fund_codes, kr_stock_names, news_labels_of_stock, news_of_stock, now_kst
 from i18n import tr
+from llm.tasks.news_label import TASK_VERSION
 from services import news
 
+# The local LLM's labels fold titles too. Off until the user has checked a sample (docs/news_llm_plan.md
+# 10.8, tools/news_labels.py); the labels are collected meanwhile.
+FOLD_BY_LABEL = False
 GROUP_TITLES = 30            # titles a group lists when it is opened
 
 
@@ -30,10 +34,8 @@ def stock_news(ticker: str, name: str = "", everything: bool = False, now: _dt.d
     titles, spans = news_of_stock(code, start)
     if not spans:
         return {"status": "none", "message": _why_none(code)}
-    names = kr_stock_names()
-    own = names.get(code) or name or code
-    longer = tuple(sorted(n for n in set(names.values()) if own in n and n != own))
-    picked = news.select(titles, news.Company(code, own, longer))
+    company = news.company_of(code, kr_stock_names(), name)
+    picked = news.select(titles, company, labels=news_labels_of_stock(code, TASK_VERSION) if FOLD_BY_LABEL else None)
     weeks: dict = {}
     for kept, groups, count in ((True, picked.groups, ""), (everything, picked.cut, "more"), (everything, picked.folded, "folded")):
         for g in groups:
@@ -44,7 +46,7 @@ def stock_news(ticker: str, name: str = "", everything: bool = False, now: _dt.d
             else:
                 week[count] += 1
     return {
-        "status": "ok", "name": own, "code": code, "total": picked.total,
+        "status": "ok", "name": company.name, "code": code, "total": picked.total,
         "since": max(start, min(_reached(s) for s in spans)).date().isoformat(),
         "until": _minute(max(s.end for s in spans)),
         # What is still to be collected: the walk goes from a span's end back to its start.

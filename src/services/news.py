@@ -93,6 +93,12 @@ class Selection:
         return Counter(self.dropped.values())
 
 
+def company_of(code: str, names: dict, name: str = "") -> Company:
+    """The company of `code` in the listing's `names` ({code: name}); `name` when it is not there."""
+    own = names.get(code) or name or code
+    return Company(code, own, tuple(sorted(n for n in set(names.values()) if own in n and n != own)))
+
+
 def window_start(today: date) -> date:
     """The first day of the last three months ending `today`: 12-22 -> 09-23."""
     month = today.month - 3
@@ -143,6 +149,8 @@ _PUBLICITY = re.compile(r"(?<!지수)(?<!지수 )(?<!주식)(?<!주식 )(?<!코�
                         r"(?<![가-힣])선물(?!\s*([·ㆍ,/&]?\s*옵션|거래|시장|지수|가격|매수|매도|만기|환|업|사(?![가-힣])))"
                         r"|(?<![가-힣])기부(?!채납)|기부금|억\s*원?\s*기부|(?<![가-힣])(성금|후원|연탄)|봉사|나눔|사회\s*공헌|헌혈"
                         r"|이웃\s*돕기|(취약|소외)\s*(계층|이웃)|장학(금|생|재단|사업)|김장\s*(김치|나눔|봉사|담그)|캠페인|공모전|경품")
+# Results as headlines shorten them.
+_RESULTS = re.compile(r"영업익|순익|순손실|영업손실")
 # Trouble around a gift or a sponsorship is news.
 _TROUBLE = re.compile(r"의혹|논란|검찰|경찰|고발|횡령|배임|뇌물|청탁|위반|노조|불매")
 
@@ -212,8 +220,20 @@ def drop_reason(title, company: Company) -> str:
 
 def is_publicity(title: str) -> bool:
     """A gift, donation or campaign title that names no business event and no trouble."""
+    return bool(_PUBLICITY.search(unicodedata.normalize("NFKC", title))) and not names_event(title)
+
+
+def names_event(title: str) -> bool:
+    """True when `title` has a word of a business event or of trouble: publicity rules and the model's
+    label never fold such a one."""
     text = unicodedata.normalize("NFKC", title)
-    return bool(_PUBLICITY.search(text)) and not (_EVENT_WORD.search(text) or _TROUBLE.search(text))
+    return bool(_EVENT_WORD.search(text) or _RESULTS.search(text) or _TROUBLE.search(text))
+
+
+def is_open(title, company: Company) -> bool:
+    """True for a title the rules neither drop, fold nor protect: the local LLM is asked about these."""
+    return not (is_disclosure(title) or names_event(title.title) or drop_reason(title, company)
+                or fold_reason(title, company))
 
 
 def fold_reason(title, company: Company) -> str:
@@ -234,12 +254,20 @@ def fold_reason(title, company: Company) -> str:
     return ""
 
 
-def _fold(group: Group, company: Company) -> str:
+# What the local LLM's label folds a title as (llm/tasks/news_label.py; E and an unknown one fold nothing).
+LABEL_FOLDS = {"N": "홍보", "O": "타사", "I": "IR", "B": "의견"}
+
+
+def fold_group(group: Group, company: Company, labels: dict | None = None) -> str:
     """A group's reason: only when every one of its titles has one, since a single title may be the one that
-    tells the contract."""
+    tells the contract. `labels`: {title id: the local LLM's label}, read where the rules have no answer."""
     if group.disclosure:
         return ""
-    reasons = [fold_reason(t, company) for t in group.titles]
+
+    def reason(t) -> str:
+        why = fold_reason(t, company)
+        return why or ("" if names_event(t.title) else LABEL_FOLDS.get((labels or {}).get(t.id, ""), ""))
+    reasons = [reason(t) for t in group.titles]
     return Counter(reasons).most_common(1)[0][0] if all(reasons) else ""
 
 
@@ -314,10 +342,10 @@ def _rank(group: Group) -> tuple:
     return (-len(group.outlets), -len(group.titles), -group.latest.timestamp(), group.titles[0].id)
 
 
-def select(titles, company: Company, per_week: int = WEEK_GROUPS) -> Selection:
+def select(titles, company: Company, per_week: int = WEEK_GROUPS, labels: dict | None = None) -> Selection:
     """The candidates among `titles`: per Monday-Sunday week the `per_week` most widely reported article
     groups (outlets, then titles, then the latest, then id) and every disclosure kept by the rules. Folded
-    groups take no place among them, and a week with room left is not filled up with them."""
+    groups take no place among them, and a week with room left is not filled up with them. `labels`: see fold_group."""
     out = Selection(total=len(titles))
     weeks: dict = {}
     for t in titles:
@@ -330,7 +358,7 @@ def select(titles, company: Company, per_week: int = WEEK_GROUPS) -> Selection:
     for week in sorted(weeks):
         groups = group_titles(weeks[week], company)
         for g in groups:
-            g.folded = _fold(g, company)
+            g.folded = fold_group(g, company, labels)
         out.folded += [g for g in groups if g.folded]
         articles = sorted((g for g in groups if not g.disclosure and not g.folded), key=_rank)
         out.groups += [g for g in groups if g.disclosure] + articles[:per_week]

@@ -21,6 +21,13 @@ describe("the news switch", () => {
       .toBe("12-23 멈춤 · 새 제목 1,340건 · 꺼짐");
   });
 
+  it("says the labelling under way and one that failed", () => {
+    const labels = { running: true, status: "running", labelled: 40, waiting: 1200, error: "" };
+    expect(newsLine(notice({ last_run: last, labels }))).toBe("AI 분류 중 · 남은 제목 1,200건");
+    expect(newsLine(notice({ labels: { ...labels, running: false, status: "unavailable" } }))).toBe("AI 분류 실패 · 매일 01:00 수집");
+    expect(newsLine(notice({ labels: { ...labels, running: false, status: "done" } }))).toBe("매일 01:00 수집");
+  });
+
   it("says a run under way, a server without KIS and a failure", () => {
     expect(newsLine(notice({ running: true }))).toBe("지금 수집 중");
     expect(newsLine(notice({ running: true, enabled: false }))).toBe("멈추는 중");

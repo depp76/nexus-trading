@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS title_version (
 CREATE TABLE IF NOT EXISTS stock_title (
   code TEXT NOT NULL, source TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (code, source, id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_stock_title_id ON stock_title(source, id);
+CREATE TABLE IF NOT EXISTS title_label (
+  code TEXT NOT NULL, source TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, model TEXT NOT NULL,
+  label TEXT NOT NULL, PRIMARY KEY (code, source, id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS span (
   code TEXT NOT NULL, end_at TEXT NOT NULL, start_at TEXT NOT NULL, cursor TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('partial', 'complete', 'provider_end')),
@@ -88,6 +91,20 @@ def read_stock(code: str, start: datetime) -> tuple:
         spans = [_span(r) for r in conn.execute("SELECT * FROM span WHERE code = ? AND end_at >= ? ORDER BY end_at",
                                                 (code, utc(start)))]
         return _titles(conn, code, start), spans
+    finally:
+        conn.close()
+
+
+def read_labels(code: str, version: int) -> dict:
+    """{title id: label} of one stock by the local LLM (llm/news_labels.py), read-only; {} without any,
+    and for a news.db from before the labels."""
+    if not os.path.exists(paths.NEWS_DB_FILE):
+        return {}
+    conn = sqlite3.connect(Path(paths.NEWS_DB_FILE).as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'title_label'").fetchone():
+            return {}
+        return dict(conn.execute("SELECT id, label FROM title_label WHERE code = ? AND version = ?", (code, version)))
     finally:
         conn.close()
 
@@ -164,6 +181,7 @@ class NewsStore:
                                       (t.source, t.id, old["title"], old["published_at"], now))
                     self.conn.execute("UPDATE title SET title = ?, published_at = ? WHERE source = ? AND id = ?",
                                       (t.title, utc(t.at), t.source, t.id))
+                    self.conn.execute("DELETE FROM title_label WHERE source = ? AND id = ?", (t.source, t.id))
                 self.conn.execute("INSERT OR IGNORE INTO stock_title VALUES (?, ?, ?)", (span.code, t.source, t.id))
             self._save_progress(span, progress)
         return new
@@ -184,12 +202,27 @@ class NewsStore:
         """The stock's titles received from `start` on, oldest first."""
         return _titles(self.conn, code, start)
 
+    def codes(self) -> list:
+        """The stocks with titles."""
+        return [r[0] for r in self.conn.execute("SELECT DISTINCT code FROM stock_title ORDER BY code")]
+
+    def labelled(self, code: str, version: int, model: str) -> set:
+        """(source, id) of the stock's titles this version and model have labelled."""
+        return {tuple(r) for r in self.conn.execute("SELECT source, id FROM title_label WHERE code = ? AND version = ? "
+                                                    "AND model = ?", (code, version, model))}
+
+    def save_labels(self, rows, version: int, model: str) -> None:
+        """`rows`: (code, source, id, label). A newer version or another model writes over the old one."""
+        with self.conn:
+            self.conn.executemany("INSERT OR REPLACE INTO title_label(code, source, id, label, version, model) "
+                                  "VALUES (?, ?, ?, ?, ?, ?)", [(*r, version, model) for r in rows])
+
     def purge(self, before: datetime) -> int:
         """Forgets everything received (spans: ended) before `before`; how many titles went."""
         cut = utc(before)
         with self.conn:
             n = self.conn.execute("DELETE FROM title WHERE received_at < ?", (cut,)).rowcount
-            for table in ("stock_title", "title_version"):
+            for table in ("stock_title", "title_version", "title_label"):
                 self.conn.execute(f"DELETE FROM {table} WHERE NOT EXISTS (SELECT 1 FROM title t "
                                   f"WHERE t.source = {table}.source AND t.id = {table}.id)")
             self.conn.execute("DELETE FROM span WHERE end_at < ?", (cut,))

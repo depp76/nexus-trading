@@ -111,6 +111,11 @@ def news_of_stock(*args, **kwargs):
     return read_stock(*args, **kwargs)
 
 
+def news_labels_of_stock(*args, **kwargs):
+    from data.news.store import read_labels
+    return read_labels(*args, **kwargs)
+
+
 def news_last_run():
     from data.news.sync import last_run
     return last_run()

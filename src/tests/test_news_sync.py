@@ -300,7 +300,7 @@ def test_the_page_turns_it_on_and_off():
             while (got := ws.receive_json())["type"] != "news":
                 pass
             return got
-        assert heard() == {"type": "news", "enabled": True, "running": False, "last_run": None, "error": ""}
+        assert heard() == {"type": "news", "enabled": True, "running": False, "labels": None, "last_run": None, "error": ""}
         assert client.post("/api/news/collect", json={"on": False}).json()["enabled"] is False
         assert heard()["enabled"] is False       # every open page hears it
     assert not news.enabled and app_settings.get(app_settings.KEY_NEWS_COLLECT) is False
