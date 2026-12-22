@@ -1,0 +1,250 @@
+"""Which news titles of a stock are candidates for its major events (docs/news_llm_plan.md 4.1, 5.1).
+
+Pure functions over titles (`id`, `at` aware KST, `outlet`, `title`, `codes`; data.news.kis_titles.Title):
+rules drop generated and market-wide titles and those not about the company, similar titles of one week
+are grouped, and the most widely reported groups of each week are kept. Disclosures are kept beside them.
+Prices play no part, so a missing or later price never changes what is chosen.
+"""
+from __future__ import annotations
+
+import calendar
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+
+KST = timezone(timedelta(hours=9))
+WEEK_GROUPS = 8              # article groups kept a week (plan 5.1, the pilot's starting value)
+SIMILARITY = 0.4             # mean two-character Jaccard with a group's titles to join it (likewise)
+SHOWN_TITLES = 3             # titles a group shows the model, and the evidence its numbers are checked on
+
+# Names a title uses for a company besides its listed one. Only sure ones: a wrong alias brings in
+# another company's news.
+ALIASES = {"005930": ("삼전",), "000660": ("하이닉스",), "005380": ("현대자동차",), "000270": ("기아차",),
+           "035420": ("네이버",), "005490": ("포스코홀딩스",), "003670": ("포스코퓨처엠",),
+           "047050": ("포스코인터내셔널",), "010950": ("에쓰오일", "에쓰-오일"), "066570": ("엘지전자",),
+           "373220": ("LG엔솔", "엘지에너지솔루션"), "207940": ("삼바", "삼성바이오"),
+           "012450": ("한화에어로",), "042660": ("한화오션",), "034020": ("두산에너빌",), "036570": ("NC소프트",)}
+
+
+@dataclass(frozen=True)
+class Company:
+    code: str
+    name: str
+    longer_names: tuple = ()     # other companies whose name contains this one's
+
+
+@dataclass
+class Group:
+    """Titles of one story within one week."""
+    titles: list                 # oldest first
+    disclosure: bool
+
+    @property
+    def first(self) -> datetime:
+        return self.titles[0].at
+
+    @property
+    def latest(self) -> datetime:
+        return self.titles[-1].at
+
+    @property
+    def outlets(self) -> list:
+        return sorted({t.outlet for t in self.titles})
+
+    @property
+    def ids(self) -> set:
+        return {t.id for t in self.titles}
+
+    @property
+    def shown(self) -> list:
+        """The titles the model reads: the first, then the next ones worded differently."""
+        out, keys = [], set()
+        for t in self.titles:
+            key = _squeeze(t.title)
+            if key not in keys:
+                keys.add(key)
+                out.append(t)
+        return out[:SHOWN_TITLES]
+
+
+@dataclass
+class Selection:
+    groups: list = field(default_factory=list)        # the candidates, oldest first
+    cut: list = field(default_factory=list)           # groups past the weekly number
+    dropped: dict = field(default_factory=dict)       # title id -> the rule that left it out
+    total: int = 0
+
+    def drop_counts(self) -> Counter:
+        return Counter(self.dropped.values())
+
+
+def window_start(today: date) -> date:
+    """The first day of the last three months ending `today`: 12-22 -> 09-23."""
+    month = today.month - 3
+    year = today.year if month > 0 else today.year - 1
+    month = month if month > 0 else month + 12
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day) + timedelta(days=1)
+
+
+# ---- rules -----------------------------------------------------------------------------------
+
+# A disclosure of these is news whatever else its title says: judged before every other rule.
+_HALT = re.compile(r"매매\s*거래\s*(가\s*)?(정지|재개)|거래\s*(정지|재개)|상장\s*폐지|상장\s*적격성|관리\s*종목|정리\s*매매"
+                   r"|불성실\s*공시|투자\s*위험\s*종목")
+# Exchange notices and routine filings.
+_NOTICE = re.compile(r"투자\s*(주의|경고)|소수\s*(지점|계좌)|단일\s*계좌|단기\s*과열|공매도\s*과열|변동성\s*완화"
+                     r"|소유\s*상황\s*보고|기업\s*설명회|주주\s*명부\s*폐쇄")
+# Titles a machine writes, or lists of many stocks.
+_GENERATED = (
+    ("순위 목록", re.compile(r"(상위|하위)\s*\d+\s*(개\s*)?종목|\d+\s*종목\s*(상위|하위)|[TtＴ][OoＯ][PpＰ]\s*\d+")),
+    ("시세 문구", re.compile(r"(상승|하락|급등|급락|강세|약세|상승세|하락세|상승폭|하락폭|보합|반등|출발|마감)[^0-9]{0,12}"
+                           r"[+\-−]\s?\d+(\.\d+)?\s*%\s*$|(소폭|현재가|장중)\s*(상승|하락)세?\s*[,+\-−]")),
+    ("시황", re.compile(r"증시\s*(요약|일정|캘린더)|(마감|장중|개장|오전|오후)\s*시황|시황|장\s*마감\s*후|개장\s*전|오늘의\s*(증시|종목|공시)"
+                      r"|(코스피|코스닥|증시|뉴욕증시)[^가-힣]*\s*(상승|하락|강세|약세|보합|혼조)?\s*(마감|출발)|주요\s*(공시|종목|뉴스)"
+                      r"|테마주?\s*(상승|하락|강세|약세)|업종\s*(상승|하락|강세|약세)")),
+    ("수급", re.compile(r"순\s*(매수|매도)|매매\s*동향|거래량|공매도|체결\s*강도|대차\s*잔고|프로그램\s*매")),
+)
+_BROKER = re.compile(r"목표\s*주?가|투자\s*의견|매수\s*유지|비중\s*확대|커버리지")
+# Price talk that is news only when it names what happened.
+_PRICE_TALK = re.compile(r"특징주|신고가|신저가|52\s*주|상한가|하한가|급등|급락|강세|약세|상승세|하락세|투자\s*주의")
+_EVENT_WORD = re.compile(r"실적|영업이익|매출|순이익|흑자|적자|수주|계약|공급|납품|인수|합병|분할|매각|지분|증자|감자|배당|자사주|소각"
+                         r"|전환사채|승인|허가|임상|특허|출시|양산|개발|투자\s*(결정|유치|계획)|소송|제재|과징금|압수|수사|기소|파업|화재|사고"
+                         r"|리콜|대표\s*(이사|선임|사임|교체)|사임|선임|경영권|상장|해지|철회")
+
+_PARTICLES = "이라며|이라고|에서는|에서|에게|으로|이라|까지|부터|보다|처럼|만의|이|가|은|는|을|를|의|와|과|에|도|로|및|측|만|서|發|발|株|주"
+
+
+def _norm(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).replace("(주)", " ").replace("주식회사", " ")
+    return " ".join(text.split()).casefold()
+
+
+def names_company(title: str, company: Company) -> bool:
+    """True when `title` names the company itself, not another whose name contains its name."""
+    text = _norm(title)
+    names = sorted({_norm(n) for n in (company.name, *ALIASES.get(company.code, ()))}, key=len, reverse=True)
+    for longer in sorted({_norm(n) for n in company.longer_names} - set(names), key=len, reverse=True):
+        text = text.replace(longer, "\0")
+    for name in names:
+        # A short or Latin name is a word of its own (LG, 한화, 안랩: not LG트윈스, 한화이글스); a longer
+        # Korean one may run on (삼성전자노조).
+        strict = len(name) <= 3 or name.isascii()
+        tail = rf"(?=(?:{_PARTICLES})?(?:[^0-9a-z가-힣]|$))" if strict else ""
+        if re.search(rf"(?<![0-9a-z가-힣]){re.escape(name)}{tail}", text):
+            return True
+    return False
+
+
+def is_disclosure(title) -> bool:
+    """An exchange disclosure among the titles (`거래소 공시`, `코스닥 공시`)."""
+    return title.outlet.replace(" ", "").endswith("공시")
+
+
+def drop_reason(title, company: Company) -> str:
+    """The rule that leaves `title` out ("" keeps it)."""
+    text = unicodedata.normalize("NFKC", title.title)
+    named = names_company(text, company)
+    if is_disclosure(title):
+        if not named and tuple(title.codes) != (company.code,):
+            return "공시 대상 불명"
+        if _HALT.search(text):
+            return ""
+        return "거래소 안내" if _NOTICE.search(text) else ""
+    for label, rule in _GENERATED:
+        # "... 상승 +20%" with an event in it is a headline, not a generated price line.
+        if rule.search(text) and not (label == "시세 문구" and _EVENT_WORD.search(text)):
+            return label
+    if not named:
+        return "회사명 없음"
+    if _BROKER.search(text):
+        return "증권사 의견"
+    if _PRICE_TALK.search(text) and not _EVENT_WORD.search(text):
+        return "주가 문구"
+    return ""
+
+
+# ---- groups ----------------------------------------------------------------------------------
+
+_TAG = re.compile(r"\[[^\]]*\]|<[^>]*>|【[^】]*】")
+# Titles that differ in one of these tell different stages of a story: never one group.
+_STATE = re.compile(r"해지|취소|철회|정정|무산|해제|재개|부인|\d\s*분기|상반기|하반기|\d+\s*차(?![가-힣])")
+
+
+def _squeeze(text: str) -> str:
+    return re.sub(r"[^0-9a-z가-힣一-龥%]", "", _norm(text))
+
+
+def shape(title: str, names=()) -> tuple:
+    """(the state words, the two-character pieces) of `title` without the company's `names`."""
+    text = _norm(title)
+    state = frozenset(re.sub(r"\s", "", m) for m in _STATE.findall(text))
+    body = _TAG.sub(" ", text)
+    for name in names:
+        body = body.replace(_norm(name), " ")
+    body = _squeeze(body) or _squeeze(text)
+    return state, frozenset(body[i:i + 2] for i in range(max(1, len(body) - 1)))
+
+
+def alike(a: frozenset, b: frozenset) -> float:
+    shared = len(a & b)
+    return shared / (len(a) + len(b) - shared) if shared else 0.0
+
+
+def group_titles(titles, company: Company) -> list:
+    """`titles` (of one week) as groups of similar ones. Order-independent: read by time, then id.
+    A disclosure is a group of its own; only the same wording on the same day joins it."""
+    names = (company.name, *ALIASES.get(company.code, ()))
+    groups, shapes, disclosures = [], [], {}
+    for t in sorted(titles, key=lambda t: (t.at, t.id)):
+        if is_disclosure(t):
+            key = (t.at.date(), _squeeze(t.title))
+            if key in disclosures:
+                disclosures[key].titles.append(t)
+            else:
+                disclosures[key] = Group([t], True)
+                groups.append(disclosures[key])
+            continue
+        state, grams = shape(t.title, names)
+        best, best_score = None, 0.0
+        for group, group_state, members in shapes:
+            if group_state != state:
+                continue
+            score = sum(alike(grams, m) for m in members) / len(members)
+            if score >= SIMILARITY and score > best_score:
+                best, best_score = (group, members), score
+        if best is None:
+            group = Group([t], False)
+            groups.append(group)
+            shapes.append((group, state, [grams]))
+        else:
+            best[0].titles.append(t)
+            best[1].append(grams)
+    return groups
+
+
+def _rank(group: Group) -> tuple:
+    return (-len(group.outlets), -len(group.titles), -group.latest.timestamp(), group.titles[0].id)
+
+
+def select(titles, company: Company, per_week: int = WEEK_GROUPS) -> Selection:
+    """The candidates among `titles`: per Monday-Sunday week the `per_week` most widely reported article
+    groups (outlets, then titles, then the latest, then id) and every disclosure kept by the rules."""
+    out = Selection(total=len(titles))
+    weeks: dict = {}
+    for t in titles:
+        reason = drop_reason(t, company)
+        if reason:
+            out.dropped[t.id] = reason
+        else:
+            day = t.at.astimezone(KST).date()
+            weeks.setdefault(day - timedelta(days=day.weekday()), []).append(t)
+    for week in sorted(weeks):
+        groups = group_titles(weeks[week], company)
+        articles = sorted((g for g in groups if not g.disclosure), key=_rank)
+        out.groups += [g for g in groups if g.disclosure] + articles[:per_week]
+        out.cut += articles[per_week:]
+    out.groups.sort(key=lambda g: (g.first, g.titles[0].id))
+    return out
