@@ -121,6 +121,34 @@ def test_a_week_keeps_the_most_reported_groups_and_every_disclosure():
     assert s.total == len(titles) and not s.dropped
 
 
+@pytest.mark.parametrize("title,publicity", [
+    ("삼성전자, 반도체 협력사 임직원·가족 6만명에 영화 선물", True),
+    ("삼성전자, 추석 선물세트 전달", True), ("삼성전자, 이웃사랑 성금 500억원 기부", True),
+    ("삼성전자 임직원 봉사활동", True), ("삼성전자, 대학생 공모전 개최", True),
+    # the same letters in other words
+    ("삼성전자, 중기부와 상생 협약", False), ("삼성전자, 3분기부터 가격 인상", False),
+    ("삼성전자 선물 거래 시작", False), ("삼성전자 주식선물 만기", False), ("삼성전자 선물·옵션 만기", False),
+    ("삼성전자, 합성금속 신소재 공개", False),
+    # an event or trouble in the title
+    ("삼성전자, 지분 1% 재단에 기부", False), ("삼성전자, 후원금 뇌물 의혹", False), ("삼성전자, HBM4 공급 계약", False)])
+def test_publicity(title, publicity):
+    assert news.is_publicity(title) is publicity
+
+
+def test_publicity_gives_way_to_other_stories_but_is_not_dropped():
+    gift = [T("안랩, 협력사 임직원에 영화 선물", outlet=f"사{k}") for k in range(20)]
+    others = [T(f"안랩 {w}", MON + timedelta(hours=i)) for i, w in enumerate(WORDS)]
+    s = news.select(gift + others[:8], AHN)
+    assert [g.titles[0].title for g in s.cut] == [gift[0].title] and not s.dropped
+    s = news.select(gift + others[:7], AHN)               # a quiet week has room for it
+    assert len(s.groups) == 8 and not s.cut
+
+
+def test_a_story_is_publicity_when_half_of_its_titles_are():
+    gift, event = T("안랩, 임직원에 영화 선물"), T("안랩, 신제품 출시")
+    assert news.Group([gift, event], False).publicity and not news.Group([gift, event, event], False).publicity
+
+
 def test_a_halt_stays_when_there_is_no_article():
     s = news.select([T("(주)안랩 매매거래정지 예고", outlet="코스닥 공시"), T("안랩(053800) 소폭 상승세 +5.75%")], AHN)
     assert [g.disclosure for g in s.groups] == [True] and s.drop_counts() == {"등락률 나열": 1}

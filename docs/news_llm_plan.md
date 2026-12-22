@@ -208,7 +208,7 @@ KIS는 맥미니에서만 부른다(사용자 결정 2026-12-17). 시세 조회�
 |---|---|
 | `src/data/news/kis_titles.py` | 국내 제목 한 쪽의 판정(`parse_page`), 과거로 이어 받기(`collect`) |
 | `src/data/news/pilot_store.py` | 파일럿 임시 DB. 쪽의 제목과 재개 위치를 한 트랜잭션으로 저장, 종목별 기간은 처음 추가할 때 고정 |
-| `src/services/news.py` | 거르기(`drop_reason`), 묶기(`group_titles`), 주당 8묶음 + 공시(`select`) |
+| `src/services/news.py` | 거르기(`drop_reason`), 묶기(`group_titles`), 주당 8묶음 + 공시(`select`; 홍보성 묶음은 뒤로, `is_publicity`) |
 | `src/llm/tasks/news_events.py` | 모델 입출력, 근거 번호 · 숫자와 단위 · 전망 검사 |
 | `src/llm/news_pilot.py`, `tools/llm_pilot_news.py` | `collect` → `sheet`(사람이 표시할 전체 제목) → `run`(모델별 보고서, 누락률과 처음 빠진 단계) |
 

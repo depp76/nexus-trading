@@ -2,7 +2,8 @@
 
 Pure functions over titles (`id`, `at` aware KST, `outlet`, `title`, `codes`; data.news.kis_titles.Title):
 rules drop generated and market-wide titles and those not about the company, similar titles of one week
-are grouped, and the most widely reported groups of each week are kept. Disclosures are kept beside them.
+are grouped, and the most widely reported groups of each week are kept, publicity (gifts, donations,
+campaigns) after the rest. Disclosures are kept beside them.
 Prices play no part, so a missing or later price never changes what is chosen.
 """
 from __future__ import annotations
@@ -57,6 +58,11 @@ class Group:
     @property
     def ids(self) -> set:
         return {t.id for t in self.titles}
+
+    @property
+    def publicity(self) -> bool:
+        """At least half of the titles are publicity: one odd wording does not decide for the story."""
+        return 2 * sum(is_publicity(t.title) for t in self.titles) >= len(self.titles)
 
     @property
     def shown(self) -> list:
@@ -118,6 +124,15 @@ _PRICE_TALK = re.compile(r"특징주|신고가|신저가|52\s*주|상한가|하�
 _EVENT_WORD = re.compile(r"실적|영업이익|매출|순이익|흑자|적자|수주|계약|공급|납품|인수|합병|분할|매각|지분|증자|감자|배당|자사주|소각"
                          r"|전환사채|승인|허가|임상|특허|출시|양산|개발|투자\s*(결정|유치|계획)|소송|제재|과징금|압수|수사|기소|파업|화재|사고"
                          r"|리콜|(가동|생산)\s*중단|사이버|해킹|공장|대표\s*(이사|선임|사임|교체)|사임|선임|경영권|상장|해지|철회")
+# Publicity: gifts, donations, sponsorship, campaigns. A press release many outlets carry word for word, so
+# the number of outlets says nothing about its weight. Look-behinds keep 중기부, 3분기부터 and 합성금속 out;
+# 선물 is also a futures contract.
+_PUBLICITY = re.compile(r"(?<!지수)(?<!지수 )(?<!주식)(?<!주식 )(?<!코스피)(?<!코스피 )(?<!코스닥)(?<!코스닥 )(?<!200)(?<!200 )"
+                        r"(?<![가-힣])선물(?!\s*([·ㆍ,/&]?\s*옵션|거래|시장|지수|가격|매수|매도|만기|환|업|사(?![가-힣])))"
+                        r"|(?<![가-힣])기부(?!채납)|기부금|억\s*원?\s*기부|(?<![가-힣])(성금|후원|연탄)|봉사|나눔|사회\s*공헌|헌혈"
+                        r"|이웃\s*돕기|(취약|소외)\s*(계층|이웃)|장학(금|생|재단|사업)|김장\s*(김치|나눔|봉사|담그)|캠페인|공모전|경품")
+# Trouble around a gift or a sponsorship is news.
+_TROUBLE = re.compile(r"의혹|논란|검찰|경찰|고발|횡령|배임|뇌물|청탁|위반|노조|불매")
 
 _PARTICLES = "이라며|이라고|에서는|에서|에게|으로|이라|까지|부터|보다|처럼|만의|이|가|은|는|을|를|의|와|과|에|도|로|및|측|만|서|發|발|株|주"
 
@@ -169,6 +184,12 @@ def drop_reason(title, company: Company) -> str:
     if _PRICE_TALK.search(text) and not _EVENT_WORD.search(text):
         return "주가 문구"
     return ""
+
+
+def is_publicity(title: str) -> bool:
+    """A gift, donation or campaign title that names no business event and no trouble."""
+    text = unicodedata.normalize("NFKC", title)
+    return bool(_PUBLICITY.search(text)) and not (_EVENT_WORD.search(text) or _TROUBLE.search(text))
 
 
 # ---- groups ----------------------------------------------------------------------------------
@@ -239,12 +260,12 @@ def group_titles(titles, company: Company) -> list:
 
 
 def _rank(group: Group) -> tuple:
-    return (-len(group.outlets), -len(group.titles), -group.latest.timestamp(), group.titles[0].id)
+    return (group.publicity, -len(group.outlets), -len(group.titles), -group.latest.timestamp(), group.titles[0].id)
 
 
 def select(titles, company: Company, per_week: int = WEEK_GROUPS) -> Selection:
     """The candidates among `titles`: per Monday-Sunday week the `per_week` most widely reported article
-    groups (outlets, then titles, then the latest, then id) and every disclosure kept by the rules."""
+    groups (publicity last; outlets, then titles, then the latest, then id) and every disclosure kept by the rules."""
     out = Selection(total=len(titles))
     weeks: dict = {}
     for t in titles:
