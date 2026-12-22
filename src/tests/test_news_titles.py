@@ -145,6 +145,21 @@ def test_a_reply_that_ignores_the_time_asked_for_stops_the_walk():
     assert p.status == "partial" and "after the time asked" in p.error
 
 
+def test_an_edited_title_shown_later_neither_stops_nor_skips():
+    """KIS cuts by the time in the id; the shown time of an edited article is later (live, 2026-12-22)."""
+    rows = [row((END - timedelta(hours=5) * i).strftime("%Y%m%d%H%M%S") + f"{i:05d}", END - timedelta(hours=5) * i)
+            for i in range(200)]
+    for i in (39, 50, 100):                       # one of them the last of a page
+        shown = END - timedelta(hours=5) * i + timedelta(hours=9)
+        rows[i] = {**rows[i], "data_dt": shown.strftime("%Y%m%d"), "data_tm": shown.strftime("%H%M%S")}
+
+    def fetch(code, until):
+        key = until.strftime("%Y%m%d%H%M%S")
+        return kt.parse_page(reply([r for r in rows if r["cntt_usiq_srno"][:14] <= key][:40]))
+    p, got = walk(fetch)
+    assert not p.error and not p.gaps and len(got) == 200
+
+
 def test_the_rate_limit_ends_the_session():
     def limited(code, until):
         raise kt.RateLimited("over")

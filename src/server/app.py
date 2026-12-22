@@ -52,6 +52,7 @@ from server.dart_state import DartState
 from server.deps import Deps
 from server.history_state import HistoryState
 from server.jsonable import frame_columns, to_jsonable
+from server.news_state import NewsState
 from server.signals_state import SignalsState
 from server.state import UniverseState
 from server.strategy_state import StrategyState
@@ -62,6 +63,7 @@ from services.backup import DailyBackup
 logger = logging.getLogger(__name__)
 
 DART_PROGRESS_S = 1.0             # how often a DART run's progress line is announced
+NEWS_STOP_WAIT_S = 5.0            # ... and a news-title collection (it ends before its next KIS call)
 DART_STOP_WAIT_S = 5.0            # at shutdown, how long a cancelled DART run is waited for
 LOOP_RESTART_S = 5.0              # a server loop that died of an error is started again this much later
 
@@ -180,13 +182,15 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                secure_cookie: bool | None = None, backup: DailyBackup | None = None,
                clock=_dt.datetime.now, assets: AssetState | None = None,
                history: HistoryState | None = None, strategy: StrategyState | None = None,
-               dart: DartState | None = None, weekly: WeeklyState | None = None) -> FastAPI:
+               dart: DartState | None = None, weekly: WeeklyState | None = None,
+               news: NewsState | None = None) -> FastAPI:
     """`backup` is the daily backup's schedule (a DailyBackup by default; it runs only
     with start_loop) and `clock` the time its loop reads -- the tests pass their own.
     `assets` is the Total Asset result's state (server/assets_state.py), `history`
     Trading History's (server/history_state.py), `strategy` the Strategy tab's research
     run (server/strategy_state.py), `dart` the DART auto collection (server/dart_state.py; off
-    unless NEXUS_DART_SYNC=1), `weekly` Trading History's 주간 수익률 (server/weekly_state.py)."""
+    unless NEXUS_DART_SYNC=1), `weekly` Trading History's 주간 수익률 (server/weekly_state.py),
+    `news` the nightly news-title collection (server/news_state.py; off unless NEXUS_NEWS_KIS=1)."""
     state = state or UniverseState()
     assets = assets or AssetState()
     history = history or HistoryState(assets)
@@ -197,6 +201,12 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         return dart_sync.universe_codes(snap["rows"]) if snap["loaded"] else None
 
     dart = dart or DartState(universe_codes=_universe_codes)
+
+    def _universe_rows():
+        snap = state.snapshot()
+        return snap["rows"] if snap["loaded"] else None
+
+    news = news or NewsState(rows=_universe_rows)
     strategy = strategy or StrategyState()
     signals = SignalsState(state.stock_rows)
     backup = backup or DailyBackup()
@@ -337,6 +347,17 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             wait, at_start, force = dart.next_run()
             await asyncio.sleep(wait)
 
+    async def news_loop() -> None:
+        """The nightly news-title collection (services/news_sync.py, server/news_state.py), when on:
+        asked at every minute's :00 whether tonight's is due (01:00-06:00 KST). In a worker thread,
+        paced with KIS's other calls."""
+        if not news.enabled:
+            return
+        await first_load_done.wait()
+        while True:
+            await sleep_to_next_minute(_dt.datetime.now)
+            await asyncio.to_thread(news.tick)
+
     connections = {"pruned": 0, "last_pruned": 0}
 
     async def connections_loop() -> None:
@@ -353,7 +374,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             connections["last_pruned"] = n
             connections["pruned"] += n
 
-    loops: list = [assets_loop, history_loop, dart_loop, connections_loop]   # started with start_loop, beside the minute and backup loops
+    loops: list = [assets_loop, history_loop, dart_loop, connections_loop, news_loop]   # started with start_loop, beside the minute and backup loops
     loop_restarts: dict = {}          # name -> times a loop died of an error and was started again
 
     async def supervised(loop) -> None:
@@ -372,7 +393,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 loop_restarts[name] = loop_restarts.get(name, 0) + 1
                 logger.exception("Server loop %s died; starting it again in %.0f s", name, LOOP_RESTART_S)
                 await asyncio.sleep(LOOP_RESTART_S)
-    stops: list = [strategy.stop, dart.stop]   # called at the shutdown, before the loops are cancelled
+    stops: list = [strategy.stop, dart.stop, news.stop]   # called at the shutdown, before the loops are cancelled
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -410,6 +431,9 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             if dart.is_running() and not await asyncio.to_thread(dart.wait_idle, DART_STOP_WAIT_S):
                 logger.warning("DART run still going after %.0f s at shutdown; the next start resumes it",
                                DART_STOP_WAIT_S)
+            if news.is_running() and not await asyncio.to_thread(news.wait_idle, NEWS_STOP_WAIT_S):
+                logger.warning("News collection still going after %.0f s at shutdown; the next start resumes it",
+                               NEWS_STOP_WAIT_S)
 
     app = FastAPI(title="Nexus Hub", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.universe = state
@@ -418,6 +442,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     app.state.weekly = weekly
     app.state.strategy = strategy
     app.state.dart = dart
+    app.state.news = news
     app.state.signals = signals
     app.state.hub = hub
     app.state.run_and_announce = run_and_announce
@@ -452,7 +477,8 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                                          "loop_restarts": dict(loop_restarts),
                                          # 8.202: the process's open files and the dropped
                                          # connections closed (in all, at the last minute).
-                                         "open_files": open_file_count(), "connections": dict(connections)}))
+                                         "open_files": open_file_count(), "connections": dict(connections),
+                                         **({"news": news.health()} if news.enabled else {})}))
 
     @app.post("/api/login")
     def login(body: _Login, response: Response):

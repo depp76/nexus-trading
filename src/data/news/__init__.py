@@ -1,6 +1,7 @@
 """data/news/ -- news titles per stock (docs/news_llm_plan.md).
 
 Stages 1-2 (2026-12-22): `kis_titles` (KIS's domestic news-title inquiry) and `pilot_store` (the pilot's
-temporary database). Titles only: KIS gives no summary, text or link. Nothing here is in the
-`data_fetcher` facade and the server does not call it yet.
+temporary database). Step 3 (same day): `store` (news.db) and `sync` (one night's collection), which the
+server runs through `data_fetcher` (services/news_sync.py) once NEXUS_NEWS_KIS=1. Titles only: KIS gives
+no summary, text or link.
 """

@@ -119,26 +119,68 @@ def batches(groups, company_name: str, num_ctx: int) -> list:
 
 _UNITS = (r"%\s?p|%\s?포인트|%|bp|[십백천]?(?:조|억|만)\s?(?:원|달러|유로|엔|위안|명|주|대|건|개|톤|배)?|[십백천]\s?(?:원|달러|명|주|대|건|개|톤)"
           r"|개월|거래일|분기|년|월|일|시간|주년|주|원|달러|유로|엔|위안|배|명|대|건|개|톤|차|위|호|세대|나노|단|곳|종")
-_NUMBER = re.compile(rf"(?P<word>[a-z]+-?\d+[a-z0-9]*)|(?P<sign>(?<![0-9a-z가-힣.])[+\-▲△▼])?\s?"
-                     rf"(?P<num>\d[\d,]*(?:\.\d+)?)\s?(?P<unit>{_UNITS}|[a-z]+)?")
+# A + or - is a sign only right before the digit: "안랩 - 500억원 계약" has a dash.
+_NUMBER = re.compile(rf"(?P<word>[a-z]+-?\d+[a-z0-9]*)|(?P<sign>(?<![0-9a-z.])(?:[+\-](?=\d)|[▲△▼](?=\s?\d)))?\s?"
+                     rf"(?P<num>\d천\s?\d백(?!\d)|\d천\s?\d{{1,3}}(?![\d,.])|\d[\d,]*(?:\.\d+)?)\s?(?P<unit>{_UNITS}|[a-z]+)?")
+_NEVER_NEGATIVE = {"년", "월", "일", "분기", "개월", "거래일", "시간", "주년", "차", "위", "호", "세대", "나노", "단"}
+_MEASURE = re.compile(r"(?:익|손실|률|율|매출|실적|증감)$")      # what a number with a sign may follow directly
+_SCALE = re.compile(r"[십백천]?([조억만])(.*)")
+_COUNTED = {"원", "달러", "유로", "엔", "위안", "명", "주", "대", "건", "개", "톤"}
+
+
+def _value(num: str) -> str:
+    if "천" in num:                                    # 1천500 is 1500, 3천5백 is 3500
+        a, b = re.sub(r"\s", "", num).split("천")
+        return str(int(a) * 1000 + (int(b[:-1]) * 100 if b.endswith("백") else int(b)))
+    whole, _, part = num.replace(",", "").partition(".")
+    part = part.rstrip("0")
+    return (whole.lstrip("0") or "0") + ("." + part if part else "")
+
+
+def _sign(m, text: str, unit: str, last_end: int) -> str:
+    sign = m["sign"] or ""
+    if sign not in ("+", "-"):
+        return sign
+    at = m.start("sign")
+    if unit in _NEVER_NEGATIVE or (at and at == last_end):        # "수주공시 -2027년", "3%-5%": no sign
+        return ""
+    if at and "가" <= text[at - 1] <= "힣" and unit[:1] != "%" and unit != "bp" and not _MEASURE.search(text[:at]):
+        return ""                                     # "안랩-500억원 계약"
+    return "" if sign == "+" else "-"
+
+
+def _continues(unit_before: str, value: str, unit: str) -> bool:
+    """True when `value``unit` goes on with the amount before it: 1조 | 5000억원, 5만 | 3000원."""
+    before, now = _SCALE.fullmatch(unit_before), _SCALE.fullmatch(unit)
+    if before is None or before[2]:
+        return False
+    if now is None:
+        return unit in _COUNTED and len(value) >= 3
+    return "조억만".index(now[1]) > "조억만".index(before[1])
 
 
 def numbers(text: str) -> set:
     """The numbers of `text` as (sign, value, unit): 1,000억 원 and 1000억원 are one, 15억원 and 5억원 or
-    1.5% and 1.5%p are not. A word with a number in it (HBM4) is kept whole."""
+    1.5% and 1.5%p are not. An amount of several parts (1조5000억원) is one number, so none of its parts
+    stands for it. A word with a number in it (HBM4) is kept whole."""
     text = unicodedata.normalize("NFKC", text).replace("−", "-").replace("–", "-").casefold()
-    out = set()
+    out: list = []
+    last_end = -1                                     # where the number before ended
     for m in _NUMBER.finditer(text):
         if m["word"]:
-            out.add(("", m["word"].replace("-", ""), ""))
+            out.append(("", m["word"].replace("-", ""), ""))
+            last_end = -1
             continue
-        whole, _, part = m["num"].replace(",", "").partition(".")
-        part = part.rstrip("0")
-        value = (whole.lstrip("0") or "0") + ("." + part if part else "")
         unit = re.sub(r"\s", "", m["unit"] or "")
         unit = {"%포인트": "%p", "q": "분기"}.get(unit, unit)
-        out.add(((m["sign"] or "").replace("+", ""), value, unit))
-    return out
+        value = _value(m["num"])
+        if m["sign"] is None and m.start() == last_end and _continues(out[-1][2], value, unit):
+            sign, first, first_unit = out.pop()
+            out.append((sign, first + first_unit + value, unit))
+        else:
+            out.append((_sign(m, text, unit, last_end), value, unit))
+        last_end = m.end()
+    return set(out)
 
 
 def _number_text(n: tuple) -> str:

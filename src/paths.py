@@ -195,6 +195,10 @@ DART_CACHE_DIR = cache_path("dart")
 # folder, apart from dart.db so an LLM run never contends for the collector's write lock.
 LLM_DB_FILE = root_path("llm.db")
 
+# The news titles collected every night (src/data/news/, docs/news_llm_plan.md 4.2): six months of
+# them; KIS gives a few months back only, so data and not a cache.
+NEWS_DB_FILE = root_path("news.db")
+
 # One JSON line per Strategy-tab research run whose dates reach past the
 # development window (trend_following.md 6-5 / 9-23 / 10-7): the record of
 # when the hold-out was opened. Not a cache -- never delete it to "clean up".

@@ -283,3 +283,28 @@ deploy/macos/install.sh llm-uninstall     # 내리기 (모델 파일은 그대�
 | `llm_check.py`가 연결 실패 | `llm-status`, `tail ~/source-code/nexus/logs/llm.log` |
 | 모델 없음 | `ollama pull qwen4:35b-a3b` (36 GB) |
 
+## 10. 뉴스 제목 수집 — `docs/news_llm_plan.md` 10.3
+
+국내 종목의 뉴스 제목을 KIS에서 매일 밤 01:00에 받아 `news.db`에 6개월 보관합니다. **기본은 꺼짐**입니다.
+KIS 이용 조건(제목 저장 · 로컬 AI 요약 · 백업)을 확인한 뒤 켭니다. 화면은 아직 없습니다.
+
+**켜기**:
+
+```sh
+cd ~/source-code/nexus/prod
+deploy/macos/deploy.sh                          # 최신 코드
+.venv/bin/python tools/news_import.py           # 이미 받아 둔 제목(cache/news_pilot)을 옮김, 한 번만
+# .env에 NEXUS_NEWS_KIS=1 추가
+deploy/macos/install.sh restart
+curl -s http://127.0.0.1:8765/api/health        # "news"가 보이면 켜진 것. 다음 날 last_run 확인
+```
+
+**끄기**: `.env`에서 그 줄을 지우고 `install.sh restart`. 받은 자료까지 없애려면 서버를 멈춘 뒤 `news.db*`와
+`archive/news_*.db.gz`, `cache/news_pilot/`을 지웁니다.
+
+| `last_run.status` | 뜻 |
+|---|---|
+| `done` | 모두 받음 |
+| `partial` | 일부 남음(`waiting` 구간 수). 다음 밤에 이어 받음 |
+| `stopped` | 호출 한도나 연속 실패로 멈춤. 15분 뒤 다시 시도, 이유는 `server.log` |
+| `cancelled` | 서버가 종료됨. 밤이면 다시 켜진 뒤 이어 받음 |

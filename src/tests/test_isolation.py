@@ -39,7 +39,7 @@ class TestRuntimeFilesAreTemporary(unittest.TestCase):
             ("backup.ARCHIVE_DIR", backup.ARCHIVE_DIR), ("backup.DATA_DIR", backup.DATA_DIR),
             *[("backup_files()", p) for p in backup.backup_files()],
             ("paths.UNIVERSE_CACHE_FILE", paths.UNIVERSE_CACHE_FILE), ("paths.DART_DB_FILE", paths.DART_DB_FILE),
-            ("paths.LLM_DB_FILE", paths.LLM_DB_FILE),
+            ("paths.LLM_DB_FILE", paths.LLM_DB_FILE), ("paths.NEWS_DB_FILE", paths.NEWS_DB_FILE),
             ("paths.DART_CACHE_DIR", paths.DART_CACHE_DIR), ("paths.HOLDOUT_LEDGER_FILE", paths.HOLDOUT_LEDGER_FILE),
             ("paths.APP_SETTINGS_FILE", paths.APP_SETTINGS_FILE),
             ("paths.CUSTOM_SETTINGS_FILE", paths.CUSTOM_SETTINGS_FILE),
@@ -78,6 +78,13 @@ class TestRuntimeFilesAreTemporary(unittest.TestCase):
         key_dir = os.environ["KIS_KEY_PATH"]
         self.assertFalse(_inside_repo(key_dir))
         self.assertNotIn("trading mcp", key_dir.lower())
+
+    def test_a_child_process_never_collects_news(self):
+        # code review/gemini.md 2026-12-22: a shell with the setting must not turn it on in a child.
+        from unittest.mock import patch
+        from tests.subprocess_isolation import child_env
+        with patch.dict(os.environ, {"NEXUS_NEWS_KIS": "1"}):
+            self.assertNotIn("NEXUS_NEWS_KIS", child_env("x"))
 
     def test_the_trade_db_of_a_test_starts_empty(self):
         import trade_db

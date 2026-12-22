@@ -22,10 +22,11 @@ SHOWN_TITLES = 3             # titles a group shows the model, and the evidence 
 # Names a title uses for a company besides its listed one. Only sure ones: a wrong alias brings in
 # another company's news.
 ALIASES = {"005930": ("삼전",), "000660": ("하이닉스",), "005380": ("현대자동차",), "000270": ("기아차",),
-           "035420": ("네이버",), "005490": ("포스코홀딩스",), "003670": ("포스코퓨처엠",),
+           "035420": ("네이버",), "005490": ("포스코홀딩스", "포스코"), "003670": ("포스코퓨처엠",),
            "047050": ("포스코인터내셔널",), "010950": ("에쓰오일", "에쓰-오일"), "066570": ("엘지전자",),
            "373220": ("LG엔솔", "엘지에너지솔루션"), "207940": ("삼바", "삼성바이오"),
-           "012450": ("한화에어로",), "042660": ("한화오션",), "034020": ("두산에너빌",), "036570": ("NC소프트",)}
+           "012450": ("한화에어로",), "042660": ("한화오션",), "034020": ("두산에너빌",), "036570": ("NC소프트",),
+           "018260": ("삼성SDS",), "298040": ("효성重",)}
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,7 @@ class Group:
         """The titles the model reads: the first, then the next ones worded differently."""
         out, keys = [], set()
         for t in self.titles:
-            key = _squeeze(t.title)
+            key = _wording(t.title)
             if key not in keys:
                 keys.add(key)
                 out.append(t)
@@ -96,9 +97,12 @@ _HALT = re.compile(r"매매\s*거래\s*(가\s*)?(정지|재개)|거래\s*(정지
                    r"|불성실\s*공시|투자\s*위험\s*종목")
 # Exchange notices and routine filings.
 _NOTICE = re.compile(r"투자\s*(주의|경고)|소수\s*(지점|계좌)|단일\s*계좌|단기\s*과열|공매도\s*과열|변동성\s*완화"
-                     r"|소유\s*상황\s*보고|기업\s*설명회|주주\s*명부\s*폐쇄")
+                     r"|소유\s*상황\s*보고|기업\s*설명회|주주\s*명부\s*폐쇄|가격\s*제한폭\s*확대")
 # Titles a machine writes, or lists of many stocks.
 _GENERATED = (
+    # "A(012345) +3.5%, B +2.4%" and "A(012345) 상승폭 확대 +6.6%, 3거래일 연속 상승"
+    ("등락률 나열", re.compile(r"[+\-−]\s?\d+(\.\d+)?\s*%\s*,.*[+\-−]\s?\d+(\.\d+)?|\(\d{6}\)\D{0,20}[+\-−]\s?\d+(\.\d+)?\s*%")),
+    ("일정 · 지분 보고", re.compile(r"\[\s*IR\s*일정|소유\s*주식\s*수\s*(변동|\S*\s*(증가|감소))|특정\s*증권\s*등")),
     ("순위 목록", re.compile(r"(상위|하위)\s*\d+\s*(개\s*)?종목|\d+\s*종목\s*(상위|하위)|[TtＴ][OoＯ][PpＰ]\s*\d+")),
     ("시세 문구", re.compile(r"(상승|하락|급등|급락|강세|약세|상승세|하락세|상승폭|하락폭|보합|반등|출발|마감)[^0-9]{0,12}"
                            r"[+\-−]\s?\d+(\.\d+)?\s*%\s*$|(소폭|현재가|장중)\s*(상승|하락)세?\s*[,+\-−]")),
@@ -107,12 +111,13 @@ _GENERATED = (
                       r"|테마주?\s*(상승|하락|강세|약세)|업종\s*(상승|하락|강세|약세)")),
     ("수급", re.compile(r"순\s*(매수|매도)|매매\s*동향|거래량|공매도|체결\s*강도|대차\s*잔고|프로그램\s*매")),
 )
-_BROKER = re.compile(r"목표\s*주?가|투자\s*의견|매수\s*유지|비중\s*확대|커버리지")
+_BROKER = re.compile(r"목표\s*주?가|투자\s*의견|매수\s*유지|비중\s*확대|커버리지|\[[^\]]*리포트[^\]]*\]|證"
+                     r"|^\s*(iM|\S*증권)\s*[\"“'‘]|[-–]\s*(\S*증권|대신|키움|유안타|하나|한투|신한|메리츠|교보|상상인|흥국|미래에셋|KB|NH|DB|LS|iM|SK)\s*$")
 # Price talk that is news only when it names what happened.
 _PRICE_TALK = re.compile(r"특징주|신고가|신저가|52\s*주|상한가|하한가|급등|급락|강세|약세|상승세|하락세|투자\s*주의")
 _EVENT_WORD = re.compile(r"실적|영업이익|매출|순이익|흑자|적자|수주|계약|공급|납품|인수|합병|분할|매각|지분|증자|감자|배당|자사주|소각"
                          r"|전환사채|승인|허가|임상|특허|출시|양산|개발|투자\s*(결정|유치|계획)|소송|제재|과징금|압수|수사|기소|파업|화재|사고"
-                         r"|리콜|대표\s*(이사|선임|사임|교체)|사임|선임|경영권|상장|해지|철회")
+                         r"|리콜|(가동|생산)\s*중단|사이버|해킹|공장|대표\s*(이사|선임|사임|교체)|사임|선임|경영권|상장|해지|철회")
 
 _PARTICLES = "이라며|이라고|에서는|에서|에게|으로|이라|까지|부터|보다|처럼|만의|이|가|은|는|을|를|의|와|과|에|도|로|및|측|만|서|發|발|株|주"
 
@@ -177,6 +182,12 @@ def _squeeze(text: str) -> str:
     return re.sub(r"[^0-9a-z가-힣一-龥%]", "", _norm(text))
 
 
+def _wording(text: str) -> str:
+    """_squeeze that keeps what changes a number: -5% is not +5%, 1.5% is not 15%."""
+    text = re.sub(r"[^0-9a-z가-힣一-龥%.+\-▲△▼]", "", _norm(text).replace("−", "-").replace("–", "-"))
+    return re.sub(r"(?<!\d)\.|\.(?!\d)|[+\-](?!\d[\d.]*%)", "", text)
+
+
 def shape(title: str, names=()) -> tuple:
     """(the state words, the two-character pieces) of `title` without the company's `names`."""
     text = _norm(title)
@@ -195,12 +206,13 @@ def alike(a: frozenset, b: frozenset) -> float:
 
 def group_titles(titles, company: Company) -> list:
     """`titles` (of one week) as groups of similar ones. Order-independent: read by time, then id.
-    A disclosure is a group of its own; only the same wording on the same day joins it."""
+    A disclosure is a group of its own; only the same wording on the same day joins it. Titles alike but
+    for a sign or a decimal point tell different figures: never one group."""
     names = (company.name, *ALIASES.get(company.code, ()))
     groups, shapes, disclosures = [], [], {}
     for t in sorted(titles, key=lambda t: (t.at, t.id)):
         if is_disclosure(t):
-            key = (t.at.date(), _squeeze(t.title))
+            key = (t.at.date(), _wording(t.title))
             if key in disclosures:
                 disclosures[key].titles.append(t)
             else:
@@ -210,7 +222,8 @@ def group_titles(titles, company: Company) -> list:
         state, grams = shape(t.title, names)
         best, best_score = None, 0.0
         for group, group_state, members in shapes:
-            if group_state != state:
+            if group_state != state or any(_squeeze(o.title) == _squeeze(t.title) and _wording(o.title) != _wording(t.title)
+                                           for o in group.titles):
                 continue
             score = sum(alike(grams, m) for m in members) / len(members)
             if score >= SIMILARITY and score > best_score:

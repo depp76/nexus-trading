@@ -98,6 +98,21 @@ def ensure_dart_schema(*args, **kwargs):
     return ensure_schema(*args, **kwargs)
 
 
+def run_news_sync(*args, **kwargs):
+    from data.news.sync import run_sync
+    return run_sync(*args, **kwargs)
+
+
+def news_last_run():
+    from data.news.sync import last_run
+    return last_run()
+
+
+def news_allowed():
+    from data.news.kis_titles import allowed
+    return allowed()
+
+
 def dart_is_due(*args, **kwargs):
     from data.dart.sync import is_due
     return is_due(*args, **kwargs)

@@ -109,6 +109,9 @@ def sheet(args, store: PilotStore) -> int:
 
 
 def run(args, store: PilotStore) -> int:
+    if not kis_titles.allowed():                      # KIS's titles go to no model without leave either (plan 6)
+        print(f"{kis_titles.ALLOW_ENV}=1이 없습니다. 저장된 KIS 제목도 모델에 넘기지 않습니다(docs/news_llm_plan.md 6장).")
+        return 1
     inputs = _inputs(store, args)
     if not inputs:
         print("수집한 종목이 없습니다. 먼저 collect를 실행하세요.")
@@ -155,7 +158,10 @@ def _run_model(args, settings: Settings, llm: LlmStore, inputs: list, marked) ->
     with open(path, "w", encoding="utf-8") as f:
         f.write(news_pilot.render_markdown(results, settings.model, _period(args, inputs).replace("_", " ~ "), peak, marked))
     print(f"보고서: {path}")
-    return stopped
+    failed = sum(r.failed for r in results)
+    if failed:
+        print(f"{settings.model}: 답을 얻지 못한 요청 {failed}건. 보고서는 일부 결과입니다.")
+    return 1 if stopped or failed else 0
 
 
 def main(argv=None) -> int:
