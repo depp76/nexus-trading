@@ -18,6 +18,7 @@ from llm import client as lc
 from portfolio.kis_sync import plan_kis_import
 from server import output_logs
 from server.app import create_app
+from server.assets_state import AssetState
 from server.auth import Auth
 from server.news_state import NewsState
 from server.state import UniverseState
@@ -217,3 +218,93 @@ def test_a_health_read_overtaken_by_a_run_does_not_hide_the_run():
     assert [s["last_run"]["mark"] for s in (said[0], state.health())] == [row(23)["mark"]] * 2
     state.tick()
     assert runs == [1]                                    # tonight's is not run again
+
+
+# ---- IMP-07: the ledger is written while the cash check asks KIS (docs/ui.md 8.232) ---------------
+
+class _Kis:
+    """services.account.fetch_kis_cash: the deposit of each call in turn, `during(n)` run inside call n."""
+
+    def __init__(self, *deposits, during=None):
+        self.deposits, self.during, self.given = list(deposits), during or (lambda n: None), []
+
+    def __call__(self, tickers, start, balances=None, auto=False):
+        n = len(self.given)
+        self.given.append(balances)
+        self.during(n)
+        return {"deposit": self.deposits[n], "cma": 0.0, "cma_error": "", "rights": [], "schedule": {},
+                "dividend_error": "", "auto": auto}, ""
+
+
+def _check(state, fetch, balances=None, unattended=True):
+    with patch("services.account.fetch_kis_cash", fetch):
+        return state.run_cash_check(balances, [], unattended)
+
+
+def _enter(state, kind, amount):
+    """The page's 입출금 추가 from another thread; it fails, not hangs, when the entry has to wait for the check."""
+    row = {"date": "2026-12-21", "kind": kind, "amount": amount}
+    t = threading.Thread(target=state.ledger_write, args=(lambda: trade_db.add_cash_flows([row]),), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive(), "the entry waits for KIS"
+
+
+@pytest.fixture
+def state():
+    trade_db.init_db()
+    trade_db.add_cash_flows([{"date": "2026-12-20", "kind": "deposit", "amount": 100_000.0}])
+    return AssetState(clock=lambda: dt.datetime(2026, 12, 21, 12))
+
+
+def _ledger():
+    return [(f["kind"], f["amount"]) for f in sorted(trade_db.load_cash_flows(), key=lambda f: f["id"])][1:]
+
+
+def test_an_entry_is_saved_while_kis_is_asked_and_the_balances_are_read_again(state):
+    """The withdrawal just entered is not in the balance read before it: +5,000 won would be 'interest'."""
+    kis_cash = _Kis(100_000.0, 95_000.0, during=lambda n: n or _enter(state, "withdrawal", 5000.0))
+    out = _check(state, kis_cash, balances={"deposit": 100_000.0, "cma": 0.0})
+    assert (out["error"], out["saved"], out["pending"]) == ("", 0, 0) and _ledger() == [("withdrawal", 5000.0)]
+    assert kis_cash.given == [{"deposit": 100_000.0, "cma": 0.0}, None]            # not the import's old balances
+
+
+def test_a_trade_saved_meanwhile_starts_the_check_over_too(state):
+    def during(n):
+        if n == 0:
+            trade_db.upsert_trade({"company": "x", "ticker": "005930", "market": "KOSPI", "buy_date": "2026-12-21",
+                                   "buy_price": 4000.0, "qty": 1.0, "buy_amount": 4000.0})
+    out = _check(state, _Kis(100_000.0, 96_000.0, during=during))
+    assert (out["saved"], out["pending"], _ledger()) == (0, 0, [])
+
+
+def test_interest_is_still_recorded_once_after_the_second_reading(state):
+    out = _check(state, _Kis(100_300.0, 95_300.0, during=lambda n: n or _enter(state, "withdrawal", 5000.0)))
+    assert out["saved"] == 1 and _ledger() == [("withdrawal", 5000.0), ("interest", 300.0)]
+
+
+def test_a_ledger_that_keeps_changing_offers_nothing_and_keeps_what_waited(state):
+    assert _check(state, _Kis(600_000.0), unattended=False)["pending"] == 1
+    waiting = state.cash_pending()
+    kis_cash = _Kis(*[100_000.0] * 9, during=lambda n: _enter(state, "withdrawal", 1000.0 + n))
+    out = _check(state, kis_cash)
+    assert "바뀌었습니다" in out["error"] and out["saved"] == 0 and len(kis_cash.given) == AssetState.CHECK_TRIES
+    assert state.cash_pending() == waiting and {k for k, _ in _ledger()} == {"withdrawal"}
+
+
+def test_two_checks_do_not_ask_kis_at_once(state):
+    asking, most, both = [0], [0], threading.Barrier(2)
+
+    def during(n):
+        asking[0] += 1
+        most[0] = max(most[0], asking[0])
+        threading.Event().wait(0.1)
+        asking[0] -= 1
+    kis_cash = _Kis(100_300.0, 100_300.0, during=during)
+    with patch("services.account.fetch_kis_cash", kis_cash):
+        threads = [threading.Thread(target=lambda: (both.wait(10), state.run_cash_check(None, [], True))) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+    assert most == [1] and len(kis_cash.given) == 2 and _ledger() == [("interest", 300.0)]

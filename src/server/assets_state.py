@@ -15,7 +15,8 @@ The closed weeks are saved here as the tab saves them (services.assets, docs/ui.
 memory, as on the desktop: a restart forgets them and the next check finds them again.
 
 Two locks, as UniverseState: `_lock` over a whole refresh (network inside), and
-`_state_lock` over the fields the readers take.
+`_state_lock` over the fields the readers take. The ledger has two more: `_cash_lock` over
+its writes (no network inside) and `_check_lock` over a whole cash check.
 """
 import datetime as _dt
 import logging
@@ -25,6 +26,7 @@ import sqlite3
 import threading
 
 import trade_db
+from i18n import tr
 from portfolio.cash_flow_calc import memo_display
 from services import account
 from services import assets as svc
@@ -34,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 
 class AssetState:
+    CHECK_TRIES = 3               # KIS readings of one cash check while the ledger keeps changing
+
     def __init__(self, clock=_dt.datetime.now, job=None):
         self.result: dict | None = None
         self.version = 0              # +1 whenever the shown numbers change
@@ -50,7 +54,8 @@ class AssetState:
         self._cash_pending: list = []
         self._cash_summary = ""
         self._cash_result: dict | None = None
-        self._cash_lock = threading.Lock()
+        self._cash_lock = threading.Lock()      # the ledger's writes; never held over a KIS call
+        self._check_lock = threading.Lock()     # one cash check at a time, its KIS calls included
         # Names the pending list: a new random token whenever the rows are replaced, so a
         # window opened before a restart cannot record into the new list (code review/codex.md
         # 2026-12-17 P0: a count from 0 named a different list after a restart).
@@ -181,7 +186,8 @@ class AssetState:
         check's lock: the check reads the ledger, proposes rows and saves them in one hold
         of _cash_lock, so a manual entry can no longer land between its look and its save
         and be recorded twice, once by hand and once by the check (code review/codex.md
-        2026-12-18 P0)."""
+        2026-12-18 P0). A check asking KIS does not hold it: the entry is saved at once and
+        the check starts over (run_cash_check)."""
         with self._cash_lock:
             return write()
 
@@ -226,7 +232,13 @@ class AssetState:
         CMA) or could not is read here, and only that: the deposit asked for twice within a
         second drew the ledger's limit EGW00215 (docs/ui.md 8.226). None reads both.
         Unattended, interest is recorded straight away; the rest waits for the user.
-        Returns {"error", "summary", "pending", "saved"}."""
+        Returns {"error", "summary", "pending", "saved"}.
+
+        The ledger may be written while KIS is asked (code review/gemini.md 2026-12-22 IMP-07:
+        an entry waited for every call). Balances read before such a write do not belong to the
+        ledger after it -- a withdrawal just entered would leave a gap that passes for interest --
+        so the balances are read again, CHECK_TRIES times in all; then nothing is offered or
+        saved, and the rows that waited stay."""
         from portfolio.cash_flow_calc import KIS_START
         if balances is not None:
             known = {k: balances[k] for k in ("deposit", "cma")
@@ -234,22 +246,38 @@ class AssetState:
             if balances.get("cma_error"):
                 known.pop("cma", None)
             balances = known or None
-        with self._cash_lock:
-            got = account.fetch_kis_cash(list(tickers), KIS_START, balances=balances, auto=unattended)
-            result, err = got
-            if err:
-                logger.warning("Cash check failed: %s", err)
-                return {"error": err, "summary": "", "pending": 0, "saved": 0}
-            try:
-                out = svc.evaluate_cash_check(result, self._clock().date().isoformat())
-            except (sqlite3.Error, ValueError) as e:
-                logger.error("Cash check: DB failed", exc_info=True)
-                return {"error": str(e), "summary": "", "pending": 0, "saved": 0}
-            with self._state_lock:
-                self._set_pending(out["pending"])
-                self._cash_summary = out["summary"]
-                self._cash_result = result
-            return {"error": "", "summary": out["summary"], "pending": len(out["pending"]), "saved": out["saved"]}
+        with self._check_lock:
+            for _try in range(self.CHECK_TRIES):
+                try:
+                    before = svc.ledger_inputs()
+                except sqlite3.Error as e:
+                    return self._check_db_failed(e)
+                result, err = account.fetch_kis_cash(list(tickers), KIS_START, balances=balances, auto=unattended)
+                if err:
+                    logger.warning("Cash check failed: %s", err)
+                    return {"error": err, "summary": "", "pending": 0, "saved": 0}
+                with self._cash_lock:
+                    try:
+                        if svc.ledger_inputs() != before:
+                            logger.info("Cash check: the ledger or the trades changed meanwhile")
+                            balances = None
+                            continue
+                        out = svc.evaluate_cash_check(result, self._clock().date().isoformat())
+                    except (sqlite3.Error, ValueError) as e:
+                        return self._check_db_failed(e)
+                    with self._state_lock:
+                        self._set_pending(out["pending"])
+                        self._cash_summary = out["summary"]
+                        self._cash_result = result
+                return {"error": "", "summary": out["summary"], "pending": len(out["pending"]), "saved": out["saved"]}
+        return {"error": tr("확인하는 동안 장부나 거래가 계속 바뀌었습니다. 잠시 뒤 다시 확인하세요",
+                            "The ledger or the trades kept changing during the check; try again shortly"),
+                "summary": "", "pending": 0, "saved": 0}
+
+    @staticmethod
+    def _check_db_failed(e: Exception) -> dict:      # called while handling `e`
+        logger.error("Cash check: DB failed", exc_info=True)
+        return {"error": str(e), "summary": "", "pending": 0, "saved": 0}
 
     def record_cash(self, token: str, picks: list[dict]) -> dict:
         """The 입출금 확인 window's 기록 (TradingRecordTab.review_cash_pending). `picks`
