@@ -59,7 +59,11 @@ roll_back() {
         if [ ! -d web/dist ]; then restore_page; fi
         printf 'deploy.sh: the checkout could not go back and stays at %s. Put the edited files aside, then:\n' \
             "$(git rev-parse --short "${after}")" >&2
-        printf '  git reset --keep %s && deploy/macos/install.sh restart\n' "${before}" >&2
+        printf '  git reset --keep %s\n  .venv/bin/python -m pip install -r requirements.txt\n' "${before}" >&2
+        case "${STAGE}" in
+            page|restart) [ ! -d web/dist.old ] || printf '  rm -rf web/dist && mv web/dist.old web/dist\n' >&2 ;;
+        esac
+        [ "${STAGE}" != "restart" ] || printf '  deploy/macos/install.sh restart\n' >&2
         exit "${code}"
     fi
     whole=1

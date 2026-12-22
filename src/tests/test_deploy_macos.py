@@ -264,7 +264,10 @@ class TestDeployRollback(unittest.TestCase):
         self.assertEqual(self._deploy(fail="restart-new")[0], 5)
         self.assertEqual((self.repo / "requirements.txt").read_text().strip(), "mine")
         self._is(self.new, "new")                               # source and page still belong together
-        self.assertIn(f"git reset --keep {self.old}", self.said)
+        for step in (f"git reset --keep {self.old}", "pip install -r requirements.txt", "mv web/dist.old web/dist",
+                     "install.sh restart"):
+            self.assertIn(step, self.said)
+        self.assertEqual((self.repo / "web/dist.old/index.html").read_text().strip(), "old")
 
     def test_with_no_new_commit_there_is_nothing_to_go_back_to(self):
         self.assertEqual(self._deploy()[0], 0, self.said)
