@@ -63,6 +63,7 @@ from services.backup import DailyBackup
 logger = logging.getLogger(__name__)
 
 DART_PROGRESS_S = 1.0             # how often a DART run's progress line is announced
+NEWS_PROGRESS_S = 10.0            # while a news-title collection runs, how often its notice is looked at
 NEWS_STOP_WAIT_S = 5.0            # ... and a news-title collection (it ends before its next KIS call)
 DART_STOP_WAIT_S = 5.0            # at shutdown, how long a cancelled DART run is waited for
 LOOP_RESTART_S = 5.0              # a server loop that died of an error is started again this much later
@@ -108,6 +109,10 @@ class _Ticker(BaseModel):
 
 class _Markets(BaseModel):
     markets: list[str]
+
+
+class _Switch(BaseModel):
+    on: bool
 
 
 class Hub:
@@ -190,7 +195,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     Trading History's (server/history_state.py), `strategy` the Strategy tab's research
     run (server/strategy_state.py), `dart` the DART auto collection (server/dart_state.py; off
     unless NEXUS_DART_SYNC=1), `weekly` Trading History's 주간 수익률 (server/weekly_state.py),
-    `news` the nightly news-title collection (server/news_state.py; off unless NEXUS_NEWS_KIS=1)."""
+    `news` the nightly news-title collection (server/news_state.py; the page turns it on and off)."""
     state = state or UniverseState()
     assets = assets or AssetState()
     history = history or HistoryState(assets)
@@ -217,7 +222,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     # What each state last told the browsers, by notice type; `sources` are the states' notice().
     sources: list = [state.notice, assets.notice, history.notice, strategy.notice, signals.notice, dart.notice,
-                     weekly.notice]
+                     weekly.notice, news.notice]
     # The states beside the Universe start as told: a connecting browser hears their
     # notice anyway, and only a change is worth a broadcast.
     announced: dict = {n["type"]: n for n in (source() for source in sources[1:])}
@@ -348,15 +353,17 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             await asyncio.sleep(wait)
 
     async def news_loop() -> None:
-        """The nightly news-title collection (services/news_sync.py, server/news_state.py), when on:
-        asked at every minute's :00 whether tonight's is due (01:00-06:00 KST). In a worker thread,
-        paced with KIS's other calls."""
-        if not news.enabled:
-            return
+        """The nightly news-title collection (services/news_sync.py, server/news_state.py): asked at
+        every minute's :00 whether tonight's is due (01:00-06:00 KST) and switched on. In a worker
+        thread, paced with KIS's other calls; the page hears while it runs and when it ends."""
         await first_load_done.wait()
         while True:
             await sleep_to_next_minute(_dt.datetime.now)
-            await asyncio.to_thread(news.tick)
+            step = asyncio.ensure_future(run_and_announce(news.tick))
+            tasks.add(step)
+            step.add_done_callback(tasks.discard)
+            while not (await asyncio.wait({step}, timeout=NEWS_PROGRESS_S))[0]:
+                await announce()
 
     connections = {"pruned": 0, "last_pruned": 0}
 
@@ -478,7 +485,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                                          # 8.202: the process's open files and the dropped
                                          # connections closed (in all, at the last minute).
                                          "open_files": open_file_count(), "connections": dict(connections),
-                                         **({"news": news.health()} if news.enabled else {})}))
+                                         "news": news.health()}))
 
     @app.post("/api/login")
     def login(body: _Login, response: Response):
@@ -575,6 +582,15 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         await announce()
         background(state.apply_markets)
         return {"markets": list(markets)}
+
+    @app.post("/api/news/collect")
+    async def news_collect(request: Request, body: _Switch):
+        """The nightly news-title collection on or off (the 계정 menu); the "news" notice."""
+        require_session(request)
+        if not await asyncio.to_thread(news.set_enabled, body.on):
+            raise HTTPException(status_code=500, detail="app_settings.json could not be saved")
+        await announce()
+        return JSONResponse(to_jsonable(await asyncio.to_thread(news.notice)))
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):

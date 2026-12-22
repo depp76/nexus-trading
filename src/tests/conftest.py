@@ -97,12 +97,14 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     for key in SECRET_ENV:
         monkeypatch.delenv(key, raising=False)
     # The local LLM's settings (llm/client.py): a shell that sets them (the Mac mini) must not change a test.
-    for key in ("NEXUS_LLM_URL", "NEXUS_LLM_MODEL", "NEXUS_LLM_CTX", "NEXUS_LLM_TIMEOUT_S", "NEXUS_LLM_THINK",
-                "NEXUS_NEWS_KIS"):
+    for key in ("NEXUS_LLM_URL", "NEXUS_LLM_MODEL", "NEXUS_LLM_CTX", "NEXUS_LLM_TIMEOUT_S", "NEXUS_LLM_THINK"):
         monkeypatch.delenv(key, raising=False)
     # The server's DART collection is off in a test unless the test turns it on: on by default
     # since 2026-12-18 (server/dart_state.py), so the test sets it off explicitly.
     monkeypatch.setenv("NEXUS_DART_SYNC", "0")
+    # The same for the nightly news titles (server/news_state.py): the suite may run at 01:00-06:00.
+    import server.news_state
+    monkeypatch.setattr(server.news_state, "DEFAULT_ON", False)
     monkeypatch.setenv("KIS_KEY_PATH", str(tmp_path / "kis_keys"))
     import data.collectors.kis as kis
     monkeypatch.setattr(kis, "_KIS_KEYS_CACHE", {})

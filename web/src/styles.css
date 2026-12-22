@@ -246,6 +246,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .toolbar-menu .menu-item { display: flex; align-items: center; width: 100%; padding: 0 14px 0 8px; }
 .toolbar-menu .menu-item:focus-visible, .toolbar-menu .menu-item:focus { outline: none; background: var(--accent-bg); }
 .menu-check { width: 16px; color: var(--accent); flex-shrink: 0; }
+.menu-note { padding: 0 14px 4px 24px; font-size: 8pt; color: var(--faint); white-space: nowrap; }
 .menu-group-label { padding: 2px 12px; font-size: 8pt; color: var(--faint); }
 .heat-legend { display: inline-flex; align-items: center; gap: 4px; font-size: 8pt; color: var(--faint); white-space: pre; }
 .heat-bar { width: 96px; height: 8px; border: 1px solid var(--line-group); position: relative; margin: 0 2px; }

@@ -180,17 +180,7 @@ class _Resp:
         pass
 
 
-def test_nothing_is_asked_before_the_terms_are_confirmed(monkeypatch):
-    monkeypatch.setattr(kis, "_kis_get", lambda *a, **k: pytest.fail("KIS was called"))
-    with pytest.raises(kt.NewsNotAllowed):
-        kt.fetch_page("053800", END)
-    monkeypatch.setenv("NEXUS_NEWS_KIS", "0")
-    with pytest.raises(kt.NewsNotAllowed):
-        kt.fetch_page("053800", END)
-
-
 def test_the_request_and_the_rate_limit(monkeypatch):
-    monkeypatch.setenv("NEXUS_NEWS_KIS", "1")
     asked = []
     body = reply([row("1", END)])
     monkeypatch.setattr(kis, "_kis_get", lambda path, tr, params, timeout: asked.append((tr, params)) or _Resp(body))

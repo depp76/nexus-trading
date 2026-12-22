@@ -6,7 +6,7 @@ Every night from 01:00 KST, once, ending at 06:00 at the latest: before the KRX 
 RETRY_S while the night lasts; one that ran out of time goes on the next night. A server that was down
 at 01:00 runs when it is back, if it is still night -- never in the day, when the quotes need KIS.
 
-Off until NEXUS_NEWS_KIS=1: KIS's terms have to be confirmed first (plan 8).
+Whether it runs at all is the page's switch (server/news_state.py).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import datetime as _dt
 import logging
 
 from data_fetcher import (
-    is_kr_code, kr_fund_codes, news_allowed, news_last_run, now_kst, run_news_sync,
+    is_kr_code, kr_fund_codes, news_last_run, now_kst, run_news_sync,
 )
 from services.highlights import load_highlights
 from services.news import KST, window_start
@@ -27,10 +27,6 @@ END = _dt.time(6, 0)
 RETRY_S = 15 * 60
 KEEP_MONTHS = 6              # user decision 2026-12-22 (plan 8)
 SETTLED = ("done", "partial")            # a night with one of these is over
-
-
-def allowed() -> bool:
-    return news_allowed()
 
 
 def night_mark(now: _dt.datetime) -> _dt.datetime | None:

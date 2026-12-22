@@ -4,8 +4,7 @@
     python tools/llm_pilot_news.py sheet [--stocks ...] [--from D --to D]  # all titles, to mark the real events on
     python tools/llm_pilot_news.py run [--stocks ...] [--from D --to D] [--model M ...] [--labels sheet.csv]
 
-`collect` asks KIS only when NEXUS_NEWS_KIS=1 (KIS's terms confirmed, plan 8); run it again to go on where
-it stopped. Fill the sheet's 사건번호 (one number per real event) before reading any model answer. `run` asks
+Run `collect` again to go on where it stopped. Fill the sheet's 사건번호 (one number per real event) before reading any model answer. `run` asks
 the models one after another (default: NEXUS_LLM_MODEL, then qwen3.8:27b-mlx) and writes one report each.
 The folder holds the titles and the answers: delete it when the pilot is over (six months at most, plan 8).
 """
@@ -39,9 +38,6 @@ def _listed_names() -> dict:
 def collect(args, store: PilotStore) -> int:
     if os.name == "nt":
         print("KIS는 맥미니에서만 조회합니다.")
-        return 1
-    if not kis_titles.allowed():
-        print(f"{kis_titles.ALLOW_ENV}=1이 없습니다. KIS 이용 조건을 확인한 뒤 설정하세요(docs/news_llm_plan.md 8장).")
         return 1
     have = {s.code for s in store.stocks()}
     wanted = [c for c in args.stocks or [] if c not in have]
@@ -109,9 +105,6 @@ def sheet(args, store: PilotStore) -> int:
 
 
 def run(args, store: PilotStore) -> int:
-    if not kis_titles.allowed():                      # KIS's titles go to no model without leave either (plan 6)
-        print(f"{kis_titles.ALLOW_ENV}=1이 없습니다. 저장된 KIS 제목도 모델에 넘기지 않습니다(docs/news_llm_plan.md 6장).")
-        return 1
     inputs = _inputs(store, args)
     if not inputs:
         print("수집한 종목이 없습니다. 먼저 collect를 실행하세요.")

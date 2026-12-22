@@ -9,17 +9,15 @@ by `Title.received`.
 A reply is judged in order: HTTP status, KIS's own result (`rt_cd`), the list, then each row. HTTP 200
 with a business error or without the list is a failure, never "no news".
 
-Off until the user has confirmed that KIS's terms allow titles to be kept and summarised (plan 8):
-`fetch_page` raises `NewsNotAllowed` unless NEXUS_NEWS_KIS=1 (environment or .env).
+The user confirmed on 2026-12-22 that KIS's terms allow titles to be kept and summarised (plan 8). Whether
+the server collects is its own switch (server/news_state.py).
 """
 from __future__ import annotations
 
-import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-import paths
 from data.collectors import kis
 
 KST = timezone(timedelta(hours=9))
@@ -28,11 +26,6 @@ PATH = "/uapi/domestic-stock/v1/quotations/news-title"
 TR_ID = "FHKST01011800"
 PAGE_ROWS = 40
 PAUSE_S = 0.5            # between calls: the running server uses the same key and paces only itself
-ALLOW_ENV = "NEXUS_NEWS_KIS"
-
-
-class NewsNotAllowed(RuntimeError):
-    """KIS's terms are not confirmed for this use (NEXUS_NEWS_KIS is not 1)."""
 
 
 class BadReply(RuntimeError):
@@ -81,17 +74,6 @@ class Progress:
     error: str = ""
 
 
-def allowed() -> bool:
-    value = os.environ.get(ALLOW_ENV)
-    if value is None and os.environ.get("NEXUS_SKIP_ENV_FILE", "0").strip() in ("", "0"):
-        try:
-            from dotenv import dotenv_values
-            value = dotenv_values(paths.ENV_FILE).get(ALLOW_ENV) if os.path.isfile(paths.ENV_FILE) else None
-        except (ImportError, OSError, UnicodeDecodeError):
-            value = None
-    return (value or "").strip() == "1"
-
-
 def _text(value) -> str:
     return " ".join(value.split()) if isinstance(value, str) else ""
 
@@ -131,8 +113,6 @@ def parse_page(payload) -> Page:
 
 def fetch_page(code: str, until: datetime) -> Page:
     """Up to 40 titles linked to `code` at or before `until`. Raises a KIS_ERRORS member on failure."""
-    if not allowed():
-        raise NewsNotAllowed(f"{ALLOW_ENV} is not 1: KIS's terms are not confirmed (docs/news_llm_plan.md 8)")
     until = until.astimezone(KST)
     params = {"FID_NEWS_OFER_ENTP_CODE": "", "FID_COND_MRKT_CLS_CODE": "", "FID_INPUT_ISCD": code,
               "FID_TITL_CNTT": "", "FID_INPUT_DATE_1": "00" + until.strftime("%Y%m%d"),
@@ -164,7 +144,7 @@ def collect(code: str, start: datetime, progress: Progress, *, max_calls: int, o
             sleep(PAUSE_S)
         try:
             page = fetch(code, progress.cursor)
-        except (RateLimited, NewsNotAllowed):
+        except RateLimited:
             raise
         except kis.KIS_ERRORS as e:
             progress.error = f"{type(e).__name__}: {e}"

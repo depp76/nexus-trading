@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+import app_settings
 import paths
 from data.collectors import kis
 from data.news import kis_titles as kt
@@ -25,11 +26,6 @@ KST = kt.KST
 MARK = dt.datetime(2026, 12, 23, 1, tzinfo=KST)
 START = dt.datetime(2026, 9, 24, tzinfo=KST)
 KEEP = dt.datetime(2026, 6, 23, tzinfo=KST)
-
-
-@pytest.fixture(autouse=True)
-def _allowed(monkeypatch):
-    monkeypatch.setenv("NEXUS_NEWS_KIS", "1")
 
 
 class Feed:
@@ -146,15 +142,13 @@ def test_the_deadline_and_the_shutdown_keep_what_was_got():
     assert night(feed).status == "done" and len(stored()) == 300
 
 
-def test_nothing_is_asked_without_leave_or_with_kis_off(monkeypatch):
+def test_nothing_is_asked_with_kis_off():
     feed = Feed()
     kis.disable_kis("a stand-in")
     try:
         assert night(feed).status == "disabled"
     finally:
         kis.disable_kis("")
-    monkeypatch.delenv("NEXUS_NEWS_KIS")
-    assert night(feed).status == "not_allowed"
     assert not feed.asked and not os.path.exists(paths.NEWS_DB_FILE)
 
 
@@ -256,10 +250,64 @@ def test_a_night_ends_at_six_and_asks_for_three_months(monkeypatch):
 
 # ---- the server -----------------------------------------------------------------------------
 
-def test_off_by_default_and_on_with_the_setting(monkeypatch):
-    assert NewsState().enabled
-    monkeypatch.delenv("NEXUS_NEWS_KIS")
-    assert not NewsState().enabled
+def test_on_unless_turned_off_and_the_choice_is_kept(monkeypatch):
+    from server import news_state
+    monkeypatch.setattr(news_state, "DEFAULT_ON", True)
+    monkeypatch.setenv("NEXUS_NEWS_KIS", "0")              # the setting before 2026-12-22 says nothing any more
+    s = NewsState()
+    assert s.enabled and s.notice()["enabled"]
+    assert s.set_enabled(False) and not s.enabled and not NewsState().enabled
+    monkeypatch.setattr(app_settings, "_write", lambda values: False)
+    assert not s.set_enabled(True) and not s.enabled       # not saved: nothing changed
+
+
+def test_turning_it_off_ends_the_run_and_on_again_goes_on_that_night():
+    clock, runs, started = [at(1, 5)], [], threading.Event()
+
+    def run(rows, cancel):
+        runs.append(cancel)
+        started.set()
+        return ns.SyncResult("cancelled" if len(runs) == 1 and cancel.wait(10) else "done")
+    s = NewsState(enabled=True, rows=lambda: [{"ticker": "053800"}], run=run, clock=lambda: clock[0], last_run=lambda: None)
+    worker = threading.Thread(target=s.tick)
+    worker.start()
+    assert started.wait(10) and s.notice()["running"]
+    assert s.set_enabled(False)
+    worker.join(10)
+    assert not s.is_running()
+    s.tick()
+    assert len(runs) == 1
+    assert s.set_enabled(True)
+    s.tick()
+    assert len(runs) == 2 and not runs[1].is_set()         # a cancel of its own
+    s.stop()
+    s.tick()
+    assert len(runs) == 2
+
+
+def test_the_page_turns_it_on_and_off():
+    from starlette.testclient import TestClient
+
+    from server.app import create_app
+    from server.auth import Auth
+    from server.state import UniverseState
+    news = NewsState(enabled=True)
+    client = TestClient(create_app(UniverseState(("KOSPI",)), Auth(password="pw", secret="s"), start_loop=False, news=news))
+    assert client.post("/api/news/collect", json={"on": False}).status_code == 401 and news.enabled
+    client.post("/api/login", json={"password": "pw"})
+    with client.websocket_connect("/ws") as ws:
+        def heard():
+            while (got := ws.receive_json())["type"] != "news":
+                pass
+            return got
+        assert heard() == {"type": "news", "enabled": True, "running": False, "last_run": None, "error": ""}
+        assert client.post("/api/news/collect", json={"on": False}).json()["enabled"] is False
+        assert heard()["enabled"] is False       # every open page hears it
+    assert not news.enabled and app_settings.get(app_settings.KEY_NEWS_COLLECT) is False
+    assert client.post("/api/news/collect", json={}).status_code == 422
+    with patch.object(app_settings, "_write", return_value=False):
+        assert client.post("/api/news/collect", json={"on": True}).status_code == 500
+    assert not news.enabled
 
 
 def test_the_state_runs_once_a_night_when_the_universe_is_loaded():
@@ -330,7 +378,7 @@ def test_the_health_line_reads_news_db_once_and_never_writes(monkeypatch):
     assert broken["last_run"] is None and broken["error"] == "DatabaseError"
 
 
-def test_the_health_line_says_the_last_run_only_when_on():
+def test_the_health_line_says_the_switch_and_the_last_run():
     from starlette.testclient import TestClient
 
     from server.app import create_app
@@ -339,9 +387,7 @@ def test_the_health_line_says_the_last_run_only_when_on():
     night(Feed(s053800=series(5)))
     auth = Auth(password="pw", secret="s")
     got = TestClient(create_app(UniverseState(("KOSPI",)), auth, start_loop=False)).get("/api/health").json()
-    assert got["news"]["running"] is False and got["news"]["last_run"]["new_titles"] == 5
-    off = create_app(UniverseState(("KOSPI",)), auth, start_loop=False, news=NewsState(enabled=False))
-    assert "news" not in TestClient(off).get("/api/health").json()
+    assert got["news"]["enabled"] is False and got["news"]["running"] is False and got["news"]["last_run"]["new_titles"] == 5
 
 
 def test_the_loop_runs_it_and_the_shutdown_ends_it():
