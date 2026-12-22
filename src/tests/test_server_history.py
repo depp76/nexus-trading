@@ -153,6 +153,36 @@ class TestHistoryBook(unittest.TestCase):
             self.assertFalse(state.tick_quotes())
 
 
+    def test_the_quotes_are_kept_with_their_session_for_the_weekly_returns(self):
+        # docs/ui.md 8.227
+        now = [dt.datetime(2026, 12, 16, 8, 59)]
+        state = _loaded()
+        state._clock = lambda: now[0]
+
+        def tick(price, usd=None):
+            def fetch(kr, us, native):
+                native.update({"QQQM": usd} if usd else {})
+                return {"005930": price}, ""
+            with patch("services.account.fetch_realtime_prices", side_effect=fetch), \
+                    patch("data_fetcher.is_krx_open_day", side_effect=lambda day: day != dt.date(2026, 12, 25)):
+                return state.tick_quotes()
+        tick(78000.0)
+        self.assertEqual(state.live_quotes(), {})                     # before the open: still the last close
+        now[0] = dt.datetime(2026, 12, 16, 9, 1)
+        version = state.version
+        self.assertTrue(tick(78000.0))                                # the same price, now of today's session
+        self.assertEqual(state.version, version + 1)
+        self.assertEqual(state.live_quotes(), {"005930": (78000.0, "2026-12-16", "2026-12-16 09:01")})
+        now[0] = dt.datetime(2026, 12, 16, 9, 2)
+        self.assertFalse(tick(78000.0))                               # nothing new: no notice
+        self.assertTrue(tick(78000.0, usd=(210.5, "2026-12-15")))
+        self.assertEqual(state.live_quotes()["QQQM"], (210.5, "2026-12-15", "2026-12-16 09:02"))
+        for day in (dt.datetime(2026, 12, 19, 11), dt.datetime(2026, 12, 25, 11)):       # a Saturday, a holiday
+            now[0] = day
+            tick(79000.0)
+            self.assertEqual(state.live_quotes()["005930"][1], "2026-12-16")
+
+
 class TestNewTradeRules(unittest.TestCase):
     OK = {"market": "US", "ticker": " qqqm ", "buy_date": "2026-12-1", "buy_price": "210.5", "qty": "3",
           "buy_amount": ""}

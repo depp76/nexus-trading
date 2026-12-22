@@ -41,7 +41,10 @@ from data.collectors.yahoo import (
 )
 
 from data.dividend_schedule import get_dividend_schedule, get_dividend_schedule_since
-from data.krx_calendar import get_krx_sessions   # the KIS cash check's cum-dividend days (2026-12-18)
+from data.krx_calendar import (
+    get_krx_sessions,   # the KIS cash check's cum-dividend days (2026-12-18)
+    is_krx_open_day,    # the session a KR quote belongs to (docs/ui.md 8.227)
+)
 from data.collectors.kis import (
     disable_kis,
     kis_disabled_reason,

@@ -439,30 +439,43 @@ def fetch_kr_live(kr_tickers, on_status=None) -> dict:
     return get_kr_prices(kr_tickers, nxt=False)
 
 
-def fetch_us_live(us_tickers, on_status=None) -> dict:
-    """US quotes converted to KRW."""
+def kr_quote_day(now: _dt.datetime) -> str:
+    """The KRX session a KR quote read at `now` (naive KST) belongs to: today from 09:00 on an open day,
+    else "" -- before the open, on a weekend and on a holiday it is still the last close."""
+    from data_fetcher import is_krx_open_day
+    if now.weekday() >= 5 or now.time() < _dt.time(9, 0) or is_krx_open_day(now.date()) is False:
+        return ""
+    return now.date().isoformat()
+
+
+def fetch_us_live(us_tickers, on_status=None, native: dict | None = None) -> dict:
+    """US quotes converted to KRW; `native` is filled with {ticker: (USD price, the day it was traded)}."""
     if on_status is not None:
         on_status(tr("Yahoo Finance 응답 기다리는 중...", "Waiting for Yahoo Finance response..."))
-    from data_fetcher import fetch_us_realtime_prices, get_usd_krw_rate
+    from data_fetcher import fetch_us_quotes, get_usd_krw_rate
     fx_rate = get_usd_krw_rate()
-    us_prices = fetch_us_realtime_prices(us_tickers)
-    return {ticker: price * fx_rate for ticker, price in us_prices.items()}
+    quotes = fetch_us_quotes(us_tickers)
+    if native is not None:
+        native.update((t, (price, day.isoformat() if day else "")) for t, (price, day) in quotes.items())
+    return {ticker: price * fx_rate for ticker, (price, _day) in quotes.items()}
 
 
-def fetch_realtime_prices(kr_tickers, us_tickers, on_status=None, fetch_kr=None, fetch_us=None) -> tuple[dict, str]:
+def fetch_realtime_prices(kr_tickers, us_tickers, on_status=None, fetch_kr=None, fetch_us=None,
+                          native: dict | None = None) -> tuple[dict, str]:
     """(prices, error): every quote that came back (US ones in won), and why a
     market asked for gave nothing usable -- an exception, or no quote at all for
     that market's tickers (docs/ui.md 8.8); "" when both answered. Single tickers
     missing from an answer are no failure (a halted or delisted name has no quote).
     A partial result (KR quotes in, the US call failed) is still returned
     (review_codex.md C12). `fetch_kr` / `fetch_us` replace the two fetches (the
-    desktop thread passes its own methods). Never raises."""
+    desktop thread passes its own methods). `native` is filled with the US quotes
+    in dollars and their trade day (fetch_us_live). Never raises."""
     if fetch_kr is None:
         def fetch_kr():
             return fetch_kr_live(kr_tickers, on_status)
     if fetch_us is None:
         def fetch_us():
-            return fetch_us_live(us_tickers, on_status)
+            return fetch_us_live(us_tickers, on_status, native)
 
     prices = {}
     raised = []          # exception texts, shown as they are

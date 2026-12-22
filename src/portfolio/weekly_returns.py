@@ -17,6 +17,9 @@ Rules (the user's brief of 2026-12-21):
   reference is not a Friday (Friday a holiday) says so ("금 휴장 → 목").
 - wk_n = V(ref_n) / V(ref_{n-1}) - 1 with V(ref_0) = C. A closed lot's last week ends at sell_amount (the
   sell fee and tax in, "매도"); a held lot's last week ends at the newest close ("평가(미확정)", no sell fee).
+- While a session trades, a held lot also has that day at its live price (`weekly_lots` `live`, docs/ui.md
+  8.227): the last week then ends at it, and a new week starts with its first quote. Only a day after the
+  ticker's newest close counts, so the close replaces it; a closed lot never changes.
 - cum_n = (V(ref_n) - C) / C, so a closed lot's last cum is its realized return exactly; the P/L is
   V(ref_n) - C in KRW.
 """
@@ -42,6 +45,7 @@ class Week:
     cum: float                  # the return since the buy
     pl: float                   # V(ref) - C, KRW
     friday_closed: bool = False  # a "week" whose reference is not a Friday
+    live: str = ""              # an "open" week valued at a live quote: when it was read (YYYY-MM-DD HH:MM, KST)
 
     @property
     def label(self) -> str:
@@ -49,6 +53,8 @@ class Week:
         day = _dt.date.fromisoformat(self.ref)
         if self.kind == "sell":
             return f"{self.ref} " + tr("매도", "sold")
+        if self.live:
+            return f"{self.ref} " + tr(f"현재가 ({self.live[11:]} 조회)", f"live price (read {self.live[11:]})")
         if self.kind == "open":
             return f"{self.ref} " + tr("평가(미확정)", "valued (not final)")
         if self.friday_closed:
@@ -191,13 +197,18 @@ def _is_us(lot: Lot) -> bool:
 
 
 def weekly_lots(trades: list[dict], closes_by_ticker: dict[str, dict[str, float]],
-                errors: dict[str, str] | None = None) -> list[Lot]:
+                errors: dict[str, str] | None = None,
+                live: dict[str, tuple[float, str, str]] | None = None) -> list[Lot]:
     """Every lot with its weeks. `closes_by_ticker` holds each ticker's closes; a ticker missing from it
     (its fetch failed: `errors` says why) leaves its lots without weeks and with a note.
 
     A lot with no close in its holding is waiting for its first one only when it is held and bought after
     the newest close of its market (KR / US); otherwise the closes are missing -- its weeks are not made
-    from the sell amount alone -- and its ticker is added to `errors` (codex.md 2026-12-21 #4)."""
+    from the sell amount alone -- and its ticker is added to `errors` (codex.md 2026-12-21 #4).
+
+    `live`: {ticker: (price in its own currency, the session day it was traded, when it was read)}, for the
+    held lots (see the module's rules)."""
+    live = live or {}
     errors = errors if errors is not None else {}
     buy_price = {int(t.get("id") or 0): _num(t.get("buy_price")) for t in trades}
     lots = split_lots(trades)
@@ -221,6 +232,15 @@ def weekly_lots(trades: list[dict], closes_by_ticker: dict[str, dict[str, float]
                     lot.note = tr("매수일 달러 종가 없음", "no USD close on the buy day")
                 continue
             fx = rate
+        quote = live.get(lot.ticker) if not lot.closed else None
+        if quote is not None and quote[0] > 0 and quote[1] > max(closes, default=""):
+            try:
+                lot.weeks = lot_weeks(lot, {**closes, quote[1]: quote[0]}, fx, buy_price=price, raw=not us)
+            except SplitUnresolved:
+                pass                              # the closes alone, below
+            if lot.weeks:
+                lot.weeks[-1].live = quote[2]
+                continue
         try:
             lot.weeks = lot_weeks(lot, closes, fx, buy_price=price, raw=not us)
         except SplitUnresolved as e:
@@ -244,9 +264,10 @@ def to_view(lots: list[Lot], as_of: str = "") -> dict:
                 "market": lot.market, "buy_date": lot.buy_date, "qty": lot.qty, "cost": lot.cost,
                 "closed": lot.closed, "sell_date": lot.sell_date, "note": lot.note,
                 "weeks": [{"n": w.n, "ref": w.ref, "label": w.label, "kind": w.kind, "wk": w.wk, "cum": w.cum,
-                           "pl": w.pl} for w in lot.weeks]}
+                           "pl": w.pl, "live": w.live} for w in lot.weeks]}
     newest = sorted(lots, key=lambda lot: lot.seq, reverse=True)
     return {"held": [one(lot) for lot in newest if not lot.closed],
             "closed": [one(lot) for lot in newest if lot.closed],
             "max_weeks": max((len(lot.weeks) for lot in lots), default=0),
-            "as_of": as_of}
+            "as_of": as_of,
+            "live_at": max((lot.weeks[-1].live for lot in lots if lot.weeks), default="")}

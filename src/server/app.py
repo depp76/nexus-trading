@@ -194,7 +194,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     state = state or UniverseState()
     assets = assets or AssetState()
     history = history or HistoryState(assets)
-    weekly = weekly or WeeklyState()
+    weekly = weekly or WeeklyState(quotes=history.live_quotes)
 
     def _universe_codes():
         snap = state.snapshot()

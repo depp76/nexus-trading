@@ -83,6 +83,7 @@ class HistoryState:
         self._loaded_day: _dt.date | None = None
         self._stale = False               # the trades changed and could not be read again
         self._prices_due = False          # the book was read again without its prices
+        self._quotes: dict = {}           # ticker -> (price in its currency, session day, when read)
         self._prices_retry_at: _dt.datetime | None = None   # a fetch that priced nothing: not before this
 
     def now(self) -> _dt.datetime:
@@ -215,6 +216,12 @@ class HistoryState:
             changed = self.tick_quotes()
         return self.auto_sync() or changed
 
+    def live_quotes(self) -> dict:
+        """{ticker: (price in its own currency, the session day it was traded, when it was read)} of the
+        minute's quotes, for 주간 수익률 (docs/ui.md 8.227)."""
+        with self._lock:
+            return dict(self._quotes)
+
     def tick_quotes(self) -> bool:
         """The minute's live quotes alone; True when a price or the error text changed."""
         if not self._price_lock.acquire(blocking=False):
@@ -224,9 +231,19 @@ class HistoryState:
                 kr, us = self.book.realtime_tickers()
             if not kr and not us:
                 return False
-            prices, error = account.fetch_realtime_prices(kr, us)
+            native: dict = {}
+            prices, error = account.fetch_realtime_prices(kr, us, native=native)
+            now = self._clock()
+            kr_day = account.kr_quote_day(now) if any(t in prices for t in kr) else ""
+            fresh = {**{t: (prices[t], kr_day) for t in kr if t in prices}, **native}
+            read_at = now.strftime("%Y-%m-%d %H:%M")
             with self._lock:
                 changed = self.error != error
+                for t, (price, day) in fresh.items():
+                    if not day or not svc.is_quote(price):
+                        continue          # no session of its own: the last close, which 주간 수익률 has
+                    changed = changed or self._quotes.get(t, ())[:2] != (price, day)
+                    self._quotes[t] = (price, day, read_at)
                 self.error = error
                 if prices and self.book.apply_realtime(prices):
                     changed = True
