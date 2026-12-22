@@ -12,6 +12,7 @@ from collections import Counter
 
 from data_fetcher import kr_fund_codes, kr_stock_names, news_labels_of_stock, news_of_stock, now_kst
 from i18n import tr
+from llm.client import Settings
 from llm.tasks.news_label import TASK_VERSION
 from services import news
 
@@ -35,7 +36,8 @@ def stock_news(ticker: str, name: str = "", everything: bool = False, now: _dt.d
     if not spans:
         return {"status": "none", "message": _why_none(code)}
     company = news.company_of(code, kr_stock_names(), name)
-    picked = news.select(titles, company, labels=news_labels_of_stock(code, TASK_VERSION) if FOLD_BY_LABEL else None)
+    labels = news_labels_of_stock(code, TASK_VERSION, Settings.from_env().model) if FOLD_BY_LABEL else None
+    picked = news.select(titles, company, labels=labels)
     weeks: dict = {}
     for kept, groups, count in ((True, picked.groups, ""), (everything, picked.cut, "more"), (everything, picked.folded, "folded")):
         for g in groups:

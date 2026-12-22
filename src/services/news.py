@@ -295,12 +295,13 @@ _TAG = re.compile(r"\[[^\]]*\]|<[^>]*>|【[^】]*】")
 _STATE = re.compile(r"해지|취소|철회|정정|무산|해제|재개|부인|\d\s*분기|상반기|하반기|\d+\s*차(?![가-힣])")
 
 
-def _squeeze(text: str) -> str:
+def squeeze(text: str) -> str:
+    """The letters and digits of `text` alone: the same for one title typed or saved differently."""
     return re.sub(r"[^0-9a-z가-힣一-龥%]", "", _norm(text))
 
 
 def _wording(text: str) -> str:
-    """_squeeze that keeps what changes a number: -5% is not +5%, 1.5% is not 15%."""
+    """squeeze that keeps what changes a number: -5% is not +5%, 1.5% is not 15%."""
     text = re.sub(r"[^0-9a-z가-힣一-龥%.+\-▲△▼]", "", _norm(text).replace("−", "-").replace("–", "-"))
     return re.sub(r"(?<!\d)\.|\.(?!\d)|[+\-](?!\d[\d.]*%)", "", text)
 
@@ -312,7 +313,7 @@ def shape(title: str, names=()) -> tuple:
     body = _TAG.sub(" ", text)
     for name in names:
         body = body.replace(_norm(name), " ")
-    body = _squeeze(body) or _squeeze(text)
+    body = squeeze(body) or squeeze(text)
     return state, frozenset(body[i:i + 2] for i in range(max(1, len(body) - 1)))
 
 
@@ -339,7 +340,7 @@ def group_titles(titles, company: Company) -> list:
         state, grams = shape(t.title, names)
         best, best_score = None, 0.0
         for group, group_state, members in shapes:
-            if group_state != state or any(_squeeze(o.title) == _squeeze(t.title) and _wording(o.title) != _wording(t.title)
+            if group_state != state or any(squeeze(o.title) == squeeze(t.title) and _wording(o.title) != _wording(t.title)
                                            for o in group.titles):
                 continue
             score = sum(alike(grams, m) for m in members) / len(members)

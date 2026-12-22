@@ -18,6 +18,7 @@ import paths  # noqa: E402
 from data_fetcher import kr_stock_names, news_labels_of_stock, now_kst  # noqa: E402
 from data.news.store import NewsStore  # noqa: E402
 from llm import news_labels  # noqa: E402
+from llm.client import Settings  # noqa: E402
 from llm.tasks.news_label import TASK_VERSION  # noqa: E402
 from services import news  # noqa: E402
 
@@ -35,8 +36,12 @@ def _score_text(s: news_labels.Score) -> str:
              f"중요한 기사를 접음: {len(s.hidden_vital)}/{s.vital}" + ("" if hidden is None else f" = {hidden:.1%} (기준 {MAX_HIDDEN_VITAL:.0%} 이하)"),
              f"무관한 기사를 접음: {s.folded_useless}/{s.useless}" + ("" if found is None else f" = {found:.1%} (기준 {MIN_FOUND:.0%} 이상)"),
              f"표시하지 않은 기사를 접음: {s.folded_other}"]
+    if s.missing or s.changed:
+        lines.append(f"채점하지 못한 행: 기사 없음 {s.missing} · 제목 바뀜 {s.changed}")
     if s.unlabelled:
-        lines.append(f"아직 AI 판정이 없는 행 {s.unlabelled}: `run`을 먼저 끝내야 정확합니다.")
+        lines.append(f"아직 AI 판정이 없는 행 {s.unlabelled}: `run`을 먼저 끝내세요. 3개월이 지난 기사는 `run`도 분류하지 않습니다.")
+    if s.missing or s.changed or s.unlabelled:
+        lines.append("판정 보류: 표본이 온전하지 않습니다. 채울 수 없는 행이면 새 표본(`sheet`)을 만드세요.")
     elif hidden is not None and found is not None:
         lines.append("기준 통과" if hidden <= MAX_HIDDEN_VITAL and found >= MIN_FOUND else "기준 미달")
     for head, rows in (("접힌 중요 기사", s.hidden_vital), ("놓친 무관 기사", s.missed)):
@@ -78,10 +83,12 @@ def main() -> int:
             return 0
         if args.command == "score":
             try:
-                got = news_labels.score(args.sheet, store, companies, start, lambda c: news_labels_of_stock(c, TASK_VERSION))
+                model = Settings.from_env().model
+                got = news_labels.score(args.sheet, store, companies, lambda c: news_labels_of_stock(c, TASK_VERSION, model))
             except (OSError, ValueError) as e:
                 print(e)
                 return 1
+            print(f"모델 {model} · 작업 버전 {TASK_VERSION}")
             print(_score_text(got))
             return 0
     result = news_labels.LabelResult()

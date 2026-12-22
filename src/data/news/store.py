@@ -95,16 +95,18 @@ def read_stock(code: str, start: datetime) -> tuple:
         conn.close()
 
 
-def read_labels(code: str, version: int) -> dict:
-    """{title id: label} of one stock by the local LLM (llm/news_labels.py), read-only; {} without any,
-    and for a news.db from before the labels."""
+def read_labels(code: str, version: int, model: str) -> dict:
+    """{title id: label} of one stock by the local LLM `model` (llm/news_labels.py), read-only; {} without
+    any, and for a news.db from before the labels. Another model's labels, left while a new one is still
+    reading the titles, are none (code review/codex.md 2026-12-22 R13)."""
     if not os.path.exists(paths.NEWS_DB_FILE):
         return {}
     conn = sqlite3.connect(Path(paths.NEWS_DB_FILE).as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'title_label'").fetchone():
             return {}
-        return dict(conn.execute("SELECT id, label FROM title_label WHERE code = ? AND version = ?", (code, version)))
+        return dict(conn.execute("SELECT id, label FROM title_label WHERE code = ? AND version = ? AND model = ?",
+                                 (code, version, model)))
     finally:
         conn.close()
 
@@ -202,6 +204,11 @@ class NewsStore:
         """The stock's titles received from `start` on, oldest first."""
         return _titles(self.conn, code, start)
 
+    def titles_by_id(self, code: str, ids) -> dict:
+        """{id: Title} of those of the stock's titles still kept, however old."""
+        ids = set(ids)
+        return {t.id: t for t in _titles(self.conn, code, datetime.min.replace(tzinfo=UTC)) if t.id in ids}
+
     def codes(self) -> list:
         """The stocks with titles."""
         return [r[0] for r in self.conn.execute("SELECT DISTINCT code FROM stock_title ORDER BY code")]
@@ -211,11 +218,18 @@ class NewsStore:
         return {tuple(r) for r in self.conn.execute("SELECT source, id FROM title_label WHERE code = ? AND version = ? "
                                                     "AND model = ?", (code, version, model))}
 
-    def save_labels(self, rows, version: int, model: str) -> None:
-        """`rows`: (code, source, id, label). A newer version or another model writes over the old one."""
+    def save_labels(self, rows, version: int, model: str) -> set:
+        """`rows`: (code, source, id, title, label), `title` being the wording that was labelled. A newer
+        version or another model writes over the old one. The (code, source, id) saved: a title reworded or
+        forgotten while the model was reading it is left out (code review/codex.md 2026-12-22 R12)."""
+        saved = set()
         with self.conn:
-            self.conn.executemany("INSERT OR REPLACE INTO title_label(code, source, id, label, version, model) "
-                                  "VALUES (?, ?, ?, ?, ?, ?)", [(*r, version, model) for r in rows])
+            for code, source, id_, title, label in rows:
+                if self.conn.execute("INSERT OR REPLACE INTO title_label(code, source, id, label, version, model) "
+                                     "SELECT ?, source, id, ?, ?, ? FROM title WHERE source = ? AND id = ? AND title = ?",
+                                     (code, label, version, model, source, id_, title)).rowcount:
+                    saved.add((code, source, id_))
+        return saved
 
     def purge(self, before: datetime) -> int:
         """Forgets everything received (spans: ended) before `before`; how many titles went."""
