@@ -1,5 +1,6 @@
 // The Python server's API (src/server/app.py). Every call sends the session cookie;
 // a 401 means "log in again".
+import type { StockNews } from "./chart/news";
 
 export class LoginRequired extends Error {}
 
@@ -201,6 +202,9 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticker }),
     }),
+  /** The MA chart's 뉴스 tab (docs/ui.md 8.230). */
+  news: (ticker: string, name: string, everything: boolean) =>
+    call<StockNews>(`/api/news?ticker=${encodeURIComponent(ticker)}&name=${encodeURIComponent(name)}&everything=${everything}`),
   /** The nightly news-title collection on or off (docs/ui.md 8.228); the answer is the "news" notice. */
   setNewsCollect: (on: boolean) => send<Notice>("/api/news/collect", { on }),
   /** The market toggles: the server saves them and loads a market switched on (docs/ui.md 2.1). */

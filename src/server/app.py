@@ -45,7 +45,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from server import output_logs, routes_assets, routes_history, routes_strategy, routes_universe
+from server import output_logs, routes_assets, routes_history, routes_news, routes_strategy, routes_universe
 from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
 from server.dart_state import DartState
@@ -109,10 +109,6 @@ class _Ticker(BaseModel):
 
 class _Markets(BaseModel):
     markets: list[str]
-
-
-class _Switch(BaseModel):
-    on: bool
 
 
 class Hub:
@@ -590,15 +586,6 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
         background(state.apply_markets)
         return {"markets": list(markets)}
 
-    @app.post("/api/news/collect")
-    async def news_collect(request: Request, body: _Switch):
-        """The nightly news-title collection on or off (the 계정 menu); the "news" notice."""
-        require_session(request)
-        if not await asyncio.to_thread(news.set_enabled, body.on):
-            raise HTTPException(status_code=500, detail="app_settings.json could not be saved")
-        await announce()
-        return JSONResponse(to_jsonable(await asyncio.to_thread(news.notice)))
-
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
         await socket.accept()
@@ -635,6 +622,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
                 strategy=strategy, weekly=weekly)
     routes_assets.register(app, deps)
     routes_history.register(app, deps)
+    routes_news.register(app, deps, news)
     routes_strategy.register(app, deps)
     routes_universe.register(app, deps, signals, hub.broadcast)
 

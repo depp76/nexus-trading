@@ -12,6 +12,7 @@ import ErrorBoundary from "./ui/ErrorBoundary";
 import { REFRESH_DOT, refreshState, refreshText } from "./ui/refresh";
 import { dartLine } from "./ui/dart";
 import AccountMenu from "./ui/AccountMenu";
+import type { ChartPage } from "./chart/pages";
 import { nextStatus, statusOf, type Highlights } from "./universe/status";
 import "./ui/ui.css";
 // The chart (ECharts) is loaded the first time a chart opens, not with the table.
@@ -120,6 +121,8 @@ export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [data, setData] = useState<Universe | null>(null);
   const [chartRow, setChartRow] = useState<Row | null>(null);
+  const [chartPage, setChartPage] = useState<ChartPage>("chart");      // the page the chart window opens on
+  const openChart = useCallback((row: Row, page: ChartPage = "chart") => { setChartPage(page); setChartRow(row); }, []);
   const [pinnedSignal, setPinnedSignal] = useState("");     // the Universe's pinned 전략 신호 variant
   const [tab, setTab] = useState<TabKey>("dashboard");
   // The tabs opened so far: each stays mounted, hidden while another is shown, so going back
@@ -265,7 +268,7 @@ export default function App() {
   const openIndexChart = (ticker: string): boolean => {
     const row = data?.rows.find((r) => r.is_index && r.ticker === ticker);
     if (!row) return false;
-    setChartRow(row);
+    openChart(row);
     return true;
   };
 
@@ -355,7 +358,7 @@ export default function App() {
       )}
       {opened.has("history") && (
         <TabPage on={tab === "history"} label="Trading History">
-          <HistoryPage notices={notices} onLoginRequired={signOut} onOpenChart={setChartRow} stockFilter={stockFilter}
+          <HistoryPage notices={notices} onLoginRequired={signOut} onOpenChart={openChart} stockFilter={stockFilter}
                        onClearFilter={() => setStockFilter("")} />
         </TabPage>
       )}
@@ -378,7 +381,7 @@ export default function App() {
               // The load's failure and retry are the page's alert line (docs/ui.md 8.200), not the footer's.
               errors={[loadError && `서버 연결 끊김 (${loadError})`, statusError, marketsError]
                 .filter(Boolean)}
-              highlights={highlights} onCycleStatus={cycleStatus} onOpenChart={setChartRow} notices={notices}
+              highlights={highlights} onCycleStatus={cycleStatus} onOpenChart={openChart} notices={notices}
               onPinnedSignal={setPinnedSignal}
               onLoginRequired={signOut} />
           </ErrorBoundary>
@@ -387,7 +390,7 @@ export default function App() {
       {chartRow && (
         <ErrorBoundary label="이평 차트" onClose={() => setChartRow(null)}>
           <Suspense fallback={null}>
-            <MaChart row={chartRow} onClose={() => setChartRow(null)} onLoginRequired={signOut}
+            <MaChart row={chartRow} firstPage={chartPage} onClose={() => setChartRow(null)} onLoginRequired={signOut}
                      notices={notices} signalVariant={pinnedSignal} />
           </Suspense>
         </ErrorBoundary>

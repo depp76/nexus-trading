@@ -58,7 +58,7 @@ from data.collectors.kis import (
 )
 from data.flows import fetch_investor_trend
 
-from data.listing import _get_listing_with_norm, kr_fund_codes, kr_markets_of
+from data.listing import _get_listing_with_norm, kr_fund_codes, kr_markets_of, kr_stock_names
 
 from data.market_pulse import attach_market_pulse
 # The web server's retry after a time without the network (services.network).
@@ -104,6 +104,11 @@ def ensure_dart_schema(*args, **kwargs):
 def run_news_sync(*args, **kwargs):
     from data.news.sync import run_sync
     return run_sync(*args, **kwargs)
+
+
+def news_of_stock(*args, **kwargs):
+    from data.news.store import read_stock
+    return read_stock(*args, **kwargs)
 
 
 def news_last_run():

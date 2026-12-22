@@ -15,6 +15,7 @@ import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import paths
 from data.news.kis_titles import KST, Progress, Title
@@ -65,6 +66,30 @@ def _span(row) -> Span:
     return Span(row["code"], kst(row["start_at"]), kst(row["end_at"]),
                 Progress(kst(row["cursor"]), row["status"], row["calls"], row["dropped"], json.loads(row["gaps"]),
                          row["error"]))
+
+
+def _titles(conn, code: str, start: datetime) -> list:
+    rows = conn.execute("SELECT t.* FROM stock_title s JOIN title t ON t.source = s.source AND t.id = s.id "
+                        "WHERE s.code = ? AND t.received_at >= ? ORDER BY t.received_at, t.source, t.id",
+                        (code, utc(start)))
+    return [Title(r["source"], r["id"], kst(r["published_at"]), r["outlet"], r["title"],
+                  tuple(json.loads(r["codes"]))) for r in rows]
+
+
+def read_stock(code: str, start: datetime) -> tuple:
+    """(titles received from `start` on, spans ending after it) of one stock, for a screen: news.db is
+    opened read-only and never made. Raises sqlite3.Error when it cannot be read."""
+    if not os.path.exists(paths.NEWS_DB_FILE):
+        return [], []
+    conn = sqlite3.connect(Path(paths.NEWS_DB_FILE).as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")                     # both reads see one state: a collection may be under way
+        spans = [_span(r) for r in conn.execute("SELECT * FROM span WHERE code = ? AND end_at >= ? ORDER BY end_at",
+                                                (code, utc(start)))]
+        return _titles(conn, code, start), spans
+    finally:
+        conn.close()
 
 
 class NewsStore:
@@ -157,11 +182,7 @@ class NewsStore:
 
     def titles(self, code: str, start: datetime) -> list:
         """The stock's titles received from `start` on, oldest first."""
-        rows = self.conn.execute("SELECT t.* FROM stock_title s JOIN title t ON t.source = s.source AND t.id = s.id "
-                                 "WHERE s.code = ? AND t.received_at >= ? ORDER BY t.received_at, t.source, t.id",
-                                 (code, utc(start)))
-        return [Title(r["source"], r["id"], kst(r["published_at"]), r["outlet"], r["title"],
-                      tuple(json.loads(r["codes"]))) for r in rows]
+        return _titles(self.conn, code, start)
 
     def purge(self, before: datetime) -> int:
         """Forgets everything received (spans: ended) before `before`; how many titles went."""
