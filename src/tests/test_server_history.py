@@ -321,7 +321,8 @@ class TestKisFlow(unittest.TestCase):
         self.assertEqual(len(trade_db.load_all_trades()), 4)
         self.assertIn("KIS 자동 반영: 체결 1건", state.message)
         self.assertEqual(app_settings.get(app_settings.KEY_DEPOSIT), "1,000,000")
-        self.assertEqual(self.assets.run_cash_check.call_args.args[0], None)     # unattended: Total Asset reads them
+        # The deposit just read goes along, after an import and after nothing new (docs/ui.md 8.226).
+        self.assertEqual([c.args[0]["deposit"] for c in self.assets.run_cash_check.call_args_list], [1_000_000.0] * 2)
         self.assertTrue(self.assets.run_cash_check.call_args.args[2])
         # A manual KIS 조회 counts as the latest run.
         with patch("services.account.fetch_kis_account", return_value=_kis()) as fetch:

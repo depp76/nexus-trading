@@ -344,8 +344,9 @@ def markets_of(tickers: set) -> dict:
 def fetch_kis_cash(tickers=(), start: str = "", balances: dict | None = None, auto: bool = False,
                    should_stop=None) -> tuple[dict, str] | None:
     """The cash check after a KIS 조회 (docs/ui.md 8.39, 8.42, 8.43): the stock
-    account's deposit and the CMA balance (or `balances`, the {"deposit", "cma",
-    "cma_error"} fetch_kis_account has just read), the account's rights
+    account's deposit and the CMA balance (or what `balances` holds of them, as
+    fetch_kis_account has just read them: {"deposit"} alone leaves the CMA to be read
+    here, docs/ui.md 8.226), the account's rights
     (period-rights) and the dividend schedule of `tickers` (record dates from
     `start` minus half a year, so a dividend paid after `start` is covered).
     `auto` is echoed back: the unattended sync's check.
@@ -361,12 +362,13 @@ def fetch_kis_cash(tickers=(), start: str = "", balances: dict | None = None, au
               "auto": auto}
     if balances is not None:
         result.update({k: balances[k] for k in ("deposit", "cma", "cma_error") if k in balances})
-    else:
+    if "deposit" not in result:
         try:
             result["deposit"] = float(fetch_account_balance()["deposit"])
         except Exception as e:
             # boundary: the caller always gets an answer; the error text is shown to the user.
             return {"auto": auto}, _kis_failed("KIS deposit fetch failed", e)
+    if balances is None or "cma" not in balances:
         try:
             result["cma"] = float(fetch_cma_balance())
         except Exception as e:

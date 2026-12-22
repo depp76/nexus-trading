@@ -53,6 +53,13 @@ class TestKisPace(unittest.TestCase):
         self.assertEqual(get.call_count, 2)
         self.assertEqual(r.json(), _OK)
 
+    def test_the_account_ledgers_limit_is_sent_again_too(self):
+        # docs/ui.md 8.226: inquire-balance answers EGW00215, not EGW00201.
+        limit = _reply(dict(_LIMIT, msg_cd="EGW00215"), 500)
+        with patch.object(kis._KIS_SESSION, "get", side_effect=[limit, _reply(_OK)]) as get:
+            self.assertEqual(kis._kis_get("/p", "TR", {}, 1).json(), _OK)
+        self.assertEqual(get.call_count, 2)
+
     def test_the_retries_end(self):
         with patch.object(kis._KIS_SESSION, "get", side_effect=[_reply(_LIMIT, 500) for _ in range(5)]) as get:
             r = kis._kis_get("/p", "TR", {}, 1)

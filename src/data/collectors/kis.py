@@ -273,8 +273,9 @@ def _issue_kis_token(now: float, appkey: str, appsecret: str):
 # EGW00123 expired). Seen when another process reissued the token or the
 # server expired it before our cached "expires" (review_agy M4).
 _KIS_TOKEN_REJECTED_CODES = frozenset({"EGW00121", "EGW00123"})
-# "초당 거래건수를 초과하였습니다" (docs/ui.md 8.101).
-_KIS_RATE_LIMITED_CODE = "EGW00201"
+# The per-second limits: EGW00201 counts the app key's calls (docs/ui.md 8.101),
+# EGW00215 ("원장에서 허용 가능한 초당 거래건수를 초과") the account ledger's (8.226).
+_KIS_RATE_LIMITED_CODES = frozenset({"EGW00201", "EGW00215"})
 
 # One pace for every KIS REST call of the process (docs/ui.md 8.101). KIS
 # counts the calls per app key per second (about 20 on a real account), but
@@ -282,7 +283,7 @@ _KIS_RATE_LIMITED_CODE = "EGW00201"
 # five workers (two calls a stock in NXT hours), History's KIS 조회 and Total
 # Asset's cash check with a dividend call per stock back to back -- and the
 # bursts drew EGW00201. Calls are spaced _KIS_MIN_INTERVAL apart across all
-# threads (10 a second, half the limit), and a call refused with EGW00201 is
+# threads (10 a second, half the limit), and a call refused with EGW00201 (or EGW00215) is
 # sent again after each of _KIS_RATE_RETRY_WAITS.
 _KIS_MIN_INTERVAL = 0.1
 _KIS_RATE_RETRY_WAITS = (0.5, 1.0)
@@ -349,12 +350,12 @@ def _token_rejected(r) -> bool:
 
 
 def _rate_limited(r) -> bool:
-    """True when reply `r` is KIS's per-second limit (EGW00201)."""
+    """True when reply `r` is over one of KIS's per-second limits (_KIS_RATE_LIMITED_CODES)."""
     try:
         d = r.json()
     except ValueError:
         return False
-    return isinstance(d, dict) and str(d.get("msg_cd", "")).strip() == _KIS_RATE_LIMITED_CODE
+    return isinstance(d, dict) and str(d.get("msg_cd", "")).strip() in _KIS_RATE_LIMITED_CODES
 
 
 def _drop_kis_token(token: str) -> None:
@@ -381,7 +382,7 @@ def _kis_get(path: str, tr_id: str, params: dict, timeout: float, tr_cont: str =
     """GET a KIS REST endpoint with fresh headers, paced with every other KIS
     call (`_kis_pace`). A reply refusing the token (HTTP 401 / EGW00121 /
     EGW00123) drops the cached token and retries once with a new one; one
-    over the per-second limit (EGW00201) is sent again after each of
+    over a per-second limit (EGW00201 / EGW00215) is sent again after each of
     _KIS_RATE_RETRY_WAITS (docs/ui.md 8.101). Returns the response unchecked
     (callers raise_for_status).
 

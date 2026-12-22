@@ -3944,3 +3944,11 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - **계산**: 서버 `GET /api/universe/weekly-strength` → `services/weekly_movers.py` `weekly_strength`(주간 등락 창의 답과 5분 캐시를 같이 씀), MA60 조건 · 태그는 화면 `web/src/universe/strength.ts`. 켜 둔 시장 · 종목 구성이 바뀌거나 시각이 다음 시로 넘어가면 다시 묻고, 실패하면 1분 뒤 다시(필터를 켰을 때만 바닥줄에 표시).
 - `주간 등락` 버튼 툴팁의 '상위 · 하위 20종목'을 30으로 고침(8.207에서 빠진 곳).
 - 테스트: `tests/test_weekly_movers.py` `TestStrength` · 경로, `web/src/universe/strength.test.ts`.
+
+### 8.226 자동 입출금 확인: 예수금을 두 번 묻지 않음 · 계좌 원장 한도도 다시 보냄 (2026-12-22, 사용자 지시)
+
+- **증상**: `KIS deposit fetch failed: KIS 500 inquire-balance: EGW00215 원장에서 허용 가능한 초당 거래건수를 초과하였습니다.` 서버 로그에 12-21 네 번, 12-22 두 번. 그 회차의 입출금 확인(CMA 이자 기록, 배당 · 입출금 제안)이 빠졌다. 예수금 · 체결 반영은 정상.
+- **원인**: 30분마다의 자동 반영은 잔고 → 체결을 읽은 뒤 확인에 `None`을 넘겨, 확인이 같은 잔고를 1초 안에 다시 물었다(자동 반영은 CMA를 읽지 않으므로 둘 다 다시 읽게 되어 있었음). 두 번째 잔고 조회가 계좌 원장의 초당 한도에 걸렸고, 재시도는 앱 키 한도(EGW00201, 8.101)만 했다.
+- **수정**: 자동 반영이 읽은 값을 넘기고, `run_cash_check`는 없는 것(읽지 않았거나 실패했거나 NaN)만 읽는다. 수동 조회에서 CMA만 실패했을 때도 CMA만 다시 읽는다. EGW00215도 0.5초, 1초 뒤 두 번까지 다시 보낸다(`_KIS_RATE_LIMITED_CODES`).
+- KIS가 원장 한도를 초당 몇 건으로 세는지는 확인하지 못했다. 그래도 나면 계좌 조회끼리의 간격을 따로 둔다.
+- 테스트: `test_server_assets.py`, `test_server_history.py`, `test_kis_rate.py`.
