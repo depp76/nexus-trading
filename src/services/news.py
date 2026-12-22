@@ -150,9 +150,13 @@ _PUBLICITY = re.compile(r"(?<!지수)(?<!지수 )(?<!주식)(?<!주식 )(?<!코�
                         r"|(?<![가-힣])기부(?!채납)|기부금|억\s*원?\s*기부|(?<![가-힣])(성금|후원|연탄)|봉사|나눔|사회\s*공헌|헌혈"
                         r"|이웃\s*돕기|(취약|소외)\s*(계층|이웃)|장학(금|생|재단|사업)|김장\s*(김치|나눔|봉사|담그)|캠페인|공모전|경품")
 # Results as headlines shorten them.
-_RESULTS = re.compile(r"영업익|순익|순손실|영업손실")
+_RESULTS = re.compile(r"영업익|순익|순손실|영업손실|수익성")
+# A stock index taking a stock in or out moves its funds; the model reads it as market talk.
+_INDEX = re.compile(r"편입|편출|MSCI|정기\s*변경|리밸런싱", re.IGNORECASE)
+# Event words a consumer product's launch or a gift of goods has too.
+_WEAK_EVENT = re.compile(r"출시|개발|공급(?!\s*(계약|부족|과잉|망))|상장(?!\s*(폐지|심사|예비|철회))")
 # Trouble around a gift or a sponsorship is news.
-_TROUBLE = re.compile(r"의혹|논란|검찰|경찰|고발|횡령|배임|뇌물|청탁|위반|노조|불매")
+_TROUBLE = re.compile(r"의혹|논란|검찰|경찰|고발|횡령|배임|뇌물|청탁|위반|노조|불매|참사|사망")
 
 # Fixed columns on prices and several stocks, and the notices papers print as lists.
 _COLUMN = re.compile(r"\[\s*(증시\s*키워드|업앤다운|(전날\s*)?애프터마켓|클릭\s*e종목|종목\s*NOW|이런국장\s*저런주식|바이오\s*맥짚기"
@@ -230,9 +234,19 @@ def names_event(title: str) -> bool:
     return bool(_EVENT_WORD.search(text) or _RESULTS.search(text) or _TROUBLE.search(text))
 
 
+def _label_guard(title: str, company: Company) -> str:
+    """What `title` lets the local LLM's label do: "strong" = nothing (it names an event), "weak" = fold it as
+    publicity only (its event word may be a card's 출시), "" = anything. The company's own name is no event
+    (IPARK현대산업개발)."""
+    text = unicodedata.normalize("NFKC", title).replace(company.name, " ")
+    if _INDEX.search(text) or names_event(_WEAK_EVENT.sub(" ", text)):
+        return "strong"
+    return "weak" if names_event(text) else ""
+
+
 def is_open(title, company: Company) -> bool:
     """True for a title the rules neither drop, fold nor protect: the local LLM is asked about these."""
-    return not (is_disclosure(title) or names_event(title.title) or drop_reason(title, company)
+    return not (is_disclosure(title) or _label_guard(title.title, company) == "strong" or drop_reason(title, company)
                 or fold_reason(title, company))
 
 
@@ -265,8 +279,11 @@ def fold_group(group: Group, company: Company, labels: dict | None = None) -> st
         return ""
 
     def reason(t) -> str:
-        why = fold_reason(t, company)
-        return why or ("" if names_event(t.title) else LABEL_FOLDS.get((labels or {}).get(t.id, ""), ""))
+        why, label = fold_reason(t, company), (labels or {}).get(t.id, "")
+        if why or not label:
+            return why
+        guard = _label_guard(t.title, company)
+        return "" if guard == "strong" or guard == "weak" and label != "N" else LABEL_FOLDS.get(label, "")
     reasons = [reason(t) for t in group.titles]
     return Counter(reasons).most_common(1)[0][0] if all(reasons) else ""
 

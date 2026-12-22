@@ -74,7 +74,7 @@ def test_only_open_titles_are_asked_and_each_once():
 def test_an_unusable_answer_is_halved_and_a_single_title_given_up():
     save([T(f"안랩 이야기 {'가나다라마'[i]}", i) for i in range(5)])
     got = nl.run([AHN], START, client=Model({"이야기": "N"}, break_on="이야기 다"))
-    assert got.status == "done" and sorted(read_labels("053800", 1).values()) == ["?", "N", "N", "N", "N"]
+    assert got.status == "done" and sorted(read_labels("053800", task.TASK_VERSION).values()) == ["?", "N", "N", "N", "N"]
 
 
 def test_an_answer_must_label_every_row_once():
@@ -94,24 +94,24 @@ def test_a_dead_model_and_the_end_of_the_night_keep_what_was_labelled(monkeypatc
         def chat(self, messages, schema):
             raise LlmUnavailable("no answer")
     got = nl.run([AHN], START, client=Dead())
-    assert (got.status, got.labelled, got.waiting) == ("unavailable", 0, 2) and len(read_labels("053800", 1)) == 1
+    assert (got.status, got.labelled, got.waiting) == ("unavailable", 0, 2) and len(read_labels("053800", task.TASK_VERSION)) == 1
 
 
 def test_a_changed_or_forgotten_title_loses_its_label():
     save([T("안랩의 하루"), T("안랩의 이틀", 1)])
     nl.run([AHN], START, client=Model())
     save([T("안랩의 하루, 다시")])
-    assert list(read_labels("053800", 1)) == [T("안랩의 이틀", 1).id]
+    assert list(read_labels("053800", task.TASK_VERSION)) == [T("안랩의 이틀", 1).id]
     with NewsStore() as store:
         store.purge(MARK)
-    assert read_labels("053800", 1) == {}
+    assert read_labels("053800", task.TASK_VERSION) == {}
 
 
 def test_reading_labels_makes_nothing_and_takes_an_older_database():
-    assert read_labels("053800", 1) == {} and not os.path.exists(paths.NEWS_DB_FILE)
+    assert read_labels("053800", task.TASK_VERSION) == {} and not os.path.exists(paths.NEWS_DB_FILE)
     with NewsStore() as store:
         store.conn.execute("DROP TABLE title_label")
-    assert read_labels("053800", 1) == {}
+    assert read_labels("053800", task.TASK_VERSION) == {}
 
 
 # ---- what a label may do ----------------------------------------------------------------------
@@ -125,6 +125,25 @@ def test_a_label_folds_but_never_an_event_nor_a_story_with_one():
     assert news.fold_group(news.Group([award, order], False), AHN, labels) == ""
     assert [news.fold_group(news.Group([award], False), AHN, {award.id: k}) for k in "EOIB?"] == ["", "타사", "IR", "의견", ""]
     assert news.fold_group(news.Group([award], True), AHN, labels) == ""
+
+
+@pytest.mark.parametrize("title, folds", [
+    ("안랩, 새 보안 앱 출시", "N"),                     # a launch may be publicity, but no market talk
+    ("안랩, 경주시에 현수막 200장 공급", "N"),
+    ("안랩, 50억 공급계약 체결", ""),
+    ("안랩, 상장폐지 심사", ""),
+    ("안랩, 코스닥150 편입", ""), ("MSCI 정기 리뷰, 안랩 비중 확대", ""),
+    ("안랩 3Q 수익성 개선", ""), ("안랩 참사 대책위 출범", ""),
+    ("안랩의 하루", "NOIB")])
+def test_what_a_label_may_fold(title, folds):
+    t = T(title)
+    got = "".join(k for k in "ENOIB?" if news.fold_group(news.Group([t], False), AHN, {t.id: k}))
+    assert got == folds and news.is_open(t, AHN) == bool(folds)
+
+
+def test_the_company_s_own_name_is_no_event():
+    ipark, t = news.Company("294870", "IPARK현대산업개발"), T("IPARK현대산업개발, 브랜드 새 단장", code="294870")
+    assert news.fold_group(news.Group([t], False), ipark, {t.id: "B"}) == "의견"
 
 
 def test_the_page_uses_the_labels_only_when_switched_on(monkeypatch):
@@ -243,7 +262,7 @@ def test_a_marked_sheet_is_scored(tmp_path):
             r[0] = marks[r[5]]
         with open(path, "w", encoding="cp949", newline="") as f:                 # as Excel saves it
             csv.writer(f).writerows(rows)
-        s = nl.score(path, store, [AHN], START, lambda c: read_labels(c, 1))
+        s = nl.score(path, store, [AHN], START, lambda c: read_labels(c, task.TASK_VERSION))
         assert (s.rows, s.vital, s.useless, s.folded_useless, s.unlabelled) == (4, 2, 2, 1, 0)
         assert s.hidden_vital == ["안랩: 안랩 신사업 윤곽 (의견)"] and s.missed == ["안랩: 안랩의 하루"]
         assert nl.score(path, store, [AHN], START, lambda c: {}).unlabelled == 3
