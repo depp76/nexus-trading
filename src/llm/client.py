@@ -278,6 +278,8 @@ class OllamaClient:
             except (requests.ConnectionError, requests.Timeout) as e:
                 last = e
                 continue
+            except requests.RequestException as e:          # an answer cut off half-way, say
+                raise LlmUnavailable(f"no usable answer from {self.settings.url}: {type(e).__name__}: {e}") from None
             if resp.status_code != 200:
                 raise LlmUnavailable(f"Ollama answered {resp.status_code}: {resp.text[:300]}")
             return _json_object(resp, path)
@@ -286,7 +288,7 @@ class OllamaClient:
     def _get(self, path: str) -> dict:
         try:
             resp = self.session.get(self.settings.url + path, timeout=10, allow_redirects=False)
-        except (requests.ConnectionError, requests.Timeout) as e:
+        except requests.RequestException as e:
             raise LlmUnavailable(f"no answer from {self.settings.url}: {e}") from None
         if resp.status_code != 200:
             raise LlmUnavailable(f"Ollama answered {resp.status_code} to {path}")

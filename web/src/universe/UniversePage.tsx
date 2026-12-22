@@ -108,6 +108,8 @@ export default function UniversePage(props: {
   const [addOpen, setAddOpen] = useState(false);
   const [addMarket, setAddMarket] = useState("KOSPI");
   const [menu, setMenu] = useState<Menu | null>(null);
+  // One function for the page's life: a new one makes the table refresh every identity cell (code review/gemini.md 2026-12-22).
+  const openMenu = useCallback((row: Row, x: number, y: number) => setMenu({ row, x, y }), []);
   const [reportRow, setReportRow] = useState<Row | null>(null);
   const [atrRow, setAtrRow] = useState<Row | null>(null);
   const [removeRow, setRemoveRow] = useState<Row | null>(null);
@@ -339,7 +341,7 @@ export default function UniversePage(props: {
         <UniverseTable rows={shownRows} atrPeriod={atrPeriod} quickFilter={search} onOpenChart={props.onOpenChart}
           onShownStocks={setGridStocks}
           strong={strong} highlights={highlights} onCycleStatus={props.onCycleStatus}
-          onContextMenu={(row, x, y) => setMenu({ row, x, y })}
+          onContextMenu={openMenu}
           onOpenAtr={setAtrRow}
           orderKey={pinnedRun ? `${pinnedRun.variant} ${pinnedRun.as_of}` : ""}
           onUserSorted={() => { if (pinned) { setPinned(null); setMessage("전략 신호 순서 해제 (열 정렬)."); } }} />

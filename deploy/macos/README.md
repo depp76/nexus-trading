@@ -146,7 +146,7 @@ ls -lt ~/source-code/nexus/data/archive | head                     # 자동 백�
 
 - `state = running`과 `pid`가 보이면 정상입니다. `last exit code`가 0이 아니고 `runs`가 계속 늘면
   시작하자마자 죽는 것이니 `server.stderr.log`를 봅니다.
-- `server.stdout.log` / `server.stderr.log`는 5 MB를 넘으면 서버가 마지막 5 MB를 `.1` 파일로 남기고 비웁니다
+- `server.stdout.log` / `server.stderr.log` / `llm.log`는 5 MB를 넘으면 서버가 마지막 5 MB를 `.1` 파일로 남기고 비웁니다
   (시작할 때와 1분마다). 따로 비울 필요가 없습니다.
 
 ## 5. 업데이트

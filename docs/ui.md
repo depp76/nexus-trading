@@ -3995,3 +3995,14 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - **갱신**: 밤 수집이 끝나면("news" 알림) 열려 있는 탭도 다시 읽는다. 낮에는 바뀌지 않는다(다음 01:00).
 - 코드: `GET /api/news`(`server/routes_news.py`), `services/news_view.py`, `data/news/store.py` `read_stock`(읽기 전용), `web/src/chart/StockNews.tsx` · `news.ts` · `pages.ts`.
 - 테스트: `test_news_view.py`, `web/src/chart/news.test.ts`.
+
+### 8.231 코드 리뷰의 작은 수정 묶음 (2026-12-22, code review/codex.md · gemini.md)
+
+- **권리 조회**(R03): `fetch_kis_period_rights`가 다음 페이지까지 읽는다. 끝까지 읽지 못하면(커서 없음 · 같은 커서 · 20페이지 초과) 실패로 넘겨, 자동 입출금 확인이 주식 계좌의 이자를 저절로 기록하지 않는다. 이어 받기는 실제 응답으로 확인하지 못했다(아직 한 페이지를 넘은 적이 없음).
+- **수수료 · 세금**(R02): 읽을 수 없는 값(빈 수수료, 숫자가 아닌 값, NaN)은 0원이 아니라 `정산 전`으로 보고 체결을 보류한다. 빈 세금은 0이다.
+- **주문번호 없는 체결**(R01): 하나라도 있으면 그 조회의 체결을 반영하지 않고 오류로 알린다. 두 건이 한 주문으로 합쳐져 하나가 사라지던 경우다.
+- **잔고 대조**(R06): `/api/cash-check/run`의 화면 제한 시간을 30초에서 180초로.
+- **서버**: `GET /api/history/weekly`의 현재가 반영을 작업 스레드에서 한다(IMP-01). 뉴스 상태 조회가 그사이 끝난 수집 결과를 옛것으로 덮지 않는다(IMP-02).
+- **그 밖**: DART 잠금 갱신이 실패하면 다음 호출에서 바로 다시 한다(IMP-04). 중간에 끊긴 Ollama 응답도 `LlmUnavailable`(IMP-06). `llm.log`도 5 MB 제한(8.229와 같은 방식, IMP-12).
+- **Trading Universe**(IMP-09): 검색어 한 글자나 알림마다 종목 칸 전체에 하던 새로 고침(`refreshCells`)을, 상태나 주간 강세가 바뀔 때만 한다. 화면 요소는 전에도 유지됐으므로 보이는 차이는 없다.
+- 테스트: `test_review_2026_12_22.py`, `web/src/api.test.ts`.

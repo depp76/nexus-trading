@@ -30,7 +30,7 @@ class NewsState:
         if enabled is None:
             enabled = app_settings.get(app_settings.KEY_NEWS_COLLECT, DEFAULT_ON) is True
         self.enabled = enabled
-        self._lock = threading.Lock()                   # enabled, _run_cancel
+        self._lock = threading.Lock()                   # enabled, _run_cancel, and _last / _read / _reads together
         self._run_cancel = threading.Event()            # the run under way's: the switch or the shutdown
         self._rows = rows or (lambda: None)
         self._run = run or svc.run_once
@@ -46,6 +46,7 @@ class NewsState:
         self._idle.set()
         self._last: dict | None = None
         self._read = False               # _last is what news.db says
+        self._reads = 0                  # +1 when a run starts or ends: a read begun before it is out of date
         self._not_before: _dt.datetime | None = None    # after a try that left no run in news.db
         self._error = ""                 # that try's
 
@@ -77,7 +78,7 @@ class NewsState:
         self._idle.clear()
         try:
             if not self._read:
-                self._last, self._read = self._read_last(), True
+                self._set_last(self._read_last(), True)
             if not svc.is_due(now, self._last):
                 return
             rows = self._rows()
@@ -87,7 +88,8 @@ class NewsState:
                 if not self.enabled or self._cancel.is_set():      # turned off since the check above
                     return
                 cancel = self._run_cancel = threading.Event()
-            self._read, self._error = False, ""
+            self._error = ""
+            self._set_last(self._last, False)
             result = self._run(rows, cancel)
             logger.info("News titles: %s, %d stocks, %d calls, %d new, %d waiting%s", result.status, result.stocks,
                         result.calls, result.new, result.waiting, f" ({result.error})" if result.error else "")
@@ -95,11 +97,11 @@ class NewsState:
                 self._hold(_dt.datetime.combine(now.date(), svc.END), result.status)
             elif result.status == "skipped":
                 self._hold(now + _dt.timedelta(seconds=svc.RETRY_S), result.status)
-            self._last, self._read = self._read_last(), True
+            self._set_last(self._read_last(), True)
         except Exception as e:
             # boundary: a bug or a listing that failed is tried again later, not every minute.
             logger.exception("The news-title collection failed")
-            self._read = False
+            self._set_last(self._last, False)
             self._hold(self._clock() + _dt.timedelta(seconds=svc.RETRY_S), type(e).__name__)
         finally:
             self._idle.set()
@@ -135,6 +137,11 @@ class NewsState:
             self._labelling = False
             self._idle.set()
 
+    def _set_last(self, last: dict | None, read: bool) -> None:
+        with self._lock:
+            self._last, self._read = last, read
+            self._reads += 1
+
     def _hold(self, until: _dt.datetime, error: str) -> None:
         self._not_before, self._error = until, error
 
@@ -143,12 +150,16 @@ class NewsState:
 
     def health(self) -> dict:
         """What /api/health and the notice say: no stock is named."""
-        last, error = self._last, self._error
-        if not self._read:
+        with self._lock:
+            last, error, read, reads = self._last, self._error, self._read, self._reads
+        if not read:
             try:
                 last = self._read_last()
-                if not self.is_running():             # a run under way changes it
-                    self._last, self._read = last, True
+                with self._lock:
+                    if self._reads != reads:          # a run ended meanwhile: what it left is newer
+                        last = self._last if self._read else last
+                    elif not self.is_running():       # a run under way changes it
+                        self._last, self._read = last, True
             except (sqlite3.Error, OSError) as e:
                 last, error = None, type(e).__name__
         keys = ("mark", "status", "started_at", "ended_at", "stocks", "calls", "new_titles", "waiting")

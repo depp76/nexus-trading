@@ -135,6 +135,8 @@ describe("timeoutFor", () => {
     expect(timeoutFor("/api/universe")).toBe(DEFAULT_TIMEOUT_MS);
     expect(timeoutFor("/api/stock-report")).toBe(SLOW_TIMEOUT_MS);
     expect(timeoutFor("/api/history/kis/apply")).toBe(SLOW_TIMEOUT_MS);
+    expect(timeoutFor("/api/cash-check/run")).toBe(SLOW_TIMEOUT_MS);          // KIS, a stock at a time
+    expect(timeoutFor("/api/cash-check")).toBe(DEFAULT_TIMEOUT_MS);
     expect(timeoutFor("/api/chart?ticker=005930&market=KOSPI")).toBe(SLOW_TIMEOUT_MS);
   });
 });

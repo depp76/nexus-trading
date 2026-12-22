@@ -7,6 +7,7 @@ Replaces data/collectors/kiwoom.py. Real (live) trading environment only. The
 WebSocket tick feed (H0STCNT0) was removed on 2026-12-08 (8.102): the live
 displays take Naver's quotes, so KIS is called for the account, not every minute.
 """
+import math
 import os
 import re
 import threading
@@ -810,33 +811,48 @@ def fetch_ksd_dividends(code: str, start: str, end: str) -> list[dict]:
     return out
 
 
+_RIGHTS_MAX_PAGES = 20
+
+
 def fetch_kis_period_rights(start: str, end: str) -> list[dict]:
     """The stock account's rights (dividends among them) from KIS
     기간별계좌권리현황조회 (period-rights, CTRGA011R), raw rows.
 
     Not yet seen with data (2026-12-02: the account had held no stock over a
-    record date, KIS answers KIER2620 "no data", returned here as []). The
+    record date, KIS answers KIER2620 "no data", returned here as []). All pages, or a
+    RuntimeError: a dividend on a page not read would pass for interest in the unattended
+    cash check (code review/codex.md 2026-12-22 R03). The
     fields the KIS example names -- prdt_name, pdno, rght_type_cd,
     cash_dfrm_dt (cash payment day), last_alct_amt, tax_amt -- are read by
     portfolio.cash_flow_calc.rights_dividends; every row is logged so their meaning
     can be checked against the first real dividend."""
     cano, prdt = _get_kis_account()
-    params = {"INQR_DVSN": "03", "CUST_RNCNO25": "", "HMID": "", "CANO": cano, "ACNT_PRDT_CD": prdt,
-              "INQR_STRT_DT": _ymd(start), "INQR_END_DT": _ymd(end), "RGHT_TYPE_CD": "", "PDNO": "",
-              "PRDT_TYPE_CD": "", "CTX_AREA_NK100": "", "CTX_AREA_FK100": ""}
-    r = _kis_get("/uapi/domestic-stock/v1/trading/period-rights", "CTRGA011R", params, timeout=10)
-    r.raise_for_status()
-    d = r.json()
-    if d.get("msg_cd") == "KIER2620":                 # 조회할 자료가 없습니다
-        return []
-    if d.get("rt_cd") != "0":
-        raise RuntimeError(f"[period-rights] KIS API error: {d.get('msg1', d)}")
-    rows = d.get("output") or []
-    for row in rows:
-        logger.info("[period-rights] %s", row)
-    if r.headers.get("tr_cont") in ("F", "M"):
-        logger.info("[period-rights] more pages than the first were not read (%s..%s)", start, end)
-    return rows
+    rows: list = []
+    cursor = ("", "")
+    seen = {cursor}
+    for _page in range(_RIGHTS_MAX_PAGES):
+        params = {"INQR_DVSN": "03", "CUST_RNCNO25": "", "HMID": "", "CANO": cano, "ACNT_PRDT_CD": prdt,
+                  "INQR_STRT_DT": _ymd(start), "INQR_END_DT": _ymd(end), "RGHT_TYPE_CD": "", "PDNO": "",
+                  "PRDT_TYPE_CD": "", "CTX_AREA_NK100": cursor[1], "CTX_AREA_FK100": cursor[0]}
+        r = _kis_get("/uapi/domestic-stock/v1/trading/period-rights", "CTRGA011R", params, timeout=10,
+                     tr_cont="N" if _page else "")
+        r.raise_for_status()
+        d = r.json()
+        if d.get("msg_cd") == "KIER2620":                 # 조회할 자료가 없습니다
+            return rows
+        if d.get("rt_cd") != "0":
+            raise RuntimeError(f"[period-rights] KIS API error: {d.get('msg1', d)}")
+        page = d.get("output") or []
+        for row in page:
+            logger.info("[period-rights] %s", row)
+        rows += page
+        if r.headers.get("tr_cont") not in ("F", "M"):
+            return rows
+        cursor = (str(d.get("ctx_area_fk100") or "").strip(), str(d.get("ctx_area_nk100") or "").strip())
+        if cursor in seen:
+            raise RuntimeError("[period-rights] KIS says more pages follow but gives no new cursor")
+        seen.add(cursor)
+    raise RuntimeError(f"[period-rights] more than {_RIGHTS_MAX_PAGES} pages")
 
 
 # inquire-daily-ccld comes as two TRs: TTTC0081R for the last three months and
@@ -927,18 +943,31 @@ def parse_execution(row: dict) -> dict | None:
 _TRADE_PROFIT_MAX_PAGES = 50
 
 
+def _cost_or_none(value) -> float | None:
+    """A charged amount; None when it is missing or not a finite number."""
+    got = _to_float_or_none(value)
+    return got if got is not None and math.isfinite(got) else None
+
+
 def parse_trade_cost(row: dict) -> dict | None:
     """One inquire-period-trade-profit output1 row -> {"date", "ticker", "buy_amount",
     "sell_amount", "fee", "tax"} (the trade amounts before costs, the commission and
-    the taxes the account was charged); None for a row with no date, ticker or trade."""
+    the taxes the account was charged); None for a row with no date, ticker or trade, and for
+    one whose fee or tax cannot be read: taken as 0 it was saved as settled for good, while a
+    missing row holds the fill until the next query (code review/codex.md 2026-12-22 R02).
+    A blank tax is 0 (a buy has none)."""
     trad_dt = str(row.get("trad_dt", "")).strip()
     ticker = str(row.get("pdno", "")).strip()
     buy, sell = _to_float(row.get("buy_amt")), _to_float(row.get("sll_amt"))
     if len(trad_dt) != 8 or not ticker or (buy <= 0 and sell <= 0):
         return None
+    fee, raw_tax = _cost_or_none(row.get("fee")), row.get("tl_tax")
+    tax = 0.0 if raw_tax is None or not str(raw_tax).strip() else _cost_or_none(raw_tax)
+    if fee is None or tax is None:
+        logger.warning("[inquire-period-trade-profit] %s %s: unreadable fee or tax, not settled yet", trad_dt, ticker)
+        return None
     return {"date": f"{trad_dt[:4]}-{trad_dt[4:6]}-{trad_dt[6:]}", "ticker": ticker,
-            "buy_amount": buy, "sell_amount": sell,
-            "fee": _to_float(row.get("fee")), "tax": _to_float(row.get("tl_tax"))}
+            "buy_amount": buy, "sell_amount": sell, "fee": fee, "tax": tax}
 
 
 def fetch_kis_trade_costs(start, end=None, today=None) -> list:
@@ -994,6 +1023,10 @@ def fetch_kis_executions(start, end=None, today=None) -> list:
     if end >= recent_from:
         raw += _fetch_ccld_range("TTTC0081R", cano, prdt, max(start, recent_from), end)
     out = [e for e in (parse_execution(r) for r in raw) if e is not None]
+    if any(not e["order_no"] for e in out):
+        # Orders are told apart by day and number: two without one became a single order and the
+        # other was lost (code review/codex.md 2026-12-22 R01). Nothing is imported this time.
+        raise RuntimeError("[inquire-daily-ccld] an executed order came without its number; executions not imported")
     out.sort(key=lambda e: (e["date"], e["time"], e["order_no"]))
     return out
 

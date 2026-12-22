@@ -130,7 +130,6 @@ class SyncLock:
         now = self._clock()
         if now - self._beat_at < BEAT_EVERY:
             return
-        self._beat_at = now
         if self._read() != self._token:
             logger.warning("DART sync lock %s is no longer ours; the run stops", self.path)
             self._token = None              # nothing of ours to release any more
@@ -141,7 +140,7 @@ class SyncLock:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(token, f)
             os.replace(tmp, self.path)
-            self._token = token
+            self._token, self._beat_at = token, now         # a failed write leaves the next call due
         except OSError:
             logger.warning("Could not renew DART sync lock %s", self.path, exc_info=True)
             try:
