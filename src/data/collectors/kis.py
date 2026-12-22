@@ -155,7 +155,7 @@ def _get_kis_account():
     if len(acct) != 10 or not acct.isdigit():
         raise ValueError(
             f"{account_path} must contain 10 digits (8-digit CANO + 2-digit "
-            f"product code, e.g. 1234567801 or 12345678-01) — found {acct!r}."
+            f"product code, e.g. 1234567801 or 12345678-01) — found {len(acct)} characters."
         )
     return acct[:8], acct[8:]
 
@@ -824,8 +824,9 @@ def fetch_kis_period_rights(start: str, end: str) -> list[dict]:
     cash check (code review/codex.md 2026-12-22 R03). The
     fields the KIS example names -- prdt_name, pdno, rght_type_cd,
     cash_dfrm_dt (cash payment day), last_alct_amt, tax_amt -- are read by
-    portfolio.cash_flow_calc.rights_dividends; every row is logged so their meaning
-    can be checked against the first real dividend."""
+    portfolio.cash_flow_calc.rights_dividends. The log gets the number of rows and the names
+    of the fields that hold something, never a value: the rows are the account's (which stock,
+    how much, the tax), and the log is kept (code review/codex.md 2026-12-22 R04)."""
     cano, prdt = _get_kis_account()
     rows: list = []
     cursor = ("", "")
@@ -841,10 +842,11 @@ def fetch_kis_period_rights(start: str, end: str) -> list[dict]:
         if d.get("msg_cd") == "KIER2620":                 # 조회할 자료가 없습니다
             return rows
         if d.get("rt_cd") != "0":
-            raise RuntimeError(f"[period-rights] KIS API error: {d.get('msg1', d)}")
+            raise RuntimeError(f"[period-rights] KIS API error: {d.get('msg1') or d.get('msg_cd') or 'no message'}")
         page = d.get("output") or []
-        for row in page:
-            logger.info("[period-rights] %s", row)
+        if page:
+            logger.info("[period-rights] %d rows; fields with a value: %s", len(page),
+                        " ".join(sorted({k for row in page for k, v in row.items() if str(v or "").strip()})))
         rows += page
         if r.headers.get("tr_cont") not in ("F", "M"):
             return rows

@@ -76,7 +76,7 @@ def _run(label: str, cmd: list[str], cwd: Path = ROOT) -> str | None:
 
 def _run_checks() -> list[str]:
     return [e for e in (
-        _run("ruff", [str(RUFF), "check", "src"]),
+        _run("ruff", [str(RUFF), "check", "src", "tools"]),
         _run("pytest", [str(PY), "-m", "pytest", "src/tests", "-q", "-p", "no:cacheprovider"]),
     ) if e]
 

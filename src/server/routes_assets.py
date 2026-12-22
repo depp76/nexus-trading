@@ -24,7 +24,7 @@ import logging
 import sqlite3
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr
 
@@ -166,7 +166,7 @@ def register(app: FastAPI, deps: Deps) -> None:
         return {"ok": True}
 
     @app.put("/api/ledger/{row_id}")
-    async def update_entry(request: Request, row_id: int, body: _Edit):
+    async def update_entry(request: Request, body: _Edit, row_id: int = Path(ge=1, le=2**63 - 1)):
         deps.require_session(request)
         row = checked_entry(body)
         read = body.read.model_dump() if body.read else None

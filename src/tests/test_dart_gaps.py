@@ -58,6 +58,22 @@ class TestGaps(unittest.TestCase):
         self.db.close()
         self.dir.cleanup()
 
+    def test_the_queries_grow_with_the_companies_not_with_the_filings(self):
+        """code review/codex.md 2026-12-22 R08."""
+        def selects() -> int:
+            seen = []
+            self.db.set_trace_callback(seen.append)
+            gaps.count_gaps(self.db, ["000001", "000004"], TODAY, years=12)
+            self.db.set_trace_callback(None)
+            return sum(q.lstrip().startswith("SELECT") for q in seen)
+        before = selects()
+        for year in range(2015, 2023):
+            self.db.execute("INSERT INTO filing(rcept_no, corp_code, reprt_code, bsns_year, rcept_dt, report_nm) "
+                            "VALUES (?, 'C1', '11011', ?, '2026-03-10', '사업보고서')", (f"X{year}", year))
+            self.db.execute("INSERT INTO fin_fetch(rcept_no, status, src_rcept_no, fs_div) VALUES (?, 'ok', ?, 'CFS')",
+                            (f"X{year}", f"X{year}"))
+        self.assertEqual(selects(), before)
+
     def test_each_cause(self):
         listing = {"000001": "가", "000003": "다", "000004": "라", "000006": "신규", "000007": "가우",
                    "000008": "하나스팩1호"}

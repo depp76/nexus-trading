@@ -23,6 +23,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictFloat, StrictInt, StrictStr
 
+import trade_db
 from server.deps import Deps
 from server.jsonable import to_jsonable
 
@@ -104,6 +105,8 @@ def register(app: FastAPI, deps: Deps) -> None:
             raise HTTPException(status_code=422, detail="bad request_id")
         try:
             out = await asyncio.to_thread(history.add_trade, values, body.confirm, body.request_id)
+        except trade_db.TradeRequestConflict:
+            raise HTTPException(status_code=409, detail="this request was saved with other values") from None
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
         except sqlite3.Error as e:

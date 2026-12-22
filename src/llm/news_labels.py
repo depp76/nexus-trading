@@ -4,16 +4,20 @@ collection (server/news_state.py) or by hand (tools/news_labels.py run).
 Only titles the rules leave open are asked about (services.news.is_open), each once a stock and a task
 version: the labels are kept in news.db beside the titles. An answer that is unusable is asked again in
 halves; a single title without one is kept as UNKNOWN, which folds nothing. A model that does not answer
-ends the run, with what was labelled kept; so do the switch and the end of the night, asked before every
+ends the run, with what was labelled kept (as does another process's run under way: the model answers one
+request at a time, and the night's run beside one by hand would time out); so do the switch and the end of the night, asked before every
 call, and the batch they fall in is asked again next time.
 """
 from __future__ import annotations
 
 import csv
 import logging
+import os
 import random
 from dataclasses import dataclass, field
 
+import paths
+from data.dart.lock import LockLost, SyncLock
 from data.news.store import NewsStore
 from llm.client import LlmContextExceeded, LlmInvalid, LlmUnavailable, OllamaClient
 from llm.news_pilot import _cell, _read_rows
@@ -71,7 +75,15 @@ def run(companies, start, stop=None, client=None, path: str | None = None, resul
     """Labels the open titles of `companies` (services.news.Company) received from `start` on. `stop()` is
     asked before every call: "" goes on, "deadline" / "cancelled" end the run. `result` is filled as it goes."""
     out = result or LabelResult()
-    stop = stop or (lambda: "")
+    ask_stop = stop or (lambda: "")
+    lock = SyncLock(os.path.join(os.path.dirname(os.path.abspath(paths.NEWS_DB_FILE)), "cache", "news_labels.lock"))
+    if not lock.acquire():
+        out.status, out.error = "unavailable", "another process is labelling"
+        return out
+
+    def stop() -> str:
+        lock.refresh()                          # asked before every call: a long run keeps its lock
+        return ask_stop()
     own = client is None
     client = client or OllamaClient()
     try:
@@ -91,7 +103,10 @@ def run(companies, start, stop=None, client=None, path: str | None = None, resul
         out.status, out.error = ("cancelled" if str(e) == "cancelled" else "partial"), str(e)
     except LlmUnavailable as e:
         out.status, out.error = "unavailable", str(e)[:200]
+    except LockLost as e:
+        out.status, out.error = "partial", str(e)
     finally:
+        lock.release()
         if own:
             client.close()
     return out

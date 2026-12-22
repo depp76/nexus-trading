@@ -329,8 +329,9 @@ def group_titles(titles, company: Company) -> list:
     names = (company.name, *ALIASES.get(company.code, ()))
     groups, shapes, disclosures = [], [], {}
     for t in sorted(titles, key=lambda t: (t.at, t.id)):
+        words = _wording(t.title)
         if is_disclosure(t):
-            key = (t.at.date(), _wording(t.title))
+            key = (t.at.date(), words)
             if key in disclosures:
                 disclosures[key].titles.append(t)
             else:
@@ -338,21 +339,22 @@ def group_titles(titles, company: Company) -> list:
                 groups.append(disclosures[key])
             continue
         state, grams = shape(t.title, names)
+        letters = squeeze(t.title)
         best, best_score = None, 0.0
-        for group, group_state, members in shapes:
-            if group_state != state or any(squeeze(o.title) == squeeze(t.title) and _wording(o.title) != _wording(t.title)
-                                           for o in group.titles):
+        for group, group_state, members, wordings in shapes:
+            if group_state != state or wordings.get(letters, words) != words:
                 continue
             score = sum(alike(grams, m) for m in members) / len(members)
             if score >= SIMILARITY and score > best_score:
-                best, best_score = (group, members), score
+                best, best_score = (group, members, wordings), score
         if best is None:
             group = Group([t], False)
             groups.append(group)
-            shapes.append((group, state, [grams]))
+            shapes.append((group, state, [grams], {letters: words}))
         else:
             best[0].titles.append(t)
             best[1].append(grams)
+            best[2][letters] = words            # the only one of these letters: another is refused above
     return groups
 
 

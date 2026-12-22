@@ -72,6 +72,7 @@ trade_requests  (the web's 거래 추가 requests already saved; 2026-12-17)
   request_id   TEXT     PRIMARY KEY
   orig_key     TEXT     NOT NULL  – the trade that request saved
   created_at   TEXT
+  content      TEXT               – what was asked for, as JSON (NULL before 2026-12-22)
 
 ledger_requests  (the web's 입출금 추가 requests already saved; 2026-12-18)
   request_id   TEXT     PRIMARY KEY
@@ -275,6 +276,7 @@ def init_db() -> None:
                 created_at  TEXT DEFAULT (datetime('now','localtime'))
             )
         """)
+        _add_column(conn, "trade_requests", "content", "TEXT")
         # The web's 입출금 추가 requests already saved (2026-12-18, the ledger's
         # counterpart of trade_requests): a row sent again after a lost answer finds
         # its ledger row here. Written with the row in one transaction.
@@ -598,25 +600,39 @@ def upsert_trade(record: dict) -> str:
         return key
 
 
+class TradeRequestConflict(LookupError):
+    """A request id already saved a different trade; nothing was written."""
+
+
 def add_trade_once(record: dict, request_id: str) -> tuple[str, bool]:
     """Save a new trade for the web's 거래 추가 request `request_id` and remember the
     request, in one transaction; a request already saved saves nothing and returns
     its trade's key (code review/codex.md 2026-12-17 P0: a confirmed buy sent again
-    after a lost answer was saved twice). Returns (orig_key, saved now)."""
+    after a lost answer was saved twice). Returns (orig_key, saved now).
+
+    The same id with another market, ticker, day, price, quantity or amount raises
+    TradeRequestConflict (code review/codex.md 2026-12-22 R05: it was answered as saved). It is
+    compared with what was first asked for, not with the trade, which a sale may have changed
+    since; the company's name is left out, as it is looked up again each time. A request saved
+    before 2026-12-22 kept no content and is answered as before."""
     if not request_id:
         raise ValueError("request_id is required")
     now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     values_tail = _values_tail(record, now)
     co, buy_date, qty = values_tail[0], values_tail[3], values_tail[5]
+    content = json.dumps(values_tail[1:7], ensure_ascii=False)
     # BEGIN IMMEDIATE: the lookup and the INSERTs hold the write lock together, so a
     # second connection with the same request_id waits and then finds this one's row
     # (code review 2026-12-18: a deferred transaction let both pass the SELECT).
     with _open() as conn, _immediate(conn):
-        got = conn.execute("SELECT orig_key FROM trade_requests WHERE request_id = ?", (request_id,)).fetchone()
+        got = conn.execute("SELECT orig_key, content FROM trade_requests WHERE request_id = ?", (request_id,)).fetchone()
         if got is not None:
+            if got["content"] is not None and got["content"] != content:
+                raise TradeRequestConflict(f"request {request_id!r} already saved a different trade")
             return got["orig_key"], False
         key = _insert_with_generated_key(conn, f"{co}_{buy_date}_{qty}", values_tail)
-        conn.execute("INSERT INTO trade_requests (request_id, orig_key) VALUES (?, ?)", (request_id, key))
+        conn.execute("INSERT INTO trade_requests (request_id, orig_key, content) VALUES (?, ?, ?)",
+                     (request_id, key, content))
     record["orig_key"] = key
     return key, True
 

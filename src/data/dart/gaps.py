@@ -136,6 +136,27 @@ def _latest_filings(conn, corps: dict, first_year: int) -> list:
     return out
 
 
+def _collected(conn, corp: str, first_year: int) -> tuple:
+    """What the collector has of one company: (receipt -> fin_fetch status, receipt -> seg_fetch status,
+    (fy, q) -> {metric: value_q}, (fy, q) -> issue kinds, the receipts with a reconciled product breakdown).
+    Read at once a company: a query or five for each filing before (code review/codex.md 2026-12-22 R08)."""
+    def statuses(table: str) -> dict:
+        return {r["rcept_no"]: r["status"] for r in conn.execute(
+            f"SELECT rcept_no, status FROM {table} WHERE rcept_no IN "
+            "(SELECT rcept_no FROM filing WHERE corp_code = ? AND bsns_year >= ?)", (corp, first_year))}
+    vals: dict = defaultdict(dict)
+    for r in conn.execute("SELECT fiscal_year, fiscal_q, metric, value_q FROM v_fin_latest WHERE corp_code = ? "
+                          "AND fiscal_year >= ? AND metric IN ('revenue', 'op_income')", (corp, first_year)):
+        vals[r["fiscal_year"], r["fiscal_q"]][r["metric"]] = r["value_q"]
+    kinds: dict = defaultdict(set)
+    for r in conn.execute("SELECT DISTINCT fiscal_year, fiscal_q, kind FROM fin_issue WHERE corp_code = ?", (corp,)):
+        kinds[r["fiscal_year"], r["fiscal_q"]].add(r["kind"])
+    products = {r["rcept_no"] for r in conn.execute(
+        "SELECT DISTINCT rcept_no FROM segment_rev WHERE corp_code = ? AND level = 'product' AND check_status = 'ok'",
+        (corp,))}
+    return statuses("fin_fetch"), statuses("seg_fetch"), vals, kinds, products
+
+
 def count_gaps(conn, targets: list[str], today: _dt.date | None = None, years: int | None = None,
                listing: dict | None = None) -> Gaps:
     """The causes above, counted over `targets` (stock codes). `listing` is KRX's stock listing {code: name}
@@ -177,23 +198,23 @@ def count_gaps(conn, targets: list[str], today: _dt.date | None = None, years: i
     seg_seen: set = set()
     na = 0
     by_design: list = []
+    of = None                                             # the company `have` is of: `filed` goes company by company
     for stock, corp, fy, q, rcept in filed:
-        ff = conn.execute("SELECT status FROM fin_fetch WHERE rcept_no = ?", (rcept,)).fetchone()
+        if corp != of:
+            of, have = corp, _collected(conn, corp, first_year)
+        fin_fetch, seg_fetch, values, issues, products = have
+        ff = fin_fetch.get(rcept)
         reason = None
-        if ff is None:
+        if rcept not in fin_fetch:
             reason = "not_read"
-        elif ff["status"] in _BLANK_FETCH:
-            reason = ff["status"]
+        elif ff in _BLANK_FETCH:
+            reason = ff
         else:
-            vals = {r["metric"]: r["value_q"] for r in conn.execute(
-                "SELECT metric, value_q FROM v_fin_latest WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ? "
-                "AND metric IN ('revenue', 'op_income')", (corp, fy, q))}
+            vals = values.get((fy, q))
             if not vals:
                 reason = "no_rows"
             else:
-                kinds = {r["kind"] for r in conn.execute(
-                    "SELECT DISTINCT kind FROM fin_issue WHERE corp_code = ? AND fiscal_year = ? AND fiscal_q = ?",
-                    (corp, fy, q))}
+                kinds = issues.get((fy, q), set())
                 empty = [m for m in ("revenue", "op_income") if vals.get(m) is None]
                 if "revenue" in empty and "revenue_na" in kinds:
                     empty.remove("revenue")
@@ -204,17 +225,15 @@ def count_gaps(conn, targets: list[str], today: _dt.date | None = None, years: i
                     reason = f"{cells} 빈 칸 ({', '.join(causes) if causes else '원인 기록 없음'})"
         if reason:
             _add(gaps["E3"], stock, fy, q, reason)
-        sf = conn.execute("SELECT status FROM seg_fetch WHERE rcept_no = ?", (rcept,)).fetchone()
-        if sf is not None:
+        if rcept in seg_fetch:
+            sf = seg_fetch[rcept]
             seg_seen.add(corp)
-            code = {"review": "S1", "sum_mismatch": "S2", "error": "S3"}.get(sf["status"])
+            code = {"review": "S1", "sum_mismatch": "S2", "error": "S3"}.get(sf)
             if code == "S1":
-                product = conn.execute("SELECT 1 FROM segment_rev WHERE rcept_no = ? AND level = 'product' "
-                                       "AND check_status = 'ok' LIMIT 1", (rcept,)).fetchone()
-                _add(gaps[code], stock, fy, q, S1_PRODUCT if product else S1_EMPTY)
+                _add(gaps[code], stock, fy, q, S1_PRODUCT if rcept in products else S1_EMPTY)
             elif code:
-                _add(gaps[code], stock, fy, q, sf["status"])
-            na += sf["status"] == "na"
+                _add(gaps[code], stock, fy, q, sf)
+            na += sf == "na"
 
     for corp, stock in corps.items():
         for r in conn.execute(

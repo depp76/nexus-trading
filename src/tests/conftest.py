@@ -72,6 +72,18 @@ def _module_runtime_paths(roots, root: str):
     return out
 
 
+def _unpin_new_modules(before: set, runtime: str) -> None:
+    """Point the path copies of the app modules first imported during a test back to the real
+    place. They copied `paths` while it was redirected, monkeypatch does not know them, and
+    the next tests' sweep looks for the real roots: every later test would share this test's
+    folder (code review/gemini.md 2026-12-22 IMP-13)."""
+    new = set(sys.modules) - before
+    if new:
+        for mod, name, value in _module_runtime_paths([runtime], str(RUNTIME_ROOTS[0])):
+            if mod.__name__ in new:
+                setattr(mod, name, value)
+
+
 @pytest.fixture(autouse=True)
 def _isolated_runtime_files(tmp_path, monkeypatch):
     """Every test gets its own copies of the runtime files a test could write.
@@ -80,6 +92,7 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     `paths.X` later does not reach them: the names below are the copies the code
     actually reads. A test that needs a prepared DB still sets its own
     (TempDBMixin); this is the net under a test that forgot to."""
+    modules_before = set(sys.modules)
     import paths
     import trade_db
     import services.backup as backup_service
@@ -172,6 +185,8 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # network that is there; tests of it pass their own resolver.
     from services import network
     monkeypatch.setattr(network, "_resolve", lambda host, port: [("fake",)])
+    yield
+    _unpin_new_modules(modules_before, str(tmp_path / "runtime"))
 
 
 # ---- no network (TESTING.md 4) ------------------------------------------------------------

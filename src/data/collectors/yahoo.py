@@ -283,8 +283,8 @@ class _UsChunkMeta:
 
 
 def _is_valid_pe(v) -> bool:
-    """True for a real (non-NaN) int/float PER value."""
-    return v is not None and isinstance(v, (int, float)) and v == v
+    """True for a finite int/float value (not NaN, an infinity or a bool)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _prefetch_naver_us_market_caps(market_name: str, total: int) -> dict:
@@ -452,8 +452,9 @@ def _yq_modules(symbols: list, modules: list) -> dict:
     from yahooquery import Ticker as YQTicker   # at first use: off the app's start-up path
     exe = ThreadPoolExecutor(max_workers=1)
     try:
-        yq = YQTicker(symbols, asynchronous=False, timeout=30)
-        out = exe.submit(yq.get_modules, modules).result(timeout=_YQ_META_TIMEOUT)
+        # The Ticker is made in there too: it asks Yahoo for a cookie and a crumb first.
+        out = exe.submit(lambda: YQTicker(symbols, asynchronous=False, timeout=30).get_modules(modules)
+                         ).result(timeout=_YQ_META_TIMEOUT)
     except Exception:
         # kept broad: yahooquery raises arbitrary types (and result() raises TimeoutError); {} means "no data".
         logger.warning("yahooquery %s failed for %d symbols", modules, len(symbols), exc_info=True)

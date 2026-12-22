@@ -275,10 +275,12 @@ class RobustnessResult:
         out = []
         for vid in dict.fromkeys(r.variant for r in self.weekday_runs):
             rows = sorted((r for r in self.weekday_runs if r.variant == vid), key=lambda r: r.weekday)
-            worst_c = min(rows, key=lambda r: r.whole.cagr)
-            worst_m = min(rows, key=lambda r: r.whole.mdd)
+            # A NaN compares with nothing: min() then answers by the order of the rows.
+            worst_c = min(rows, key=lambda r: r.whole.cagr if math.isfinite(r.whole.cagr) else math.inf)
+            worst_m = min(rows, key=lambda r: r.whole.mdd if math.isfinite(r.whole.mdd) else math.inf)
+            cagrs = [r.whole.cagr for r in rows if math.isfinite(r.whole.cagr)]
             out.append({"variant": vid, "rows": rows, "worst_cagr": worst_c, "worst_mdd": worst_m,
-                        "cagr_spread": max(r.whole.cagr for r in rows) - min(r.whole.cagr for r in rows)})
+                        "cagr_spread": max(cagrs) - min(cagrs) if cagrs else math.nan})
         return out
 
     # -- E2 --------------------------------------------------------------

@@ -49,6 +49,9 @@ else
     SUDO="sudo"
     AS_USER=""
 fi
+case "${RUN_USER}" in
+    ''|-*|*[!A-Za-z0-9._-]*) die "unexpected characters in the user name: ${RUN_USER}" ;;     # before eval reads it
+esac
 RUN_HOME=$(eval "printf '%s' ~${RUN_USER}")
 
 need_macos() {

@@ -307,13 +307,14 @@ export default function StrategyPage({ notices, onLoginRequired }: {
 
   // A new result: the cost first shown and the first selection (populate / set_cost).
   useEffect(() => {
-    if (!result) { setMult(null); setSel(null); setDetail(null); return; }
+    // The first row picked is the first in the variants' own order, which comes with `meta`.
+    if (!result || !meta) { setMult(null); setSel(null); setDetail(null); return; }
     const m = firstCost(result.runs);
     setMult(m);
     setSel(m === null ? null : selectionAt(comparisonRows(result.runs, m, order), null));
     setTab(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [createdAt]);
+  }, [createdAt, !meta]);
 
   const rows = useMemo(() => (result && mult !== null ? comparisonRows(result.runs, mult, order) : []), [result, mult, order]);
   const focusRun = rows.find((r) => r.id === sel?.focus) ?? null;
@@ -438,7 +439,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
   };
   const save = async () => {
     try {
-      const res = await fetch("/api/strategy/report", { credentials: "same-origin" });
+      const res = await fetch("/api/strategy/report", { credentials: "same-origin", signal: AbortSignal.timeout(60_000) });
       if (res.status === 401) { onLoginRequired(); return; }
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
       const disp = res.headers.get("content-disposition") ?? "";
@@ -448,7 +449,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       a.href = url;
       a.download = name;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);      // Safari starts the download after the click returns
       setStatus(`리포트 내려받음: ${name}`);
     } catch (e) {
       setStatus(`내려받기 실패: ${errorText(e)}`);
