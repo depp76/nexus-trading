@@ -1,14 +1,15 @@
 // The 뉴스 tab's data (GET /api/news, services/news_view.py) and its wording (docs/ui.md 8.230).
 
 export interface NewsTitle { id: string; at: string; outlet: string; title: string }
-export interface NewsGroup { disclosure: boolean; outlets: number; count: number; titles: NewsTitle[] }
-export interface NewsWeek { start: string; end: string; more: number; groups: NewsGroup[] }
+export interface NewsGroup { disclosure: boolean; folded: string; outlets: number; count: number; titles: NewsTitle[] }
+export interface NewsWeek { start: string; end: string; more: number; folded: number; groups: NewsGroup[] }
 export interface StockNews {
   status: "ok" | "none";
   message?: string;
   name?: string; code?: string; total?: number; since?: string; until?: string;
   missing?: [string, string][];
   dropped?: [string, number][];
+  folded?: [string, number][];
   weeks?: NewsWeek[];
 }
 
@@ -21,10 +22,11 @@ export function newsBasis(news: StockNews): string {
   return `제목 ${num(news.total ?? 0)}건 중 ${num(shown)}묶음 · ${md(news.since ?? "")} ~ ${md(news.until ?? "")} 수집`;
 }
 
-/** What the rules left out, for the basis line's tooltip. */
+/** What the rules left out and what they folded, for the basis line's tooltip. */
 export function droppedText(news: StockNews): string {
-  const rows = news.dropped ?? [];
-  return rows.length ? ["제외한 제목", ...rows.map(([why, n]) => `${why} ${num(n)}건`)].join("\n") : "";
+  const part = (head: string, rows: [string, number][] | undefined, unit: string) =>
+    rows?.length ? [[head, ...rows.map(([why, n]) => `${why} ${num(n)}${unit}`)].join("\n")] : [];
+  return [...part("제외한 제목", news.dropped, "건"), ...part("접은 묶음 (전체에서 보임)", news.folded, "묶음")].join("\n\n");
 }
 
 /** The part not collected yet, "" when there is none. */
@@ -33,9 +35,14 @@ export function missingText(news: StockNews): string {
   return parts.length ? `일부 기간 수집 중: ${parts.join(", ")}` : "";
 }
 
-/** "12-21 ~ 12-27", and how many groups the weekly limit hides. */
+/** "12-21 ~ 12-27", and how many groups the weekly limit hides and the rules folded. */
 export function weekText(week: NewsWeek): string {
-  return `${md(week.start)} ~ ${md(week.end)}${week.more ? ` · 외 ${num(week.more)}묶음` : ""}`;
+  return `${md(week.start)} ~ ${md(week.end)}${week.more ? ` · 외 ${num(week.more)}묶음` : ""}${week.folded ? ` · 접음 ${num(week.folded)}묶음` : ""}`;
+}
+
+/** The narrow first word of a row: 공시, 기사, or why the row is folded (전체 only). */
+export function kindText(group: NewsGroup): string {
+  return group.disclosure ? "공시" : group.folded || "기사";
 }
 
 /** "언론사 7곳" of an article told more than once, "" of one title. */

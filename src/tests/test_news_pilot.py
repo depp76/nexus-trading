@@ -135,18 +135,62 @@ def test_publicity(title, publicity):
     assert news.is_publicity(title) is publicity
 
 
-def test_publicity_gives_way_to_other_stories_but_is_not_dropped():
+def test_publicity_is_folded_even_in_a_quiet_week():
     gift = [T("안랩, 협력사 임직원에 영화 선물", outlet=f"사{k}") for k in range(20)]
-    others = [T(f"안랩 {w}", MON + timedelta(hours=i)) for i, w in enumerate(WORDS)]
-    s = news.select(gift + others[:8], AHN)
-    assert [g.titles[0].title for g in s.cut] == [gift[0].title] and not s.dropped
-    s = news.select(gift + others[:7], AHN)               # a quiet week has room for it
-    assert len(s.groups) == 8 and not s.cut
+    s = news.select(gift + [T("안랩 공장 증설", MON + timedelta(hours=1))], AHN)
+    assert [g.titles[0].title for g in s.groups] == ["안랩 공장 증설"] and not s.cut and not s.dropped
+    assert [(g.folded, len(g.titles)) for g in s.folded] == [("홍보", 20)]
 
 
-def test_a_story_is_publicity_when_half_of_its_titles_are():
-    gift, event = T("안랩, 임직원에 영화 선물"), T("안랩, 신제품 출시")
-    assert news.Group([gift, event], False).publicity and not news.Group([gift, event, event], False).publicity
+def test_every_title_is_in_one_place_only():
+    titles = [T(f"안랩 {w}", MON + timedelta(hours=i)) for i, w in enumerate(WORDS)]
+    titles += [T("안랩, 연탄 나눔"), T("[인사] 안랩"), T("안랩 주가 급등"), T("(주)안랩 매매거래정지", outlet="코스닥 공시")]
+    s = news.select(titles, AHN)
+    placed = [i for g in s.groups + s.cut + s.folded for i in g.ids] + list(s.dropped)
+    assert sorted(placed) == sorted(t.id for t in titles)
+    assert (len(s.groups), len(s.cut), len(s.folded), len(s.dropped)) == (9, 2, 2, 1)
+
+
+def test_one_title_with_an_event_keeps_the_whole_story():
+    farm = [T("오뚜기, 양배추 수확 봉사활동 실시"), T("오뚜기, 양배추 수확 봉사활동 실시…200톤 계약재배")]
+    s = news.select(farm, news.Company("007310", "오뚜기"))
+    assert len(s.groups) == 1 and len(s.groups[0].titles) == 2 and not s.folded
+
+
+HD = news.Company("267250", "HD현대", ("HD현대중공업", "HD현대일렉트릭"))
+
+
+@pytest.mark.parametrize("title,company,why", [
+    ("[인사] 안랩", AHN, "인사"), ("[프로필] 홍길동 안랩 솔루션사업부장 부사장", AHN, "인사"), ("[부고] 홍길동(안랩 부사장)씨 장인상", AHN, "인사"),
+    ("[인사] 안랩, 홍길동 사장 승진…오너 3세 경영 본격화", AHN, ""), ("[프로필]홍길동 안랩 신임 대표", AHN, ""),
+    ("[속보] 홍길동 안랩 대표 자진 사퇴", AHN, ""), ("[삼성전자 사장단 인사] 안랩 출신 영입", AHN, ""),
+    ("[게시판] 안랩, 대학에 커피차", AHN, "게시판"), ("[포토] 안랩 신사옥", AHN, "게시판"),
+    ("[증시키워드] '최대 실적' 안랩", AHN, "시황"), ("[전날 애프터마켓] 안랩 강보합", AHN, "시황"),
+    ("안랩, 내년 성장 본격화[클릭 e종목]", AHN, "시황"), ("[1112주요일정] 안랩 신규 상장 등", AHN, "시황"),
+    ("LG CNS, AI 데이터센터 사업 확대", LG, "계열사"), ("LG AI연구원, 새 모델 공개", LG, "계열사"),
+    ("LG·LG CNS, 로봇 사업 확대", LG, ""), ("권봉석 체제 유지한 LG…CEO 대거 유임", LG, ""),
+    ("HD현대重, 1조원 규모 LNG선 수주", HD, "계열사"), ("HD현대일렉, 북미 변압기 공장 증설", HD, "계열사"),
+    ("HD현대, 임원 77명 승진", HD, ""), ("네오위즈, 자회사 흡수합병", news.Company("095660", "네오위즈"), ""),
+    ("이마트, 할인점·트레이더스 성장", news.Company("139480", "이마트"), "")])
+def test_what_is_folded(title, company, why):
+    assert news.drop_reason(T(title), company) == "" and news.fold_reason(T(title), company) == why
+
+
+SS = news.Company("016360", "삼성증권")
+
+
+@pytest.mark.parametrize("title,outlet,company,why", [
+    ("삼성증권(주) 상장지수증권 괴리율 초과 발생(삼성 레버리지 구리 선물 ETN(H))", "거래소 공시", SS, "증권사 상품"),
+    ("삼성증권(주) 상장지수증권 상장폐지(삼성 인버스 2X 코스닥150 선물 ETN)", "거래소 공시", SS, "증권사 상품"),
+    ("삼성증권(주) 현금ㆍ현물배당 결정", "거래소 공시", SS, ""), ("삼성증권(주) 매매거래정지", "거래소 공시", SS, ""),
+    ("삼성전자(005930):3Q26 Review: 걱정할 것이 없다", "한국투자증권", SEC, "증권사 의견"),
+    ("삼성전자:10월 판매 해석", "한국투자증권", SEC, "증권사 의견"), ("[삼성증권 데일리] 미 증시 휴장", "인포스탁", SS, "증권사 의견"),
+    ("[오늘의 IR] 삼성전자ㆍ현대자동차 등", "이투데이", SEC, "일정 · 지분 보고"), ("삼성전자, 하나증권 NDR", "IRGO", SEC, "일정 · 지분 보고"),
+    ("삼성전자, 유안타증권 2026 하반기 Corporate Day", "IRGO", SEC, "일정 · 지분 보고"),
+    ("삼성전자, 주요 경영현황 및 사업내용 설명", "IRGO", SEC, "일정 · 지분 보고"),
+    ("[IR] 삼성전자, 치료제 임상 2상 착수", "IRGO", SEC, ""), ("삼성전자, NDR서 자사주 소각 계획 공개", "IRGO", SEC, "")])
+def test_products_reports_and_meetings_are_dropped(title, outlet, company, why):
+    assert news.drop_reason(T(title, outlet=outlet, codes=(company.code,)), company) == why
 
 
 def test_a_halt_stays_when_there_is_no_article():

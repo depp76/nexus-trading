@@ -22,7 +22,7 @@ FINAL_EVENTS = 10
 SAME_EVENT = 0.5             # likeness of two summaries of one category to be one event
 SAME_EVENT_DAYS = 7          # ... told again at most this long after
 ERRORS_TO_STOP = 3           # calls without an answer in a row: the model is given up
-STEPS = ("거르기", "묶기 · 주간 상한", "모델 응답 오류", "모델 선택", "검증 탈락", "최종 10건 제한")
+STEPS = ("거르기", "묶기 · 접기 · 주간 상한", "모델 응답 오류", "모델 선택", "검증 탈락", "최종 10건 제한")
 SHEET_FIELDS = ("사건번호", "종목코드", "종목명", "시각", "언론사", "제목", "ID")
 
 
@@ -275,7 +275,7 @@ def _not_scorable(r: StockResult, marked: Sheet) -> str:
     """Why the share of missed events would be wrong for this stock ("" when it would not)."""
     if r.unanswered:
         return f"모델이 답하지 않은 요청 {r.unanswered}건"
-    ids_here = set(r.selection.dropped) | {i for g in r.selection.groups + r.selection.cut for i in g.ids}
+    ids_here = set(r.selection.dropped) | {i for g in r.selection.groups + r.selection.cut + r.selection.folded for i in g.ids}
     on_sheet = marked.titles.get(r.company.code, set())
     if ids_here != on_sheet:
         return f"평가표와 표본이 다름(평가표에만 {len(on_sheet - ids_here)}건, 표본에만 {len(ids_here - on_sheet)}건)"

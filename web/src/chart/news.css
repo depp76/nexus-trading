@@ -15,7 +15,8 @@ button.news-title { height: 100%; padding: 0; border: none; background: none; co
 .news-outlets { color: var(--muted); font-size: 8pt; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .news-search { color: var(--faint); font-size: 8pt; }
 .news-row.sub { border-top: 0; color: var(--muted); }
+.news-row.folded { color: var(--muted); }
 @media (max-width: 700px) {
-  .news-row { grid-template-columns: 74px 26px minmax(0, 1fr) 30px; gap: 4px; padding: 0 6px; }
+  .news-row { grid-template-columns: 74px 34px minmax(0, 1fr) 30px; gap: 4px; padding: 0 6px; }
   .news-outlets { display: none; }
 }

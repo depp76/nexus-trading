@@ -59,6 +59,14 @@ def test_the_groups_past_the_weekly_number_are_counted_and_shown_on_request():
     assert (len(everything["groups"]), everything["more"]) == (10, 0)
 
 
+def test_folded_groups_are_counted_and_shown_on_request():
+    save([T((12, 15), "안랩 공장 증설"), T((12, 15), "안랩, 연탄 나눔", n=1), T((12, 8), "[인사] 안랩")])
+    main, everything = (news_view.stock_news("053800", everything=e, now=NOW) for e in (False, True))
+    assert [(w["start"], len(w["groups"]), w["more"], w["folded"]) for w in main["weeks"]] == [("2026-12-14", 1, 0, 1), ("2026-12-07", 0, 0, 1)]
+    assert [(w["start"], [g["folded"] for g in w["groups"]], w["folded"]) for w in everything["weeks"]] == [("2026-12-14", ["홍보", ""], 0), ("2026-12-07", ["인사"], 0)]
+    assert sorted(main["folded"]) == sorted(everything["folded"]) == [["인사", 1], ["홍보", 1]] and main["dropped"] == []
+
+
 def test_no_news_a_fund_and_a_stock_not_collected_say_so():
     save([])
     got = news_view.stock_news("053800", now=NOW)
