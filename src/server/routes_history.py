@@ -62,7 +62,8 @@ def register(app: FastAPI, deps: Deps) -> None:
         weekly = deps.weekly
         if await asyncio.to_thread(weekly.due):
             deps.background(weekly.compute)
-        return JSONResponse(to_jsonable(weekly.view()))
+        # In a worker thread: view() waits for the history state's lock, held over database writes.
+        return JSONResponse(to_jsonable(await asyncio.to_thread(weekly.view)))
 
     @app.post("/api/history/kis/preview")
     async def kis_preview(request: Request):

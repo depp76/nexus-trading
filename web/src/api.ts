@@ -15,7 +15,7 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 export const SLOW_TIMEOUT_MS = 180_000;
 const SLOW_ROUTES = [
   "/api/stock-report", "/api/history/kis/", "/api/history/trades", "/api/universe/add", "/api/chart",
-  "/api/company-info", "/api/atr-chart", "/api/ledger",
+  "/api/company-info", "/api/atr-chart", "/api/ledger", "/api/cash-check/run",
 ];
 
 /** The time limit of one request: SLOW_TIMEOUT_MS for the slow routes above, else DEFAULT_TIMEOUT_MS. */
