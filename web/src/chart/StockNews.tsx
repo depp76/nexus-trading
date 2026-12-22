@@ -3,7 +3,7 @@
 // titles are other people's text and drawn as text only.
 import { useEffect, useState } from "react";
 import { api, errorText, LoginRequired } from "../api";
-import { droppedText, missingText, newsBasis, outletsText, searchUrl, weekText, type NewsGroup, type StockNews } from "./news";
+import { droppedText, kindText, missingText, newsBasis, outletsText, searchUrl, weekText, type NewsGroup, type StockNews } from "./news";
 import { WARN } from "../theme";
 import "./news.css";
 
@@ -20,9 +20,9 @@ function GroupRow({ group }: { group: NewsGroup }) {
   const many = group.count > 1;
   return (
     <>
-      <div className="news-row">
+      <div className={group.folded ? "news-row folded" : "news-row"}>
         <span className="news-at">{first.at.slice(5)}</span>
-        <span className={group.disclosure ? "news-kind disclosure" : "news-kind"}>{group.disclosure ? "공시" : "기사"}</span>
+        <span className={group.disclosure ? "news-kind disclosure" : "news-kind"}>{kindText(group)}</span>
         {many
           ? <button className="news-title" aria-expanded={open} title={first.title} onClick={() => setOpen((o) => !o)}>
               <span className="news-mark">{open ? "▾" : "▸"}</span>{first.title}</button>
@@ -73,9 +73,9 @@ export default function StockNewsPage({ ticker, name, version, onLoginRequired }
         <span className="muted" title={droppedText(news)}>{newsBasis(news)}</span>
         {missing && <span style={{ color: WARN }}>{missing}</span>}
         <span className="spacer" />
-        <button className={all ? "seg" : "seg on"} title="여러 언론사가 다룬 순으로 한 주에 8묶음(선물 · 기부 · 캠페인 등 홍보성 기사는 뒤로), 공시는 모두"
+        <button className={all ? "seg" : "seg on"} title="여러 언론사가 다룬 순으로 한 주에 8묶음, 공시는 모두. 홍보 · 인사 · 게시판 · 시황 칼럼 · 계열사 기사는 접음"
                 onClick={() => setAll(false)}>주요</button>
-        <button className={all ? "seg on" : "seg"} title="규칙으로 제외한 제목만 빼고 모두" onClick={() => setAll(true)}>전체</button>
+        <button className={all ? "seg on" : "seg"} title="접은 기사까지 모두 (규칙으로 제외한 제목만 빼고)" onClick={() => setAll(true)}>전체</button>
       </div>
       {news.weeks!.length === 0 ? (
         <div className="fin-message">보여 줄 뉴스가 없습니다.</div>

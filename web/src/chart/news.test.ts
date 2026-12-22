@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "../api";
-import { droppedText, missingText, newsBasis, outletsText, searchUrl, weekText, type NewsGroup, type StockNews } from "./news";
+import { droppedText, kindText, missingText, newsBasis, outletsText, searchUrl, weekText, type NewsGroup, type StockNews } from "./news";
 import { hasStockPages } from "./pages";
 
 const group = (over: Partial<NewsGroup> = {}): NewsGroup => ({
-  disclosure: false, outlets: 1, count: 1, titles: [{ id: "1", at: "2026-12-22 09:10", outlet: "가나일보", title: "안랩, 계약" }], ...over,
+  disclosure: false, folded: "", outlets: 1, count: 1, titles: [{ id: "1", at: "2026-12-22 09:10", outlet: "가나일보", title: "안랩, 계약" }], ...over,
 });
 const news: StockNews = {
   status: "ok", total: 11656, since: "2026-09-23", until: "2026-12-22 10:45", missing: [], dropped: [["시세 문구", 1200], ["회사명 없음", 3]],
-  weeks: [{ start: "2026-12-21", end: "2026-12-27", more: 12, groups: [group(), group()] }, { start: "2026-12-14", end: "2026-12-20", more: 0, groups: [group()] }],
+  weeks: [{ start: "2026-12-21", end: "2026-12-27", more: 12, folded: 3, groups: [group(), group()] }, { start: "2026-12-14", end: "2026-12-20", more: 0, folded: 0, groups: [group()] }],
 };
 
 describe("the 뉴스 tab's wording", () => {
@@ -16,6 +16,7 @@ describe("the 뉴스 tab's wording", () => {
     expect(newsBasis(news)).toBe("제목 11,656건 중 3묶음 · 09-23 ~ 12-22 10:45 수집");
     expect(droppedText(news)).toBe("제외한 제목\n시세 문구 1,200건\n회사명 없음 3건");
     expect(droppedText({ ...news, dropped: [] })).toBe("");
+    expect(droppedText({ ...news, dropped: [["시황", 2]], folded: [["홍보", 4]] })).toBe("제외한 제목\n시황 2건\n\n접은 묶음 (전체에서 보임)\n홍보 4묶음");
   });
 
   it("says a part still to be collected", () => {
@@ -24,8 +25,9 @@ describe("the 뉴스 tab's wording", () => {
   });
 
   it("names the week, the groups past its limit and the outlets", () => {
-    expect(weekText(news.weeks![0])).toBe("12-21 ~ 12-27 · 외 12묶음");
+    expect(weekText(news.weeks![0])).toBe("12-21 ~ 12-27 · 외 12묶음 · 접음 3묶음");
     expect(weekText(news.weeks![1])).toBe("12-14 ~ 12-20");
+    expect([group(), group({ disclosure: true }), group({ folded: "홍보" })].map(kindText)).toEqual(["기사", "공시", "홍보"]);
     expect(outletsText(group())).toBe("가나일보");
     expect(outletsText(group({ outlets: 7, count: 9 }))).toBe("언론사 7곳");
   });

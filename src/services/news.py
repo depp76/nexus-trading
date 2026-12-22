@@ -2,8 +2,9 @@
 
 Pure functions over titles (`id`, `at` aware KST, `outlet`, `title`, `codes`; data.news.kis_titles.Title):
 rules drop generated and market-wide titles and those not about the company, similar titles of one week
-are grouped, and the most widely reported groups of each week are kept, publicity (gifts, donations,
-campaigns) after the rest. Disclosures are kept beside them.
+are grouped, groups of no use to an investor (publicity, personnel lists, market columns, an affiliate's
+news) are folded, and the most widely reported of the others are kept each week. Folded groups are not
+lost: the news tab's 전체 shows them. Disclosures are kept beside them.
 Prices play no part, so a missing or later price never changes what is chosen.
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ import calendar
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
@@ -29,6 +30,14 @@ ALIASES = {"005930": ("삼전",), "000660": ("하이닉스",), "005380": ("현�
            "012450": ("한화에어로",), "042660": ("한화오션",), "034020": ("두산에너빌",), "036570": ("NC소프트",),
            "018260": ("삼성SDS",), "298040": ("효성重",)}
 
+# What the press calls affiliates the listing does not name so (unlisted ones, short forms). A holding
+# company's title that names only one of them is the affiliate's news.
+AFFILIATES = {"003550": ("LG CNS", "LGCNS", "LG AI연구원", "LG경영개발원"),
+              "267250": ("HD현대重", "HD현대일렉", "HD현대로보틱스", "HD현대오일뱅크", "HD현대사이트솔루션", "HD현대삼호",
+                         "HD현대베트남조선"),
+              "034730": ("SK에코플랜트", "SK AX"), "006260": ("LS MnM",), "004800": ("효성重",),
+              "207940": ("삼성바이오에피스",)}
+
 
 @dataclass(frozen=True)
 class Company:
@@ -42,6 +51,7 @@ class Group:
     """Titles of one story within one week."""
     titles: list                 # oldest first
     disclosure: bool
+    folded: str = ""             # why the group is folded ("" = it is not)
 
     @property
     def first(self) -> datetime:
@@ -60,11 +70,6 @@ class Group:
         return {t.id for t in self.titles}
 
     @property
-    def publicity(self) -> bool:
-        """At least half of the titles are publicity: one odd wording does not decide for the story."""
-        return 2 * sum(is_publicity(t.title) for t in self.titles) >= len(self.titles)
-
-    @property
     def shown(self) -> list:
         """The titles the model reads: the first, then the next ones worded differently."""
         out, keys = [], set()
@@ -80,6 +85,7 @@ class Group:
 class Selection:
     groups: list = field(default_factory=list)        # the candidates, oldest first
     cut: list = field(default_factory=list)           # groups past the weekly number
+    folded: list = field(default_factory=list)        # groups left out of the week's number, each with its reason
     dropped: dict = field(default_factory=dict)       # title id -> the rule that left it out
     total: int = 0
 
@@ -101,6 +107,8 @@ def window_start(today: date) -> date:
 # A disclosure of these is news whatever else its title says: judged before every other rule.
 _HALT = re.compile(r"매매\s*거래\s*(가\s*)?(정지|재개)|거래\s*(정지|재개)|상장\s*폐지|상장\s*적격성|관리\s*종목|정리\s*매매"
                    r"|불성실\s*공시|투자\s*위험\s*종목")
+# A securities firm's own products (ETN, ELW): their notices, delisting included, say nothing of the firm.
+_PRODUCT = re.compile(r"상장지수증권|주식워런트증권|(?<![A-Z])(ETN|ELW)(?![A-Z])")
 # Exchange notices and routine filings.
 _NOTICE = re.compile(r"투자\s*(주의|경고)|소수\s*(지점|계좌)|단일\s*계좌|단기\s*과열|공매도\s*과열|변동성\s*완화"
                      r"|소유\s*상황\s*보고|기업\s*설명회|주주\s*명부\s*폐쇄|가격\s*제한폭\s*확대")
@@ -109,6 +117,7 @@ _GENERATED = (
     # "A(012345) +3.5%, B +2.4%" and "A(012345) 상승폭 확대 +6.6%, 3거래일 연속 상승"
     ("등락률 나열", re.compile(r"[+\-−]\s?\d+(\.\d+)?\s*%\s*,.*[+\-−]\s?\d+(\.\d+)?|\(\d{6}\)\D{0,20}[+\-−]\s?\d+(\.\d+)?\s*%")),
     ("일정 · 지분 보고", re.compile(r"\[\s*IR\s*일정|소유\s*주식\s*수\s*(변동|\S*\s*(증가|감소))|특정\s*증권\s*등")),
+    ("일정 · 지분 보고", re.compile(r"\[\s*오늘의\s*IR\s*\]")),
     ("순위 목록", re.compile(r"(상위|하위)\s*\d+\s*(개\s*)?종목|\d+\s*종목\s*(상위|하위)|[TtＴ][OoＯ][PpＰ]\s*\d+")),
     ("시세 문구", re.compile(r"(상승|하락|급등|급락|강세|약세|상승세|하락세|상승폭|하락폭|보합|반등|출발|마감)[^0-9]{0,12}"
                            r"[+\-−]\s?\d+(\.\d+)?\s*%\s*$|(소폭|현재가|장중)\s*(상승|하락)세?\s*[,+\-−]")),
@@ -117,7 +126,10 @@ _GENERATED = (
                       r"|테마주?\s*(상승|하락|강세|약세)|업종\s*(상승|하락|강세|약세)")),
     ("수급", re.compile(r"순\s*(매수|매도)|매매\s*동향|거래량|공매도|체결\s*강도|대차\s*잔고|프로그램\s*매")),
 )
-_BROKER = re.compile(r"목표\s*주?가|투자\s*의견|매수\s*유지|비중\s*확대|커버리지|\[[^\]]*리포트[^\]]*\]|證"
+# An investor meeting's notice, unless the title says what happened.
+_MEETING = re.compile(r"(?<![A-Z])NDR(?![A-Z])|Corp(orate|\.)?\s*Day|탐방\s*IR|기업\s*탐방|붐업\s*데이|Korea Premium Week"
+                      r"|Samsung.*Conference|(경영\s*현황|사업\s*현황|사업\s*내용|회사\s*소개|업황)\s*설명\s*$", re.I)
+_BROKER = re.compile(r"\(\d{6}\)\s*:|\[[^\]]*증권\s*데일리\s*\]|목표\s*주?가|투자\s*의견|매수\s*유지|비중\s*확대|커버리지|\[[^\]]*리포트[^\]]*\]|證"
                      r"|^\s*(iM|\S*증권)\s*[\"“'‘]|[-–]\s*(\S*증권|대신|키움|유안타|하나|한투|신한|메리츠|교보|상상인|흥국|미래에셋|KB|NH|DB|LS|iM|SK)\s*$")
 # Price talk that is news only when it names what happened.
 _PRICE_TALK = re.compile(r"특징주|신고가|신저가|52\s*주|상한가|하한가|급등|급락|강세|약세|상승세|하락세|투자\s*주의")
@@ -133,6 +145,14 @@ _PUBLICITY = re.compile(r"(?<!지수)(?<!지수 )(?<!주식)(?<!주식 )(?<!코�
                         r"|이웃\s*돕기|(취약|소외)\s*(계층|이웃)|장학(금|생|재단|사업)|김장\s*(김치|나눔|봉사|담그)|캠페인|공모전|경품")
 # Trouble around a gift or a sponsorship is news.
 _TROUBLE = re.compile(r"의혹|논란|검찰|경찰|고발|횡령|배임|뇌물|청탁|위반|노조|불매")
+
+# Fixed columns on prices and several stocks, and the notices papers print as lists.
+_COLUMN = re.compile(r"\[\s*(증시\s*키워드|업앤다운|(전날\s*)?애프터마켓|클릭\s*e종목|종목\s*NOW|이런국장\s*저런주식|바이오\s*맥짚기"
+                     r"|급등락주\s*짚어보기|주식\s*초고수는\s*지금|캐리해볼까|내일장\s*리서치|부동산360|사볼까|\d*주요일정)\s*\]?", re.I)
+_PERSONNEL = re.compile(r"\[\s*(인사|프로필|부고)\s*\]")
+_BOARD = re.compile(r"\[\s*(게시판|포토)\s*\]")
+# Personnel that is news: the head of the company or its owner's family.
+_CHIEF = re.compile(r"대표|CEO|(?<!부)사장|회장|의장|오너|승진", re.I)
 
 _PARTICLES = "이라며|이라고|에서는|에서|에게|으로|이라|까지|부터|보다|처럼|만의|이|가|은|는|을|를|의|와|과|에|도|로|및|측|만|서|發|발|株|주"
 
@@ -170,6 +190,8 @@ def drop_reason(title, company: Company) -> str:
     if is_disclosure(title):
         if not named and tuple(title.codes) != (company.code,):
             return "공시 대상 불명"
+        if _PRODUCT.search(text):               # before the halts: an ETN's delisting is not the firm's
+            return "증권사 상품"
         if _HALT.search(text):
             return ""
         return "거래소 안내" if _NOTICE.search(text) else ""
@@ -179,7 +201,9 @@ def drop_reason(title, company: Company) -> str:
             return label
     if not named:
         return "회사명 없음"
-    if _BROKER.search(text):
+    if _MEETING.search(text) and not _EVENT_WORD.search(text):
+        return "일정 · 지분 보고"
+    if title.outlet == "한국투자증권" or _BROKER.search(text):
         return "증권사 의견"
     if _PRICE_TALK.search(text) and not _EVENT_WORD.search(text):
         return "주가 문구"
@@ -190,6 +214,33 @@ def is_publicity(title: str) -> bool:
     """A gift, donation or campaign title that names no business event and no trouble."""
     text = unicodedata.normalize("NFKC", title)
     return bool(_PUBLICITY.search(text)) and not (_EVENT_WORD.search(text) or _TROUBLE.search(text))
+
+
+def fold_reason(title, company: Company) -> str:
+    """Why an article title that passed the rules is still not worth the main list ("" = it is): shown in
+    the news tab's 전체 only, so a wrong one is not lost."""
+    text = unicodedata.normalize("NFKC", title.title)
+    if _COLUMN.search(text):
+        return "시황"
+    if _PERSONNEL.search(text) and not _CHIEF.search(text):
+        return "인사"
+    if _BOARD.search(text):
+        return "게시판"
+    if is_publicity(text):
+        return "홍보"
+    others = AFFILIATES.get(company.code)
+    if others and not names_company(text, replace(company, longer_names=(*company.longer_names, *others))):
+        return "계열사"
+    return ""
+
+
+def _fold(group: Group, company: Company) -> str:
+    """A group's reason: only when every one of its titles has one, since a single title may be the one that
+    tells the contract."""
+    if group.disclosure:
+        return ""
+    reasons = [fold_reason(t, company) for t in group.titles]
+    return Counter(reasons).most_common(1)[0][0] if all(reasons) else ""
 
 
 # ---- groups ----------------------------------------------------------------------------------
@@ -260,12 +311,13 @@ def group_titles(titles, company: Company) -> list:
 
 
 def _rank(group: Group) -> tuple:
-    return (group.publicity, -len(group.outlets), -len(group.titles), -group.latest.timestamp(), group.titles[0].id)
+    return (-len(group.outlets), -len(group.titles), -group.latest.timestamp(), group.titles[0].id)
 
 
 def select(titles, company: Company, per_week: int = WEEK_GROUPS) -> Selection:
     """The candidates among `titles`: per Monday-Sunday week the `per_week` most widely reported article
-    groups (publicity last; outlets, then titles, then the latest, then id) and every disclosure kept by the rules."""
+    groups (outlets, then titles, then the latest, then id) and every disclosure kept by the rules. Folded
+    groups take no place among them, and a week with room left is not filled up with them."""
     out = Selection(total=len(titles))
     weeks: dict = {}
     for t in titles:
@@ -277,7 +329,10 @@ def select(titles, company: Company, per_week: int = WEEK_GROUPS) -> Selection:
             weeks.setdefault(day - timedelta(days=day.weekday()), []).append(t)
     for week in sorted(weeks):
         groups = group_titles(weeks[week], company)
-        articles = sorted((g for g in groups if not g.disclosure), key=_rank)
+        for g in groups:
+            g.folded = _fold(g, company)
+        out.folded += [g for g in groups if g.folded]
+        articles = sorted((g for g in groups if not g.disclosure and not g.folded), key=_rank)
         out.groups += [g for g in groups if g.disclosure] + articles[:per_week]
         out.cut += articles[per_week:]
     out.groups.sort(key=lambda g: (g.first, g.titles[0].id))

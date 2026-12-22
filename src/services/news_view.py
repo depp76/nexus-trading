@@ -8,6 +8,7 @@ that names 삼성전자우 or another company whose name contains this one's is 
 from __future__ import annotations
 
 import datetime as _dt
+from collections import Counter
 
 from data_fetcher import kr_fund_codes, kr_stock_names, news_of_stock, now_kst
 from i18n import tr
@@ -22,7 +23,7 @@ def common_code(ticker: str) -> str:
 
 
 def stock_news(ticker: str, name: str = "", everything: bool = False, now: _dt.datetime | None = None) -> dict:
-    """GET /api/news's answer. `everything`: the article groups past the weekly number too. `name` is used
+    """GET /api/news's answer. `everything`: the article groups past the weekly number and the folded ones too. `name` is used
     when the listing does not know the stock. Raises sqlite3.Error when news.db cannot be read."""
     code = common_code(ticker)
     start = _dt.datetime.combine(news.window_start((now or now_kst()).date()), _dt.time(), news.KST)
@@ -34,14 +35,14 @@ def stock_news(ticker: str, name: str = "", everything: bool = False, now: _dt.d
     longer = tuple(sorted(n for n in set(names.values()) if own in n and n != own))
     picked = news.select(titles, news.Company(code, own, longer))
     weeks: dict = {}
-    for kept, groups in ((True, picked.groups), (everything, picked.cut)):
+    for kept, groups, count in ((True, picked.groups, ""), (everything, picked.cut, "more"), (everything, picked.folded, "folded")):
         for g in groups:
             day = g.first.astimezone(news.KST).date()
-            week = weeks.setdefault(day - _dt.timedelta(days=day.weekday()), {"groups": [], "more": 0})
+            week = weeks.setdefault(day - _dt.timedelta(days=day.weekday()), {"groups": [], "more": 0, "folded": 0})
             if kept:
                 week["groups"].append(g)
             else:
-                week["more"] += 1
+                week[count] += 1
     return {
         "status": "ok", "name": own, "code": code, "total": picked.total,
         "since": max(start, min(_reached(s) for s in spans)).date().isoformat(),
@@ -50,8 +51,9 @@ def stock_news(ticker: str, name: str = "", everything: bool = False, now: _dt.d
         "missing": [[max(start, s.start).date().isoformat(), s.progress.cursor.date().isoformat()]
                     for s in spans if s.progress.status == "partial"],
         "dropped": [[reason, n] for reason, n in picked.drop_counts().most_common()],
+        "folded": [[reason, n] for reason, n in Counter(g.folded for g in picked.folded).most_common()],
         "weeks": [{"start": monday.isoformat(), "end": (monday + _dt.timedelta(days=6)).isoformat(),
-                   "more": week["more"],
+                   "more": week["more"], "folded": week["folded"],
                    "groups": [_group(g) for g in sorted(week["groups"], key=lambda g: (g.first, g.titles[0].id),
                                                         reverse=True)]}
                   for monday, week in sorted(weeks.items(), reverse=True)],
@@ -75,6 +77,6 @@ def _minute(at: _dt.datetime) -> str:
 
 
 def _group(g) -> dict:
-    return {"disclosure": g.disclosure, "outlets": len(g.outlets), "count": len(g.titles),
+    return {"disclosure": g.disclosure, "folded": g.folded, "outlets": len(g.outlets), "count": len(g.titles),
             "titles": [{"id": t.id, "at": _minute(t.at), "outlet": t.outlet, "title": t.title}
                        for t in g.titles[:GROUP_TITLES]]}
