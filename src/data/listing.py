@@ -238,6 +238,16 @@ def _universe_markets() -> dict:
     return out
 
 
+def kr_stock_names() -> dict:
+    """{code: name} of every KRX-listed stock, preferred shares included (the day's KRX-DESC listing);
+    {} when it cannot be read."""
+    df = get_stock_listing("KRX-DESC")
+    col = "Symbol" if "Symbol" in df.columns else "Code"
+    if df.empty or col not in df.columns or "Name" not in df.columns:
+        return {}
+    return dict(zip(df[col].astype(str).str.zfill(6), df["Name"].astype(str)))
+
+
 def kr_markets_of(tickers) -> dict:
     """ticker -> KOSPI / KOSDAQ / KONEX / ETF for KR codes (docs/ui.md 8.55).
 

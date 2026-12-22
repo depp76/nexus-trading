@@ -5,6 +5,7 @@
 // toggles and the status are App's (the Dashboard reads them too); the rest is this page's.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, LoginRequired, type Notice, type Ranges, type Row, type SignalsView, type Universe, type WeeklyStrength } from "../api";
+import { hasStockPages, type ChartPage } from "../chart/pages";
 import { createGate } from "../requests";
 import { menuLabel } from "../ui/menu";
 import MenuButton from "../ui/MenuButton";
@@ -44,8 +45,8 @@ function useSameStrong(next: StrongMap): StrongMap {
 interface Menu { row: Row; x: number; y: number }
 
 /** The right-click menu (StockTable.contextMenuEvent). */
-function RowMenu({ menu, status, onClose, onCycle, onChart, onReport, onRemove }: {
-  menu: Menu; status: string; onClose: () => void; onCycle: () => void; onChart: () => void;
+function RowMenu({ menu, status, onClose, onCycle, onChart, onNews, onReport, onRemove }: {
+  menu: Menu; status: string; onClose: () => void; onCycle: () => void; onChart: () => void; onNews: () => void;
   onReport: () => void; onRemove: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -66,11 +67,12 @@ function RowMenu({ menu, status, onClose, onCycle, onChart, onReport, onRemove }
     <button className="menu-item" onClick={() => { onClose(); act(); }}>{label}</button>
   );
   // Kept inside the window: a click near the right or bottom edge opens it up / left.
-  const style = { left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 140) };
+  const style = { left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 170) };
   return (
     <div className="row-menu" ref={box} style={style} onContextMenu={(e) => e.preventDefault()}>
       {item(toggleLabel, onCycle)}
       {item("이평 차트 보기", onChart)}
+      {hasStockPages(menu.row) && item("주요 뉴스", onNews)}
       {item("AI 종목 리포트", onReport)}
       {/* An index row is no Universe member and could not be added back: no remove. */}
       {!menu.row.is_index && <><div className="menu-sep" />{item("목록에서 제거", onRemove)}</>}
@@ -87,7 +89,7 @@ export default function UniversePage(props: {
   errors: string[];
   highlights: Highlights;
   onCycleStatus: (ticker: string) => void;
-  onOpenChart: (row: Row) => void;
+  onOpenChart: (row: Row, page?: ChartPage) => void;
   onPinnedSignal?: (variant: string) => void;   // the MA chart's 전략 점검 starts on the pinned variant
   notices: Record<string, Notice>;
   onLoginRequired: () => void;
@@ -355,6 +357,7 @@ export default function UniversePage(props: {
       {menu && (
         <RowMenu menu={menu} status={statusOf(highlights, menu.row.ticker)} onClose={() => setMenu(null)}
           onCycle={() => props.onCycleStatus(menu.row.ticker)} onChart={() => props.onOpenChart(menu.row)}
+          onNews={() => props.onOpenChart(menu.row, "news")}
           onReport={() => setReportRow(menu.row)} onRemove={() => setRemoveRow(menu.row)} />
       )}
       {removeRow && (

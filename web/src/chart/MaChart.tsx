@@ -8,6 +8,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "echarts";
 import { api, errorText, LoginRequired, type Notice, type Row, type StockChart } from "../api";
 import * as T from "../theme";
+import { hasStockPages, type ChartPage } from "./pages";
 import { startIndex } from "./period";
 import { expectsSide, sideTable, type SideCell } from "./side";
 import DataTable, { type Column } from "../ui/DataTable";
@@ -17,6 +18,8 @@ import { readZoom, withZoom, zoomKey } from "../ui/zoom";
 
 // The 기업 정보 tab (DART, KOSPI / KOSDAQ stocks only), loaded the first time it opens.
 const CompanyInfo = lazy(() => import("./CompanyInfo"));
+// The 뉴스 tab (GET /api/news; KOSPI / KOSDAQ stocks), the same way.
+const StockNews = lazy(() => import("./StockNews"));
 // 전략 점검 (strategy/signal_api.py through /api/universe/check; KOSPI / KOSDAQ stocks), the same way.
 const StrategyCheck = lazy(() => import("./StrategyCheck"));
 
@@ -151,8 +154,8 @@ function buildOption(chart: StockChart, on: Set<string>, start: number): echarts
   };
 }
 
-export default function MaChart({ row, onClose, onLoginRequired, notices, signalVariant = "" }: {
-  row: Row; onClose: () => void; onLoginRequired: () => void;
+export default function MaChart({ row, onClose, onLoginRequired, notices, signalVariant = "", firstPage = "chart" }: {
+  row: Row; firstPage?: ChartPage; onClose: () => void; onLoginRequired: () => void;
   notices?: Record<string, Notice>;     // the server's notices: "signals" for 전략 점검's universe run
   signalVariant?: string;               // the Universe's pinned 전략 신호 variant: 전략 점검 starts on it
 }) {
@@ -163,8 +166,8 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
   const box = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
   // 차트 | 기업 정보 for a KOSPI / KOSDAQ stock, as the desktop's StockMaDialog (docs/ui.md 8.34).
-  const hasInfo = !row.is_index && (row.market === "KOSPI" || row.market === "KOSDAQ");
-  const [page, setPage] = useState<"chart" | "info" | "check">("chart");
+  const hasInfo = hasStockPages(row);
+  const [page, setPage] = useState<ChartPage>(hasInfo ? firstPage : "chart");
 
   useEffect(() => {
     let live = true;
@@ -222,6 +225,7 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
             <span className="chart-pages">
               <button className={page === "chart" ? "seg on" : "seg"} onClick={() => setPage("chart")}>차트</button>
               <button className={page === "info" ? "seg on" : "seg"} onClick={() => setPage("info")}>기업 정보</button>
+              <button className={page === "news" ? "seg on" : "seg"} onClick={() => setPage("news")}>뉴스</button>
               <button className={page === "check" ? "seg on" : "seg"} onClick={() => setPage("check")}>전략 점검</button>
             </span>
           )}
@@ -231,6 +235,12 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
         {page === "info" && (
           <Suspense fallback={<div className="chart-loading">불러오는 중...</div>}>
             <CompanyInfo ticker={row.ticker} onLoginRequired={onLoginRequired} />
+          </Suspense>
+        )}
+        {page === "news" && (
+          <Suspense fallback={<div className="chart-loading">불러오는 중...</div>}>
+            <StockNews ticker={row.ticker} name={row.name || ""} onLoginRequired={onLoginRequired}
+                  version={String((notices?.news?.last_run as { ended_at?: string } | null | undefined)?.ended_at ?? "")} />
           </Suspense>
         )}
         {page === "check" && (
