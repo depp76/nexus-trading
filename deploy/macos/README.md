@@ -159,7 +159,12 @@ deploy/macos/deploy.sh            # git pull --ff-only → pip install → npm c
 deploy/macos/deploy.sh --test     # 재시작 전에 테스트(pytest)까지
 ```
 
-- 어느 단계든 실패하면 거기서 멈추고 **재시작하지 않습니다**. 돌고 있던 서버는 그대로 계속 돕니다.
+- 어느 단계든 실패하면 **시작 전 버전으로 되돌립니다**: 소스(커밋), `requirements.txt` 패키지, 웹 화면. 재시작 전에 실패하면
+  돌고 있던 서버는 건드리지 않고, 새 서버가 30초 안에 응답하지 않으면 옛 버전으로 다시 시작합니다(sudo 암호를 다시 물을 수 있음).
+  `NOT deployed. <옛 커밋> is back`이 나오면 복구가 끝난 것입니다. 원인을 고쳐 푸시한 뒤 다시 실행하면 됩니다.
+- 되돌리지 않는 것: 데이터 폴더(`portfolio.db`, `dart.db`, `.env`). 새 버전이 `dart.db`의 형식을 올린 뒤 되돌아왔다면 옛 버전은
+  그 파일을 쓰지 않으므로 고친 버전을 배포할 때까지 DART 수집이 멈춥니다.
+- 배포 중에 저장소 파일을 직접 고쳤다면 덮어쓰지 않고, 되돌리는 명령을 알려 줍니다. 받을 새 커밋이 없던 실행은 되돌아갈 버전이 없습니다.
 - `--test`는 `requirements-dev.txt`가 설치돼 있어야 합니다(`.venv/bin/python -m pip install -r requirements-dev.txt`).
 - `deploy/macos/`의 틀이 바뀐 업데이트라면 `deploy/macos/install.sh install`을 한 번 더 실행합니다(다시 설치).
 - 재시작 중 10~30초쯤 접속이 끊기고, 브라우저는 자동으로 다시 연결합니다. `.env`에 `NEXUS_WEB_SECRET`이 없으면
