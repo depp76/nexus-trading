@@ -6,10 +6,13 @@ import type { Row } from "../api";
 import { FLAT, LOSS, PROFIT, TEXT, TEXT_FAINT, WARN } from "../theme";
 import { marketLabel, modeOf, priceValue, rangeEndText } from "./format";
 import { markerColor, statusLook, statusOf, type Highlights } from "./status";
+import type { StrongMap } from "./strength";
 
 /** What the identity cells read through the grid's context: the rows' status and the button's action. */
 export interface IdentityContext {
   highlights: Highlights; onCycle: (ticker: string) => void;
+  /** The 주간 강세 stocks (docs/ui.md 8.225): their tag stands where the market is, which the tooltip then names. */
+  strong?: StrongMap;
   /** The ⋯ button shown on the hovered row (docs/ui.md 8.191): the right-click menu at the button. */
   onMore?: (row: Row, x: number, y: number) => void;
 }
@@ -18,15 +21,19 @@ export interface IdentityContext {
  *  at the right that cycles the row's status (docs/ui.md 1.7, 2.2). */
 export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unknown, IdentityContext>) {
   if (!data) return null;
-  const meta = (data.signal_tag as string) || `${data.ticker} · ${marketLabel(data.market)}`;
+  const strong = context?.strong?.get(data.ticker);
+  const signal = data.signal_tag as string | undefined;    // a pinned 전략 신호 run's tag goes first
+  const tip = [data.signal_tip as string | undefined, strong?.tip].filter(Boolean).join("\n");
   const status = statusOf(context?.highlights, data.ticker);
   const look = statusLook(status);
   return (
     <span className="identity">
       <span className="status-marker" style={{ background: markerColor(status) }} />
-      <span className="identity-text" title={(data.signal_tip as string) || undefined}>
+      <span className="identity-text" title={tip || undefined}>
         <span className="identity-name">{data.name || data.ticker}</span>
-        <span className="identity-meta">{meta}</span>
+        <span className="identity-meta">
+          {signal || <>{data.ticker} · {strong ? <span className="identity-weekly" style={{ color: PROFIT }}>{strong.tag}</span> : marketLabel(data.market)}</>}
+        </span>
       </span>
       {context?.onMore && (
         // The row menu without a right click (8.191): drawn over the name's end on the hovered / focused row only,

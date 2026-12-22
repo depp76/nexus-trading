@@ -9,9 +9,11 @@
 - GET  /api/universe/check?ticker=&market=&name=&variant=   the MA chart's 전략 점검 for one stock
                                             (services/strategy_check.py; desktop removal stage A)
 - GET  /api/atr-chart?ticker=&period=       the ATR% cell's one-year chart (docs/ui.md 8.177)
-- GET  /api/universe/weekly-movers?market=&etf=   주간 등락: each week's 20 risers and fallers over
+- GET  /api/universe/weekly-movers?market=&etf=   주간 등락: each week's 30 risers and fallers over
                                             the last three months, ETFs / ETNs only with etf=1
                                             (services/weekly_movers.py, docs/ui.md 8.182)
+- GET  /api/universe/weekly-strength        the 종목 menu's 주간 강세 stocks of the markets switched on
+                                            (services/weekly_movers.py weekly_strength, docs/ui.md 8.225)
 - POST /api/stock-report {ticker}           AI 종목 리포트 (Gemini, gemini_helper)
 
 A change to the prefs, the added / removed tickers or the status is told to every browser
@@ -201,6 +203,13 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
         if market not in MARKETS:
             raise HTTPException(status_code=400, detail="market must be KOSPI, KOSDAQ, NASDAQ 100 or S&P500")
         got = await asyncio.to_thread(cached_weekly_movers, state.stock_rows(), market, not etf)
+        return JSONResponse(to_jsonable(got))
+
+    @app.get("/api/universe/weekly-strength")
+    async def weekly_strength(request: Request):
+        from services.weekly_movers import weekly_strength as build
+        deps.require_session(request)
+        got = await asyncio.to_thread(build, state.stock_rows(), state.snapshot()["markets"])
         return JSONResponse(to_jsonable(got))
 
     @app.post("/api/stock-report")

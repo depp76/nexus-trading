@@ -166,13 +166,19 @@ export interface AtrHistory {
   rank: { rank: number; n: number; date: string } | null; us: boolean; table_date?: string | null;
 }
 
-/** One stock of a week's ten risers / fallers (services/weekly_movers.py, docs/ui.md 8.182). */
+/** One stock of a week's risers / fallers (services/weekly_movers.py, docs/ui.md 8.182). */
 export interface WeeklyMover { ticker: string; name: string; ret: number; base: number; close: number }
 
 /** GET /api/universe/weekly-movers: the market's weeks from `from`, oldest first. */
 export interface WeeklyMovers {
   market: string; from: string; stocks: number; missing: number; excluded: number; funds_unknown: boolean;
   weeks: { start: string; end: string | null; partial: boolean; count: number; top: WeeklyMover[]; bottom: WeeklyMover[] }[];
+}
+
+/** GET /api/universe/weekly-strength: each market's stocks that kept coming up among the risers (docs/ui.md 8.225). */
+export interface StrongStock { ticker: string; count: number; hits: { start: string; end: string; rank: number; ret: number }[] }
+export interface WeeklyStrength {
+  weeks: number; top_n: number; markets: Record<string, { stocks: StrongStock[]; funds_unknown: boolean }>;
 }
 
 export const api = {
@@ -220,6 +226,7 @@ export const api = {
   /** `etf`: keep the ETFs / ETNs (the window's ETF 제외 switched off). */
   weeklyMovers: (market: string, etf = false) =>
     call<WeeklyMovers>(`/api/universe/weekly-movers?market=${encodeURIComponent(market)}${etf ? "&etf=1" : ""}`),
+  weeklyStrength: () => call<WeeklyStrength>("/api/universe/weekly-strength"),
   stockReport: (ticker: string) => send<{ ticker: string; name: string; text: string }>("/api/stock-report", { ticker }),
   chart: (ticker: string, market: string) =>
     call<StockChart>(`/api/chart?ticker=${encodeURIComponent(ticker)}&market=${encodeURIComponent(market)}`),

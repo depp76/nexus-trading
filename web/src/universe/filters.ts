@@ -1,5 +1,5 @@
 // The Trading Universe's row filters, ported from src/ui/universe_views.py (docs/ui.md 2.6, 8.9, 8.95):
-// the status filter (the 종목 menu: 전체 / 보유 / 관심, docs/ui.md 8.189) and the 전략 신호 panel's range
+// the status filter (the 종목 menu: 전체 / 보유 / 관심 / 주간 강세, docs/ui.md 8.189, 8.225) and the 전략 신호 panel's range
 // conditions. A row's value for a condition is what its cell shows (StockTable.row_values);
 // a row with no value never passes a condition on that column. Pure functions, tested in
 // filters.test.ts.
@@ -7,6 +7,7 @@ import type { Bounds, Ranges, Row } from "../api";
 import { atrBar, rangeBar } from "./cells";
 import { capEok, modeOf } from "./format";
 import { statusOf, type Highlights } from "./status";
+import { STRONG, type StrongMap } from "./strength";
 
 export interface RangeField {
   key: string;
@@ -40,9 +41,11 @@ export const RANGE_FIELDS: RangeField[] = [
 ];
 const FIELD = new Map(RANGE_FIELDS.map((f) => [f.key, f]));
 
-/** The status filter's states: "" none, "On" 보유, "Tg" 관심 (UniverseTab._STATUS_FILTER_STATES). */
-/** The 종목 menu's choices (docs/ui.md 8.189): the highlight status kept, and its label (the button: `종목: 전체 ▾`). */
-export const STATUS_FILTERS: [string, string][] = [["", "전체"], ["On", "보유"], ["Tg", "관심"]];
+/** The 종목 menu's choices (docs/ui.md 8.189): what is kept ("" all, "On" 보유, "Tg" 관심, STRONG the computed 주간 강세,
+ *  8.225), its label, and the button's word when shorter (`종목: 강세 ▾`: every toolbar button is as wide as the
+ *  widest label, 8.17). */
+export const STATUS_FILTERS: [string, string, string?][] =
+  [["", "전체"], ["On", "보유"], ["Tg", "관심"], [STRONG, "주간 강세", "강세"]];
 
 function num(v: unknown): number | null {
   return v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v);
@@ -100,8 +103,11 @@ export function meetsRanges(row: Row, ranges: Ranges, atrPeriod: number): boolea
 }
 
 /** universe_views.matches without the market and search parts (rowsForMarkets and the grid do those). */
-export function rowPasses(row: Row, status: string, highlights: Highlights, ranges: Ranges, atrPeriod: number): boolean {
-  if (status && statusOf(highlights, row.ticker) !== status) return false;
+export function rowPasses(row: Row, status: string, highlights: Highlights, ranges: Ranges, atrPeriod: number,
+                          strong?: StrongMap): boolean {
+  if (status === STRONG) {
+    if (!strong?.has(row.ticker)) return false;
+  } else if (status && statusOf(highlights, row.ticker) !== status) return false;
   return meetsRanges(row, ranges, atrPeriod);
 }
 
