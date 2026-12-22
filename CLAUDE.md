@@ -211,7 +211,8 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   nobody logged in, `UserName` the user's own account, `WorkingDirectory` `src`, `.venv/bin/python -m server`,
   `KeepAlive`, no secret in it -- the server reads `.env` itself); `install.sh` (`install` / `uninstall` / `status` /
   `restart` / `render`) fills its `@NAME@` placeholders and runs `launchctl bootstrap system`, `deploy.sh` updates
-  (`git pull --ff-only`, pip, `npm ci && npm run build`, `launchctl kickstart -k`). A new placeholder goes into
+  (`git pull --ff-only`, pip, `npm ci && npm run build`, `install.sh restart`; a failed step puts the source, the
+  requirements and the page back and, after the restart, starts the old version again, 2026-12-22). A new placeholder goes into
   `install.sh`'s `sed` too (`tests/test_deploy_macos.py` renders the template and checks both). launchd cannot be run
   on the Windows PC: a change here is verified on the Mac mini.
 - **`web/`** (repo root, since 2026-12-17): the browser frontend, React + TypeScript + Vite with AG Grid (tables) and

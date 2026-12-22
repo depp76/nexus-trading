@@ -3,10 +3,12 @@ LaunchDaemon plist template the install script fills in, and the scripts' own ru
 
 launchd itself cannot be run here (Windows, CI): this checks that the template renders to
 a valid plist with what the daemon needs and that install.sh fills every placeholder."""
+import os
 import plistlib
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -112,7 +114,8 @@ class TestScripts(unittest.TestCase):
         self.assertNotIn("launchctl kickstart", deploy)
         self.assertLess(deploy.index("npm ci"), deploy.index("mv web/dist.new web/dist"))
         self.assertLess(deploy.index("pytest src/tests"), deploy.index("mv web/dist.new web/dist"))
-        self.assertLess(deploy.index("mv web/dist.new web/dist"), deploy.index('install.sh" restart'))   # restart last
+        steps = deploy[deploy.index("trap roll_back EXIT"):]                     # roll_back above it restarts too
+        self.assertLess(steps.index("mv web/dist.new web/dist"), steps.index('install.sh" restart'))   # restart last
         self.assertIn("launchctl kickstart -k", install)
         self.assertLess(install.index("old=$(service_pid)"), install.index("wait_health || {"))
         plist = (DEPLOY / "com.nexus-trading.server.plist.template").read_text(encoding="utf-8")
@@ -130,6 +133,154 @@ class TestScripts(unittest.TestCase):
                 done = subprocess.run([sh, "-n", str(DEPLOY / name)], capture_output=True, text=True)
                 self.assertEqual((done.returncode, done.stderr), (0, ""))
 
+
+
+def _sh() -> str | None:
+    """A POSIX shell: on PATH, else the one that comes with Git for Windows."""
+    found = shutil.which("sh")
+    git = shutil.which("git")
+    if found is None and git:
+        aside = Path(git).resolve().parents[1] / "bin" / "sh.exe"
+        found = str(aside) if aside.is_file() else None
+    return found
+
+
+@unittest.skipIf(_sh() is None or shutil.which("git") is None, "needs sh and git")
+class TestDeployRollback(unittest.TestCase):
+    """deploy.sh run for real in a throwaway checkout, with a made-up npm, python, launchctl and install.sh
+    (code review/codex.md 2026-12-22 R07): a failed step leaves the version it started from."""
+
+    FAKES = {
+        "bin/launchctl": '[ -z "${NOT_INSTALLED:-}" ]',
+        "bin/npm": 'echo "npm $1" >> "$LOG"\n[ "$1" = run ] || exit 0\n'
+                   'case " $FAIL " in *" build "*) exit 7;; *" empty-build "*) exit 0;; esac\n'
+                   'mkdir dist.new && cp ../version dist.new/index.html',
+        "python": 'case "$2" in\n'
+                  'pip) echo "pip $(cat requirements.txt)" >> "$LOG"; case " $FAIL " in *" pip-$(cat requirements.txt) "*) exit 8;; esac;;\n'
+                  'pytest) echo pytest >> "$LOG"; case " $FAIL " in *" pytest "*) exit 9;; *" stopped "*) kill -TERM $PPID;; esac;;\nesac',
+        "install.sh": 'echo "restart $(cat version) page $(cat web/dist/index.html)" >> "$LOG"\n'
+                      'case " $FAIL " in *" restart-$(cat version) "*) exit 5;; esac',
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        """The repositories, made once: each test works in its own copy of the checkout."""
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.made = Path(tmp.name).resolve()
+        # No GIT_* of ours: inside the pre-commit hook they name the real repository.
+        cls.env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        (cls.made / "gitconfig").write_text("[user]\nname = t\nemail = t@example.invalid\n[init]\ndefaultBranch = master\n")
+        cls.env.update(GIT_CONFIG_GLOBAL=str(cls.made / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", FAIL="")
+        origin = cls.made / "origin"
+        cls._write(origin / "deploy/macos/deploy.sh", (DEPLOY / "deploy.sh").read_text(encoding="utf-8"))
+        cls._write(origin / "deploy/macos/install.sh", "#!/bin/sh\n" + cls.FAKES["install.sh"] + "\n")
+        cls._write(origin / ".gitignore", ".venv/\nweb/dist/\nweb/dist.*/\n")
+        cls._write(origin / "web/package.json", "{}\n")
+        cls._git(cls.made, "init", "-q", "origin")
+        cls.old = cls._release(origin, "old")
+        cls._git(cls.made, "clone", "-q", str(origin), "prod")
+        cls.new = cls._release(origin, "new")
+        cls._write(cls.made / "prod/.venv/bin/python", "#!/bin/sh\n" + cls.FAKES["python"] + "\n")
+        cls._write(cls.made / "prod/web/dist/index.html", "old\n")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.repo, self.log = self.tmp / "prod", self.tmp / "log"
+        shutil.copytree(self.made / "prod", self.repo)
+        for name in ("launchctl", "npm"):
+            self._write(self.tmp / "bin" / name, "#!/bin/sh\n" + self.FAKES[f"bin/{name}"] + "\n")
+        self.env = {**type(self).env, "LOG": self.log.as_posix(), "GIT_CEILING_DIRECTORIES": str(self.tmp),
+                    "PATH": str(self.tmp / "bin") + os.pathsep + type(self).env["PATH"]}
+
+    @staticmethod
+    def _write(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+
+    @classmethod
+    def _git(cls, folder: Path, *args) -> str:
+        return subprocess.run(["git", *args], cwd=folder, env=cls.env, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    @classmethod
+    def _release(cls, origin: Path, name: str) -> str:
+        cls._write(origin / "version", name + "\n")
+        cls._write(origin / "requirements.txt", name + "\n")
+        cls._git(origin, "add", "-A")
+        cls._git(origin, "commit", "-q", "-m", name)
+        return cls._git(origin, "rev-parse", "HEAD")
+
+    def _deploy(self, *args, fail="", **env):
+        done = subprocess.run([_sh(), "deploy/macos/deploy.sh", *args], cwd=self.repo, env={**self.env, "FAIL": fail, **env},
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        self.said = done.stdout + done.stderr
+        steps = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+        return done.returncode, [s for s in steps if not s.startswith("npm")]
+
+    def _is(self, commit: str, page: str) -> None:
+        self.assertEqual(self._git(self.repo, "rev-parse", "HEAD"), commit, self.said)
+        self.assertEqual((self.repo / "web/dist/index.html").read_text().strip(), page, self.said)
+
+    def test_a_good_release_is_deployed(self):
+        self.assertEqual(self._deploy("--test"), (0, ["pip new", "pytest", "restart new page new"]), self.said)
+        self._is(self.new, "new")
+        self.assertFalse((self.repo / "web/dist.old").exists())
+
+    def test_a_server_that_does_not_answer_brings_the_old_version_back(self):
+        self.assertEqual(self._deploy(fail="restart-new"),
+                         (5, ["pip new", "restart new page new", "pip old", "restart old page old"]), self.said)
+        self._is(self.old, "old")
+        self.assertIn("NOT deployed", self.said)
+        self.assertEqual(self._git(self.repo, "status", "--porcelain"), "")
+        self.log.unlink()                                      # and the next release goes through
+        self.assertEqual(self._deploy()[0], 0, self.said)
+        self._is(self.new, "new")
+
+    def test_a_step_before_the_restart_goes_back_without_one(self):
+        for fail, code in (("pip-new", 8), ("build", 7), ("pytest", 9), ("stopped", 130), ("empty-build", None)):
+            with self.subTest(fail=fail):
+                self.log.unlink(missing_ok=True)
+                got, steps = self._deploy("--test", fail=fail)
+                self.assertTrue(got == code if code else got != 0, self.said)
+                self.assertEqual(steps[-1], "pip old")
+                self.assertFalse([s for s in steps if s.startswith("restart")])
+                self._is(self.old, "old")
+
+    def test_an_old_version_that_fails_too_is_said(self):
+        code, steps = self._deploy(fail="restart-new restart-old pip-old")
+        self.assertEqual((code, steps[-1]), (5, "restart old page old"))
+        self._is(self.old, "old")
+        self.assertIn("does not answer", self.said)
+        self.assertIn("the old requirements could not be installed", self.said)
+        self.assertNotIn("NOT deployed", self.said)
+
+    def test_a_file_edited_by_hand_is_never_overwritten(self):
+        # Edited while the deploy ran: git pull itself refuses one edited before.
+        self._write(self.tmp / "bin/npm", "#!/bin/sh\necho mine > ../requirements.txt\n" + self.FAKES["bin/npm"] + "\n")
+        self.assertEqual(self._deploy(fail="restart-new")[0], 5)
+        self.assertEqual((self.repo / "requirements.txt").read_text().strip(), "mine")
+        self._is(self.new, "new")                               # source and page still belong together
+        self.assertIn(f"git reset --keep {self.old}", self.said)
+
+    def test_with_no_new_commit_there_is_nothing_to_go_back_to(self):
+        self.assertEqual(self._deploy()[0], 0, self.said)
+        self.log.unlink()
+        self.assertEqual(self._deploy(fail="restart-new"), (5, ["pip new", "restart new page new"]))
+        self._is(self.new, "new")
+        self.assertIn("no older version", self.said)
+
+    def test_not_installed_is_built_and_kept(self):
+        self.assertEqual(self._deploy(NOT_INSTALLED="1"), (2, ["pip new"]), self.said)
+        self._is(self.new, "new")
+
+    def test_a_page_left_aside_by_a_killed_run_is_put_back(self):
+        (self.repo / "web/dist").rename(self.repo / "web/dist.old")
+        self.assertEqual(self._deploy(fail="build")[0], 7)
+        self._is(self.old, "old")
 
 
 LLM_LABEL = "com.nexus-trading.llm"
