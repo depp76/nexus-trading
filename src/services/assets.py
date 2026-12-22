@@ -399,12 +399,19 @@ def save_cash_rows(rows: list[dict], checked: bool = False) -> int:
     return trade_db.add_cash_flows([dict(r, ext_key=r.get("ext_key") or None) for r in rows])
 
 
+def ledger_inputs() -> tuple:
+    """What a cash check compares the KIS balances with: the ledger and the trades as they
+    are now. Two of them differ when either was written in between. sqlite3.Error when the
+    DB cannot be read."""
+    return trade_db.load_cash_flows(), trade_db.load_all_trades()
+
+
 def evaluate_cash_check(kis_result: dict, today: str) -> dict:
     """A fetch_kis_cash result against the ledger and the trades
     (TradingRecordTab._show_cash_check): {"summary", "pending" (the rows left for
     the user), "saved" (interest rows an unattended check recorded itself)}.
     sqlite3.Error when the DB cannot be read or the unattended rows not saved."""
-    flows, trades = trade_db.load_cash_flows(), trade_db.load_all_trades()
+    flows, trades = ledger_inputs()
     check, proposals = check_proposals(kis_result, flows, trades, today)
     if kis_result.get("dividend_error"):
         logger.warning("Cash check: dividend lookup failed: %s", kis_result["dividend_error"])
