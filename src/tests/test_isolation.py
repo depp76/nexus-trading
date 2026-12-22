@@ -79,13 +79,6 @@ class TestRuntimeFilesAreTemporary(unittest.TestCase):
         self.assertFalse(_inside_repo(key_dir))
         self.assertNotIn("trading mcp", key_dir.lower())
 
-    def test_a_child_process_never_collects_news(self):
-        # code review/gemini.md 2026-12-22: a shell with the setting must not turn it on in a child.
-        from unittest.mock import patch
-        from tests.subprocess_isolation import child_env
-        with patch.dict(os.environ, {"NEXUS_NEWS_KIS": "1"}):
-            self.assertNotIn("NEXUS_NEWS_KIS", child_env("x"))
-
     def test_the_trade_db_of_a_test_starts_empty(self):
         import trade_db
         trade_db.init_db()

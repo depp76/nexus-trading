@@ -2,8 +2,7 @@
 
     python tools/news_import.py [cache/news_pilot/titles.db]
 
-Run it once, after KIS's terms are confirmed and before NEXUS_NEWS_KIS=1 is set for the server
-(docs/news_llm_plan.md 10.3): what is in news.db is backed up every week. A stock news.db already has is
+Run it once, before the server's first night of collection (docs/news_llm_plan.md 10.3): what is in news.db is backed up every week. A stock news.db already has is
 left alone, so running it twice changes nothing.
 """
 import argparse

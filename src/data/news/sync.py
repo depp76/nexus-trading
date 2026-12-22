@@ -34,7 +34,7 @@ _LOCK = threading.Lock()
 class SyncResult:
     """`status`: done (nothing left), partial (time, a failed stock or a stock's calls ran out: the next
     night goes on), stopped (the rate limit or failures in a row), cancelled, skipped (a run is under
-    way), not_allowed, disabled. `waiting`: spans still unfinished."""
+    way), disabled (KIS is off in this process). `waiting`: spans still unfinished."""
     status: str
     stocks: int = 0
     calls: int = 0
@@ -48,8 +48,6 @@ def run_sync(codes, *, mark: datetime, window_start: datetime, keep_from: dateti
     """Collects the titles of `codes` (in this order) received up to `mark`. `stop()` is asked before
     every call: "" goes on, "deadline" / "cancelled" end the run. Titles received before `keep_from`
     are forgotten first."""
-    if not kt.allowed():
-        return SyncResult("not_allowed", error=f"{kt.ALLOW_ENV} is not 1")
     if kis.kis_disabled_reason():
         return SyncResult("disabled", error=kis.kis_disabled_reason())
     if not _LOCK.acquire(blocking=False):

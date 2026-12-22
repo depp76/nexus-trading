@@ -405,12 +405,6 @@ def test_the_tool_asks_no_kis_without_leave_and_runs_on_what_is_stored(tmp_path,
         def loaded(self):
             return [{"size": 20_000_000_000}]
     monkeypatch.setattr(tool, "OllamaClient", Client)
-    # Titles are stored, the leave is not there (any more): no model reads them.
-    assert tool.main(["run", "--work", work]) == 1
-    monkeypatch.setenv("NEXUS_NEWS_KIS", "0")
-    assert tool.main(["run", "--work", work]) == 1
-    assert not made and not list((tmp_path / "work").glob("report_*.md"))
-    monkeypatch.setenv("NEXUS_NEWS_KIS", "1")
     assert tool.main(["sheet", "--work", work]) == 0
     assert tool.main(["sheet", "--work", work]) == 1       # a filled sheet is never written over
     assert tool.main(["run", "--work", work, "--to", "2026-12-08"]) == 0

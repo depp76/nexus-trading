@@ -11,8 +11,7 @@ import os
 
 # Environment variables the app reads secrets or account settings from.
 SECRET_ENV = ("DART_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL", "KRX_AUTH_KEY", "ECOS_API_KEY",
-              "KIS_KEY_PATH", "KIS_CMA_PRDT_CD", "NEXUS_WEB_PASSWORD", "NEXUS_WEB_SECRET",
-              "NEXUS_NEWS_KIS")          # no secret: it turns KIS's news titles on (code review/gemini.md 2026-12-22)
+              "KIS_KEY_PATH", "KIS_CMA_PRDT_CD", "NEXUS_WEB_PASSWORD", "NEXUS_WEB_SECRET")
 
 
 _ORIGINAL_ROOTS: list = []

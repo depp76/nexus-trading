@@ -201,6 +201,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticker }),
     }),
+  /** The nightly news-title collection on or off (docs/ui.md 8.228); the answer is the "news" notice. */
+  setNewsCollect: (on: boolean) => send<Notice>("/api/news/collect", { on }),
   /** The market toggles: the server saves them and loads a market switched on (docs/ui.md 2.1). */
   setMarkets: (markets: string[]) =>
     call<{ markets: string[] }>("/api/universe/markets", {

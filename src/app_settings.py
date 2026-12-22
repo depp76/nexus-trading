@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 KEY_LANGUAGE = "ui/language"
 KEY_DEPOSIT = "trading_history/deposit"
+KEY_NEWS_COLLECT = "news/collect"       # the nightly news-title collection, true / false (server/news_state.py)
 # Set once the desktop's QSettings values were copied in (qsettings_migration, gone): its time.
 KEY_MIGRATED = "_migrated/qsettings"
 
