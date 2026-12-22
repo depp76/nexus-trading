@@ -15,6 +15,8 @@ export interface WeekCell {
   wk: number;
   cum: number;
   pl: number;
+  /** When the live price that values this week was read ("2026-12-22 13:05"), "" at a close (docs/ui.md 8.227). */
+  live: string;
 }
 
 export interface WeeklyLot {
@@ -39,6 +41,8 @@ export interface WeeklyResult {
   max_weeks: number;
   /** The newest close used (YYYY-MM-DD), "" for none. */
   as_of: string;
+  /** When the newest live price used was read, "" when every lot is at a close. */
+  live_at: string;
   /** Tickers whose closes could not be read, and why. */
   errors: Record<string, string>;
 }
@@ -85,6 +89,17 @@ export function lotTitle(lot: WeeklyLot): string {
   const part = lot.part === "sold" ? " (부분 매도분)" : lot.part === "held" ? " (부분 매도 후 잔량)" : "";
   return [`${lot.company} (${lot.ticker})${part}`, `매수 ${lot.buy_date} · ${fixed(lot.qty)}주 · ${fixed(Math.round(lot.cost))}원`,
           lot.closed ? `매도 ${lot.sell_date}` : "보유 중"].join("\n");
+}
+
+/** What the last value rests on: the sale, the live price or the newest close. */
+export function finalKind(w: WeekCell): string {
+  return w.kind === "sell" ? "매도" : w.live ? "현재가" : "평가";
+}
+
+/** The footer's basis: "종가 2026-12-21 기준 · 보유 종목 현재가 13:05". */
+export function basisText(result: WeeklyResult): string {
+  return [result.as_of && `종가 ${result.as_of} 기준`, result.live_at && `보유 종목 현재가 ${result.live_at.slice(11)}`]
+    .filter(Boolean).join(" · ");
 }
 
 /** The table's week columns: at least one, so an empty result still has its header. */

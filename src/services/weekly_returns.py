@@ -95,10 +95,22 @@ def fetch_closes(trades: list[dict], now: _dt.datetime | None = None) -> tuple[d
 
 
 def build_view(trades: list[dict], now: _dt.datetime | None = None) -> dict:
-    """GET /api/history/weekly's result: the lots, their weeks, the newest close used (`as_of`) and the
-    tickers whose closes could not be read (`errors`)."""
+    """GET /api/history/weekly's result at the settled closes: the lots, their weeks, the newest close used
+    (`as_of`) and the tickers whose closes could not be read (`errors`). "inputs" is what live_view values
+    again at the live prices; the page does not get it."""
     closes, errors = fetch_closes(trades, now)
-    lots = calc.weekly_lots(trades, closes, errors=errors)
+    return {**_view(trades, closes, errors), "inputs": (trades, closes, errors)}
+
+
+def live_view(inputs: tuple, quotes: dict) -> dict:
+    """build_view's result with the held lots at `quotes` ({ticker: (price, session day, when read)},
+    HistoryState.live_quotes). Arithmetic only: no fetch."""
+    return _view(*inputs, live=quotes)
+
+
+def _view(trades: list[dict], closes: dict, errors: dict, live: dict | None = None) -> dict:
+    errors = dict(errors)
+    lots = calc.weekly_lots(trades, closes, errors=errors, live=live)
     as_of = max((max(c) for c in closes.values() if c), default="")
     view = calc.to_view(lots, as_of)
     view["errors"] = errors

@@ -1,10 +1,11 @@
 // Trading History's 주간 수익률 sub-tab (docs/ui.md 8.221): every lot's weekly or cumulative return at the
 // Friday close, one row a lot in buy order, the held lots first. The server computes it in the background
-// (GET /api/history/weekly, the "weekly" notice); the page only draws it.
+// (GET /api/history/weekly, the "weekly" notice); the page only draws it. The held lots end at the live price,
+// asked again at every "history" notice (each minute a quote changes; docs/ui.md 8.227).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call, type Notice } from "../api";
 import { noticeKey, useServerData } from "../useServerData";
-import { cellBg, cellClass, cellTitle, lotTitle, pctText, weekColumns, wonText, type Mode, type WeeklyLot,
+import { basisText, cellBg, cellClass, cellTitle, finalKind, lotTitle, pctText, weekColumns, wonText, type Mode, type WeeklyLot,
          type WeeklyResult, type WeeklyState } from "./weekly";
 import { amountColor, pctColor } from "../numbers";
 
@@ -33,7 +34,7 @@ function LotRow({ lot, mode, cols }: { lot: WeeklyLot; mode: Mode; cols: number[
         {last && <>
           <span style={{ color: pctColor(last.cum) }}>{pctText(last.cum)}</span>
           <span className="wr-pl" style={{ color: amountColor(last.pl) }}>{wonText(last.pl)}</span>
-          <span className="wr-kind">{last.kind === "sell" ? "매도" : "평가"}</span>
+          <span className="wr-kind">{finalKind(last)}</span>
         </>}
       </td>
     </tr>
@@ -106,7 +107,7 @@ function WeeklyTable({ result, mode }: { result: WeeklyResult; mode: Mode }) {
             <th className="wr-sticky wr-name">종목명</th>
             <th className="wr-sticky wr-date">매수일</th>
             {cols.map((n) => <th key={n} className="wr-week">{n}주</th>)}
-            <th className="wr-final" title="매도한 건은 매도 금액(수수료 · 세금 반영), 보유 중인 건은 최근 종가 평가(매도 비용 미반영)">최종/현재</th>
+            <th className="wr-final" title="매도한 건은 매도 금액(수수료 · 세금 반영), 보유 중인 건은 현재가, 장이 열리지 않은 때는 최근 종가로 평가(매도 비용 미반영)">최종/현재</th>
           </tr>
         </thead>
         <tbody>
@@ -143,7 +144,7 @@ export default function WeeklyView({ notices, mode, onLoginRequired }: {
       )}
       <footer className="footer">
         <span>{result ? `보유 ${result.held.length}건 · 청산 ${result.closed.length}건` : ""}</span>
-        <span>{result?.as_of ? `종가 ${result.as_of} 기준` : ""}</span>
+        <span>{result ? basisText(result) : ""}</span>
         <span className="muted">KRX 정규장 종가(수정 전) · 금요일 휴장이면 그 주의 마지막 거래일</span>
         {data?.running && <span className="muted">계산 중…</span>}
         {result && data?.error && <span className="footer-error">{data.error}</span>}

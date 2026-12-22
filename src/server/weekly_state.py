@@ -7,6 +7,10 @@ settled_days). A result with tickers whose closes failed, and a failed computati
 RETRY, not sooner. GET /api/history/weekly answers at once with what there is and starts the computation behind it;
 the "weekly" notice tells the page when it is done. The trades are only read (trade_db.load_all_trades):
 nothing is written to portfolio.db.
+
+The held lots end at Trading History's live prices (docs/ui.md 8.227): `view` values the result again at
+the quotes HistoryState read last, without a fetch. The page asks again at every "history" notice, which
+a changed quote sends each minute.
 """
 from __future__ import annotations
 
@@ -28,18 +32,20 @@ class WeeklyState:
     # lasting one is not retried at every notice.
     RETRY = _dt.timedelta(minutes=10)
 
-    def __init__(self, clock=None, load_trades=None, build=None, settled=None):
+    def __init__(self, clock=None, load_trades=None, build=None, settled=None, quotes=None):
         from data_fetcher import now_kst
         self._clock = clock or now_kst
         self._load_trades = load_trades or trade_db.load_all_trades
         self._build = build or svc.build_view
         self._settled = settled or svc.settled_days
+        self._quotes = quotes or dict          # {ticker: (price, session day, when read)}
         self._lock = threading.Lock()          # the fields below
         self._run = threading.Lock()           # one computation at a time
         self.version = 0
         self.running = False
         self.error = ""
         self.result: dict | None = None
+        self._inputs = None                    # the trades and closes of `result`
         self._key = None                       # what `result` was computed from
         self._retry_at: _dt.datetime | None = None   # a failure's (or failed tickers') next try
 
@@ -49,7 +55,16 @@ class WeeklyState:
 
     def view(self) -> dict:
         with self._lock:
-            return {"version": self.version, "running": self.running, "error": self.error, "result": self.result}
+            out = {"version": self.version, "running": self.running, "error": self.error, "result": self.result}
+            inputs = self._inputs
+        quotes = self._quotes()
+        if inputs is not None and quotes:
+            try:
+                out["result"] = svc.live_view(inputs, quotes)
+            except Exception:
+                # boundary: the result at the closes is still right.
+                logger.exception("weekly returns: the live prices could not be applied")
+        return out
 
     def _key_of(self, trades: list[dict], now: _dt.datetime) -> tuple:
         rows = tuple(sorted(tuple(str(t.get(f, "")) for f in _KEY_FIELDS) for t in trades))
@@ -98,6 +113,7 @@ class WeeklyState:
                 key, result, error = None, None, f"{type(e).__name__}: {e}"
             with self._lock:
                 if result is not None:
+                    self._inputs = result.pop("inputs", None)
                     self.result, self._key = result, key
                 self.error = error
                 failed = bool(error) or bool(result and result.get("errors"))

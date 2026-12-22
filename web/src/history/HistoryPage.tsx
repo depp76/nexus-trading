@@ -345,7 +345,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
         ))}
       </div>
       {tab === "weekly" && <>
-        <span className="muted">건별 주간 · 누적 수익률 (금요일 종가 기준, 매수 순)</span>
+        <span className="muted">건별 주간 · 누적 수익률 (금요일 종가 기준, 보유 중은 현재가)</span>
         <span className="spacer" />
         {([["wk", "주간 수익률"], ["cum", "누적 수익률"]] as const).map(([key, label]) => (
           <button key={key} className={weeklyMode === key ? "toolbar-btn on" : "toolbar-btn"} onClick={() => setWeeklyMode(key)}

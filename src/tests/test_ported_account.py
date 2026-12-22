@@ -211,12 +211,20 @@ class TestRealtimePrices(unittest.TestCase):
         failed("KIS down") and prices_fetched({"AAPL": 2800.0}, complete=False)."""
         statuses = []
         with patch("data_fetcher.get_kr_prices", side_effect=OSError("KIS down")), \
-                patch("data_fetcher.fetch_us_realtime_prices", return_value={"AAPL": 2.0}), \
+                patch("data_fetcher.fetch_us_quotes", return_value={"AAPL": (2.0, None)}), \
                 patch("data_fetcher.get_usd_krw_rate", return_value=1400.0):
             prices, error = account.fetch_realtime_prices(["005930"], ["AAPL"], on_status=statuses.append)
         self.assertEqual(error, "KIS down")
         self.assertEqual(prices, {"AAPL": 2800.0})
         self.assertEqual(statuses, ["국내 시세 받는 중... (1종목)", "Yahoo Finance 응답 기다리는 중..."])
+
+    def test_us_quotes_are_handed_over_in_dollars_too(self):
+        native = {}
+        with patch("data_fetcher.fetch_us_quotes", return_value={"AAPL": (2.0, dt.date(2026, 12, 21)), "X": (1.0, None)}), \
+                patch("data_fetcher.get_usd_krw_rate", return_value=1400.0):
+            prices, _error = account.fetch_realtime_prices([], ["AAPL", "X"], native=native)
+        self.assertEqual(prices, {"AAPL": 2800.0, "X": 1400.0})
+        self.assertEqual(native, {"AAPL": (2.0, "2026-12-21"), "X": (1.0, "")})
 
     def test_no_quotes(self):
         """Ported from tests.desktop.test_refresh_status.TestRealtimePriceFailure.test_no_quotes."""

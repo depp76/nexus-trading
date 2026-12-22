@@ -134,6 +134,81 @@ class TestLots(unittest.TestCase):
         self.assertEqual([(x["seq"], x["part"]) for x in view["held"]], [(3, "held")])
 
 
+class TestLivePrices(unittest.TestCase):
+    """docs/ui.md 8.227: the held lots end at the live price while a session trades."""
+    CLOSES = {"2026-12-14": 100.0, "2026-12-18": 110.0, "2026-12-21": 121.0}      # Mon, Fri, Mon
+
+    def _lots(self, trades, closes, day="2026-12-22", price=132.0, ticker="005930"):
+        return calc.weekly_lots(trades, {ticker: closes}, live={ticker: (price, day, "2026-12-22 13:05")})
+
+    def test_the_week_under_way_ends_at_the_live_price(self):
+        held, sold = self._lots([_trade(1, "2026-12-14", 10, 1000.0),
+                                 _trade(2, "2026-12-14", 10, 1000.0, "2026-12-21", 10, 1200.0)], self.CLOSES)
+        self.assertEqual([(w.ref, w.kind) for w in held.weeks], [("2026-12-18", "week"), ("2026-12-22", "open")])
+        last = held.weeks[-1]
+        self.assertAlmostEqual(last.wk, 132 / 110 - 1)
+        self.assertAlmostEqual(last.cum, 0.32)
+        self.assertAlmostEqual(last.pl, 320.0)
+        self.assertEqual(last.label, "2026-12-22 현재가 (13:05 조회)")
+        self.assertEqual((sold.weeks[-1].kind, sold.weeks[-1].pl, sold.weeks[-1].live), ("sell", 200.0, ""))
+        view = calc.to_view([held, sold], "2026-12-21")
+        self.assertEqual((view["live_at"], view["held"][0]["weeks"][-1]["live"]), ("2026-12-22 13:05",) * 2)
+
+    def test_a_new_week_starts_with_its_first_quote(self):
+        closes = {d: c for d, c in self.CLOSES.items() if d < "2026-12-21"}
+        lot = self._lots([_trade(1, "2026-12-14", 10, 1000.0)], closes, day="2026-12-21")[0]
+        self.assertEqual([(w.kind, w.live) for w in lot.weeks], [("week", ""), ("open", "2026-12-22 13:05")])
+        self.assertAlmostEqual(lot.weeks[1].wk, 0.2)
+
+    def test_the_day_s_close_replaces_the_quote(self):
+        for day in ("2026-12-21", "2026-12-18"):
+            lot = self._lots([_trade(1, "2026-12-14", 10, 1000.0)], self.CLOSES, day=day)[0]
+            self.assertEqual((lot.weeks[-1].live, round(lot.weeks[-1].pl)), ("", 210))
+
+    def test_a_lot_bought_today_has_its_first_week(self):
+        lot = self._lots([_trade(1, "2026-12-22", 10, 1200.0)], {})[0]
+        self.assertEqual((len(lot.weeks), lot.note), (1, ""))
+        self.assertAlmostEqual(lot.weeks[0].cum, 0.1)
+
+    def test_a_us_lot_keeps_its_buy_day_rate(self):
+        trade = _trade(1, "2026-12-14", 10, 1400000.0, ticker="QQQM", market="US")      # 140,000 won at $100
+        lot = self._lots([trade], self.CLOSES, ticker="QQQM")[0]
+        self.assertAlmostEqual(lot.weeks[-1].cum, 0.32)
+        bought_now = self._lots([dict(trade, buy_date="2026-12-22")], self.CLOSES, ticker="QQQM")[0]
+        self.assertEqual((bought_now.weeks, bought_now.note), ([], "첫 종가 전"))      # no buy-day close, no rate
+
+    def test_a_split_today_and_a_quote_no_split_explains(self):
+        trade = _trade(1, "2026-12-14", 10, 1000.0)
+        lot = self._lots([trade], self.CLOSES, price=26.4)[0]                             # 1 -> 5, then 132 / 5
+        self.assertAlmostEqual(lot.weeks[-1].cum, 0.32)
+        lot = self._lots([trade], self.CLOSES, price=121 * 2 / 7)[0]
+        self.assertEqual((lot.weeks[-1].ref, lot.weeks[-1].live, lot.note), ("2026-12-21", "", ""))
+
+    def test_the_view_follows_the_quotes_without_a_new_computation(self):
+        quotes, builds = {}, []
+        trades = [_trade(1, "2026-12-14", 10, 1000.0)]
+
+        def fetch(trades, now):
+            builds.append(now)
+            return {"005930": self.CLOSES}, {}
+        state = WeeklyState(clock=lambda: dt.datetime(2026, 12, 22, 13, 5), load_trades=lambda: list(trades),
+                            quotes=lambda: dict(quotes))
+        with patch("services.weekly_returns.fetch_closes", side_effect=fetch):
+            self.assertIsNone(state.view()["result"])
+            state.compute()
+            pl = lambda: round(state.view()["result"]["held"][0]["weeks"][-1]["pl"])      # noqa: E731
+            self.assertEqual((pl(), state.view()["result"]["live_at"]), (210, ""))
+            for price in (132.0, 125.0):
+                quotes["005930"] = (price, "2026-12-22", "2026-12-22 13:05")
+                self.assertEqual(pl(), round(price * 10 - 1000))
+                self.assertFalse(state.due())
+            self.assertNotIn("inputs", state.view()["result"])
+            quotes["005930"] = ("?", "2026-12-22", "2026-12-22 13:06")
+            with self.assertLogs("server.weekly_state", "ERROR"):
+                self.assertEqual(pl(), 210)                                               # the closes' result stays
+        self.assertEqual(len(builds), 1)
+
+
 class TestReviewFixes(unittest.TestCase):
     """code review/codex.md 2026-12-21."""
 
