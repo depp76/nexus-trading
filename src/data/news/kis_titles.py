@@ -146,10 +146,11 @@ def fetch_page(code: str, until: datetime) -> Page:
 
 
 def collect(code: str, start: datetime, progress: Progress, *, max_calls: int, on_page=None,
-            fetch=fetch_page, seen=(), sleep=time.sleep) -> Progress:
+            fetch=fetch_page, seen=(), sleep=time.sleep, stop=None) -> Progress:
     """Walks back from `progress.cursor` to `start`, at most `max_calls` calls, and returns the updated
     `progress` (pass it again to go on). `on_page(new_titles, progress)` is called after every page with
-    the titles from `start` on that are not in `seen`; it must save both together.
+    the titles from `start` on that are not in `seen`; it must save both together. `stop()` true ends the
+    walk before the next call.
 
     An expected failure ends the walk with `error` set and the cursor kept; RateLimited and
     NewsNotAllowed are raised (after the last page was handed over): the caller stops every stock."""
@@ -157,7 +158,7 @@ def collect(code: str, start: datetime, progress: Progress, *, max_calls: int, o
     progress.error = ""
     again = False                                     # the same cursor is being asked a second time
     for n in range(max_calls):
-        if progress.status != "partial":
+        if progress.status != "partial" or (stop is not None and stop()):
             break
         if n:
             sleep(PAUSE_S)

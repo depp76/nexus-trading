@@ -29,6 +29,9 @@ dart.db-shm
 llm.db
 llm.db-wal
 llm.db-shm
+news.db
+news.db-wal
+news.db-shm
 custom_settings.json
 app_settings.json
 app_settings.json.*
