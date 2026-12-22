@@ -2,6 +2,9 @@
 
 One call gives up to 40 titles at or before a date and time (KST). There is no continuation header: the
 oldest row's time is asked again, which repeats at least that row, and rows are told apart by their id.
+KIS sorts and cuts by when it *received* a title -- the first 14 digits of its id -- not by the time it
+shows, which moves when an article is edited (received 14:08, shown 19:07; seen 2026-12-22): the walk goes
+by `Title.received`.
 
 A reply is judged in order: HTTP status, KIS's own result (`rt_cd`), the list, then each row. HTTP 200
 with a business error or without the list is a failure, never "no news".
@@ -44,10 +47,19 @@ class RateLimited(RuntimeError):
 class Title:
     source: str
     id: str
-    at: datetime                 # KST, aware
+    at: datetime                 # KST, aware: the time KIS shows (a later one for an edited article)
     outlet: str
     title: str
     codes: tuple = ()            # the stocks KIS links to it (up to 10; not proof the title is about them)
+
+    @property
+    def received(self) -> datetime:
+        """When KIS received it, from its id; the shown time when the id does not start with one."""
+        try:
+            return datetime.strptime(self.id[:14], "%Y%m%d%H%M%S").replace(tzinfo=KST) if self.id[:14].isdigit() \
+                and len(self.id) >= 14 else self.at
+        except ValueError:
+            return self.at
 
 
 @dataclass
@@ -157,14 +169,14 @@ def collect(code: str, start: datetime, progress: Progress, *, max_calls: int, o
             progress.error = f"{type(e).__name__}: {e}"
             break
         progress.calls += 1
-        late = [t for t in page.titles if t.at > progress.cursor]
+        late = [t for t in page.titles if t.received > progress.cursor]
         if late:
-            progress.error = f"BadReply: a title of {late[0].at.isoformat()} after the time asked for"
+            progress.error = f"BadReply: a title of {late[0].received.isoformat()} after the time asked for"
             break
         new = [t for t in page.titles if t.id not in known]
         known.update(t.id for t in new)
-        kept = [t for t in new if t.at >= start]
-        oldest = min((t.at for t in page.titles), default=None)
+        kept = [t for t in new if t.received >= start]
+        oldest = min((t.received for t in page.titles), default=None)
         if new:
             progress.dropped += len(page.dropped)
         if oldest is not None and oldest < start:
