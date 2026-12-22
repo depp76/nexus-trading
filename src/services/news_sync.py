@@ -14,10 +14,10 @@ import datetime as _dt
 import logging
 
 from data_fetcher import (
-    is_kr_code, kr_fund_codes, news_last_run, now_kst, run_news_sync,
+    is_kr_code, kr_fund_codes, kr_stock_names, news_last_run, now_kst, run_news_sync,
 )
 from services.highlights import load_highlights
-from services.news import KST, window_start
+from services.news import KST, company_of, window_start
 from services.weekly_movers import months_back
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,24 @@ def run_once(rows, cancel, clock=None):
         return _dt.datetime.combine(d, _dt.time(), KST)
     return run_news_sync(stock_codes(rows), mark=mark.replace(tzinfo=KST), window_start=day(window_start(mark.date())),
                          keep_from=day(months_back(mark.date(), KEEP_MONTHS)), stop=stop)
+
+
+def label_once(rows, cancel, result, clock=None):
+    """The local LLM's labels for the titles collected (llm/news_labels.py), until END at the latest.
+    `result` (its LabelResult) is filled as it goes and returned."""
+    from llm import news_labels
+    clock = clock or now_kst
+    mark = night_mark(clock())
+    if mark is None:
+        raise ValueError("not at night")
+    names = kr_stock_names()
+    if not names:                             # without them no title names its company: nothing would be asked
+        raise RuntimeError("the KRX listing has no names")
+    end = _dt.datetime.combine(mark.date(), END)
+    return news_labels.run([company_of(c, names) for c in stock_codes(rows)],
+                           _dt.datetime.combine(window_start(mark.date()), _dt.time(), KST),
+                           stop=lambda: "cancelled" if cancel.is_set() else "deadline" if clock() >= end else "",
+                           result=result)
 
 
 def last_run() -> dict | None:

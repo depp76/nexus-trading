@@ -170,15 +170,19 @@ def write_sheet(path: str, stocks: list) -> int:
     return n
 
 
+def _read_rows(path: str) -> list:
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            return list(csv.DictReader(f))
+    except UnicodeDecodeError:                        # Excel on a Korean Windows saves CSV as cp949
+        with open(path, encoding="cp949", newline="") as f:
+            return list(csv.DictReader(f))
+
+
 def read_sheet(path: str) -> Sheet:
     """A filled sheet. ValueError when it is not one."""
     out = Sheet()
-    try:
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            rows = list(csv.DictReader(f))
-    except UnicodeDecodeError:                        # Excel on a Korean Windows saves CSV as cp949
-        with open(path, encoding="cp949", newline="") as f:
-            rows = list(csv.DictReader(f))
+    rows = _read_rows(path)
     if rows and not {"사건번호", "종목코드", "ID"} <= set(rows[0]):
         raise ValueError(f"not an evaluation sheet: {path}")
     for row in rows:

@@ -3,6 +3,7 @@
 `NewsState` runs services.news_sync.run_once in a worker thread, asked at every minute's :00 by
 server/app.py `news_loop`. The page's `계정 ▾` menu turns it on and off (`set_enabled`; app_settings.json
 `news/collect`, on when never set) and shows the last run, from the "news" notice; /api/health has the same.
+Once the night's collection is over the local LLM labels the new titles (services.news_sync.label_once).
 """
 from __future__ import annotations
 
@@ -10,9 +11,11 @@ import datetime as _dt
 import logging
 import sqlite3
 import threading
+from dataclasses import asdict
 
 import app_settings
 from data_fetcher import now_kst
+from llm.news_labels import LabelResult
 from services import news_sync as svc
 
 logger = logging.getLogger(__name__)
@@ -21,8 +24,9 @@ DEFAULT_ON = True            # a new on/off setting defaults to on (CLAUDE.md); 
 
 
 class NewsState:
-    def __init__(self, enabled: bool | None = None, rows=None, run=None, clock=None, last_run=None):
-        """`rows()` gives the Universe's rows, or None before the first load."""
+    def __init__(self, enabled: bool | None = None, rows=None, run=None, clock=None, last_run=None, label=None):
+        """`rows()` gives the Universe's rows, or None before the first load. With a `run` of its own (a test)
+        nothing is labelled unless `label` is given too."""
         if enabled is None:
             enabled = app_settings.get(app_settings.KEY_NEWS_COLLECT, DEFAULT_ON) is True
         self.enabled = enabled
@@ -30,6 +34,11 @@ class NewsState:
         self._run_cancel = threading.Event()            # the run under way's: the switch or the shutdown
         self._rows = rows or (lambda: None)
         self._run = run or svc.run_once
+        self._label = label or (svc.label_once if run is None else None)
+        self._labels: LabelResult | None = None         # the labelling under way, else the last one
+        self._labelling = False
+        self._labelled: _dt.datetime | None = None      # the night whose titles are all labelled
+        self._label_not_before: _dt.datetime | None = None
         self._clock = clock or now_kst
         self._read_last = last_run or svc.last_run
         self._cancel = threading.Event()
@@ -47,7 +56,7 @@ class NewsState:
             if not app_settings.set_value(app_settings.KEY_NEWS_COLLECT, on):
                 return False
             if on and not self.enabled:
-                self._not_before, self._error = None, ""
+                self._not_before, self._error, self._label_not_before = None, "", None
             self.enabled = on
             if not on:
                 self._run_cancel.set()
@@ -55,8 +64,12 @@ class NewsState:
         return True
 
     def tick(self) -> None:
-        """Tonight's collection when it is due; blocks while it runs (a worker thread's step)."""
-        now = self._clock()
+        """Tonight's collection when it is due, then the labels of what it got; blocks while they run (a
+        worker thread's step)."""
+        self._collect(self._clock())
+        self._label_titles(self._clock())
+
+    def _collect(self, now: _dt.datetime) -> None:
         if not self.enabled or self._cancel.is_set() or svc.night_mark(now) is None:
             return
         if self._not_before is not None and now < self._not_before:
@@ -91,6 +104,37 @@ class NewsState:
         finally:
             self._idle.set()
 
+    def _label_titles(self, now: _dt.datetime) -> None:
+        mark = svc.night_mark(now)
+        if self._label is None or mark is None or self._labelled == mark or not self._read or not self._last \
+                or self._last["status"] not in svc.SETTLED or svc.is_due(now, self._last):
+            return
+        if self._label_not_before is not None and now < self._label_not_before:
+            return
+        rows = self._rows()
+        with self._lock:
+            if not rows or not self.enabled or self._cancel.is_set():
+                return
+            cancel = self._run_cancel = threading.Event()
+        self._labels, self._labelling = LabelResult(), True
+        self._idle.clear()
+        try:
+            got = self._labels = self._label(rows, cancel, self._labels)
+            logger.info("News labels: %s, %d titles, %d waiting%s", got.status, got.labelled, got.waiting,
+                        f" ({got.error})" if got.error else "")
+            if got.status == "done":
+                self._labelled = mark
+            elif got.status == "unavailable":
+                self._label_not_before = now + _dt.timedelta(seconds=svc.RETRY_S)
+        except Exception as e:
+            # boundary: like the collection's; the titles stay as the rules have them.
+            logger.exception("Labelling the news titles failed")
+            self._labels.status, self._labels.error = "failed", type(e).__name__
+            self._label_not_before = self._clock() + _dt.timedelta(seconds=svc.RETRY_S)
+        finally:
+            self._labelling = False
+            self._idle.set()
+
     def _hold(self, until: _dt.datetime, error: str) -> None:
         self._not_before, self._error = until, error
 
@@ -108,7 +152,9 @@ class NewsState:
             except (sqlite3.Error, OSError) as e:
                 last, error = None, type(e).__name__
         keys = ("mark", "status", "started_at", "ended_at", "stocks", "calls", "new_titles", "waiting")
-        return {"enabled": self.enabled, "running": self.is_running(), "last_run": {k: last[k] for k in keys} if last else None,
+        labels = self._labels
+        return {"enabled": self.enabled, "running": self.is_running() and not self._labelling,
+                "labels": None if labels is None else {"running": self._labelling, **asdict(labels)}, "last_run": {k: last[k] for k in keys} if last else None,
                 "error": error}
 
     def stop(self) -> None:

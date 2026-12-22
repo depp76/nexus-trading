@@ -4,6 +4,8 @@ import type { Notice } from "../api";
 
 interface LastRun { mark: string; status: string; ended_at: string | null; stocks: number; new_titles: number; waiting: number }
 
+interface Labels { running: boolean; status: string; labelled: number; waiting: number }
+
 const STATUS: Record<string, string> = {
   done: "완료", partial: "일부 남음", stopped: "중단됨", cancelled: "멈춤", failed: "실패", running: "중단됨",
 };
@@ -25,10 +27,13 @@ export function newsOn(notice: Notice | undefined): boolean | null {
 export function newsLine(notice: Notice | undefined): string {
   if (!notice) return "";
   if (notice.running) return notice.enabled ? "지금 수집 중" : "멈추는 중";
+  const labels = notice.labels as Labels | null | undefined;
+  if (labels?.running) return `AI 분류 중 · 남은 제목 ${labels.waiting.toLocaleString("ko-KR")}건`;
   const last = notice.last_run as LastRun | null | undefined;
   const parts = [];
   if (notice.error) parts.push(notice.error === "disabled" ? "이 서버는 KIS를 쓰지 않음" : `실패 (${String(notice.error)})`);
   else if (last) parts.push(`${nightOf(last.mark)} ${STATUS[last.status] ?? last.status} · 새 제목 ${last.new_titles.toLocaleString("ko-KR")}건`);
+  if (labels && (labels.status === "unavailable" || labels.status === "failed")) parts.push("AI 분류 실패");
   parts.push(notice.enabled ? "매일 01:00 수집" : "꺼짐");
   return parts.join(" · ");
 }
