@@ -19,6 +19,7 @@ Two locks, as UniverseState: `_lock` over a whole refresh (network inside), and
 """
 import datetime as _dt
 import logging
+import math
 import secrets
 import sqlite3
 import threading
@@ -221,12 +222,18 @@ class AssetState:
     def run_cash_check(self, balances, tickers, unattended: bool) -> dict:
         """Compare the KIS balances with the ledger and the trades and look for
         dividends of `tickers` (TradingRecordTab.run_cash_check). `balances` is the
-        fetch_kis_account result when it read both accounts; None reads them.
+        fetch_kis_account result; what it did not read (the unattended import skips the
+        CMA) or could not is read here, and only that: the deposit asked for twice within a
+        second drew the ledger's limit EGW00215 (docs/ui.md 8.226). None reads both.
         Unattended, interest is recorded straight away; the rest waits for the user.
         Returns {"error", "summary", "pending", "saved"}."""
         from portfolio.cash_flow_calc import KIS_START
-        if balances is not None and (balances.get("cma_error") or "cma" not in balances):
-            balances = None
+        if balances is not None:
+            known = {k: balances[k] for k in ("deposit", "cma")
+                     if isinstance(balances.get(k), (int, float)) and math.isfinite(balances[k])}
+            if balances.get("cma_error"):
+                known.pop("cma", None)
+            balances = known or None
         with self._cash_lock:
             got = account.fetch_kis_cash(list(tickers), KIS_START, balances=balances, auto=unattended)
             result, err = got

@@ -443,7 +443,7 @@ class HistoryState:
                 else:
                     with self._lock:
                         self.version += 1          # the deposit may have changed
-                    self._cash_check(None, True)
+                    self._cash_check(result, True)
                 return False
             try:
                 trade_db.apply_kis_import(plan.records, plan.imports, plan.skipped)
@@ -461,7 +461,7 @@ class HistoryState:
                 msg += tr(f" · 경고 {len(plan.warnings)}건 (server.log)", f" · {len(plan.warnings)} warning(s) (server.log)")
             self._say(msg)
             if not held:
-                self._cash_check(None, True)
+                self._cash_check(result, True)
             imported = True
             return True
         finally:

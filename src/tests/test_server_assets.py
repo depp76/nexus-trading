@@ -338,6 +338,25 @@ class TestAssetState(unittest.TestCase):
         self.assertEqual((out["saved"], out["pending"]), (1, 0))
         self.assertEqual([(f["kind"], f["amount"]) for f in trade_db.load_cash_flows()], [("interest", 1200.0)])
 
+    def test_the_cash_check_reads_only_what_the_import_did_not(self):
+        """docs/ui.md 8.226: the deposit asked for twice within a second drew EGW00215."""
+        nan = float("nan")
+        both = {"deposit": 1200.0, "cma": 0.0, "cma_error": ""}
+        for given, deposits, cmas in ((None, 1, 1), (both, 0, 0),
+                                      (dict(both, cma=nan, auto=True), 0, 1),          # the unattended import
+                                      (dict(both, cma=nan, cma_error="KIS 500"), 0, 1),
+                                      (dict(both, deposit=nan), 1, 0), (dict(both, deposit=nan, cma=nan), 1, 1)):
+            state = AssetState(clock=_clock("2026-12-17"), job=_db_job())
+            with self.subTest(given=given), \
+                    patch("data_fetcher.fetch_account_balance", return_value={"deposit": 1200.0}) as deposit, \
+                    patch("data_fetcher.fetch_cma_balance", return_value=0.0) as cma, \
+                    patch("data_fetcher.fetch_kis_period_rights", return_value=[]), \
+                    patch("data_fetcher.get_krx_sessions", return_value=[]):
+                out = state.run_cash_check(given, [], unattended=False)
+                self.assertEqual((deposit.call_count, cma.call_count), (deposits, cmas))
+                self.assertEqual(out["error"], "")
+                self.assertIn("주식 계좌 예수금 1,200", out["summary"])
+
     def test_a_failed_kis_read_is_an_error_text(self):
         state = AssetState(clock=_clock(), job=_db_job())
         with patch("services.account.fetch_kis_cash", return_value=({"auto": False}, "KIS 500")):
