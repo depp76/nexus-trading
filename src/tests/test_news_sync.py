@@ -99,6 +99,13 @@ def test_a_busy_stock_does_not_hold_the_others_back(monkeypatch):
     assert {t.id for t in stored("005930")} == {t.id for t in feed.stocks["s005930"] if t.received >= START} > seen
 
 
+def test_the_backlog_keeps_the_callers_order(monkeypatch):
+    monkeypatch.setattr(ns, "FIRST_CALLS", 1)
+    feed = Feed(s053800=series(100), s000020=series(100))
+    night(feed, ("053800", "000020"))
+    assert list(dict.fromkeys(c for c, _ in feed.asked[2:])) == ["053800", "000020"]
+
+
 def test_a_failed_stock_is_left_for_the_next_night_and_then_taken():
     feed = Feed(s005930=series(10), s053800=series(10))
     feed.fail["005930"] = kt.BadReply("KIS error")
@@ -274,6 +281,53 @@ def test_the_state_runs_once_a_night_when_the_universe_is_loaded():
     assert calls == [rows[0]] and not s.is_running()
     NewsState(enabled=False, rows=lambda: rows[0], run=run, clock=lambda: clock[0], last_run=lambda: None).tick()
     assert len(calls) == 1
+
+
+def test_a_try_that_leaves_no_run_is_not_repeated_every_minute():
+    clock, tries = [at(1, 5)], []
+
+    def state(run):
+        tries.clear()
+        return NewsState(enabled=True, rows=lambda: [{"ticker": "053800"}], run=run, clock=lambda: clock[0])
+
+    def run(rows, cancel):
+        tries.append(clock[0])
+        return night(Feed())
+    kis.disable_kis("a stand-in")
+    try:
+        s = state(run)
+        for minute in range(5, 60):
+            clock[0] = at(1, minute)
+            s.tick()
+        assert len(tries) == 1 and s.health()["error"] == "disabled"
+        clock[0] = at(1, 0, day=24)                    # the next night asks again
+        s.tick()
+        assert len(tries) == 2
+    finally:
+        kis.disable_kis("")
+
+    def broken(rows, cancel):
+        tries.append(clock[0])
+        raise RuntimeError("the listing is down")
+    s = state(broken)
+    for minute in range(31):
+        clock[0] = at(1, minute)
+        s.tick()
+    assert tries == [at(1, 0), at(1, 15), at(1, 30)] and s.health()["error"] == "RuntimeError" and not s.is_running()
+
+
+def test_the_health_line_reads_news_db_once_and_never_writes(monkeypatch):
+    night(Feed(s053800=series(5)))
+    monkeypatch.setattr(ns, "NewsStore", lambda *a: pytest.fail("news.db was opened to write"))
+    reads = []
+    s = NewsState(enabled=True, clock=lambda: at(10), last_run=lambda: reads.append(1) or svc.last_run())
+    for _ in range(3):
+        assert s.health()["last_run"]["new_titles"] == 5
+    assert len(reads) == 1
+    with open(paths.NEWS_DB_FILE, "wb") as f:
+        f.write(b"not a database" * 100)
+    broken = NewsState(enabled=True, clock=lambda: at(10)).health()
+    assert broken["last_run"] is None and broken["error"] == "DatabaseError"
 
 
 def test_the_health_line_says_the_last_run_only_when_on():

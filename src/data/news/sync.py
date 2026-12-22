@@ -9,11 +9,15 @@ row do too (the network, KIS down). Everything got until then is saved.
 from __future__ import annotations
 
 import logging
+import os
+import sqlite3
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
+import paths
 from data.collectors import kis
 from data.news import kis_titles as kt
 from data.news.store import NewsStore
@@ -110,7 +114,9 @@ def _run(store, codes, mark, window_start, keep_from, stop, how) -> SyncResult:
                     break
         if not why:
             wanted = set(codes)
-            for span in store.unfinished():
+            rank = {c: i for i, c in enumerate(codes)}
+            # The newest nights first, and in one night the caller's order.
+            for span in sorted(store.unfinished(), key=lambda s: (-s.end.timestamp(), rank.get(s.code, 0))):
                 left = STOCK_CALLS - used.get(span.code, 0)
                 if span.code not in wanted or left <= 0 or span.code in failed:
                     continue
@@ -138,11 +144,14 @@ def _run(store, codes, mark, window_start, keep_from, stop, how) -> SyncResult:
 
 
 def last_run() -> dict | None:
-    """The newest run's row of news.db (UTC times); None without one."""
-    import os
-
-    import paths
+    """The newest run's row of news.db (UTC times); None without one. Read-only: /api/health asks it.
+    Raises sqlite3.Error when the file cannot be read."""
     if not os.path.exists(paths.NEWS_DB_FILE):
         return None
-    with NewsStore() as store:
-        return store.last_run()
+    conn = sqlite3.connect(Path(paths.NEWS_DB_FILE).as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM run ORDER BY id DESC LIMIT 1").fetchone()
+        return None if row is None else dict(row)
+    finally:
+        conn.close()

@@ -11,7 +11,8 @@ import os
 
 # Environment variables the app reads secrets or account settings from.
 SECRET_ENV = ("DART_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL", "KRX_AUTH_KEY", "ECOS_API_KEY",
-              "KIS_KEY_PATH", "KIS_CMA_PRDT_CD", "NEXUS_WEB_PASSWORD", "NEXUS_WEB_SECRET")
+              "KIS_KEY_PATH", "KIS_CMA_PRDT_CD", "NEXUS_WEB_PASSWORD", "NEXUS_WEB_SECRET",
+              "NEXUS_NEWS_KIS")          # no secret: it turns KIS's news titles on (code review/gemini.md 2026-12-22)
 
 
 _ORIGINAL_ROOTS: list = []
@@ -102,7 +103,8 @@ def isolation_flag(tmp: str) -> str:
         return os.path.abspath(p).lower().startswith(tmp_abs + os.sep)
 
     checks = [not redirected_paths(paths, tmp),            # no runtime path left under the repo
-              inside(paths.ENV_FILE), inside(paths.DART_DB_FILE), inside(paths.HOLDOUT_LEDGER_FILE),
+              inside(paths.ENV_FILE), inside(paths.DART_DB_FILE), inside(paths.NEWS_DB_FILE),
+              inside(paths.HOLDOUT_LEDGER_FILE),
               inside(trade_db._DB_FILE), inside(os.environ.get("KIS_KEY_PATH", "")),
               not any(os.environ.get(k) for k in SECRET_ENV if k != "KIS_KEY_PATH")]
     return f"ISOLATED {all(checks)}"

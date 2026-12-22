@@ -9,7 +9,7 @@ import pytest
 
 from data.news.kis_titles import KST, Title
 from llm import news_pilot as np
-from llm.client import LlmContextExceeded, LlmUnavailable, validate
+from llm.client import LlmContextExceeded, LlmInvalid, LlmUnavailable, validate
 from llm.store import LlmStore
 from llm.tasks import news_events as task
 from services import news
@@ -125,13 +125,30 @@ def test_a_halt_stays_when_there_is_no_article():
     assert [g.disclosure for g in s.groups] == [True] and s.drop_counts() == {"등락률 나열": 1}
 
 
+def test_titles_that_differ_in_a_sign_or_a_point_all_reach_the_model():
+    texts = ["안랩 영업이익률 -5%", "안랩 영업이익률 +5%", "안랩 영업이익률 1.5%", "안랩 영업이익률 15%"]
+    s = news.select([T(t, MON + timedelta(hours=i)) for i, t in enumerate(texts)], AHN)
+    assert sorted(t.title for g in s.groups for t in g.shown) == sorted(texts)
+    filings = news.group_titles([T(t, outlet="코스닥 공시") for t in texts + texts[:1]], AHN)
+    assert sorted(len(g.titles) for g in filings) == [1, 1, 1, 2]
+
+
 # ---- numbers and the check ------------------------------------------------------------------
 
 @pytest.mark.parametrize("a,b,same", [
     ("1,000억 원", "1000억원", True), ("15억 원", "5억 원", False), ("1.5%", "1.5%p", False),
     ("1.5%포인트", "1.5%p", True), ("-5%", "5%", False), ("−5%", "-5%", True), ("+5%", "5%", True),
     ("1.50조", "1.5조", True), ("3Q", "3분기", True), ("HBM4", "HBM3", False), ("5억달러", "5억원", False),
-    ("3-5%", "3~5%", True), ("2만 명", "2만명", True)])
+    ("3-5%", "3~5%", True), ("2만 명", "2만명", True),
+    # code review 2026-12-22: a minus right after a word, a dash, amounts of several parts
+    ("영업이익률-5%", "영업이익률 5%", False), ("영업이익률-5%", "영업이익률 -5%", True), ("3%-5%", "3%~5%", True),
+    ("영업이익-500억원", "영업이익 500억원", False), ("영업이익▲5%", "영업이익 5%", False),
+    ("안랩 - 500억원", "안랩 500억원", True), ("안랩-500억원", "안랩 500억원", True),
+    ("수주공시 - 2027년", "수주공시 2027년", True), ("수주공시 -3분기", "수주공시 3분기", True),
+    ("1조5000억원", "1조 5,000억 원", True), ("1조5000억원", "5000억원", False), ("1조5000억원", "1조원", False),
+    ("1조 5000억", "1조5000억", True), ("5만3000원", "3000원", False), ("1천500억원", "500억원", False),
+    ("1천500억원", "1500억원", True), ("3천5백억원", "3500억원", True), ("1조7천억원", "7천억원", False),
+    ("1조원·5000억원", "5000억원·1조원", True), ("매출 1조 3분기", "3분기 매출 1조", True)])
 def test_numbers_are_compared_with_sign_and_unit(a, b, same):
     assert (task.numbers(a) == task.numbers(b)) is same
 
@@ -155,6 +172,10 @@ def check(summary, *titles, status="확정", disclosure=False):
     ("1.5조 공급계약 체결", "안랩, 1.5조원 공급계약", "확정", ""),
     ("1.5조원 공급계약 체결", "안랩, 1.5조 공급계약", "확정", "근거에 없는 숫자: 1.5조원"),
     ("5억원 공급계약 체결", "안랩, 15억원 공급계약", "확정", "근거에 없는 숫자: 5억원"),
+    ("5000억원 공급계약 체결", "안랩, 1조5000억원 공급계약", "확정", "근거에 없는 숫자: 5000억원"),
+    ("1조5000억 공급계약 체결", "안랩, 1조 5000억원 공급계약", "확정", ""),
+    ("-500억원 손실", "안랩 - 500억원 공급계약", "확정", "근거에 없는 숫자: -500억원"),
+    ("2027년 설비 공급", "안랩 수주공시 - 2027년 설비 공급", "확정", ""),
     ("자회사 인수", "안랩, 자회사 인수 검토", "확정", "전망을 확정으로 씀"),
     ("자회사 인수 검토", "안랩, 자회사 인수 검토", "전망", ""),
     ("supply deal", "안랩 계약", "확정", "한국어 요약 없음"),
@@ -244,7 +265,48 @@ def test_an_input_past_the_context_is_halved(store):
         return LlmContextExceeded("too long", prompt_tokens=99999) if len(items) > 2 else one_each(items)
     titles = [T(f"안랩 {w}", MON + timedelta(hours=i)) for i, w in enumerate(WORDS[:4])]
     r = np.run_stock(np.Asker(FakeModel(script), store), AHN, titles, 16384)
-    assert len(r.final) == 4 and [c.outcome for c in r.calls] == ["error", "ok", "ok"]
+    assert len(r.final) == 4 and [c.outcome for c in r.calls] == ["split", "ok", "ok"]
+    assert r.failed == 0 and "일부입니다" not in np.render_markdown([r], "fake", "p")
+
+
+@pytest.mark.parametrize("a,b,days,events", [
+    ("안랩, A사와 대규모 보안솔루션 공급계약 체결", "안랩, B사와 대규모 보안솔루션 공급계약 체결", 28, 2),
+    ("안랩, A사와 대규모 보안솔루션 공급계약 체결", "안랩, B사와 대규모 보안솔루션 공급계약 체결", 2, 2),
+    ("안랩, 대규모 보안솔루션 공급계약 체결", "안랩, 대규모 보안솔루션 공급계약 체결", 28, 2),
+    ("안랩, A사와 대규모 보안솔루션 공급계약 체결", "안랩, A사와 보안솔루션 대규모 공급계약 체결", 2, 1)])
+def test_only_one_event_told_again_is_merged(store, a, b, days, events):
+    first = datetime(2026, 11, 29, 9, tzinfo=KST)         # a Sunday: the next title is of another week
+    r = np.run_stock(np.Asker(FakeModel(one_each), store), AHN, [T(a, first), T(b, first + timedelta(days=days))], 16384)
+    assert len(r.final) == events and sum(len(e.groups) for e in r.final) == 2
+
+
+def test_two_counterparties_in_one_group_stay_two_events(store):
+    titles = [T(f"안랩, {p}사와 대규모 보안솔루션 공급계약 체결", MON + timedelta(hours=i)) for i, p in enumerate("AB")]
+    model = FakeModel(lambda items: [event(t.removeprefix("안랩, "), (i["id"],)) for i in items for t in i["titles"]])
+    r = np.run_stock(np.Asker(model, store), AHN, titles, 16384)
+    assert len(r.selection.groups) == 1 and len(r.final) == 2
+
+
+def test_a_refused_answer_counts_the_same_when_it_is_read_again(store):
+    model = FakeModel(lambda items: [event("999억원 계약 체결")])
+    runs = [np.run_stock(np.Asker(model, store), AHN, [T("안랩 계약 체결", rid="x")], 16384) for _ in range(2)]
+    assert model.calls == 1 and [[c.outcome for c in r.calls] for r in runs] == [["rejected"], ["rejected"]]
+
+
+def test_no_share_of_missed_events_from_an_incomplete_sample(store):
+    a, b = T("안랩 공장 증설"), T("안랩 특허 등록", MON + timedelta(days=10))
+    sheet = np.Sheet({"053800": {"1": {a.id}, "2": {b.id}}}, {"053800": {a.id, b.id}})
+    text = np.render_markdown([np.run_stock(np.Asker(FakeModel(one_each), store), AHN, [a], 16384)], "m", "p", 0, sheet)
+    assert "평가 보류" in text and "평가표에만 1건, 표본에만 0건" in text and "%**" not in text
+    down = np.Asker(FakeModel(lambda items: LlmUnavailable("down")), store)
+    text = np.render_markdown([np.run_stock(down, AHN, [a, b], 16384)], "other", "p", 0, sheet)
+    assert "평가 보류" in text and "답하지 않은 요청 1건" in text
+
+
+def test_an_unusable_answer_is_a_step_of_its_own(store):
+    a = T("안랩 공장 증설")
+    r = np.run_stock(np.Asker(FakeModel(lambda items: LlmInvalid("not JSON")), store), AHN, [a], 16384)
+    assert r.failed == 1 and np.lost_at({a.id}, r) == "모델 응답 오류"
 
 
 def test_a_dead_model_is_given_up(store):
@@ -275,17 +337,18 @@ def test_the_sheet_and_where_events_are_lost(store, tmp_path):
         w.writeheader()
         w.writerows(rows)
     marked = np.read_sheet(path)
-    assert set(marked["053800"]) == {"1", "2", "3", "4", "5"}
+    assert marked.titles["053800"] == {t.id for t in titles}
+    assert set(marked.events["053800"]) == {"1", "2", "3", "4", "5"}
 
     def script(items):
         return [e if "배당" not in e["summary"] else {**e, "summary": "배당 77% 확대"} for e in one_each(items)
                 if "화재" not in e["summary"]]
     r = np.run_stock(np.Asker(FakeModel(script), store), AHN, titles, 16384)
-    lost = {n: np.lost_at(ids, r) for n, ids in marked["053800"].items()}
-    assert lost == {"1": "", "2": np.STEPS[1], "3": np.STEPS[0], "4": np.STEPS[3], "5": np.STEPS[2]}
+    lost = {n: np.lost_at(ids, r) for n, ids in marked.events["053800"].items()}
+    assert lost == {"1": "", "2": np.STEPS[1], "3": np.STEPS[0], "4": np.STEPS[4], "5": np.STEPS[3]}
     text = np.render_markdown([r], "fake", "a ~ b", 36_000_000_000, marked)
     assert "**4 / 5 = 80.0%**" in text and "36.0 GB" in text and "근거에 없는 숫자 1" in text
-    assert "평가 불가" in np.render_markdown([r], "fake", "a ~ b", 0, {})
+    assert "평가 불가" in np.render_markdown([r], "fake", "a ~ b", 0, np.Sheet({}, marked.titles))
 
 
 def test_titles_are_plain_text_in_the_report(store):
@@ -322,10 +385,16 @@ def test_the_tool_asks_no_kis_without_leave_and_runs_on_what_is_stored(tmp_path,
                  kis_titles.Progress(start, "complete"))
     db.close()
 
+    made, down = [], []
+
+    def answer(items):
+        return LlmUnavailable("down") if down else one_each(items)
+
     class Client(FakeModel):
         def __init__(self, settings):
-            super().__init__(one_each)
+            super().__init__(answer)
             self.model, self.settings = settings.model, settings
+            made.append(self)
 
         def __enter__(self):
             return self
@@ -336,6 +405,12 @@ def test_the_tool_asks_no_kis_without_leave_and_runs_on_what_is_stored(tmp_path,
         def loaded(self):
             return [{"size": 20_000_000_000}]
     monkeypatch.setattr(tool, "OllamaClient", Client)
+    # Titles are stored, the leave is not there (any more): no model reads them.
+    assert tool.main(["run", "--work", work]) == 1
+    monkeypatch.setenv("NEXUS_NEWS_KIS", "0")
+    assert tool.main(["run", "--work", work]) == 1
+    assert not made and not list((tmp_path / "work").glob("report_*.md"))
+    monkeypatch.setenv("NEXUS_NEWS_KIS", "1")
     assert tool.main(["sheet", "--work", work]) == 0
     assert tool.main(["sheet", "--work", work]) == 1       # a filled sheet is never written over
     assert tool.main(["run", "--work", work, "--to", "2026-12-08"]) == 0
@@ -343,3 +418,5 @@ def test_the_tool_asks_no_kis_without_leave_and_runs_on_what_is_stored(tmp_path,
     assert reports == ["report_2026-11-07_2026-12-08_qwen3.8-27b-mlx.md", "report_2026-11-07_2026-12-08_qwen4-35b-a3b.md"]
     text = (tmp_path / "work" / reports[0]).read_text(encoding="utf-8")
     assert "공장 증설" in text and "특허" not in text
+    down.append(1)                                         # one request without an answer: not a clean run
+    assert tool.main(["run", "--work", work, "--from", "2026-12-08", "--model", "other"]) == 1

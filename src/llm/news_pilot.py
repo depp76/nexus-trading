@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import csv
 import math
+import re
 import statistics
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from llm.store import extract
 from llm.tasks import news_events as task
@@ -18,8 +20,9 @@ from services import news
 
 FINAL_EVENTS = 10
 SAME_EVENT = 0.5             # likeness of two summaries of one category to be one event
+SAME_EVENT_DAYS = 7          # ... told again at most this long after
 ERRORS_TO_STOP = 3           # calls without an answer in a row: the model is given up
-STEPS = ("거르기", "묶기 · 주간 상한", "모델 선택", "검증 탈락", "최종 10건 제한")
+STEPS = ("거르기", "묶기 · 주간 상한", "모델 응답 오류", "모델 선택", "검증 탈락", "최종 10건 제한")
 SHEET_FIELDS = ("사건번호", "종목코드", "종목명", "시각", "언론사", "제목", "ID")
 
 
@@ -29,7 +32,7 @@ class ModelStopped(RuntimeError):
 
 @dataclass
 class Call:
-    outcome: str                 # ok / rejected / invalid / error
+    outcome: str                 # ok / rejected / invalid / error / split (too long: asked again in halves)
     cached: bool
     seconds: float | None
     request_tokens: int | None
@@ -47,10 +50,24 @@ class StockResult:
     calls: list = field(default_factory=list)
     status: str = "complete"                          # the collection's (data.news.kis_titles.Progress)
     gaps: list = field(default_factory=list)
+    unread: set = field(default_factory=set)          # title ids whose request got an unusable answer
 
     @property
     def failed(self) -> int:
+        """Requests whose titles no answer covers."""
         return sum(c.outcome in ("invalid", "error") for c in self.calls)
+
+    @property
+    def unanswered(self) -> int:
+        """Those the model never answered (down, timeout): run again, not the model's judgement."""
+        return sum(c.outcome == "error" for c in self.calls)
+
+
+@dataclass
+class Sheet:
+    """A filled evaluation sheet, by stock code."""
+    events: dict = field(default_factory=dict)        # {code: {event number: ids of its titles}}
+    titles: dict = field(default_factory=dict)        # {code: ids of every title on it}
 
 
 @dataclass
@@ -62,8 +79,10 @@ class Asker:
 
     def ask(self, groups: list, company: news.Company, result: StockResult) -> list:
         ex = extract(self.store, self.client, task, task.build_messages(groups, company.name))
-        result.calls.append(Call(ex.outcome, ex.cached, ex.seconds, ex.request_tokens, ex.response_tokens, ex.error))
+        call = Call(ex.outcome, ex.cached, ex.seconds, ex.request_tokens, ex.response_tokens, ex.error)
+        result.calls.append(call)
         if ex.outcome == "error" and ex.request_tokens is not None and len(groups) > 1:
+            call.outcome = "split"
             half = len(groups) // 2                   # did not fit the context: two shorter inputs
             return self.ask(groups[:half], company, result) + self.ask(groups[half:], company, result)
         if ex.outcome == "error":
@@ -73,23 +92,41 @@ class Asker:
             return []
         self.errors = 0
         if ex.data is None:
+            result.unread.update(i for g in groups for i in g.ids)
             return []
         answer = task.read_answer(ex.data, groups)
-        self.store.set_outcome(ex.id, "rejected" if answer.rejected and not answer.events else "ok")
+        call.outcome = "rejected" if answer.rejected and not answer.events else "ok"
+        self.store.set_outcome(ex.id, call.outcome)
         result.rejected += answer.rejected
         return answer.events
 
 
+_PARTY = re.compile(r"(\S{2,}?)(?:와의|과의|와|과|에게|으로부터|로부터)(?=\s)")
+
+
+def _one_event(a, b) -> bool:
+    """Whether two events worded alike may be one: they do not name different counterparties, and
+    share evidence or were told within SAME_EVENT_DAYS."""
+    pa, pb = set(_PARTY.findall(a.summary)), set(_PARTY.findall(b.summary))
+    if pa and pb and not pa & pb:
+        return False
+    if a.ids & b.ids:
+        return True
+    gap = max(a.first, b.first) - min(max(g.latest for g in e.groups) for e in (a, b))
+    return gap <= timedelta(days=SAME_EVENT_DAYS)
+
+
 def merge_events(events: list) -> list:
     """Events of one category worded alike and in the same state (signed / cancelled) as one, with the
-    evidence of both: a month's end or a split batch may report one event twice."""
+    evidence of both: a month's end or a split batch may report one event twice. In doubt they stay
+    two: a repeated line is seen, a swallowed event is not."""
     out: list = []
     for e in sorted(events, key=lambda e: (e.first, e.summary)):
         state, grams = news.shape(e.summary)
         for i, (kept, kept_state, kept_grams) in enumerate(out):
             if kept.category == e.category and kept.status == e.status and kept_state == state \
                     and task.numbers(kept.summary) == task.numbers(e.summary) \
-                    and news.alike(kept_grams, grams) >= SAME_EVENT:
+                    and news.alike(kept_grams, grams) >= SAME_EVENT and _one_event(kept, e):
                 groups = kept.groups + [g for g in e.groups if g not in kept.groups]
                 merged = task.Event(kept.category, kept.summary, kept.status, max(kept.importance, e.importance),
                                     sorted(groups, key=lambda g: g.first))
@@ -133,9 +170,9 @@ def write_sheet(path: str, stocks: list) -> int:
     return n
 
 
-def read_sheet(path: str) -> dict:
-    """{code: {event number: ids of its titles}} of a filled sheet. ValueError when it is not one."""
-    out: dict = {}
+def read_sheet(path: str) -> Sheet:
+    """A filled sheet. ValueError when it is not one."""
+    out = Sheet()
     try:
         with open(path, encoding="utf-8-sig", newline="") as f:
             rows = list(csv.DictReader(f))
@@ -145,9 +182,11 @@ def read_sheet(path: str) -> dict:
     if rows and not {"사건번호", "종목코드", "ID"} <= set(rows[0]):
         raise ValueError(f"not an evaluation sheet: {path}")
     for row in rows:
-        events = out.setdefault((row["종목코드"] or "").removeprefix("A"), {})
+        code, rid = (row["종목코드"] or "").removeprefix("A"), (row["ID"] or "").removeprefix("id:")
+        out.titles.setdefault(code, set()).add(rid)
+        events = out.events.setdefault(code, {})
         for number in _numbers_of(row["사건번호"] or ""):
-            events.setdefault(number, set()).add((row["ID"] or "").removeprefix("id:"))
+            events.setdefault(number, set()).add(rid)
     return out
 
 
@@ -165,10 +204,10 @@ def lost_at(ids: set, result: StockResult) -> str:
     if not any(ids & g.ids for g in result.selection.groups):
         return STEPS[1]
     if any(ids & e.ids for e in result.beyond):
-        return STEPS[4]
+        return STEPS[5]
     if any(ids & e.ids for e in result.rejected):
-        return STEPS[3]
-    return STEPS[2]
+        return STEPS[4]
+    return STEPS[2] if ids & result.unread else STEPS[3]
 
 
 # ---- the report ------------------------------------------------------------------------------
@@ -185,14 +224,14 @@ def _md(text: str) -> str:
     return " ".join(text.split())
 
 
-def render_markdown(results: list, model: str, period: str, peak_bytes: int = 0, marked: dict | None = None) -> str:
+def render_markdown(results: list, model: str, period: str, peak_bytes: int = 0, marked: Sheet | None = None) -> str:
     calls = [c for r in results for c in r.calls]
     outcomes = Counter(c.outcome for c in calls)
-    seconds = [c.seconds for c in calls if c.seconds is not None and c.outcome != "error"]
+    seconds = [c.seconds for c in calls if c.seconds is not None and c.outcome not in ("error", "split")]
     lines = [f"# 뉴스 정리 파일럿 — {model}", "", f"기간 {period} · 종목 {len(results)}개 · 작업 버전 {task.TASK_VERSION}", "",
              "| 항목 | 값 |", "|---|---|",
              f"| 요청 | {len(calls)} (저장된 답 {sum(c.cached for c in calls)}) |",
-             "| 결과 | " + " · ".join(f"{k} {outcomes[k]}" for k in ("ok", "rejected", "invalid", "error")) + " |",
+             "| 결과 | " + " · ".join(f"{k} {outcomes[k]}" for k in ("ok", "rejected", "invalid", "error", "split")) + " |",
              f"| 입력 / 출력 토큰 | {sum(c.request_tokens or 0 for c in calls):,} / "
              f"{sum(c.response_tokens or 0 for c in calls):,} |"]
     if seconds:
@@ -232,13 +271,27 @@ def render_markdown(results: list, model: str, period: str, peak_bytes: int = 0,
     return "\n".join(lines) + "\n"
 
 
-def _score_lines(results: list, marked: dict) -> list:
+def _not_scorable(r: StockResult, marked: Sheet) -> str:
+    """Why the share of missed events would be wrong for this stock ("" when it would not)."""
+    if r.unanswered:
+        return f"모델이 답하지 않은 요청 {r.unanswered}건"
+    ids_here = set(r.selection.dropped) | {i for g in r.selection.groups + r.selection.cut for i in g.ids}
+    on_sheet = marked.titles.get(r.company.code, set())
+    if ids_here != on_sheet:
+        return f"평가표와 표본이 다름(평가표에만 {len(on_sheet - ids_here)}건, 표본에만 {len(ids_here - on_sheet)}건)"
+    return ""
+
+
+def _score_lines(results: list, marked: Sheet) -> list:
     lost: Counter = Counter()
     total = 0
-    rows, misses = [], []
+    rows, misses, held = [], [], []
     for r in results:
-        ids_here = set(r.selection.dropped) | {i for g in r.selection.groups + r.selection.cut for i in g.ids}
-        events = {n: ids & ids_here for n, ids in marked.get(r.company.code, {}).items() if ids & ids_here}
+        why = _not_scorable(r, marked)
+        if why:
+            held.append(f"- {_md(r.company.name)}: {why}")
+            continue
+        events = marked.events.get(r.company.code, {})
         if not events:
             continue
         steps = {n: lost_at(ids, r) for n, ids in events.items()}
@@ -248,6 +301,8 @@ def _score_lines(results: list, marked: dict) -> list:
         rows.append(f"| {_md(r.company.name)} | {len(events)} | {len(missed)} |")
         misses += [f"- {_md(r.company.name)} 사건 {_md(n)}: {s}" for n, s in missed.items()]
     head = ["", "## 주요 사건 누락률", ""]
+    if held:
+        return head + ["**평가 보류**: 표본이 온전하지 않은 종목이 있어 누락률을 내지 않습니다.", "", *held]
     if not total:
         return head + ["평가 불가: 이 기간에 표시한 사건이 없습니다."]
     n = sum(lost.values())

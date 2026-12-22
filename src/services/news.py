@@ -63,7 +63,7 @@ class Group:
         """The titles the model reads: the first, then the next ones worded differently."""
         out, keys = [], set()
         for t in self.titles:
-            key = _squeeze(t.title)
+            key = _wording(t.title)
             if key not in keys:
                 keys.add(key)
                 out.append(t)
@@ -182,6 +182,12 @@ def _squeeze(text: str) -> str:
     return re.sub(r"[^0-9a-z가-힣一-龥%]", "", _norm(text))
 
 
+def _wording(text: str) -> str:
+    """_squeeze that keeps what changes a number: -5% is not +5%, 1.5% is not 15%."""
+    text = re.sub(r"[^0-9a-z가-힣一-龥%.+\-▲△▼]", "", _norm(text).replace("−", "-").replace("–", "-"))
+    return re.sub(r"(?<!\d)\.|\.(?!\d)|[+\-](?!\d[\d.]*%)", "", text)
+
+
 def shape(title: str, names=()) -> tuple:
     """(the state words, the two-character pieces) of `title` without the company's `names`."""
     text = _norm(title)
@@ -200,12 +206,13 @@ def alike(a: frozenset, b: frozenset) -> float:
 
 def group_titles(titles, company: Company) -> list:
     """`titles` (of one week) as groups of similar ones. Order-independent: read by time, then id.
-    A disclosure is a group of its own; only the same wording on the same day joins it."""
+    A disclosure is a group of its own; only the same wording on the same day joins it. Titles alike but
+    for a sign or a decimal point tell different figures: never one group."""
     names = (company.name, *ALIASES.get(company.code, ()))
     groups, shapes, disclosures = [], [], {}
     for t in sorted(titles, key=lambda t: (t.at, t.id)):
         if is_disclosure(t):
-            key = (t.at.date(), _squeeze(t.title))
+            key = (t.at.date(), _wording(t.title))
             if key in disclosures:
                 disclosures[key].titles.append(t)
             else:
@@ -215,7 +222,8 @@ def group_titles(titles, company: Company) -> list:
         state, grams = shape(t.title, names)
         best, best_score = None, 0.0
         for group, group_state, members in shapes:
-            if group_state != state:
+            if group_state != state or any(_squeeze(o.title) == _squeeze(t.title) and _wording(o.title) != _wording(t.title)
+                                           for o in group.titles):
                 continue
             score = sum(alike(grams, m) for m in members) / len(members)
             if score >= SIMILARITY and score > best_score:
