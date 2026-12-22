@@ -358,6 +358,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
   `ui_design_proposal_2026-11-14.md`, `ui_strategy_settings_2026-11-14.md`, `yearly_flows_report_2026-11-15.md`,
   `ma60_unification_2026-11-18.md`, `ma60_default_2026-11-18.md`). Comments and docs still cite their section
   numbers ("roadmap 2-4", "6-1a", ...) -- read them with `git show cc28828:docs/<path>`.
+  `docs/Nexus_Trading_Tab_UX_Review.md` (all built, ui.md 8.185-8.195) went on 2026-12-22: `git show d210291:docs/<path>`.
 - **`src/gemini_helper.py`**: Gemini calls for the per-stock AI report feature
   (`GOOGLE_API_KEY` in `.env`); the AI filter (2026-09-19) and portfolio diagnosis
   (2026-09-19) features were removed. Prompts were rewritten from
