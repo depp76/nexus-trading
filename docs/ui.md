@@ -3972,3 +3972,11 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - **수집 중에 끄면** 다음 KIS 호출 전에 멈추고 받은 제목은 남는다. 그 밤에 다시 켜면 15분 안에 이어 받는다. 낮에 켜면 다음 01:00부터.
 - 코드: `web/src/ui/AccountMenu.tsx`, `ui/news.ts`, `POST /api/news/collect`, `server/news_state.py` `set_enabled`. 수집 내용은 `docs/news_llm_plan.md` 10.3 · 10.5.
 - 테스트: `test_news_sync.py`, `web/src/ui/news.test.ts`.
+
+### 8.229 서버: launchd 출력 파일의 크기 제한 (2026-12-22, 사용자 지시)
+
+- **문제**: `server.log`는 5 MB마다 교체되지만 launchd가 여는 `server.stderr.log`는 제한이 없어 104 MB가 됐다. 대부분 12-19 열린 파일 한도 사고(8.202) 때의 예외 기록이다.
+- **방법**: 5 MB를 넘으면 마지막 5 MB를 `server.stderr.log.1`로 남기고(이전 `.1`은 교체) 원래 파일을 제자리에서 비운다. launchd가 연 파일이라 이름을 바꾸면 서버가 옛 파일에 계속 쓴다. launchd는 추가 모드로 열어 비운 뒤에도 처음부터 이어 쌓인다(맥미니에서 확인). `server.stdout.log`도 같다.
+- **시점**: 서버 시작 직후와 1분마다. 이 프로세스의 출력 파일일 때만 비운다(터미널에서 따로 켠 서버는 건드리지 않음). `.1`을 쓰지 못하면(디스크 부족) 비우지 않는다.
+- 옮기는 순간에 쓰인 줄은 빠질 수 있다. 경고 · 오류는 `server.log`에도 있다.
+- 코드 `server/output_logs.py`, 테스트 `test_output_logs.py`.

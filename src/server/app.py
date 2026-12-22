@@ -45,7 +45,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from server import routes_assets, routes_history, routes_strategy, routes_universe
+from server import output_logs, routes_assets, routes_history, routes_strategy, routes_universe
 from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
 from server.dart_state import DartState
@@ -381,7 +381,14 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             connections["last_pruned"] = n
             connections["pruned"] += n
 
-    loops: list = [assets_loop, history_loop, dart_loop, connections_loop, news_loop]   # started with start_loop, beside the minute and backup loops
+    async def output_logs_loop() -> None:
+        """launchd's stdout / stderr files kept under their size limit (server/output_logs.py), looked at
+        every minute's :00: a flood of tracebacks fills megabytes in minutes."""
+        while True:
+            await sleep_to_next_minute(_dt.datetime.now)
+            await asyncio.to_thread(output_logs.trim)
+
+    loops: list = [assets_loop, history_loop, dart_loop, connections_loop, news_loop, output_logs_loop]   # started with start_loop, beside the minute and backup loops
     loop_restarts: dict = {}          # name -> times a loop died of an error and was started again
 
     async def supervised(loop) -> None:

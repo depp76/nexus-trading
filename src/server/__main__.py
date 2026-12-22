@@ -40,6 +40,8 @@ def main() -> None:
     load_dotenv(paths.ENV_FILE)
     paths.ensure_runtime_dirs()
     _setup_logging()
+    from server import output_logs
+    output_logs.trim()          # before anything that can fail: a server that dies at every start fills them too
     prepare_data()
     import uvicorn
     from server.app import create_app

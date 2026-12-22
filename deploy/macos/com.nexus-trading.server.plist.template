@@ -86,7 +86,8 @@
     <integer>63</integer>
 
     <!-- Only what is printed before logging is set up, warnings and tracebacks: the
-         server's own log is server.log in the same folder (rotated by the server). -->
+         server's own log is server.log in the same folder (rotated by the server).
+         The server keeps these two under 5 MB (server/output_logs.py). -->
     <key>StandardOutPath</key>
     <string>@LOG_DIR@/server.stdout.log</string>
     <key>StandardErrorPath</key>
