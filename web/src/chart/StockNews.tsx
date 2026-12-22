@@ -73,7 +73,7 @@ export default function StockNewsPage({ ticker, name, version, onLoginRequired }
         <span className="muted" title={droppedText(news)}>{newsBasis(news)}</span>
         {missing && <span style={{ color: WARN }}>{missing}</span>}
         <span className="spacer" />
-        <button className={all ? "seg" : "seg on"} title="여러 언론사가 다룬 순으로 한 주에 8묶음, 공시는 모두"
+        <button className={all ? "seg" : "seg on"} title="여러 언론사가 다룬 순으로 한 주에 8묶음(선물 · 기부 · 캠페인 등 홍보성 기사는 뒤로), 공시는 모두"
                 onClick={() => setAll(false)}>주요</button>
         <button className={all ? "seg on" : "seg"} title="규칙으로 제외한 제목만 빼고 모두" onClick={() => setAll(true)}>전체</button>
       </div>
