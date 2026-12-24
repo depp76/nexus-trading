@@ -133,6 +133,7 @@ def sources(monkeypatch):
     monkeypatch.setattr(view, "get_broker_opinions", lambda code: opinions.Opinions(s.rows, NOW))
     monkeypatch.setattr(view, "get_kr_prices", lambda codes: s.price)
     monkeypatch.setattr(view, "now_kst", lambda: NOW)
+    monkeypatch.setattr(view, "stock_estimates", lambda t: {"names": []})
     monkeypatch.setattr(view, "get_historical_data", lambda t, start: pl.DataFrame(
         {"Date": [dt.date(2025, 1, 2), dt.date(2026, 12, 23)], "Close": [70.0, 90.0]}))
     return s
@@ -141,6 +142,7 @@ def sources(monkeypatch):
 def test_the_tab_s_answer(sources):
     got = view.stock_opinions("005930")
     assert (got["status"], got["price"], got["latest"], got["stale"], got["at"]) == ("ok", 80.0, "2026-12-14", False, "2026-12-24 13:00")
+    assert got["estimates"] == {"names": []}
     assert got["closes"] == [["2026-12-23", 90.0]] and got["summary"]["since"] == "2026-09-25"
     sources.price, sources.rows = {}, [row("2026-11-23")]
     got = view.stock_opinions("005930")
@@ -161,7 +163,10 @@ def test_a_fund_a_stock_without_opinions_and_a_failure_say_so(sources, monkeypat
     sources.rows = []
     assert view.stock_opinions("005930")["status"] == "none"
     monkeypatch.setattr(view, "get_broker_opinions", lambda code: (_ for _ in ()).throw(kis.KisDisabled("off")))
-    assert view.stock_opinions("005930")["status"] == "failed"
+    got = view.stock_opinions("005930")
+    assert got["status"] == "failed" and got["estimates"] == {"names": []}
+    monkeypatch.setattr(view, "stock_estimates", lambda t: 1 / 0)
+    assert view.stock_opinions("005930")["estimates"] is None
 
 
 def test_the_route(sources):

@@ -1,12 +1,21 @@
 /* The MA chart's 리포트 page (StockReports.tsx, docs/ui.md 8.238). */
 .reports-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.reports-chart { flex: 0 0 38%; min-height: 200px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.reports-top { flex: 0 0 38%; min-height: 200px; display: flex; gap: 8px; }
+.reports-chart { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
 .reports-table { flex: 1; min-height: 0; overflow: auto; }
 .reports-link { color: var(--accent); font-size: 9pt; white-space: nowrap; }
+.reports-estimates { flex: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.reports-estimates table { margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.reports-estimates th { font-weight: var(--header-font-weight); font-size: var(--header-font-size); color: var(--header-text); }
+.reports-estimates th, .reports-estimates td { height: 26px; padding: 0 8px; text-align: right; white-space: nowrap; border-top: 1px solid var(--line); }
+.reports-estimates td:first-child { text-align: left; }
+.fin-message .reports-estimates { margin-top: 16px; color: var(--text); }
 @media (max-width: 700px) {
   .reports-page { overflow: auto; }
   .reports-page .fin-head { flex-wrap: wrap; }
   .reports-page .fin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .reports-chart { flex-basis: 220px; }
+  .reports-top { flex: none; flex-direction: column; }
+  .reports-chart { flex: 0 0 220px; }
+  .reports-estimates { overflow-x: auto; }
   .reports-table { flex: none; }
 }

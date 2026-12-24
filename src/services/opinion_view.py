@@ -11,12 +11,14 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 from bisect import bisect_left
+from concurrent.futures import ThreadPoolExecutor
 
 from data_fetcher import (
     get_broker_opinions, get_historical_data, get_kr_prices, kis_error_text, kr_fund_codes, now_kst, start_date,
 )
 from i18n import tr
 from portfolio.split_calc import split_factor
+from services.estimate_view import stock_estimates
 from services.news import window_start
 
 logger = logging.getLogger(__name__)
@@ -91,10 +93,26 @@ def summary(rows: list, since: str, price: float | None) -> dict:
             "unknown": len(held) - len(changes)}
 
 
+def _estimates(ticker: str) -> dict | None:
+    try:
+        return stock_estimates(ticker)
+    except Exception:
+        # boundary: another provider's table; the opinions show without it.
+        logger.warning("Estimates of %s failed", ticker, exc_info=True)
+        return None
+
+
 def stock_opinions(ticker: str, now: _dt.datetime | None = None) -> dict:
-    """GET /api/opinions's answer. Never raises for a KIS failure: `status` is "failed" with its message."""
+    """GET /api/opinions's answer. Never raises for a KIS failure: `status` is "failed" with its message.
+    `estimates` (services/estimate_view.py, or None) comes with every status but a fund's."""
     if ticker in kr_fund_codes([ticker]).codes:
         return {"status": "none", "message": tr("ETF · ETN에는 증권사 투자의견이 없습니다.", "ETFs and ETNs have no broker opinions.")}
+    with ThreadPoolExecutor(max_workers=1) as exe:       # Naver is asked beside KIS
+        estimates = exe.submit(_estimates, ticker)
+        return {**_opinions(ticker, now), "estimates": estimates.result()}
+
+
+def _opinions(ticker: str, now: _dt.datetime | None) -> dict:
     try:
         got = get_broker_opinions(ticker)
     except Exception as e:
