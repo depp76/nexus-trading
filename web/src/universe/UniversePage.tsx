@@ -272,8 +272,7 @@ export default function UniversePage(props: {
     pinned && `전략: ${pinned} ${signals?.variants.find((v) => v.id === pinned)?.title ?? ""}`,
     Object.keys(on).length > 0 && `조건: ${describeRanges(on)}`,
     Object.keys(off).length > 0 && `꺼짐: ${describeRanges(off)}`,
-  ].filter(Boolean).join("\n") || "전략: 고른 매매전략의 매수 후보와 매도·회피 신호를 최대 10개씩 표 맨 위에 고정합니다 (KOSPI/KOSDAQ, 연구용 신호).\n"
-    + "조건: 추가한 범위 조건을 체크 박스로 켜고 끕니다 (켠 조건을 모두 만족하는 종목만 표시).";
+  ].filter(Boolean).join("\n") || undefined;      // nothing on: the panel itself says what it does (docs/ui.md 8.235)
   const running = signals?.running ?? "";
   const progress = running ? `${running} 전략 신호 계산 중${signals?.progress ? `: ${signals.progress}` : "..."}` : "";
 
@@ -292,7 +291,7 @@ export default function UniversePage(props: {
         </span>
         <span className="toolbar-sep" />
         <MenuButton label={menuLabel(`종목: ${STATUS_FILTERS[statusIdx][2] ?? STATUS_FILTERS[statusIdx][1]}`)} on={!!status} ariaLabel="표시할 종목"
-                    title={"표시할 종목: 전체 · 보유 · 관심 · 주간 강세 중 하나를 고릅니다\n주간 강세: 끝난 최근 4주 중 2주 이상 상승 상위 30, 하락 하위 30에는 없음, MA60 위 (ETF 제외, 진행 중인 주 제외).\n살펴볼 종목을 줄이는 조건이며 매매 권유가 아닙니다."}
+                    title="주간 강세: 최근 4주 중 2주 이상 상승 상위 30, 하락 하위 30 없음, MA60 위 (ETF 제외)"
                     groups={[{ items: STATUS_FILTERS.map(([key, label]) => ({ key, label, checked: key === status })) }]}
                     onPick={(key) => setStatusIdx(Math.max(0, STATUS_FILTERS.findIndex(([k]) => k === key)))} />
         <span className="signal-anchor">
@@ -308,7 +307,7 @@ export default function UniversePage(props: {
         </span>
         {/* The ATR period as a menu like 종목 (docs/ui.md 8.199): chosen, saved on the server as before. */}
         <MenuButton label={menuLabel(`ATR ${atrPeriod}일`)} ariaLabel="ATR 기간"
-                    title="ATR% 열의 기간: 14일 또는 20일 (Wilder 평활). 필터와 더블클릭 차트도 이 기간을 씁니다"
+                    title="ATR% 열 · 필터 · 차트의 기간"
                     groups={[{ items: ATR_PERIODS.map((p) => ({ key: String(p), label: `${p}일`, checked: p === atrPeriod })) }]}
                     onPick={(k) => { if (Number(k) !== atrPeriod) void chooseAtr(Number(k)); }} />
         <span className="spacer" />

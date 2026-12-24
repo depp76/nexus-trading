@@ -50,7 +50,7 @@ export default function SignalPanel({ variants, current, busy, on, off, counts, 
   return (
     <div className="signal-panel" ref={box}>
       <div className="sp-head"><b>전략</b></div>
-      <div className="sp-cap">하나만 선택 · 매수 후보와 매도·회피 신호를 최대 10개씩 표 맨 위에 고정 (KOSPI/KOSDAQ)</div>
+      <div className="sp-cap">매수 후보 · 매도 신호 각 10개를 맨 위에 고정</div>
       {[{ id: null as string | null, title: "선택 안 함" }, ...variants].map((v) => (
         <label key={v.id ?? "none"} className="sp-radio">
           <input type="radio" name="signal-variant" checked={current === v.id} disabled={busy}
@@ -64,8 +64,7 @@ export default function SignalPanel({ variants, current, busy, on, off, counts, 
         <span className="spacer" />
         <button className="primary sp-add" title="조건 추가: 범위 조건 입력 창을 엽니다" onClick={onAdd}>추가</button>
       </div>
-      <div className="sp-cap">켠 조건을 모두 만족하는 종목만 표시 (괄호: 그 조건 하나만 켰을 때)</div>
-      {keys.length === 0 && <div className="sp-cap muted">추가한 조건이 없습니다. '추가'로 조건을 넣으세요.</div>}
+      <div className="sp-cap">모두 만족하는 종목만 (괄호: 단독 개수)</div>
       {keys.map((k) => (
         <div key={k} className="sp-cond">
           <label className="sp-radio">

@@ -288,6 +288,12 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .wm-tip { position: fixed; z-index: 40; min-width: 200px; padding: 8px 10px; pointer-events: none; background: var(--surface);
   border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
 .wm-tip-title { font-weight: 600; }
+/* The Universe name's box (universe/NameTip.tsx, docs/ui.md 8.234). */
+.name-tip { min-width: 0; max-width: 480px; font-size: 12px; }
+.name-tip-meta { font-size: 8pt; color: var(--faint); margin-top: 1px; }
+.name-tip-part { margin-top: 5px; }
+.name-tip-hits { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 2px 14px; }
+.name-tip-hits > :not(:nth-child(3n + 1)) { text-align: right; }
 .wm-tip-week { font-size: 8pt; color: var(--faint); margin: 1px 0 5px; }
 .wm-tip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; }
 .wm-tip dt { color: var(--muted); }

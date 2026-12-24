@@ -43,7 +43,7 @@ export default function ConditionsDialog({ conditions, onClose, onSave }: {
       <button onClick={onClose}>취소</button>
       <button className="primary" disabled={bad.size > 0} onClick={save}>저장</button>
     </>}>
-      <div className="muted">값을 넣은 행이 조건으로 추가됩니다. 빈 칸은 제한 없음, 두 칸을 모두 비우면 삭제.</div>
+      <div className="muted">빈 칸은 제한 없음, 두 칸 모두 비우면 삭제</div>
       <div className="cond-grid">
         {RANGE_FIELDS.map((f) => f.choices ? (
           <div className="cond-row" key={f.key}>

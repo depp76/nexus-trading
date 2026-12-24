@@ -16,14 +16,14 @@ const answer = (markets: Record<string, StrongStock[]>): WeeklyStrength => ({
 });
 
 describe("strongRows", () => {
-  it("keeps the stocks above their 60-day average, with the weeks in the tooltip", () => {
+  it("keeps the stocks above their 60-day average, with the market and the weeks for the box", () => {
     const rows = [row("A", 104), row("B", 100), row("C", 0), row("D", undefined), row("I", 120, { is_index: true })];
     const got = strongRows(rows, answer({ KOSPI: ["A", "B", "C", "D", "I", "GONE"].map((t) => stock(t, 2)) }), ["KOSPI"]);
     expect([...got.keys()]).toEqual(["A"]);
     expect(got.get("A")!.tag).toBe("주간 2/4");
-    expect(got.get("A")!.tip.split("\n")).toEqual([
-      "주간 강세 · KOSPI: 끝난 최근 4주 중 2주 상승 상위 30, 하락 하위 30 없음, MA60 위",
-      "12.01~12.05  3위  +12.3%", "12.02~12.06  4위  +12.3%"]);
+    expect(got.get("A")!.market).toBe("KOSPI");
+    expect(got.get("A")!.hits).toEqual([
+      { week: "12.01~12.05", rank: 3, ret: "+12.3%" }, { week: "12.02~12.06", rank: 4, ret: "+12.3%" }]);
   });
   it("reads the markets switched on only, a name in two by its higher count", () => {
     const rows = [row("AAPL", 110, { market: "NASDAQ 100", also_in: ["S&P500"] })];

@@ -61,8 +61,7 @@ export default function AccountMenu({ onLogout, news, onNews, onLoginRequired }:
           {on !== null && (
             <>
               <button role="menuitemcheckbox" aria-checked={on} className="menu-item" onClick={() => void toggleNews()}
-                      title={"국내 Universe 종목의 뉴스 제목을 KIS에서 매일 밤 01:00~06:00에 받아 6개월 보관합니다.\n"
-                             + "수집 중에 끄면 바로 멈추고, 이미 받은 제목은 남습니다."}>
+                      title="매일 밤 01:00~06:00 수집, 6개월 보관">
                 <span className="menu-check">{on ? "✓" : ""}</span>뉴스 제목 수집</button>
               <div className="menu-note" role="status" style={error ? { color: "var(--danger)" } : undefined}>
                 {error || newsLine(news)}</div>

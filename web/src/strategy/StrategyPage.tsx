@@ -464,7 +464,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
       <div className="card run-card">
         <div className="run-toolbar">
           {/* One strategy only: plain text until there are two to choose from (docs/ui.md 8.193, S1). */}
-          <span className="strategy-name" title="백테스트할 전략 (전략이 둘 이상이 되면 고르는 상자가 됩니다)">전략: 추세추종</span>
+          <span className="strategy-name">전략: 추세추종</span>
           <span className="group">
             {meta.markets.map((m) => (
               <button key={m} className={form.markets.includes(m) ? "toolbar-btn on" : "toolbar-btn"} disabled={running}
@@ -512,7 +512,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
                       onClick={() => sel && setSel(toggled(sel, r.id, !sel.ids.includes(r.id)))}>{r.id}</button>
             ))}
           </span>
-          <span className="muted" title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)">상세 기준</span>
+          <span className="muted">상세 기준</span>
           {/* A menu like the toolbars' (docs/ui.md 8.199), its label's own width in this line of segments. */}
           <MenuButton compact label={menuLabel(sel?.focus ?? "-")} ariaLabel="상세 기준"
                       title="KPI 카드·목표 점검·월별 수익률·매매 내역이 보여 줄 실행 (버튼의 진한 테두리)"
@@ -528,8 +528,7 @@ export default function StrategyPage({ notices, onLoginRequired }: {
         <span className="result-part" style={{ visibility: basis ? "visible" : "hidden" }}>
           <span className="basis" title={basis}>{basis}</span>
           {pending && <span className="warn" title="실행 설정이 표시 중인 결과와 다릅니다">다음 실행에 적용</span>}
-          <button className="toolbar-btn" disabled={!result || running} onClick={() => setResetOpen(true)}
-                  title="표시 중인 결과를 지웁니다 (시장·기간·매매전략은 유지)">결과 지우기</button>
+          <button className="toolbar-btn" disabled={!result || running} onClick={() => setResetOpen(true)}>결과 지우기</button>
           <button className="toolbar-btn" disabled={!result} onClick={() => void save()} title="표시 중인 결과를 마크다운 파일(.md)로 내려받습니다">리포트 내려받기</button>
         </span>
       </div>

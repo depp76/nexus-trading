@@ -371,8 +371,7 @@ export default function HistoryPage({ notices, onLoginRequired, onOpenChart, sto
         <span className="spacer" />
         {/* One menu for the order and the sold lots' price (docs/ui.md 8.189; was 보기(…) and 시세(…)). */}
         <MenuButton label={menuLabel("보기")} on={byMonth || !hideStale} ariaLabel="보기"
-                    title={"정렬 — 매수순: 보유·매도 완료 구분 없이 최근 매수가 위 / 매수월별: 매수순 + 매수한 달의 요약 행"
-                           + " (손익이 생긴 달은 Total Asset의 손익 분해)\n매도 후 현재가 — 30일간: 매도 후 30일이 지난 거래는 현재가를 숨김 / 계속 표시"}
+                    title={"매수월별: 달마다 요약 행\n30일간: 매도 30일 뒤 현재가 숨김"}
                     groups={[
                       { label: "정렬", items: [{ key: "buy", label: "매수순", checked: !byMonth },
                                                { key: "month", label: "매수월별", checked: byMonth }] },

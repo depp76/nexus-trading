@@ -21,6 +21,8 @@ import * as T from "../theme";
 import { atrBar, BarCell, IdentityCell, rangeBar, TrendCell, type IdentityContext } from "./cells";
 import { createLongPress } from "../ui/longpress";
 import type { Highlights } from "./status";
+import { IDENTITY_MIN, identityWidth, othersWidth } from "./identityWidth";
+import { NameTipBox, type NameTipHandle } from "./NameTip";
 import type { StrongMap } from "./strength";
 import {
   capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
@@ -145,9 +147,8 @@ export function columnDefs(atrPeriod: number): (ColDef<Row> | ColGroupDef<Row>)[
       // The hidden gestures, said where they apply (docs/ui.md 8.191).
       headerTooltip: "더블클릭 · Enter: 이평 차트\n우클릭 · ⋯ · 길게 누르기: 메뉴 (상태, 이평 차트, AI 종목 리포트, 목록에서 제거)\n상태 버튼: 없음 → 보유 → 관심",
       // The desktop's 150 px minimum plus the status button (56 + 6 px) and the marker: names
-      // elided to two letters at 150 once the button was in (2026-12-17).
-      minWidth: 230,
-      flex: 2.4,
+      // elided to two letters at 150 once the button was in (2026-12-17). Wider in a wide window: fitIdentity.
+      minWidth: IDENTITY_MIN,
       pinned: "left",
       valueGetter: (p) => p.data?.name || p.data?.ticker,
       getQuickFilterText: (p) => identitySearchText(p.data),
@@ -245,11 +246,26 @@ export default function UniverseTable(props: {
   };
   const cols = useMemo(() => columnDefs(props.atrPeriod), [props.atrPeriod]);
   const grid = useRef<AgGridReact<Row>>(null);
+  const tipBox = useRef<NameTipHandle>(null);
+  const hideTip = () => tipBox.current?.hide();
+  // The 종목 / 코드 column takes what the others leave (docs/ui.md 8.234), until the user sets a width.
+  const userSized = useRef(false);
+  const others = useMemo(() => othersWidth(cols), [cols]);
+  const fitIdentity = () => {
+    const api = grid.current?.api;
+    const now = api?.getColumn("identity")?.getActualWidth();
+    if (!api || !now || userSized.current) return;
+    const { left, right } = api.getHorizontalPixelRange();     // the scrolled columns' part: no scrollbar, no pinned column
+    if (right <= left) return;                                  // the tab is hidden
+    const width = identityWidth(right - left + now, others);
+    if (width !== now) api.setColumnWidths([{ key: "identity", newWidth: width }]);
+  };
   // The status and the 주간 강세 tag are not in the rows: the identity cells read it from the context, and are
   // redrawn when they change.
   const onMenu = props.onContextMenu;
   const context = useMemo<IdentityContext>(
-    () => ({ highlights: props.highlights, onCycle: props.onCycleStatus, onMore: onMenu, strong: props.strong }),
+    () => ({ highlights: props.highlights, onCycle: props.onCycleStatus, onMore: onMenu, strong: props.strong,
+      onTip: (tip, cell) => (tip && cell ? tipBox.current?.show(tip, cell) : tipBox.current?.hide()) }),
     [props.highlights, props.onCycleStatus, onMenu, props.strong],
   );
   // A long press on a touch screen opens the right-click menu (docs/ui.md 8.191); the row is the one under the finger.
@@ -280,6 +296,7 @@ export default function UniverseTable(props: {
   return (
     <div className="grid-wrap"
          onPointerDown={(e) => {
+           hideTip();
            press.current!.ticker = (e.target as HTMLElement).closest("[row-id]")?.getAttribute("row-id") ?? null;
            press.current!.lp.down(e);
          }}
@@ -307,7 +324,13 @@ export default function UniverseTable(props: {
         suppressCellFocus={false}
         preventDefaultOnContextMenu
         enableBrowserTooltips
+        onGridSizeChanged={fitIdentity}
+        onColumnResized={(e) => {
+          if (e.finished && e.column?.getColId() === "identity" && e.source !== "api" && e.source !== "flex") userSized.current = true;
+        }}
+        onBodyScroll={hideTip}
         onCellContextMenu={(e) => {
+          hideTip();
           const ev = e.event as MouseEvent | null;
           if (e.data && ev) props.onContextMenu?.(e.data, ev.clientX, ev.clientY);
         }}
@@ -315,18 +338,20 @@ export default function UniverseTable(props: {
           // Two quick clicks on the status button are two state changes, not a chart.
           const target = (e.event?.target ?? null) as HTMLElement | null;
           if (!e.data || target?.closest(".status-btn")) return;
+          hideTip();
           // On a stock's ATR% cell: that figure's chart; a cell without it opens the MA chart.
           if (e.column.getColId() === "atr" && e.value && props.onOpenAtr) props.onOpenAtr(e.data);
           else props.onOpenChart(e.data);
         }}
         onCellKeyDown={(e) => {
           const key = (e.event as KeyboardEvent | null)?.key;
-          if (key === "Enter" && e.data) props.onOpenChart(e.data);
+          if (key === "Enter" && e.data) { hideTip(); props.onOpenChart(e.data); }
         }}
-        onModelUpdated={countShown}
+        onModelUpdated={() => { hideTip(); countShown(); }}
         onSortChanged={(e) => { if (e.source === "uiColumnSorted") props.onUserSorted?.(); }}
         overlayNoRowsTemplate="표시할 종목이 없습니다"
       />
+      <NameTipBox ref={tipBox} />
     </div>
   );
 }
