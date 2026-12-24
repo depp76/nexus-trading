@@ -272,7 +272,8 @@ def test_the_night_s_step_names_the_stocks_and_ends_at_six(monkeypatch):
     got = {}
     monkeypatch.setattr(news_sync, "stock_codes", lambda rows: ["053800"])
     monkeypatch.setattr(news_sync, "kr_stock_names", lambda: {"053800": "안랩", "123450": "안랩스"})
-    monkeypatch.setattr(nl, "run", lambda companies, start, **kw: got.update(kw, companies=companies, start=start))
+    monkeypatch.setattr(nl, "run", lambda companies, start, **kw: got.update(kw, companies=companies, start=start)
+                        or nl.LabelResult("partial"))
     clock, cancel = [dt.datetime(2026, 12, 22, 1, 5)], threading.Event()
     news_sync.label_once([{}], cancel, nl.LabelResult(), clock=lambda: clock[0])
     assert got["companies"] == [news.Company("053800", "안랩", ("안랩스",))] and got["start"] == START

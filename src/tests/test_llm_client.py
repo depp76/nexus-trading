@@ -75,7 +75,7 @@ class TestChat(unittest.TestCase):
         self.assertAlmostEqual(reply.seconds, 2.5)
         url, body, timeout = c.session.posts[0]
         self.assertEqual(url, "http://127.0.0.1:11434/api/chat")
-        self.assertEqual(body["options"], {"num_ctx": 16384, "temperature": 0})
+        self.assertEqual(body["options"], {"num_ctx": 16384, "temperature": 0, "num_predict": 4096})
         self.assertEqual(body["format"], SCHEMA)
         self.assertIs(body["stream"], False)
         self.assertIs(body["think"], False)            # no reasoning before a JSON answer (2026-12-19 pilot)

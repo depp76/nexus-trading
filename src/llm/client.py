@@ -26,6 +26,9 @@ DEFAULT_MODEL = "qwen4:35b-a3b"
 DEFAULT_CTX = 16384
 DEFAULT_TIMEOUT_S = 300.0
 CTX_LIMIT_SHARE = 0.9        # an input past this share of num_ctx is refused (plan 3)
+# An answer that never ends (one call in about a hundred, 2026-12-24: five minutes until the timeout) is cut
+# here and then is no JSON: LlmInvalid. The longest real answers are a few hundred tokens. Not with `think`.
+MAX_ANSWER_TOKENS = 4096
 RETRIES = 1                  # one more try after a connection error or a timeout
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
@@ -129,6 +132,12 @@ def _flag(name: str, default: bool | None) -> bool | None:
     raise ValueError(f"{name} is not true / false / default: {raw!r}")
 
 
+def configured_model() -> str:
+    """The model's name alone, for a reader of what it answered: nothing else of the settings is checked, so a
+    wrong one does not take the page down (code review/codex.md, gemini.md 2026-12-24)."""
+    return _env("NEXUS_LLM_MODEL") or DEFAULT_MODEL
+
+
 @dataclass
 class Reply:
     data: dict                       # the parsed answer, valid against the schema
@@ -204,7 +213,8 @@ class OllamaClient:
     (HTTP_PROXY without the loopback in NO_PROXY would send the prompts through the proxy), and no request
     follows a redirect (a 3xx is an error) -- review 2026-12-19, codex P0."""
 
-    def __init__(self, settings: Settings | None = None, session=None, clock=time.monotonic):
+    def __init__(self, settings: Settings | None = None, session=None, clock=time.monotonic, stop=None):
+        """`stop()` true: a request that failed is not tried again."""
         self.settings = settings or Settings.from_env()
         self._own_session = session is None
         if session is None:
@@ -212,6 +222,7 @@ class OllamaClient:
             session.trust_env = False
         self.session = session
         self._clock = clock
+        self._stop = stop
 
     def close(self) -> None:
         if self._own_session:
@@ -242,6 +253,8 @@ class OllamaClient:
                 "options": {"num_ctx": ctx, "temperature": 0}}
         if self.settings.think is not None:
             body["think"] = self.settings.think
+        if self.settings.think is False:
+            body["options"]["num_predict"] = MAX_ANSWER_TOKENS
         start = self._clock()
         reply = self._post("/api/chat", body)
         seconds = self._clock() - start
@@ -271,7 +284,9 @@ class OllamaClient:
 
     def _post(self, path: str, body: dict) -> dict:
         last: Exception | None = None
-        for _attempt in range(RETRIES + 1):
+        for attempt in range(RETRIES + 1):
+            if attempt and self._stop is not None and self._stop():
+                raise LlmUnavailable(f"stopped after a request without an answer: {last}")
             try:
                 resp = self.session.post(self.settings.url + path, json=body, timeout=self.settings.timeout_s,
                                          allow_redirects=False)

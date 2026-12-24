@@ -322,10 +322,67 @@ def alike(a: frozenset, b: frozenset) -> float:
     return shared / (len(a) + len(b) - shared) if shared else 0.0
 
 
+def _written(text: str) -> tuple:
+    """(the number, the size of its last digit that says something): 4.27 -> .01, 2,400 -> 100, 100 -> 10."""
+    text = text.replace(",", "")
+    if "." in text:
+        return float(text), 10.0 ** -len(text.partition(".")[2])
+    zeros = len(text) - len(text.rstrip("0"))
+    return float(text), 10.0 ** max(0, min(zeros, len(text) - 2))
+
+
+_AMOUNT = re.compile(r"(?P<minus>[-△]\s?)?(?=\d)(?:(?P<jo>\d[\d,]*(?:\.\d+)?)\s*조\s*)?"
+                     r"(?:(?:(?P<thousand>\d+(?:\.\d+)?)\s*천\s*)?(?:(?P<hundred>\d)\s*백\s*)?(?P<eok>\d[\d,]*(?:\.\d+)?)?\s*억)?"
+                     r"(?:\s*(?P<man>\d[\d,]*)\s*만)?\s*(?P<unit>원|달러|위안|엔|유로)?")
+_METRIC = re.compile(r"(매출)|(영업)\s*(손실|손(?!익)|적자)?|순\s*이?익|(순\s*손실)")
+AMOUNT_TOLERANCE = 0.005
+LAST_DIGIT_FROM = 40         # 53억 and 54억 may be one figure cut and rounded; 4조 and 5조 are not
+
+
+def _amounts(text: str) -> dict:
+    """{what is counted: [(amount in 억, how finely it is written), ...]} of a title: 영업익 684억 and 매출 684억
+    are two kinds, and so are won and dollars, a quarter's figure and the year's to date. A loss is below 0."""
+    text = _norm(text).replace("−", "-")
+    out: dict = {}
+    for m in _AMOUNT.finditer(text):
+        if not (m["jo"] or m["thousand"] or m["hundred"] or m["eok"]):
+            continue
+        value, step = 0.0, 0.0
+        for part, by in (("jo", 10000), ("thousand", 1000), ("hundred", 100), ("eok", 1), ("man", 0.0001)):
+            if m[part]:
+                number, fine = _written(m[part])
+                value, step = value + number * by, fine * by
+        before = text[:m.start()]
+        metric = next(iter(reversed(list(_METRIC.finditer(before)))), None)
+        name = "" if metric is None else "매출" if metric[1] else "영업" if metric[2] else "순익"
+        if name and (m["minus"] or metric[3] or metric[4]):
+            value = -value
+        out.setdefault((name, "누적" in before, "별도" in before, m["unit"] or "원"), []).append((value, step))
+    return out
+
+
+def _same_amount(a: tuple, b: tuple) -> bool:
+    """Whether two amounts may be one figure, one of them rounded or cut: 4.27조 and 4조, 905.01억 and 905억."""
+    (x, x_step), (y, y_step) = a, b
+    if (x < 0) != (y < 0):
+        return False
+    x, y, step = abs(x), abs(y), max(x_step, y_step)
+    if abs(x - y) <= AMOUNT_TOLERANCE * max(x, y) or max(x, y) >= LAST_DIGIT_FROM * step >= LAST_DIGIT_FROM * abs(x - y) * 0.999:
+        return True
+    return any(
+        int(x / step + up + 1e-6) == int(y / step + up + 1e-6) for up in (0, 0.5))
+
+
+def _amounts_agree(a: dict, b: dict) -> bool:
+    """False when two titles name different amounts of the same kind."""
+    return all(any(_same_amount(x, y) for x in a[k] for y in b[k]) for k in a.keys() & b.keys())
+
+
 def group_titles(titles, company: Company) -> list:
     """`titles` (of one week) as groups of similar ones. Order-independent: read by time, then id.
     A disclosure is a group of its own; only the same wording on the same day joins it. Titles alike but
-    for a sign or a decimal point tell different figures: never one group."""
+    for a sign or a decimal point tell different figures, and so do those naming different amounts (공급계약
+    100억원 and 900억원): never one group."""
     names = (company.name, *ALIASES.get(company.code, ()))
     groups, shapes, disclosures = [], [], {}
     for t in sorted(titles, key=lambda t: (t.at, t.id)):
@@ -339,33 +396,103 @@ def group_titles(titles, company: Company) -> list:
                 groups.append(disclosures[key])
             continue
         state, grams = shape(t.title, names)
-        letters = squeeze(t.title)
+        letters, amounts = squeeze(t.title), _amounts(t.title)
         best, best_score = None, 0.0
-        for group, group_state, members, wordings in shapes:
+        for group, group_state, members, wordings, figures in shapes:
             if group_state != state or wordings.get(letters, words) != words:
                 continue
             score = sum(alike(grams, m) for m in members) / len(members)
-            if score >= SIMILARITY and score > best_score:
-                best, best_score = (group, members, wordings), score
+            if score >= SIMILARITY and score > best_score and all(_amounts_agree(amounts, f) for f in figures):
+                best, best_score = (group, members, wordings, figures), score
         if best is None:
             group = Group([t], False)
             groups.append(group)
-            shapes.append((group, state, [grams], {letters: words}))
+            shapes.append((group, state, [grams], {letters: words}, [amounts] if amounts else []))
         else:
             best[0].titles.append(t)
             best[1].append(grams)
             best[2][letters] = words            # the only one of these letters: another is refused above
+            if amounts:
+                best[3].append(amounts)
     return groups
+
+
+# ---- stories: groups the local LLM says tell one event (llm/tasks/news_story.py, plan 10.11) -------
+
+# Words that tell another stage of a story, or trouble around it: on one side only, never one story.
+_STAGE = re.compile(r"해지|취소|철회|정정|무산|해제|재개|부인")
+_CONFLICT = re.compile(_TROUBLE.pattern + r"|소송|제재|과징금|압수|수사|기소|가처분")
+_PERIOD = re.compile(r"(\d)\s*(?:분기|q(?![a-z]))|(상반기|하반기)|(\d+)\s*차(?![가-힣])")
+def may_join(a: str, b: str) -> bool:
+    """Whether titles `a` and `b` may be one story, whatever the model says: not when only one tells of
+    trouble or of another stage, nor when they name different periods or amounts of the same kind."""
+    a, b = _norm(a), _norm(b)
+    if bool(_CONFLICT.search(a)) != bool(_CONFLICT.search(b)) or set(_STAGE.findall(a)) != set(_STAGE.findall(b)):
+        return False
+    pa, pb = set(_PERIOD.findall(a)), set(_PERIOD.findall(b))
+    for i in range(3):
+        xs, ys = {p[i] for p in pa if p[i]}, {p[i] for p in pb if p[i]}
+        if xs and ys and not xs & ys:
+            return False
+    return _amounts_agree(_amounts(a), _amounts(b))
+
+
+def join_stories(groups: list, stories: dict) -> list:
+    """`groups` (of one week) with those of one story made one. `stories`: {title id: (the wording the model
+    read, story)}; a group is known by its first title with one. What may_join refuses of their first titles
+    stays apart, and so do groups with different amounts in any title; a disclosure always does."""
+    out, parts = [], {}
+    for g in sorted(groups, key=lambda g: (g.first, g.titles[0].id)):
+        story = None if g.disclosure else next(
+            (s for t in g.titles for wording, s in [stories.get(t.id, (None, None))] if wording == t.title), None)
+        if story is None:
+            out.append(g)
+            continue
+        same = parts.setdefault(story, [])
+        head, figures = g.titles[0].title, [f for f in (_amounts(t.title) for t in g.titles) if f]
+        part = next((p for p in same if all(may_join(head, other) for other in p[1])
+                     and all(_amounts_agree(x, y) for x in figures for y in p[2])), None)
+        if part is None:
+            same.append((Group(list(g.titles), False), [head], figures))
+            out.append(same[-1][0])
+        else:
+            part[0].titles = sorted(part[0].titles + g.titles, key=lambda t: (t.at, t.id))
+            part[1].append(head)
+            part[2].extend(figures)
+    return out
+
+
+def week_of(at: datetime) -> date:
+    """The Monday of `at`'s week in Korea."""
+    day = at.astimezone(KST).date()
+    return day - timedelta(days=day.weekday())
+
+
+def story_weeks(titles, company: Company) -> dict:
+    """{Monday: article groups, oldest first} the local LLM is asked about: what the rules neither drop nor
+    fold, in the weeks with two or more such groups."""
+    weeks: dict = {}
+    for t in titles:
+        if not is_disclosure(t) and not drop_reason(t, company):
+            weeks.setdefault(week_of(t.at), []).append(t)
+    out = {}
+    for week, members in weeks.items():
+        groups = [g for g in group_titles(members, company) if not fold_group(g, company)]
+        if len(groups) > 1:
+            out[week] = sorted(groups, key=lambda g: (g.first, g.titles[0].id))
+    return out
 
 
 def _rank(group: Group) -> tuple:
     return (-len(group.outlets), -len(group.titles), -group.latest.timestamp(), group.titles[0].id)
 
 
-def select(titles, company: Company, per_week: int = WEEK_GROUPS, labels: dict | None = None) -> Selection:
+def select(titles, company: Company, per_week: int = WEEK_GROUPS, labels: dict | None = None,
+           stories: dict | None = None) -> Selection:
     """The candidates among `titles`: per Monday-Sunday week the `per_week` most widely reported article
     groups (outlets, then titles, then the latest, then id) and every disclosure kept by the rules. Folded
-    groups take no place among them, and a week with room left is not filled up with them. `labels`: see fold_group."""
+    groups take no place among them, and a week with room left is not filled up with them. `labels`: see fold_group;
+    `stories`: see join_stories."""
     out = Selection(total=len(titles))
     weeks: dict = {}
     for t in titles:
@@ -373,10 +500,11 @@ def select(titles, company: Company, per_week: int = WEEK_GROUPS, labels: dict |
         if reason:
             out.dropped[t.id] = reason
         else:
-            day = t.at.astimezone(KST).date()
-            weeks.setdefault(day - timedelta(days=day.weekday()), []).append(t)
+            weeks.setdefault(week_of(t.at), []).append(t)
     for week in sorted(weeks):
         groups = group_titles(weeks[week], company)
+        if stories:
+            groups = join_stories(groups, stories)
         for g in groups:
             g.folded = fold_group(g, company, labels)
         out.folded += [g for g in groups if g.folded]

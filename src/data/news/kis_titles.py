@@ -142,6 +142,8 @@ def collect(code: str, start: datetime, progress: Progress, *, max_calls: int, o
             break
         if n:
             sleep(PAUSE_S)
+            if stop is not None and stop():           # turned off during the pause
+                break
         try:
             page = fetch(code, progress.cursor)
         except RateLimited:
