@@ -66,7 +66,7 @@ from data.market_pulse import attach_market_pulse
 from data.recovery import forget_network_failures
 from data.history import (
     COMBINED_BARS_FROM, adjusted_fallback_tickers, get_historical_data, get_valuation_history, kis_history_fallback,
-    krx_fallback_codes,
+    krx_fallback_codes, load_listed_closes, save_listed_closes,
 )
 
 # Trading History's 주간 수익률 (docs/ui.md 8.221): KRX closes as traded, cached per code.

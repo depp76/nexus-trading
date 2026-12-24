@@ -13,6 +13,7 @@ to the old yfinance/FDR path. KR indices fall back to Yahoo's ^KS11 / ^KQ11."""
 import contextlib
 import contextvars
 import logging
+import os
 import threading
 import time
 from datetime import datetime
@@ -21,6 +22,7 @@ import polars as pl
 from data.cache import fdr, fdr_call   # fdr: imported on first use (data.cache.LazyModule)
 
 import data.cache as _dc
+import paths
 from data.cache import (
     KeyedLocks,
     _FDR_ONLY_TICKERS,
@@ -28,6 +30,8 @@ from data.cache import (
     _record_hist_cache_lookup,
     is_kr_code,
     kr_index_name,
+    load_json_cache,
+    save_json_cache,
     yahoo_symbol,
     yf_bulk_get,
 )
@@ -394,3 +398,22 @@ def _fetch_unadjusted_uncached(ticker: str, start: str) -> pl.DataFrame:
         # boundary: contract is an empty frame on any failure; yfinance raises arbitrary third-party types.
         logger.warning("Unadjusted history fetch failed for ticker=%s", ticker, exc_info=True)
         return pl.DataFrame()
+
+
+def _listed_closes_path(ticker: str) -> str:
+    return os.path.join(paths.cache_path("listed_closes"), ticker.replace("/", "_") + ".json")
+
+
+def load_listed_closes(ticker: str) -> dict[str, float]:
+    """{YYYY-MM-DD: listed close} kept by save_listed_closes; empty when there is none."""
+    return load_json_cache(_listed_closes_path(ticker),
+                           lambda raw: {str(k): float(v) for k, v in raw["closes"].items()},
+                           log=logger, what=f"listed closes {ticker}")
+
+
+def save_listed_closes(ticker: str, closes: dict[str, float]) -> None:
+    """Keep a US ticker's listed closes over a finished holding (docs/ui.md 8.240). One fetch's closes
+    replace the file whole, never a part of it: they are split-adjusted as of that fetch, and two fetches
+    around a split do not join."""
+    save_json_cache(_listed_closes_path(ticker), {"closes": dict(sorted(closes.items()))},
+                    log=logger, what=f"listed closes {ticker}")

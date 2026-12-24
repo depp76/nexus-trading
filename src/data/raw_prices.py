@@ -17,7 +17,7 @@ strategy datasets, so the hold-out guard above is not involved.
 ``get_krx_raw_closes`` (docs/ui.md 8.221) is the other: Trading History's 주간 수익률 values each lot at the
 KRX regular-session close as traded (no adjustment, no NXT), up to the last settled session. Past closes
 never change, so they are kept per code in ``cache/raw_closes/<code>.json`` and only the sessions after the
-last one kept are asked again. Not a strategy dataset either.
+last one kept are asked again -- none once a stock is sold out (docs/ui.md 8.240). Not a strategy dataset either.
 Every page goes through ``collectors.kis._kis_get``: paced with every other KIS call, the token
 and the per-second limit retried there (docs/ui.md 8.101).
 """
@@ -177,37 +177,52 @@ def last_settled_krx(now: datetime) -> date:
     return today if now.time() >= _RAW_SETTLED_KST else today - timedelta(days=1)
 
 
-def _parse_raw_closes(raw) -> tuple[date, dict[str, float]]:
-    return date.fromisoformat(raw["since"]), {str(k): float(v) for k, v in raw["closes"].items()}
+def _parse_raw_closes(raw) -> tuple[date, date | None, dict[str, float]]:
+    until = raw.get("until")                # absent in the files written before docs/ui.md 8.240
+    return (date.fromisoformat(raw["since"]), date.fromisoformat(until) if until else None,
+            {str(k): float(v) for k, v in raw["closes"].items()})
 
 
-def get_krx_raw_closes(ticker: str, start: date, now: datetime | None = None) -> dict[str, float]:
-    """{YYYY-MM-DD: close} of a KRX code from `start` to the last settled session: KIS's daily bars,
-    market "J" (KRX regular session, no NXT), unadjusted (docs/ui.md 8.221). Cached per code with the
-    first day asked (`since`); a call asks KIS only for the sessions after the newest one kept, and for
-    those before `since` when `start` is earlier. Raises a KIS_ERRORS member when a needed page fails --
-    nothing is served then, so a lot is never valued on a series with a gap at its end."""
+def get_krx_raw_closes(ticker: str, start: date, now: datetime | None = None,
+                       end: date | None = None) -> dict[str, float]:
+    """{YYYY-MM-DD: close} of a KRX code from `start` to the last settled session, or to `end` when that is
+    earlier (a stock sold out: its last sell day, docs/ui.md 8.240): KIS's daily bars, market "J" (KRX
+    regular session, no NXT), unadjusted (docs/ui.md 8.221). Cached per code with the first day asked
+    (`since`) and the last (`until`); a call asks KIS only for the sessions after the newest one kept, once
+    for each new last day, and for those before `since` when `start` is earlier. Raises a KIS_ERRORS member
+    when a needed page fails -- nothing is served then, so a lot is never valued on a series with a gap at
+    its end."""
     now = now or now_kst(datetime)
-    stop = last_settled_krx(now)
+    settled = last_settled_krx(now)
+    stop = min(settled, end) if end else settled
     path = raw_closes_path(ticker)
-    since, kept = load_json_cache(path, _parse_raw_closes, default=lambda: (None, {}),
-                                  log=logger, what=f"raw closes {ticker}")
+    since, until, kept = load_json_cache(path, _parse_raw_closes, default=lambda: (None, None, {}),
+                                         log=logger, what=f"raw closes {ticker}")
     if since is None:
-        asks = [(start, stop)]
+        head, tail = None, (start, stop)
     else:
-        asks = [(start, since - timedelta(days=1))]
         newest = date.fromisoformat(max(kept)) if kept else since - timedelta(days=1)
-        asks.append((newest + timedelta(days=1), stop))
-    asks = [(a, b) for a, b in asks if a <= b]
-    if asks:
-        for first, last in asks:
-            df = _get_daily_prices(ticker, first, last, stop, pause=0.0, adjusted=False, attempts=2,
+        until = max(until or newest, newest)
+        # Up to `since`, whatever `end` is: the closes kept have no gap between `since` and the newest.
+        head = (start, min(since - timedelta(days=1), settled))
+        # From the newest close, not from `until`: a day KIS answered without a bar it should have had is
+        # asked again with the next one.
+        tail = (newest + timedelta(days=1), stop) if until < stop else None
+    head, tail = (ask if ask and ask[0] <= ask[1] else None for ask in (head, tail))
+    if head or tail:
+        for first, last in filter(None, (head, tail)):
+            df = _get_daily_prices(ticker, first, last, settled, pause=0.0, adjusted=False, attempts=2,
                                    market_div="J")
             for d, c in zip(df["Date"].to_list(), df["Close"].to_list()):
                 if c and float(c) > 0:
                     kept[d.isoformat()] = float(c)
+        if tail:
+            # Today without a bar may be KIS being late: only a past day counts as asked without one.
+            done = stop if stop < now.date() or stop.isoformat() in kept else stop - timedelta(days=1)
+            until = max(until or done, done)
         since = start if since is None else min(start, since)
-        save_json_cache(path, {"since": since.isoformat(), "closes": dict(sorted(kept.items()))},
+        save_json_cache(path, {"since": since.isoformat(), "until": until.isoformat(),
+                               "closes": dict(sorted(kept.items()))},
                         log=logger, what=f"raw closes {ticker}")
     first_key, last_key = start.isoformat(), stop.isoformat()
     return {d: c for d, c in kept.items() if first_key <= d <= last_key}

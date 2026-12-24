@@ -125,8 +125,8 @@ function WeeklyTable({ result, mode }: { result: WeeklyResult; mode: Mode }) {
   );
 }
 
-/** The sub-tab: asks the server when it opens and whenever the trades or the result change (a GET
- *  starts a computation when the result is out of date: new trades, a newer settled session). */
+/** The sub-tab: asks the server when it opens and whenever the trades or the result change. The server
+ *  computes ahead (docs/ui.md 8.240); a GET starts a computation too when the result is out of date. */
 export default function WeeklyView({ notices, mode, onLoginRequired }: {
   notices: Record<string, Notice>; mode: Mode; onLoginRequired: () => void;
 }) {
