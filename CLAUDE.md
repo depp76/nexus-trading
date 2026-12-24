@@ -323,7 +323,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/data_fetcher.py`**: the single re-export facade over `data/` (data access only, no
   strategy symbols) so services and server code import from one place; `data/__init__.py` itself
   re-exports nothing. Nothing in `data/` imports the facade back; keep it that way. It
-  lists only the names callers outside `data/` use (64 as of 2026-12-19; trimmed from 79 on
+  lists only the names callers outside `data/` use (74 as of 2026-12-25; trimmed from 79 on
   2026-09-19), so add a name there when a new caller needs it rather than
   importing `data.*` directly.
 - **`src/app_settings.py`** (since 2026-12-17, roadmap 4-1): the UI language (`ui/language`) and Trading History's
@@ -396,7 +396,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 `holdout_ledger.jsonl` (one line per dataset load past `DEV_END` -- Strategy tab, `load_dataset` or `load_snapshot`,
 written by the load layer since 2026-11-20: the hold-out opening record,
 trend_following.md 10-7 -- not a cache, never delete it),
-and the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `cd91.json`,
+and the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `raw_closes/` and `listed_closes/` (주간 수익률's KR / US closes; `server/app.py` `weekly_loop` computes it ahead of the page, docs/ui.md 8.240), `cd91.json`,
 `krx_calendar.json`, `nasdaq100.json` (the Nasdaq-100 constituents, served when the request fails), `us_yield_curve.json` (the US
 Treasury par yield curve, this year and last, for the Dashboard's curve chart, docs/ui.md 8.171), and
 `jp10y.json`, the last MOF JP 10Y series, served when the download fails), and `dart.db`

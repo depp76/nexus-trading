@@ -3,6 +3,7 @@ arithmetic on synthetic lots, the raw-close cache (data.raw_prices.get_krx_raw_c
 route. No network and no user data (TESTING.md 4): the user's figures on the 2026-12-20 export are checked by
 tools/weekly_returns_verify.py; lot 2256 is here as a fixture of its reference-day closes."""
 import datetime as dt
+import time
 import unittest
 from unittest.mock import patch
 
@@ -373,6 +374,116 @@ class TestRawClosesCache(unittest.TestCase):
             raw_prices.get_krx_raw_closes("005930", dt.date(2025, 3, 3), dt.datetime(2025, 3, 12, 18))
             self.assertEqual(asked, [])                             # nothing new: no KIS call
 
+    def _asks(self, holidays=()):
+        """(the asks made, a stand-in for _get_daily_prices without the bars of `holidays`)."""
+        asked = []
+
+        def fake(ticker, first, last, stop, **kw):
+            asked.append((first.isoformat(), last.isoformat()))
+            days = [dt.date.fromisoformat(d) for d in _sessions(first.isoformat(), last.isoformat(), holidays)]
+            return pl.DataFrame({"Date": days, "Close": [1000.0] * len(days)},
+                                schema={"Date": pl.Date, "Close": pl.Float64})
+        return asked, patch.object(raw_prices, "_get_daily_prices", side_effect=fake)
+
+    def test_a_stock_sold_out_is_never_asked_again(self):
+        asked, patched = self._asks()
+        first, end = dt.date(2025, 3, 3), dt.date(2025, 3, 7)
+        with patched:
+            for day in (12, 13, 14):
+                got = raw_prices.get_krx_raw_closes("005930", first, dt.datetime(2025, 3, day, 17), end=end)
+                self.assertEqual((min(got), max(got)), ("2025-03-03", "2025-03-07"))
+            self.assertEqual(asked, [("2025-03-03", "2025-03-07")])
+            # Bought again: the closes go on from the sell day, without a gap.
+            got = raw_prices.get_krx_raw_closes("005930", first, dt.datetime(2025, 3, 14, 17))
+        self.assertEqual(asked[1:], [("2025-03-08", "2025-03-14")])
+        self.assertEqual(sorted(got), _sessions("2025-03-03", "2025-03-14"))
+
+    def test_an_earlier_start_leaves_no_gap_before_the_closes_kept(self):
+        asked, patched = self._asks()
+        now = dt.datetime(2025, 3, 14, 17)
+        with patched:
+            raw_prices.get_krx_raw_closes("005930", dt.date(2025, 3, 10), now)
+            raw_prices.get_krx_raw_closes("005930", dt.date(2025, 2, 3), now, end=dt.date(2025, 2, 5))
+            got = raw_prices.get_krx_raw_closes("005930", dt.date(2025, 2, 3), now)
+        self.assertEqual(asked[1:], [("2025-02-03", "2025-03-09")])
+        self.assertEqual(sorted(got), _sessions("2025-02-03", "2025-03-14"))
+
+    def test_a_past_holiday_is_asked_once_and_today_until_its_bar_is_there(self):
+        holidays = ["2025-03-14"]
+        asked, patched = self._asks(holidays)
+        first = dt.date(2025, 3, 10)
+        with patched:
+            for _ in range(2):                                      # the 14th, no bar yet: KIS may be late
+                raw_prices.get_krx_raw_closes("005930", first, dt.datetime(2025, 3, 14, 16))
+            self.assertEqual(asked, [("2025-03-10", "2025-03-14"), ("2025-03-14", "2025-03-14")])
+            asked.clear()
+            for _ in range(2):                                      # the 15th: the 14th had none
+                raw_prices.get_krx_raw_closes("005930", first, dt.datetime(2025, 3, 15, 10))
+            self.assertEqual(asked, [("2025-03-14", "2025-03-14")])
+            asked.clear()
+            holidays.clear()                                        # KIS has it after all: found with the next day
+            got = raw_prices.get_krx_raw_closes("005930", first, dt.datetime(2025, 3, 17, 17))
+        self.assertEqual(asked, [("2025-03-14", "2025-03-17")])
+        self.assertIn("2025-03-14", got)
+
+    def test_a_file_without_until_is_read(self):
+        raw_prices.save_json_cache(raw_prices.raw_closes_path("005930"),
+                                   {"since": "2025-03-10", "closes": {"2025-03-10": 1.0, "2025-03-11": 2.0}},
+                                   log=raw_prices.logger, what="test")
+        asked, patched = self._asks()
+        with patched:
+            got = raw_prices.get_krx_raw_closes("005930", dt.date(2025, 3, 10), dt.datetime(2025, 3, 12, 17))
+        self.assertEqual((asked, got["2025-03-10"]), ([("2025-03-12", "2025-03-12")], 1.0))
+
+
+class TestSoldOut(unittest.TestCase):
+    """docs/ui.md 8.240: a stock sold out is read up to its last sell day, then from the kept closes."""
+
+    def test_only_a_ticker_with_no_share_left_ends(self):
+        from services import weekly_returns as svc
+        ends = {}
+        trades = [_trade(1, "2026-03-02", 1, 1.0, "2026-03-10", 1, 1.0),
+                  _trade(2, "2026-04-01", 1, 1.0, "2026-04-08", 1, 1.0),
+                  _trade(3, "2026-03-02", 2, 1.0, "2026-03-10", 1, 1.0, ticker="000660"),
+                  _trade(4, "2026-03-02", 1, 1.0, "2026-03-10", 1, 1.0, ticker="035420"),
+                  _trade(5, "2026-04-02", 1, 1.0, ticker="035420")]
+        with patch.object(svc, "get_krx_raw_closes",
+                          side_effect=lambda t, start, now, end=None: ends.update({t: end}) or {}):
+            svc.fetch_closes(trades, dt.datetime(2026, 12, 21, 17))
+        self.assertEqual(ends, {"005930": dt.date(2026, 4, 8), "000660": None, "035420": None})
+
+    def _us(self, days, trades, now):
+        from services import weekly_returns as svc
+        frame = pl.DataFrame({"Date": [dt.date.fromisoformat(d) for d in days], "Close": [200.0] * len(days)})
+        with patch.object(svc, "get_valuation_history", return_value=frame) as fetch, \
+                patch.object(svc, "adjusted_fallback_tickers", return_value=set()):
+            closes, errors = svc.fetch_closes(trades, now)
+        self.assertEqual(errors, {})
+        return closes["QQQM"], fetch.call_count
+
+    def test_a_us_stock_sold_out_is_kept_once_its_closes_cover_the_holding(self):
+        now = dt.datetime(2026, 5, 20, 10)
+        sold = [_trade(1, "2026-04-21", 1, 1.0, "2026-04-28", 1, 1.0, ticker="QQQM", market="US")]
+        # The sell day's close is not there yet: asked again.
+        self.assertEqual(self._us(_sessions("2026-04-21", "2026-04-27"), sold, now)[1], 1)
+        whole = _sessions("2026-04-21", "2026-04-29")
+        self.assertEqual(self._us(whole, sold, now)[1], 1)
+        got, calls = self._us([], sold, now)
+        self.assertEqual((sorted(got), calls), (whole, 0))
+        # An earlier lot, or a new one, is not covered by the closes kept.
+        earlier = [*sold, _trade(2, "2026-04-01", 1, 1.0, "2026-04-08", 1, 1.0, ticker="QQQM", market="US")]
+        self.assertEqual(self._us(whole, earlier, now)[1], 1)
+        again = [*sold, _trade(3, "2026-05-18", 1, 1.0, ticker="QQQM", market="US")]
+        self.assertEqual(self._us(whole, again, now)[1], 1)
+
+    def test_a_held_lot_without_closes_is_not_waiting_when_the_others_are_sold(self):
+        trades = [_trade(1, "2026-03-02", 1, 100.0, "2026-03-06", 1, 100.0, ticker="000660"),
+                  _trade(2, "2026-12-01", 1, 100.0)]
+        closes = {"000660": dict.fromkeys(_sessions("2026-03-02", "2026-03-06"), 100.0), "005930": {}}
+        for settled, note in (("2026-12-18", "가격 없음"), ("2026-11-30", "첫 종가 전")):
+            lot = calc.weekly_lots(trades, closes, settled=settled)[1]
+            self.assertEqual(lot.note, note)
+
 
 class TestWeeklyState(unittest.TestCase):
     def setUp(self):
@@ -410,6 +521,33 @@ class TestWeeklyState(unittest.TestCase):
         self.assertFalse(self.state.due())                  # not before the retry time (codex.md #8)
         self.now[0] += WeeklyState.RETRY
         self.assertTrue(self.state.due())
+
+    def test_a_lasting_failure_is_asked_ever_less_often(self):
+        self.state._build = lambda trades, now: {"errors": {"005930": "KIS 500"}}
+        waits = []
+        for _ in range(5):
+            self.state.compute()
+            waits.append(self.state._retry_at - self.now[0])
+            self.now[0] = self.state._retry_at
+        self.assertEqual([w.total_seconds() / 60 for w in waits], [10, 20, 40, 60, 60])
+        self.state._build = lambda trades, now: {"errors": {}}
+        self.state.compute()
+        self.assertIsNone(self.state._retry_at)
+        self.state._build = lambda trades, now: 1 / 0
+        self.state.compute()
+        self.assertEqual(self.state._retry_at - self.now[0], WeeklyState.RETRY)
+
+    def test_the_server_computes_before_the_page_asks(self):
+        state = UniverseState(("KOSPI",))
+        with patch.object(state, "wait_for_network"), patch.object(state, "full_load"), \
+                patch.object(state, "refresh_index_members"):
+            app = create_app(state, Auth(password="pw", secret="s"), start_loop=True, weekly=self.state)
+            with TestClient(app):
+                deadline = time.monotonic() + 10
+                while not self.builds and time.monotonic() < deadline:
+                    time.sleep(0.01)
+        self.assertEqual(len(self.builds), 1)
+        self.assertEqual(self.state.view()["result"]["as_of"], "x")
 
     def test_the_route_needs_the_session_and_starts_the_computation(self):
         app = create_app(UniverseState(("KOSPI",)), Auth(password="pw", secret="s"), start_loop=False,

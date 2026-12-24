@@ -1,10 +1,11 @@
 """server/weekly_state.py — Trading History's 주간 수익률 (docs/ui.md 8.221): the lots' weekly returns, computed
-in a worker thread when the page asks and they are out of date, kept in memory for every browser.
+in a worker thread when they are out of date and kept in memory for every browser. The server asks at its start
+and every minute (app.py weekly_loop, docs/ui.md 8.240), so the sub-tab opens on a finished result.
 
 Out of date: never computed, the trades changed (a KIS import, 거래 추가), or a newer session has settled
 since -- KRX's at 16:00 KST, and the US one when a US ticker is in the trades (services.weekly_returns
 settled_days). A result with tickers whose closes failed, and a failed computation, are tried again after
-RETRY, not sooner. GET /api/history/weekly answers at once with what there is and starts the computation behind it;
+RETRY, not sooner (each failure in a row doubles the wait, up to RETRY_MAX). GET /api/history/weekly answers at once with what there is and starts the computation behind it;
 the "weekly" notice tells the page when it is done. The trades are only read (trade_db.load_all_trades):
 nothing is written to portfolio.db.
 
@@ -31,6 +32,7 @@ class WeeklyState:
     # (code review/codex.md 2026-12-21 #7, #8): a passing KIS error is not kept until the next close, and a
     # lasting one is not retried at every notice.
     RETRY = _dt.timedelta(minutes=10)
+    RETRY_MAX = _dt.timedelta(hours=1)     # the server asks day and night: a lasting failure backs off
 
     def __init__(self, clock=None, load_trades=None, build=None, settled=None, quotes=None):
         from data_fetcher import now_kst
@@ -48,6 +50,7 @@ class WeeklyState:
         self._inputs = None                    # the trades and closes of `result`
         self._key = None                       # what `result` was computed from
         self._retry_at: _dt.datetime | None = None   # a failure's (or failed tickers') next try
+        self._failures = 0                     # failures in a row
 
     def notice(self) -> dict:
         with self._lock:
@@ -117,7 +120,9 @@ class WeeklyState:
                     self.result, self._key = result, key
                 self.error = error
                 failed = bool(error) or bool(result and result.get("errors"))
-                self._retry_at = now + self.RETRY if failed else None
+                self._failures = self._failures + 1 if failed else 0
+                wait = min(self.RETRY * 2 ** min(self._failures - 1, 8), self.RETRY_MAX) if failed else None
+                self._retry_at = now + wait if wait else None
                 self.running = False
                 self.version += 1
             return True

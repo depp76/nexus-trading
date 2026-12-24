@@ -314,6 +314,16 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             await sleep_to_next_minute(history.now)
             await run_and_announce(history.tick)
 
+    async def weekly_loop() -> None:
+        """주간 수익률 computed ahead of the page (server/weekly_state.py, docs/ui.md 8.240): once the
+        network is there, then at every minute's :00 when it is out of date -- new trades, a newer settled
+        session, a retry come due. Nothing is fetched on the other minutes."""
+        await network_ready.wait()
+        while True:
+            if await asyncio.to_thread(weekly.due):
+                await run_and_announce(weekly.compute)
+            await sleep_to_next_minute(_dt.datetime.now)
+
     async def backup_loop() -> None:
         """The daily backup (04:30), asked at every minute's :00 like the Universe tick but
         in a task of its own: a slow load or tick does not delay it, nor it them. The copy runs in a worker
@@ -384,7 +394,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
             await sleep_to_next_minute(_dt.datetime.now)
             await asyncio.to_thread(output_logs.trim)
 
-    loops: list = [assets_loop, history_loop, dart_loop, connections_loop, news_loop, output_logs_loop]   # started with start_loop, beside the minute and backup loops
+    loops: list = [assets_loop, history_loop, weekly_loop, dart_loop, connections_loop, news_loop, output_logs_loop]   # started with start_loop, beside the minute and backup loops
     loop_restarts: dict = {}          # name -> times a loop died of an error and was started again
 
     async def supervised(loop) -> None:

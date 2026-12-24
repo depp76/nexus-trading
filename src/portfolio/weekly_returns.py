@@ -198,7 +198,7 @@ def _is_us(lot: Lot) -> bool:
 
 def weekly_lots(trades: list[dict], closes_by_ticker: dict[str, dict[str, float]],
                 errors: dict[str, str] | None = None,
-                live: dict[str, tuple[float, str, str]] | None = None) -> list[Lot]:
+                live: dict[str, tuple[float, str, str]] | None = None, settled: str = "") -> list[Lot]:
     """Every lot with its weeks. `closes_by_ticker` holds each ticker's closes; a ticker missing from it
     (its fetch failed: `errors` says why) leaves its lots without weeks and with a note.
 
@@ -207,7 +207,10 @@ def weekly_lots(trades: list[dict], closes_by_ticker: dict[str, dict[str, float]
     from the sell amount alone -- and its ticker is added to `errors` (codex.md 2026-12-21 #4).
 
     `live`: {ticker: (price in its own currency, the session day it was traded, when it was read)}, for the
-    held lots (see the module's rules)."""
+    held lots (see the module's rules).
+
+    `settled`: the newest settled KRX weekday. The closes of a stock sold out end at its sell day (docs/ui.md
+    8.240), so they no longer say how new the KR market's closes are."""
     live = live or {}
     errors = errors if errors is not None else {}
     buy_price = {int(t.get("id") or 0): _num(t.get("buy_price")) for t in trades}
@@ -215,6 +218,7 @@ def weekly_lots(trades: list[dict], closes_by_ticker: dict[str, dict[str, float]
     newest = {us: max((max(c) for t, c in closes_by_ticker.items() if c and
                        any(lot.ticker == t and _is_us(lot) == us for lot in lots)), default="")
               for us in (False, True)}
+    newest[False] = max(newest[False], settled)
     for lot in lots:
         closes = closes_by_ticker.get(lot.ticker)
         if closes is None:
