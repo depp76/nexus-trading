@@ -20,6 +20,8 @@ import { readZoom, withZoom, zoomKey } from "../ui/zoom";
 const CompanyInfo = lazy(() => import("./CompanyInfo"));
 // The 뉴스 tab (GET /api/news; KOSPI / KOSDAQ stocks), the same way.
 const StockNews = lazy(() => import("./StockNews"));
+// The 리포트 tab (GET /api/opinions; KOSPI / KOSDAQ stocks), the same way.
+const StockReports = lazy(() => import("./StockReports"));
 // 전략 점검 (strategy/signal_api.py through /api/universe/check; KOSPI / KOSDAQ stocks), the same way.
 const StrategyCheck = lazy(() => import("./StrategyCheck"));
 
@@ -226,6 +228,7 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
               <button className={page === "chart" ? "seg on" : "seg"} onClick={() => setPage("chart")}>차트</button>
               <button className={page === "info" ? "seg on" : "seg"} onClick={() => setPage("info")}>기업 정보</button>
               <button className={page === "news" ? "seg on" : "seg"} onClick={() => setPage("news")}>뉴스</button>
+              <button className={page === "reports" ? "seg on" : "seg"} onClick={() => setPage("reports")}>리포트</button>
               <button className={page === "check" ? "seg on" : "seg"} onClick={() => setPage("check")}>전략 점검</button>
             </span>
           )}
@@ -241,6 +244,11 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
           <Suspense fallback={<div className="chart-loading">불러오는 중...</div>}>
             <StockNews ticker={row.ticker} name={row.name || ""} onLoginRequired={onLoginRequired}
                   version={String((notices?.news?.last_run as { ended_at?: string } | null | undefined)?.ended_at ?? "")} />
+          </Suspense>
+        )}
+        {page === "reports" && (
+          <Suspense fallback={<div className="chart-loading">불러오는 중...</div>}>
+            <StockReports ticker={row.ticker} name={row.name || ""} onLoginRequired={onLoginRequired} />
           </Suspense>
         )}
         {page === "check" && (

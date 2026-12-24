@@ -811,6 +811,60 @@ def fetch_ksd_dividends(code: str, start: str, end: str) -> list[dict]:
     return out
 
 
+_OPINION_PAGE = 100            # rows one invest-opinion reply holds at most (seen live 2026-12-24)
+_OPINION_MAX_PAGES = 4
+
+
+def _opinion_page(code: str, start: str, end: str) -> list:
+    r = _kis_get("/uapi/domestic-stock/v1/quotations/invest-opinion", "FHKST663300C0",
+                 {"FID_COND_MRKT_DIV_CODE": "J", "FID_COND_SCR_DIV_CODE": "16633", "FID_INPUT_ISCD": code,
+                  "FID_INPUT_DATE_1": f"00{start}", "FID_INPUT_DATE_2": f"00{end}"}, timeout=10)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("rt_cd") != "0":
+        raise RuntimeError(f"[invest-opinion] KIS API error: {d.get('msg1', d)}")
+    return d.get("output") or []
+
+
+def fetch_kis_opinions(code: str, start: str, end: str) -> list[dict]:
+    """The brokers' opinions on a KR stock dated [start, end] (YYYYMMDD), newest first, from 종목투자의견
+    (FHKST663300C0): {"date" (YYYY-MM-DD), "broker", "opinion", "prev_opinion" (as KIS words them), "target"
+    (KRW; None when the broker gave none: KIS sends 0, as for NotRated), "prev_close" (the close before that day,
+    or None)}. KIS's opinion codes are left out: BUY is 2 as the opinion and 3 as the previous one.
+
+    A reply holds the newest _OPINION_PAGE rows and names no next page: older ones are asked again up to the
+    oldest day read, whose rows may be cut. Raises KIS_ERRORS when the first page fails; a later page's
+    failure keeps what was read."""
+    out: dict = {}
+    page_end = end
+    for page in range(_OPINION_MAX_PAGES):
+        try:
+            rows = _opinion_page(code, start, page_end)
+        except KIS_ERRORS:
+            if page == 0:
+                raise
+            logger.warning("[invest-opinion] %s: page ending %s failed; keeping %d rows", code, page_end, len(out),
+                           exc_info=True)
+            break
+        days = []
+        for row in rows:
+            day, broker = str(row.get("stck_bsop_date") or ""), str(row.get("mbcr_name") or "").strip()
+            if len(day) != 8 or not day.isdigit() or not broker:
+                continue
+            days.append(day)
+            target, close = _to_float(row.get("hts_goal_prc")), _to_float(row.get("stck_prdy_clpr"))
+            item = {"date": f"{day[:4]}-{day[4:6]}-{day[6:]}", "broker": broker,
+                    "opinion": str(row.get("invt_opnn") or "").strip(),
+                    "prev_opinion": str(row.get("rgbf_invt_opnn") or "").strip(),
+                    "target": target if target > 0 else None, "prev_close": close if close > 0 else None}
+            out.setdefault(tuple(item.values()), item)
+        oldest = min(days, default=None)
+        if len(rows) < _OPINION_PAGE or oldest is None or oldest <= start or oldest >= page_end:
+            break
+        page_end = oldest
+    return sorted(out.values(), key=lambda x: x["date"], reverse=True)
+
+
 _RIGHTS_MAX_PAGES = 20
 
 

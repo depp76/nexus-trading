@@ -45,7 +45,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from server import output_logs, routes_assets, routes_history, routes_news, routes_strategy, routes_universe
+from server import output_logs, routes_assets, routes_history, routes_news, routes_opinions, routes_strategy, routes_universe
 from server.assets_state import AssetState
 from server.auth import COOKIE, SESSION_SECONDS, Auth
 from server.dart_state import DartState
@@ -619,6 +619,7 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
     routes_assets.register(app, deps)
     routes_history.register(app, deps)
     routes_news.register(app, deps, news)
+    routes_opinions.register(app, deps)
     routes_strategy.register(app, deps)
     routes_universe.register(app, deps, signals, hub.broadcast)
 

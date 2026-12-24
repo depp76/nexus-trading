@@ -57,6 +57,7 @@ from data.collectors.kis import (
     fetch_kis_trade_costs,
 )
 from data.flows import fetch_investor_trend
+from data.opinions import get_broker_opinions   # the MA chart's 리포트 tab (docs/ui.md 8.238)
 
 from data.listing import _get_listing_with_norm, kr_fund_codes, kr_markets_of, kr_stock_names
 
