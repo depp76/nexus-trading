@@ -24,6 +24,8 @@ describe("the news switch", () => {
   it("says the labelling under way and one that failed", () => {
     const labels = { running: true, status: "running", labelled: 40, waiting: 1200, error: "" };
     expect(newsLine(notice({ last_run: last, labels }))).toBe("AI 분류 중 · 남은 제목 1,200건");
+    expect(newsLine(notice({ labels: { ...labels, waiting: 0 } }))).toBe("AI 분류 중");       // between the two steps
+    expect(newsLine(notice({ labels: { ...labels, waiting: 0, weeks_waiting: 3400 } }))).toBe("AI 묶는 중 · 남은 주 3,400건");
     expect(newsLine(notice({ labels: { ...labels, running: false, status: "unavailable" } }))).toBe("AI 분류 실패 · 매일 01:00 수집");
     expect(newsLine(notice({ labels: { ...labels, running: false, status: "done" } }))).toBe("매일 01:00 수집");
   });

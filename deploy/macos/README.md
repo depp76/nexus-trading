@@ -305,6 +305,7 @@ cd ~/source-code/nexus/prod
 **AI 분류**: 수집이 끝나면 로컬 LLM(9장)이 새 제목을 나눕니다(`news.labels`). 첫날은 40분 안팎, 그 뒤로는 몇 분입니다.
 `unavailable`이면 `install.sh llm-status`로 LLM을 확인합니다. 15분마다 다시 시도하고, 그동안 화면은 규칙대로 보입니다.
 표본 확인은 `tools/news_labels.py`(`docs/news_llm_plan.md` 10.8).
+이어서 같은 사건의 묶음을 합칩니다(`tools/news_stories.py`, 10.11; 첫날은 1시간 안팎). 분류와 동시에 돌릴 수 없습니다.
 
 **끄기**: 수집 중이면 바로 멈추고 받은 제목은 남습니다. 끈 동안은 6개월 정리도 하지 않습니다. 받은 자료까지
 없애려면 서버를 멈춘 뒤 `news.db*`와 `archive/news_*.db.gz`, `cache/news_pilot/`을 지웁니다.

@@ -37,6 +37,13 @@ class LabelResult:
     labelled: int = 0
     waiting: int = 0
     error: str = ""
+    weeks: int = 0               # stocks' weeks whose groups were joined (llm/news_stories.py), after the labels
+    weeks_waiting: int = 0
+
+
+def run_lock() -> SyncLock:
+    """One run of the news tasks at a time, beside news.db: the model answers one request at a time."""
+    return SyncLock(os.path.join(os.path.dirname(os.path.abspath(paths.NEWS_DB_FILE)), "cache", "news_labels.lock"))
 
 
 def pending(store: NewsStore, companies, start, model: str) -> dict:
@@ -51,14 +58,14 @@ def pending(store: NewsStore, companies, start, model: str) -> dict:
     return out
 
 
-class _Stopped(Exception):
+class Stopped(Exception):
     """The run must end before its next call; its text says why."""
 
 
 def _ask(client, rows: list, stop) -> list:
     why = stop()
     if why:
-        raise _Stopped(why)
+        raise Stopped(why)
     try:
         labels = task.read(client.chat(task.build_messages(rows), task.schema(len(rows))).data, len(rows))
     except (LlmInvalid, LlmContextExceeded):
@@ -76,7 +83,7 @@ def run(companies, start, stop=None, client=None, path: str | None = None, resul
     asked before every call: "" goes on, "deadline" / "cancelled" end the run. `result` is filled as it goes."""
     out = result or LabelResult()
     ask_stop = stop or (lambda: "")
-    lock = SyncLock(os.path.join(os.path.dirname(os.path.abspath(paths.NEWS_DB_FILE)), "cache", "news_labels.lock"))
+    lock = run_lock()
     if not lock.acquire():
         out.status, out.error = "unavailable", "another process is labelling"
         return out
@@ -85,8 +92,8 @@ def run(companies, start, stop=None, client=None, path: str | None = None, resul
         lock.refresh()                          # asked before every call: a long run keeps its lock
         return ask_stop()
     own = client is None
-    client = client or OllamaClient()
     try:
+        client = client or OllamaClient(stop=ask_stop)
         with NewsStore(path) as store:
             todo = list(pending(store, companies, start, client.model).items())
             out.waiting = len(todo)
@@ -99,15 +106,20 @@ def run(companies, start, stop=None, client=None, path: str | None = None, resul
                 out.labelled += n
                 out.waiting -= n                # a title reworded meanwhile is still waiting
         out.status = "partial" if out.waiting else "done"
-    except _Stopped as e:
+    except Stopped as e:
         out.status, out.error = ("cancelled" if str(e) == "cancelled" else "partial"), str(e)
     except LlmUnavailable as e:
-        out.status, out.error = "unavailable", str(e)[:200]
+        # The server's /api/health shows `error` without a login: the kind only, the text goes to the log.
+        logger.warning("The local LLM gave no answer: %s", e)
+        why = ask_stop()
+        out.status, out.error = ("cancelled" if why == "cancelled" else "partial" if why else "unavailable",
+                                 why or type(e).__name__)
     except LockLost as e:
-        out.status, out.error = "partial", str(e)
+        logger.warning("The news run lost its lock: %s", e)
+        out.status, out.error = "partial", type(e).__name__
     finally:
         lock.release()
-        if own:
+        if own and client is not None:
             client.close()
     return out
 

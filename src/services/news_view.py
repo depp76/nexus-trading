@@ -10,15 +10,18 @@ from __future__ import annotations
 import datetime as _dt
 from collections import Counter
 
-from data_fetcher import kr_fund_codes, kr_stock_names, news_labels_of_stock, news_of_stock, now_kst
+from data_fetcher import kr_fund_codes, kr_stock_names, news_labels_of_stock, news_of_stock, news_stories_of_stock, now_kst
 from i18n import tr
-from llm.client import Settings
+from llm.client import configured_model
 from llm.tasks.news_label import TASK_VERSION
+from llm.tasks.news_story import TASK_VERSION as STORY_VERSION
 from services import news
 
 # The local LLM's labels fold titles too. Off until the user has checked a sample (docs/news_llm_plan.md
 # 10.8, tools/news_labels.py); the labels are collected meanwhile.
 FOLD_BY_LABEL = False
+# Its stories join groups that tell one event (on by the user's decision of 2026-12-24, plan 10.11).
+JOIN_BY_STORY = True
 GROUP_TITLES = 30            # titles a group lists when it is opened
 
 
@@ -36,8 +39,9 @@ def stock_news(ticker: str, name: str = "", everything: bool = False, now: _dt.d
     if not spans:
         return {"status": "none", "message": _why_none(code)}
     company = news.company_of(code, kr_stock_names(), name)
-    labels = news_labels_of_stock(code, TASK_VERSION, Settings.from_env().model) if FOLD_BY_LABEL else None
-    picked = news.select(titles, company, labels=labels)
+    labels = news_labels_of_stock(code, TASK_VERSION, configured_model()) if FOLD_BY_LABEL else None
+    stories = news_stories_of_stock(code, STORY_VERSION, configured_model()) if JOIN_BY_STORY else None
+    picked = news.select(titles, company, labels=labels, stories=stories)
     weeks: dict = {}
     for kept, groups, count in ((True, picked.groups, ""), (everything, picked.cut, "more"), (everything, picked.folded, "folded")):
         for g in groups:

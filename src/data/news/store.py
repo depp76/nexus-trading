@@ -37,6 +37,9 @@ CREATE INDEX IF NOT EXISTS ix_stock_title_id ON stock_title(source, id);
 CREATE TABLE IF NOT EXISTS title_label (
   code TEXT NOT NULL, source TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, model TEXT NOT NULL,
   label TEXT NOT NULL, PRIMARY KEY (code, source, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS week_story (
+  code TEXT NOT NULL, week TEXT NOT NULL, version INTEGER NOT NULL, model TEXT NOT NULL,
+  stories TEXT NOT NULL, PRIMARY KEY (code, week)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS span (
   code TEXT NOT NULL, end_at TEXT NOT NULL, start_at TEXT NOT NULL, cursor TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('partial', 'complete', 'provider_end')),
@@ -107,6 +110,25 @@ def read_labels(code: str, version: int, model: str) -> dict:
             return {}
         return dict(conn.execute("SELECT id, label FROM title_label WHERE code = ? AND version = ? AND model = ?",
                                  (code, version, model)))
+    finally:
+        conn.close()
+
+
+def read_stories(code: str, version: int, model: str) -> dict:
+    """{title id: (the wording the model read, its story)} of one stock (llm/news_stories.py), read-only;
+    {} without any, and for a news.db from before them."""
+    if not os.path.exists(paths.NEWS_DB_FILE):
+        return {}
+    conn = sqlite3.connect(Path(paths.NEWS_DB_FILE).as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'week_story'").fetchone():
+            return {}
+        out = {}
+        for week, text in conn.execute("SELECT week, stories FROM week_story WHERE code = ? AND version = ? AND model = ?",
+                                       (code, version, model)):
+            for n, story in enumerate(json.loads(text)):
+                out.update({id_: (title, (week, n)) for group in story for id_, title in group})
+        return out
     finally:
         conn.close()
 
@@ -231,6 +253,17 @@ class NewsStore:
                     saved.add((code, source, id_))
         return saved
 
+    def stories(self, code: str, version: int, model: str) -> dict:
+        """{week: its stories, each a list of groups of [title id, title], the title the model read
+        first} by this version and model."""
+        return {r[0]: json.loads(r[1]) for r in self.conn.execute(
+            "SELECT week, stories FROM week_story WHERE code = ? AND version = ? AND model = ?", (code, version, model))}
+
+    def save_stories(self, code: str, week: str, stories: list, version: int, model: str) -> None:
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO week_story(code, week, version, model, stories) VALUES (?, ?, ?, ?, ?)",
+                              (code, week, version, model, json.dumps(stories, ensure_ascii=False)))
+
     def purge(self, before: datetime) -> int:
         """Forgets everything received (spans: ended) before `before`; how many titles went."""
         cut = utc(before)
@@ -239,6 +272,9 @@ class NewsStore:
             for table in ("stock_title", "title_version", "title_label"):
                 self.conn.execute(f"DELETE FROM {table} WHERE NOT EXISTS (SELECT 1 FROM title t "
                                   f"WHERE t.source = {table}.source AND t.id = {table}.id)")
+            # A week is forgotten with its last day: its rows hold titles too.
+            self.conn.execute("DELETE FROM week_story WHERE week <= ?",
+                              ((before.astimezone(KST).date() - timedelta(days=7)).isoformat(),))
             self.conn.execute("DELETE FROM span WHERE end_at < ?", (cut,))
             self.conn.execute("DELETE FROM run WHERE started_at < ?", (cut,))
         return n

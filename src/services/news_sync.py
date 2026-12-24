@@ -81,9 +81,10 @@ def run_once(rows, cancel, clock=None):
 
 
 def label_once(rows, cancel, result, clock=None):
-    """The local LLM's labels for the titles collected (llm/news_labels.py), until END at the latest.
+    """The local LLM's labels for the titles collected (llm/news_labels.py), then which groups tell one
+    event (llm/news_stories.py), until END at the latest.
     `result` (its LabelResult) is filled as it goes and returned."""
-    from llm import news_labels
+    from llm import news_labels, news_stories
     clock = clock or now_kst
     mark = night_mark(clock())
     if mark is None:
@@ -92,10 +93,13 @@ def label_once(rows, cancel, result, clock=None):
     if not names:                             # without them no title names its company: nothing would be asked
         raise RuntimeError("the KRX listing has no names")
     end = _dt.datetime.combine(mark.date(), END)
-    return news_labels.run([company_of(c, names) for c in stock_codes(rows)],
-                           _dt.datetime.combine(window_start(mark.date()), _dt.time(), KST),
-                           stop=lambda: "cancelled" if cancel.is_set() else "deadline" if clock() >= end else "",
-                           result=result)
+    companies = [company_of(c, names) for c in stock_codes(rows)]
+    start = _dt.datetime.combine(window_start(mark.date()), _dt.time(), KST)
+
+    def stop() -> str:
+        return "cancelled" if cancel.is_set() else "deadline" if clock() >= end else ""
+    got = news_labels.run(companies, start, stop=stop, result=result)
+    return news_stories.run(companies, start, stop=stop, result=got) if got.status == "done" else got
 
 
 def last_run() -> dict | None:

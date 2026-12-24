@@ -3,7 +3,8 @@
 `NewsState` runs services.news_sync.run_once in a worker thread, asked at every minute's :00 by
 server/app.py `news_loop`. The page's `계정 ▾` menu turns it on and off (`set_enabled`; app_settings.json
 `news/collect`, on when never set) and shows the last run, from the "news" notice; /api/health has the same.
-Once the night's collection is over the local LLM labels the new titles (services.news_sync.label_once).
+Once the night's collection is over the local LLM labels the new titles and
+joins the groups of one event (services.news_sync.label_once).
 """
 from __future__ import annotations
 
@@ -122,11 +123,12 @@ class NewsState:
         self._idle.clear()
         try:
             got = self._labels = self._label(rows, cancel, self._labels)
-            logger.info("News labels: %s, %d titles, %d waiting%s", got.status, got.labelled, got.waiting,
+            logger.info("News labels: %s, %d titles, %d waiting; stories: %d weeks, %d waiting%s", got.status,
+                        got.labelled, got.waiting, got.weeks, got.weeks_waiting,
                         f" ({got.error})" if got.error else "")
             if got.status == "done":
                 self._labelled = mark
-            elif got.status == "unavailable":
+            elif got.status != "cancelled":           # unavailable, or partial with titles left: not every minute
                 self._label_not_before = now + _dt.timedelta(seconds=svc.RETRY_S)
         except Exception as e:
             # boundary: like the collection's; the titles stay as the rules have them.
