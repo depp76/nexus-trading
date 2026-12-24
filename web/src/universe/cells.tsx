@@ -13,7 +13,7 @@ import type { StrongMap } from "./strength";
 /** What the identity cells read through the grid's context: the rows' status and the button's action. */
 export interface IdentityContext {
   highlights: Highlights; onCycle: (ticker: string) => void;
-  /** The 주간 강세 stocks (docs/ui.md 8.225): the status button says 강세 (8.236), the box the weeks. */
+  /** The 주간 강세 stocks (docs/ui.md 8.225): the status button says 강세 3/4 (8.237), the box the weeks. */
   strong?: StrongMap;
   /** The ⋯ button shown on the hovered row (docs/ui.md 8.191): the right-click menu at the button. */
   onMore?: (row: Row, x: number, y: number) => void;
@@ -34,7 +34,7 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
     context?.onTip?.(tip, e.currentTarget.getBoundingClientRect());
   };
   const status = statusOf(context?.highlights, data.ticker);
-  const look = statusLook(status, !!strong);
+  const look = statusLook(status, strong);
   return (
     <span className="identity">
       <span className="status-marker" style={{ background: markerColor(status) }} />
@@ -59,7 +59,7 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
       <button
         type="button"
         className="status-btn"
-        title="상태: 없음 → 보유 → 관심"
+        title={`상태: 없음 → 보유 → 관심${strong ? `\n주간 강세: 최근 ${strong.weeks}주 중 ${strong.count}주` : ""}`}
         aria-label={`${data.name || data.ticker} 상태 ${look.label || "없음"}`}
         style={{ color: look.fg, borderColor: look.border, background: look.fill ?? "transparent" }}
         onClick={(e) => { e.stopPropagation(); context?.onCycle(data.ticker); }}

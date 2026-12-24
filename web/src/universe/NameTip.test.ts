@@ -7,7 +7,7 @@ import type { Strong } from "./strength";
 import { columnDefs } from "./UniverseTable";
 
 const row = (over: Partial<Row> = {}): Row => ({ ticker: "161390", name: "한국타이어앤테크놀로지", market: "KOSPI", ...over });
-const strong: Strong = { tag: "주간 2/4", market: "S&P 500", hits: [{ week: "12.14~12.18", rank: 5, ret: "+12.3%" }] };
+const strong: Strong = { tag: "주간 2/4", count: 2, weeks: 4, market: "S&P 500", hits: [{ week: "12.14~12.18", rank: 5, ret: "+12.3%" }] };
 
 describe("nameTip", () => {
   it("comes up only for a cut name or a row with more to say", () => {

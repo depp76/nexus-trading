@@ -11,7 +11,7 @@ export interface NameTip {
   ticker: string; name: string; meta: string;
   /** The figure a pinned run orders the row by. */
   signal?: string;
-  /** "주간 3/4": the button says 강세 only (docs/ui.md 8.236). */
+  /** "주간 3/4", over the weeks it counts. */
   weekly?: string;
   hits: Strong["hits"];
 }
