@@ -59,7 +59,7 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
       <button
         type="button"
         className="status-btn"
-        title={`상태: 없음 → 보유 → 관심${strong ? `\n주간 강세: 최근 ${strong.weeks}주 중 ${strong.count}주` : ""}`}
+        title={strong ? `주간 강세: 최근 ${strong.weeks}주 중 ${strong.count}주` : undefined}
         aria-label={`${data.name || data.ticker} 상태 ${look.label || "없음"}`}
         style={{ color: look.fg, borderColor: look.border, background: look.fill ?? "transparent" }}
         onClick={(e) => { e.stopPropagation(); context?.onCycle(data.ticker); }}
