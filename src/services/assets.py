@@ -229,21 +229,13 @@ def assets_view(result: dict | None) -> dict | None:
     fx = s.get("fx")
     rate_name = "USD/KRW (Yahoo): " if result.get("fx_source") == "yahoo" else tr("매매기준율: ", "USD/KRW base rate: ")
     missing = result.get("missing") or []
-    before = _month_label(PL_BEFORE)
     return {
         "today": result.get("today"), "table": table, "months": months, "parts": list(PL_PARTS),
         "stocks": list(b.get("stocks") or []),
         "rate_label": rate_name + (f"{fx:,.1f}" if fx else "-"),
         "base_tip": tr(f"2025년 1주차 기준 ({TABLE_BASE} 종가 대비)", f"From 2025-W01 (against the {TABLE_BASE} close)"),
-        "pl_tip": tr(
-            "총 손익(총자산 − 원금) = 실현 손익 + 평가 손익 + 배당 + 이자 + 기타. "
-            f"{PL_MONTH_START}부터 한 달에 한 행: 실현 손익은 매도한 달, 배당·이자는 장부 날짜의 달, "
-            "평가 손익은 그달 동안의 증감(이번 달은 오늘까지). "
-            f"그 전의 기록이 있으면 '{before}' 한 행. 원화 기준.",
-            "Total P/L (total − principal) = realized + unrealized + dividends + interest + other. "
-            f"One row per month from {PL_MONTH_START}: realized P/L in the month of the sale, income in the month "
-            "of its ledger date, unrealized P/L as its change over the month (this month: up to today). "
-            f"Earlier records, if any, are one '{before}' row. In KRW."),
+        "pl_tip": tr("실현은 매도한 달, 배당·이자는 장부 날짜의 달, 평가는 그달의 증감",
+                     "Realized: the month of the sale; income: its ledger date's month; unrealized: its change over the month"),
         "diffs": [{"week": k, "date": now["date"], "saved": snap["total"], "now": now["total"]}
                   for k, snap, now in snapshot_changes(result)],
         "diffs_token": snapshot_token(result),

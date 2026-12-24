@@ -91,9 +91,8 @@ def fill_asset_kpis(set_value, result: dict | None, today: str, profit=PROFIT, l
         f"{s['withdrawal']:,.0f} (rebuilt from the ledger, the trades and the closes; today at live prices)"))
     # Per account (8.70): the P/L of each, unchanged by moves between them;
     # the net moves are a ledger fact on the tooltips.
-    net_in = tr(f"\n순이체(투입금) {s['stock_in']:,.0f} = 원금 − CMA 순이체 -- 계좌 사이 이체마다 바뀌어 성과의 기준이 아님",
-                f"\nNet money in {s['stock_in']:,.0f} = principal − CMA net moves -- changes with every move "
-                "between the accounts, so no base for a return")
+    net_in = tr(f"\n순이체(투입금) {s['stock_in']:,.0f} = 원금 − CMA 순이체",
+                f"\nNet money in {s['stock_in']:,.0f} = principal − CMA net moves")
     set_value("stock_account", _fmt(s["stock_account"]), tooltip=tr(
         "예수금 + 주식 평가액", "Cash + stocks at their value") + net_in)
     # 8.71: the lots held now, at their value minus their cost.
@@ -156,7 +155,7 @@ def fill_asset_kpis(set_value, result: dict | None, today: str, profit=PROFIT, l
     set_value("twr_ytd", _pct(s.get("twr_ytd")), _pct_color(s.get("twr_ytd")), tooltip=span)
     set_value("kospi_ytd", _pct(s.get("kospi_ytd")), _pct_color(s.get("kospi_ytd")),
               tooltip=tr(f"{span}, 계좌와 같은 시작 · 종료일의 KOSPI", f"{span}, KOSPI over the account's span"))
-    # 8.62: the money-weighted return; "-" when the flows allow no single rate.
+    # 8.62: the money-weighted return; "-" when the flows allow no single rate. What it is, on the first cell only (8.235).
     mwr_tip = tr("금액가중수익률(XIRR): 전체 운용 자산(주식 계좌 + CMA)에 입금·출금한 날짜와 금액, 지금 평가액으로 계산. "
                  "돈이 많을 때의 수익률이 더 크게 반영된다. 해가 없거나 둘 이상이면 -",
                  "Money-weighted return (XIRR) of all the invested money (stock account + CMA) from the days "
@@ -167,7 +166,7 @@ def fill_asset_kpis(set_value, result: dict | None, today: str, profit=PROFIT, l
         f"{s['since']}부터 지금까지의 기간 수익률 (연환산 전). ", f"Since {s['since']}, the period return (not annualised). ")
         + mwr_tip)
     v = s.get("mwr_annual")
-    set_value("mwr_annual", _pct(v), _pct_color(v), tooltip=tr(f"{s['since']}부터, 연환산. ", f"Since {s['since']}, annualised. ") + mwr_tip)
+    set_value("mwr_annual", _pct(v), _pct_color(v), tooltip=tr(f"{s['since']}부터, 연환산", f"Since {s['since']}, annualised"))
     v = s.get("mwr_ytd")
-    set_value("mwr_ytd", _pct(v), _pct_color(v), tooltip=tr("작년 마지막 평가액부터 올해 기간 수익률. ",
-                                                        "This year's period return from last year's last value. ") + mwr_tip)
+    set_value("mwr_ytd", _pct(v), _pct_color(v), tooltip=tr("작년 마지막 평가액부터 올해 기간 수익률",
+                                                        "This year's period return from last year's last value"))

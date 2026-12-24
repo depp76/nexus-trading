@@ -1,20 +1,24 @@
 // The Universe's drawn cells, ported from src/ui/delegates.py: the identity cell (status marker,
 // name + faint "ticker · market", the fixed-size status button), the 52W Range / ATR% bars and
 // the Trend polyline.
+import type { PointerEvent } from "react";
 import type { CustomCellRendererProps } from "ag-grid-react";
 import type { Row } from "../api";
 import { FLAT, LOSS, PROFIT, TEXT, TEXT_FAINT, WARN } from "../theme";
 import { marketLabel, modeOf, priceValue, rangeEndText } from "./format";
 import { markerColor, statusLook, statusOf, type Highlights } from "./status";
+import { nameTip, type NameTip } from "./NameTip";
 import type { StrongMap } from "./strength";
 
 /** What the identity cells read through the grid's context: the rows' status and the button's action. */
 export interface IdentityContext {
   highlights: Highlights; onCycle: (ticker: string) => void;
-  /** The 주간 강세 stocks (docs/ui.md 8.225): their tag stands where the market is, which the tooltip then names. */
+  /** The 주간 강세 stocks (docs/ui.md 8.225): their tag stands where the market is, which the box then names. */
   strong?: StrongMap;
   /** The ⋯ button shown on the hovered row (docs/ui.md 8.191): the right-click menu at the button. */
   onMore?: (row: Row, x: number, y: number) => void;
+  /** The box over the name (docs/ui.md 8.234); null puts it away. */
+  onTip?: (tip: NameTip | null, cell?: DOMRect) => void;
 }
 
 /** IdentityDelegate: a 3 px status marker, the name with its meta, and the 56 x 18 status button
@@ -23,13 +27,19 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
   if (!data) return null;
   const strong = context?.strong?.get(data.ticker);
   const signal = data.signal_tag as string | undefined;    // a pinned 전략 신호 run's tag goes first
-  const tip = [data.signal_tip as string | undefined, strong?.tip].filter(Boolean).join("\n");
+  const showTip = (e: PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "touch") return;          // a tap would leave the box standing; the long-press menu is there
+    const name = e.currentTarget.querySelector(".identity-name");
+    const tip = nameTip(data, strong, !!name && name.scrollWidth > name.clientWidth);
+    context?.onTip?.(tip, e.currentTarget.getBoundingClientRect());
+  };
   const status = statusOf(context?.highlights, data.ticker);
   const look = statusLook(status);
   return (
     <span className="identity">
       <span className="status-marker" style={{ background: markerColor(status) }} />
-      <span className="identity-text" title={tip || undefined}>
+      <span className="identity-text" onPointerEnter={showTip} onPointerMove={showTip}
+            onPointerLeave={() => context?.onTip?.(null)}>
         <span className="identity-name">{data.name || data.ticker}</span>
         <span className="identity-meta">
           {signal || <>{data.ticker} · {strong ? <span className="identity-weekly" style={{ color: PROFIT }}>{strong.tag}</span> : marketLabel(data.market)}</>}

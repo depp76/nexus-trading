@@ -10,12 +10,13 @@ import { MARKETS } from "./markets";
 /** The status filter's key for 주간 강세 (filters.ts STATUS_FILTERS); never a saved status. */
 export const STRONG = "Wk";
 
-export interface Strong { tag: string; tip: string }
+/** `market`: the label of the market the weeks are ranked in; `hits`: a week, its rank and its change, as shown. */
+export interface Strong { tag: string; market: string; hits: { week: string; rank: number; ret: string }[] }
 export type StrongMap = ReadonlyMap<string, Strong>;
 
 const md = (d: string) => `${d.slice(5, 7)}.${d.slice(8, 10)}`;
 
-/** ticker -> its tag ("주간 3/4") and tooltip, for the rows that meet the whole rule in a market of `markets`. A
+/** ticker -> its tag ("주간 3/4") and weeks, for the rows that meet the whole rule in a market of `markets`. A
  *  name in two markets takes the one it came up in more often (the first in display order on a tie). */
 export function strongRows(rows: readonly Row[], got: WeeklyStrength | null, markets: readonly string[]): Map<string, Strong> {
   const out = new Map<string, Strong>();
@@ -29,8 +30,8 @@ export function strongRows(rows: readonly Row[], got: WeeklyStrength | null, mar
       best.set(s.ticker, s.count);
       out.set(s.ticker, {
         tag: `주간 ${s.count}/${got.weeks}`,
-        tip: [`주간 강세 · ${label}: 끝난 최근 ${got.weeks}주 중 ${s.count}주 상승 상위 ${got.top_n}, 하락 하위 ${got.top_n} 없음, MA60 위`,
-              ...s.hits.map((h) => `${md(h.start)}~${md(h.end)}  ${h.rank}위  ${signed(h.ret, 1)}%`)].join("\n"),
+        market: label,
+        hits: s.hits.map((h) => ({ week: `${md(h.start)}~${md(h.end)}`, rank: h.rank, ret: `${signed(h.ret, 1)}%` })),
       });
     }
   }
