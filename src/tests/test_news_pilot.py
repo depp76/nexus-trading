@@ -135,6 +135,27 @@ def test_publicity(title, publicity):
     assert news.is_publicity(title) is publicity
 
 
+@pytest.mark.parametrize("title, publicity", [
+    # the headlines of 2026-12-23
+    ("삼성전자 서울 R&D 캠퍼스, 국내 최초 글로벌 스마트빌딩 인증 최고 등급 '플래티넘' 획득", True),
+    ("삼성전자 서울 R&D 캠퍼스, 국내 첫 스마트빌딩 '플래티넘'", True),
+    ("삼성전자 서울 R&D 캠퍼스, 국내 최초 글로벌 스마트빌딩 최고 등급", True),
+    ("삼성전자, 신사옥 LEED 플래티넘 획득", True), ("삼성전자, ESG 평가 최고 등급", True),
+    ("삼성전자, 동반성장지수 최우수 기업", True), ("삼성전자, 가족친화기업 인증", True), ("삼성전자, 브랜드평판 1위", True),
+    # what is certified or rated is the business, or nothing is awarded
+    ("삼성전자 HBM4 엔비디아 품질 인증 통과", False), ("삼성전자 의료기기 FDA 인증 획득", False),
+    ("삼성전자 신용등급 최고 등급 유지", False), ("삼성전자 5G 장비 보안 인증 획득", False),
+    ("삼성전자, 지속가능항공유 인증", False), ("삼성전자, 스마트폰 브랜드 점유율 1위", False),
+    ("삼성전자, 서울 R&D 캠퍼스 확장", False), ("삼성전자, 스마트빌딩 사업 확대", False),
+    # an event, financing or a rating lost
+    ("삼성전자, 스마트빌딩 인증 솔루션 공급 계약", False), ("삼성전자, ESG 채권 최고 등급", False),
+    ("삼성전자, ESG 등급 하향", False), ("삼성전자, ESG 평가 등급 논란", False), ("삼성전자, MSCI ESG 등급 상향", False)])
+def test_a_certificate_or_prize_is_publicity(title, publicity):
+    assert news.is_publicity(title) is publicity
+    samsung, t = news.Company("005930", "삼성전자"), T(title, codes=("005930",))
+    assert news.fold_group(news.Group([t], False), samsung) == ("홍보" if publicity else "")
+
+
 def test_publicity_is_folded_even_in_a_quiet_week():
     gift = [T("안랩, 협력사 임직원에 영화 선물", outlet=f"사{k}") for k in range(20)]
     s = news.select(gift + [T("안랩 공장 증설", MON + timedelta(hours=1))], AHN)
