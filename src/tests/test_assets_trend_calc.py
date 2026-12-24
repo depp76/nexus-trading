@@ -124,6 +124,15 @@ class TestWeeklyPlAndUsd(unittest.TestCase):
         self.assertAlmostEqual(weeks[1]["week_pl"], (weeks[1]["total"] - 2000) - (weeks[0]["total"] - 1000))
         self.assertAlmostEqual(sum(w["week_pl"] for w in weeks), weeks[-1]["cum_pl"])
 
+    def test_the_week_s_change_of_the_total(self):
+        # docs/ui.md 8.241: week 2 had 1000 of new principal and a withdrawal of 300; the withdrawn money
+        # stays in the total, so the change is not the net flow plus the P/L.
+        weeks = weekly_rows(_daily(), Series(KOSPI))
+        self.assertAlmostEqual(weeks[0]["week_change"], weeks[0]["total"])
+        self.assertAlmostEqual(weeks[1]["week_change"], weeks[1]["total"] - weeks[0]["total"])
+        self.assertAlmostEqual(weeks[1]["week_change"], 1000.0 + weeks[1]["week_pl"])
+        self.assertAlmostEqual(weeks[1]["week_flow"], 700.0)
+
     def test_usd_figures(self):
         daily = _daily()
         d = {r["date"]: r for r in daily}
@@ -456,6 +465,7 @@ class TestLeadWeeks(unittest.TestCase):
         w01, w08, w09 = rows["W01"], rows["W08"], rows["W09"]
         self.assertAlmostEqual(w01["kospi_cum"], 2441 / base - 1)
         self.assertAlmostEqual(w01["kospi_cum"], w01["kospi_week"])     # the first week: both against the base
+        self.assertEqual((w01["week_change"], w09["week_change"]), (0.0, w09["total"]))
         self.assertEqual((w01["twr"], w01["week_twr"]), (0.0, 0.0))       # no money, no return
         self.assertAlmostEqual(w08["excess"], -(2650 / base - 1))
         self.assertAlmostEqual(w09["kospi_cum"], 2532 / base - 1)
