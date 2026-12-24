@@ -149,6 +149,14 @@ _PUBLICITY = re.compile(r"(?<!지수)(?<!지수 )(?<!주식)(?<!주식 )(?<!코�
                         r"(?<![가-힣])선물(?!\s*([·ㆍ,/&]?\s*옵션|거래|시장|지수|가격|매수|매도|만기|환|업|사(?![가-힣])))"
                         r"|(?<![가-힣])기부(?!채납)|기부금|억\s*원?\s*기부|(?<![가-힣])(성금|후원|연탄)|봉사|나눔|사회\s*공헌|헌혈"
                         r"|이웃\s*돕기|(취약|소외)\s*(계층|이웃)|장학(금|생|재단|사업)|김장\s*(김치|나눔|봉사|담그)|캠페인|공모전|경품")
+# A certificate or prize for a building or for how the company is run (ESG, shared growth, brand ranking).
+# What is judged has to be named: 인증 or 등급 alone is also a chip's qualification, an FDA clearance, a credit rating.
+_AWARD = re.compile(r"(스마트\s*빌딩|(스마트|와이어드)\s*스코어|녹색\s*건축|제로\s*에너지\s*(건축|빌딩)|(?<![A-Z])LEED(?![A-Z]))"
+                    r".{0,25}?(인증|등급|플래티넘|수상(?!한|\s*태양광))"
+                    r"|((?<![A-Z])ESG(?![A-Z])|지속\s*가능\s*(경영|성)|동반\s*성장|가족\s*친화|고객\s*만족|소비자\s*중심\s*경영"
+                    r"|브랜드\s*(평판|가치|파워|대상)).{0,25}?(인증|등급|최우수|1위|선정|수상(?!한|\s*태양광))", re.I)
+# Financing, a credit rating or a rating lost is news.
+_NO_AWARD = re.compile(r"채권|본드|펀드|ETF|대출|신용|하향|강등|하락|박탈|취소|탈락|미흡", re.I)
 # Results as headlines shorten them.
 _RESULTS = re.compile(r"영업익|순익|순손실|영업손실|수익성")
 # A stock index taking a stock in or out moves its funds; the model reads it as market talk.
@@ -223,8 +231,10 @@ def drop_reason(title, company: Company) -> str:
 
 
 def is_publicity(title: str) -> bool:
-    """A gift, donation or campaign title that names no business event and no trouble."""
-    return bool(_PUBLICITY.search(unicodedata.normalize("NFKC", title))) and not names_event(title)
+    """A gift, donation, campaign, certificate or prize title that names no business event and no trouble."""
+    text = unicodedata.normalize("NFKC", title)
+    award = _AWARD.search(text) and not _NO_AWARD.search(text) and not _INDEX.search(text)
+    return bool(_PUBLICITY.search(text) or award) and not names_event(text)
 
 
 def names_event(title: str) -> bool:
