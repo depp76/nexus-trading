@@ -1,6 +1,7 @@
 // The 리포트 tab's data (GET /api/opinions, services/opinion_view.py), its wording and its chart (docs/ui.md 8.238).
 import type { EChartsCoreOption } from "echarts";
 import * as T from "../theme";
+import { monthsBefore } from "./period";
 
 export interface Opinion {
   date: string; broker: string; opinion: string; prev_opinion: string;
@@ -10,7 +11,12 @@ export interface OpinionSummary {
   since: string; brokers: number; mean: number | null; high: number | null; low: number | null; upside: number | null;
   up: number; same: number; down: number; unknown: number;
 }
+export type Turn = "turn_profit" | "turn_loss" | "loss_continued" | null;
+export interface EstimateRow { value: number | null; base: number | null; change: number | null; turn: Turn }
+export interface EstimatePart { label: string; base_label: string; rows: EstimateRow[] }
+export interface Estimates { names: string[]; annual: EstimatePart | null; quarter: EstimatePart | null }
 export interface StockOpinions {
+  estimates?: Estimates | null;
   status: "ok" | "none" | "failed";
   message?: string;
   at?: string; price?: number | null; latest?: string; stale?: boolean;
@@ -43,6 +49,28 @@ export function consensusUrl(name: string, today: Date = new Date()): string {
 }
 
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The rows and closes of the last `months` months before the day KIS was asked. */
+export function within(view: StockOpinions, months: number): StockOpinions {
+  const from = monthsBefore((view.at ?? "").slice(0, 10), months);
+  return { ...view, rows: view.rows?.filter((o) => o.date >= from), closes: view.closes?.filter(([d]) => d >= from) };
+}
+
+const TURNS = { turn_profit: "흑자전환", turn_loss: "적자전환", loss_continued: "적자지속" };
+export const estimateChange = (r: EstimateRow) => (r.turn ? TURNS[r.turn] : pct(r.change));
+export const estimateColor = (r: EstimateRow) =>
+  (r.turn ? (r.turn === "turn_profit" ? T.PROFIT : T.LOSS) : signColor(r.change));
+
+/** 조 원 from ten 조 of revenue on, else 억 원 (the figures come in 억). */
+export function estimateUnit(e: Estimates): { name: string; text: (v: number | null) => string } {
+  const largest = Math.max(0, ...[e.annual, e.quarter].flatMap((p) => p?.rows ?? []).flatMap((r) => [r.value, r.base]).map((v) => Math.abs(v ?? 0)));
+  const jo = largest >= 100_000;
+  return {
+    name: jo ? "조 원" : "억 원",
+    text: (v) => (v === null ? "-" : (jo ? v / 10_000 : v).toLocaleString("ko-KR", jo ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : { maximumFractionDigits: 0 })
+      .replace("-", "−")),
+  };
+}
 
 // The shape tells the change as well as the color.
 const KINDS: { name: string; symbol: string; color: string; of: (o: Opinion) => boolean }[] = [

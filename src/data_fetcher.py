@@ -28,7 +28,7 @@ from data.cache import (
 
 from data.indicators import ATR_PERIOD, ATR_PERIODS, atr_history, atr_key, fetch_historical_changes, session_settled
 
-from data.collectors.naver import _fetch_naver_info, get_kr3y_quote
+from data.collectors.naver import _fetch_naver_info, fetch_naver_finance, get_kr3y_quote
 
 # Live KR quotes through the provider chain (Naver, then KIS; docs/ui.md 8.102).
 from data.quotes import get_kr_index_prices, get_kr_prices, get_kr_quotes, provider_status

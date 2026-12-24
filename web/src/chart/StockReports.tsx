@@ -6,7 +6,8 @@ import { api, errorText, LoginRequired } from "../api";
 import DataTable, { type Column } from "../ui/DataTable";
 import EChart from "../ui/EChart";
 import { WARN } from "../theme";
-import { changeText, consensusUrl, opinionText, pct, signColor, targetsOption, won, type Opinion, type StockOpinions } from "./reports";
+import { changeText, consensusUrl, estimateChange, estimateColor, estimateUnit, opinionText, pct, signColor, targetsOption, within, won,
+         type Estimates, type Opinion, type StockOpinions } from "./reports";
 import "./reports.css";
 
 const COLUMNS: Column<Opinion>[] = [
@@ -30,6 +31,31 @@ function Kpi({ label, value, help, color }: { label: string; value: string; help
   );
 }
 
+/** The consensus of the year's and the next quarter's results (Naver), beside the year before. */
+function EstimateTable({ estimates }: { estimates: Estimates }) {
+  const unit = estimateUnit(estimates);
+  const parts = [estimates.annual, estimates.quarter].filter((p) => p !== null);
+  return (
+    <div className="reports-estimates">
+      <div className="fin-head"><span className="fin-title">실적 컨센서스</span><span className="muted small">{unit.name} · 네이버 증권</span></div>
+      <table>
+        <thead><tr><th />{parts.map((p) => [
+          <th key={`${p.label}b`}>{p.base_label || "-"}</th>, <th key={p.label} title="증권사 추정치의 평균">{p.label}E</th>,
+          <th key={`${p.label}c`} title={`${p.base_label} 대비`}>전년비</th>])}</tr></thead>
+        <tbody>
+          {estimates.names.map((name, i) => (
+            <tr key={name}><td>{name}</td>{parts.map((p) => {
+              const r = p.rows[i];
+              return [<td key={`${p.label}b`} className="muted">{unit.text(r.base)}</td>, <td key={p.label}>{unit.text(r.value)}</td>,
+                      <td key={`${p.label}c`} style={{ color: estimateColor(r) }}>{estimateChange(r)}</td>];
+            })}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function StockReportsPage({ ticker, name, onLoginRequired }: {
   ticker: string; name: string; onLoginRequired: () => void;
 }) {
@@ -43,24 +69,33 @@ export default function StockReportsPage({ ticker, name, onLoginRequired }: {
     );
     return () => { live = false; };
   }, [ticker, onLoginRequired]);
-  const option = useMemo(() => (view?.status === "ok" ? targetsOption(view) : null), [view]);
+  // Six months at first; a stock with no opinion in them opens on the year.
+  const [picked, setPicked] = useState<number | null>(null);
+  const months = picked ?? (view?.status === "ok" && !within(view, 6).rows!.length ? 12 : 6);
+  const shown = useMemo(() => (view?.status === "ok" ? (months === 12 ? view : within(view, months)) : null), [view, months]);
+  const option = useMemo(() => (shown ? targetsOption(shown) : null), [shown]);
 
   const link = (
     <a className="reports-link" href={consensusUrl(name || ticker)} target="_blank" rel="noopener noreferrer"
        title="이 종목의 리포트 원문 검색 (새 창)">한경 컨센서스에서 원문 보기 ↗</a>
   );
   const failed = error || (view?.status === "failed" ? view.message || "KIS" : "");
-  if (failed) return <div className="fin-message"><div><div className="page-error">투자의견을 읽지 못했습니다 ({failed})</div>{link}</div></div>;
+  const estimates = view?.estimates ? <EstimateTable estimates={view.estimates} /> : null;
+  if (failed) return <div className="fin-message"><div><div className="page-error">투자의견을 읽지 못했습니다 ({failed})</div>{link}{estimates}</div></div>;
   if (!view) return <div className="fin-message">투자의견을 불러오는 중…</div>;
-  if (view.status !== "ok") return <div className="fin-message"><div><div>{view.message}</div>{link}</div></div>;
+  if (view.status !== "ok") return <div className="fin-message"><div><div>{view.message}</div>{link}{estimates}</div></div>;
   const s = view.summary!;
   return (
     <div className="reports-page">
       <div className="fin-head">
-        <span className="muted">최근 1년 {view.rows!.length}건 · {view.at} KIS 조회</span>
+        <span className="muted">최근 {months === 12 ? "1년" : "6개월"} {shown!.rows!.length}건 · {view.at} KIS 조회</span>
         <span style={{ color: view.stale ? WARN : undefined }} title={view.stale ? "한 달 넘게 새 의견이 없습니다. KIS에 아직 없는 리포트가 있을 수 있습니다." : undefined}>
           마지막 의견 {view.latest}</span>
         <span className="spacer" />
+        {[6, 12].map((m) => (
+          <button key={m} className={months === m ? "seg on" : "seg"} title="차트와 표의 기간. 평균 목표가는 항상 최근 3개월"
+                  onClick={() => setPicked(m)}>{m === 12 ? "1년" : "6개월"}</button>
+        ))}
         {link}
       </div>
       <div className="fin-kpis">
@@ -70,8 +105,12 @@ export default function StockReportsPage({ ticker, name, onLoginRequired }: {
         <Kpi label="상향 / 유지 / 하향" value={`${s.up} / ${s.same} / ${s.down}`}
              help={s.unknown ? `직전 목표가 대비 · 비교 없음 ${s.unknown}곳` : "직전 목표가 대비"} />
       </div>
-      <EChart option={option!} className="reports-chart" />
-      <DataTable columns={COLUMNS} rows={view.rows!} rowKey={(_o, i) => i} className="reports-table" />
+      <div className="reports-top">
+        <EChart option={option!} className="reports-chart" />
+        {estimates}
+      </div>
+      <DataTable columns={COLUMNS} rows={shown!.rows!} rowKey={(o, i) => `${o.date} ${o.broker} ${i}`} className="reports-table"
+                 empty="최근 6개월의 투자의견이 없습니다." />
     </div>
   );
 }

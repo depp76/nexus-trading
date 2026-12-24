@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeText, consensusUrl, opinionText, pct, targetsOption, won, type Opinion } from "./reports";
+import { changeText, consensusUrl, estimateChange, estimateUnit, opinionText, pct, targetsOption, within, won, type EstimateRow, type Opinion } from "./reports";
 
 const o = (over: Partial<Opinion> = {}): Opinion =>
   ({ date: "2026-12-14", broker: "키움", opinion: "BUY", prev_opinion: "", target: 270000, change: null, upside: 0.5, split: false, ...over });
@@ -25,6 +25,22 @@ describe("리포트 tab", () => {
     expect(option.xAxis.data).toEqual(["2026-12-11", "2026-12-13", "2026-12-14"]);
     expect(option.series.slice(1).map((s) => s.data.length)).toEqual([1, 2, 1]);
     expect(option.series[0].data).toEqual([1, null, 2]);
+  });
+
+  it("keeps the rows and closes of the last six months", () => {
+    const got = within({ status: "ok", at: "2026-12-24 13:00", rows: [o(), o({ date: "2026-06-24" }), o({ date: "2026-06-23" })],
+                         closes: [["2026-06-23", 1], ["2026-06-24", 2]] }, 6);
+    expect(got.rows!.map((r) => r.date)).toEqual(["2026-12-14", "2026-06-24"]);
+    expect(got.closes).toEqual([["2026-06-24", 2]]);
+  });
+
+  it("words the estimates in 조 or 억 and a turn to profit or loss", () => {
+    const r = (value: number | null, over: Partial<EstimateRow> = {}): EstimateRow => ({ value, base: null, change: null, turn: null, ...over });
+    const part = (value: number) => ({ label: "2026", base_label: "2025", rows: [r(value)] });
+    const big = estimateUnit({ names: [], annual: part(7184987), quarter: null }), small = estimateUnit({ names: [], annual: part(3048), quarter: null });
+    expect([big.name, big.text(7184987), small.name, small.text(3048), small.text(-120), small.text(null)]).toEqual(["조 원", "718.5", "억 원", "3,048", "−120", "-"]);
+    expect([r(1, { change: 1.154 }), r(1, { turn: "turn_profit" }), r(-1, { change: -2, turn: "turn_loss" }), r(1)].map(estimateChange))
+      .toEqual(["+115.4%", "흑자전환", "적자전환", "-"]);
   });
 
   it("escapes the broker's name in the tooltip", () => {

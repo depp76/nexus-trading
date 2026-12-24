@@ -4067,3 +4067,11 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - **마지막 의견**: 한 달 넘게 새 의견이 없으면 경고색. 원문은 `한경 컨센서스에서 원문 보기`(새 창)로만 연다. `robots.txt`가 자동 접근을 막으므로 거기서 모으지 않는다.
 - 매매 신호가 아니다. 전략 · 백테스트가 읽지 않는다.
 - 코드: `kis.fetch_kis_opinions`, `data/opinions.py`, `services/opinion_view.py`, `server/routes_opinions.py`(`GET /api/opinions`), `web/src/chart/StockReports.tsx` · `reports.ts`. 테스트: `test_opinions.py`, `reports.test.ts`.
+
+### 8.239 리포트 탭: 6개월 / 1년 · 실적 컨센서스 (2026-12-24, 사용자 결정)
+
+- **기간**: 차트와 표는 기본 최근 6개월, `6개월` / `1년`으로 바꾼다. 6개월 안에 의견이 없으면 1년으로 연다. KIS 조회와 `직전 대비`는 1년 그대로(6개월만 물으면 비교할 앞 의견이 없는 증권사가 는다). 평균 목표가 · 상향 / 하향 수도 최근 3개월 그대로.
+- **실적 컨센서스**: 차트 옆 표. 매출 · 영업이익 · 순이익의 올해 추정(`2026E`)과 전년, 다음 분기 추정(`4Q26E`)과 전년 동기, 전년비. 적자가 끼면 `흑자전환` · `적자전환` · `적자지속`. 매출 10조 원부터 조 원, 아래는 억 원. 추정이 없으면 표가 없고, KIS 의견이 없거나 실패해도 표는 보인다.
+- **출처**: 네이버 증권의 연간 · 분기 실적표(`finance/annual` · `finance/quarter`), 하루 보관. 연간은 fPBR용으로 이미 받는 응답이라 요청이 늘지 않고, 분기는 탭을 열 때 한 번 묻는다. 증권사 추정치의 평균만 있고 최고 / 최저, 증권사 수, 내년 추정은 없다.
+- 12월 결산이 아니면 `27.03E`처럼 연월로 적는다. 전략 · 백테스트가 읽지 않는다.
+- 코드: `naver.fetch_naver_finance`, `services/estimate_view.py`, `opinion_view.py`(`estimates`), `StockReports.tsx`. 테스트: `test_estimates.py`, `reports.test.ts`.

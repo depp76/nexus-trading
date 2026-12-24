@@ -383,27 +383,43 @@ def _book_cached(key, fetch):
     return value
 
 
+def _fetch_finance_uncached(code: str, kind: str):
+    try:
+        r = _NAVER_SESSION.get(f"https://m.stock.naver.com/api/stock/{code}/finance/{kind}", timeout=5)
+        if r.status_code != 200:
+            return _NO_ANSWER
+        info = (r.json() or {}).get("financeInfo") or {}
+        titles = info.get("trTitleList", [])
+        return {"columns": [{"period": str(t.get("title") or t.get("key") or "").rstrip("."), "estimate": t.get("isConsensus") == "Y"}
+                            for t in titles],
+                "rows": {row.get("title"): [_naver_signed_number(((row.get("columns") or {}).get(t.get("key")) or {}).get("value"))
+                                            for t in titles] for row in info.get("rowList", [])}}
+    except PAYLOAD_ERRORS:
+        logger.debug("Naver %s finance fetch failed for code=%s", kind, code, exc_info=True)
+        return _NO_ANSWER
+
+
+def fetch_naver_finance(code: str, kind: str) -> dict | None:
+    """Naver's results table of a KR stock, `kind` "annual" or "quarter", kept for the day: {"columns": [{"period":
+    "2026.12", "estimate": the analysts' consensus}], oldest first, "rows": {매출액, 영업이익, 당기순이익 (억원), EPS,
+    BPS (KRW), ...: a figure or None a column}}. None when the request failed."""
+    return _book_cached(("kr_finance", kind, code), lambda: _fetch_finance_uncached(code, kind))
+
+
 def _fetch_annual_consensus_uncached(code: str):
     """{"period": "2026.12", "eps", "bps"}: the first estimate column of Naver's annual
     table (KRW, a missing figure None), the same fiscal year as integration's 추정EPS;
     {} when no analyst covers the stock (no consensus column), _NO_ANSWER on a failed
     request. Its EPS is there for many stocks whose 추정EPS reads "N/A", and is the same
     figure wherever both are given (2026-12-10: 303 of 303; docs/ui.md 8.132)."""
-    try:
-        r = _NAVER_SESSION.get(f"https://m.stock.naver.com/api/stock/{code}/finance/annual", timeout=5)
-        if r.status_code != 200:
-            return _NO_ANSWER
-        info = (r.json() or {}).get("financeInfo") or {}
-        column = next((t for t in info.get("trTitleList", []) if t.get("isConsensus") == "Y"), None)
-        if column is None:
-            return {}
-        values = {row.get("title"): ((row.get("columns") or {}).get(column.get("key")) or {}).get("value")
-                  for row in info.get("rowList", [])}
-        return {"period": str(column.get("title") or column.get("key") or "").rstrip("."),
-                "eps": _naver_signed_number(values.get("EPS")), "bps": _naver_signed_number(values.get("BPS"))}
-    except PAYLOAD_ERRORS:
-        logger.debug("Naver annual consensus fetch failed for code=%s", code, exc_info=True)
+    table = fetch_naver_finance(code, "annual")
+    if table is None:
         return _NO_ANSWER
+    at = next((i for i, c in enumerate(table["columns"]) if c["estimate"]), None)
+    if at is None:
+        return {}
+    return {"period": table["columns"][at]["period"], **{key: (table["rows"].get(title) or {at: None})[at]
+                                                         for key, title in (("eps", "EPS"), ("bps", "BPS"))}}
 
 
 def fetch_naver_annual_consensus_batch(codes: list, max_workers: int = 16) -> dict:
