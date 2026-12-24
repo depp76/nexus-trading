@@ -17,10 +17,11 @@ describe("status", () => {
     expect(statusLook("??")).toEqual(statusLook("-"));
   });
 
-  it("says 강세 alone or beside the saved status", () => {
-    expect(statusLook("-", true)).toEqual({ label: "강세", fg: PROFIT, border: PROFIT, fill: null });
-    expect(statusLook("On", true)).toEqual({ ...statusLook("On"), label: "보유·강세" });
-    expect(statusLook("Tg", true)).toEqual({ ...statusLook("Tg"), label: "관심·강세" });
+  it("gives a 주간 강세 stock's weeks, alone or beside the saved status", () => {
+    const s = { count: 3, weeks: 4 };
+    expect(statusLook("-", s)).toEqual({ label: "강세 3/4", fg: PROFIT, border: PROFIT, fill: null });
+    expect(statusLook("On", s)).toEqual({ ...statusLook("On"), label: "보유·3/4" });
+    expect(statusLook("Tg", s)).toEqual({ ...statusLook("Tg"), label: "관심·3/4" });
   });
 
   it("marks Held and Target, and cycles as the server does", () => {

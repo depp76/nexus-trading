@@ -11,7 +11,7 @@ import { MARKETS } from "./markets";
 export const STRONG = "Wk";
 
 /** `market`: the label of the market the weeks are ranked in; `hits`: a week, its rank and its change, as shown. */
-export interface Strong { tag: string; market: string; hits: { week: string; rank: number; ret: string }[] }
+export interface Strong { tag: string; count: number; weeks: number; market: string; hits: { week: string; rank: number; ret: string }[] }
 export type StrongMap = ReadonlyMap<string, Strong>;
 
 const md = (d: string) => `${d.slice(5, 7)}.${d.slice(8, 10)}`;
@@ -30,6 +30,7 @@ export function strongRows(rows: readonly Row[], got: WeeklyStrength | null, mar
       best.set(s.ticker, s.count);
       out.set(s.ticker, {
         tag: `주간 ${s.count}/${got.weeks}`,
+        count: s.count, weeks: got.weeks,
         market: label,
         hits: s.hits.map((h) => ({ week: `${md(h.start)}~${md(h.end)}`, rank: h.rank, ret: `${signed(h.ret, 1)}%` })),
       });

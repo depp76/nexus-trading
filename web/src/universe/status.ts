@@ -20,11 +20,13 @@ export function statusOf(highlights: Highlights | undefined, ticker: string): St
 }
 
 /** The button's label and colours; an unknown state looks like none. A 주간 강세 stock (docs/ui.md 8.236) says so
- *  there: alone as an outline in PROFIT, beside a saved status in that status's colours. Shown only, never saved. */
-export function statusLook(status: string, strong = false): StatusLook {
+ *  there with its weeks, "강세 3/4" as an outline in PROFIT; beside a saved status the weeks alone, "보유·3/4", in that
+ *  status's colours (the 56 px button has no room for both words, 8.237). Shown only, never saved. */
+export function statusLook(status: string, strong?: { count: number; weeks: number }): StatusLook {
   const look = LOOK[status as Status] ?? LOOK["-"];
   if (!strong) return look;
-  return look.label ? { ...look, label: `${look.label}·강세` } : { label: "강세", fg: PROFIT, border: PROFIT, fill: null };
+  const n = `${strong.count}/${strong.weeks}`;
+  return look.label ? { ...look, label: `${look.label}·${n}` } : { label: `강세 ${n}`, fg: PROFIT, border: PROFIT, fill: null };
 }
 
 /** The left marker's colour: the accent for Held / Target, the grid line for none. */
