@@ -225,7 +225,7 @@ export default function UniverseTable(props: {
   onOpenChart: (row: Row) => void;
   highlights: Highlights;
   onCycleStatus: (ticker: string) => void;
-  /** The 주간 강세 stocks, tagged in the identity cell (docs/ui.md 8.225). */
+  /** The 주간 강세 stocks, named on the identity cell's status button (docs/ui.md 8.225, 8.236). */
   strong?: StrongMap;
   /** A right click on a row (the desktop's context menu, docs/ui.md 1.8). */
   onContextMenu?: (row: Row, x: number, y: number) => void;

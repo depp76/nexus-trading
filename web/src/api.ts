@@ -179,7 +179,8 @@ export interface WeeklyMovers {
 /** GET /api/universe/weekly-strength: each market's stocks that kept coming up among the risers (docs/ui.md 8.225). */
 export interface StrongStock { ticker: string; count: number; hits: { start: string; end: string; rank: number; ret: number }[] }
 export interface WeeklyStrength {
-  weeks: number; top_n: number; markets: Record<string, { stocks: StrongStock[]; funds_unknown: boolean }>;
+  weeks: number; top_n: number; /** `from` / `to`: the Monday and the Friday the finished weeks run between. */
+  markets: Record<string, { from: string; to: string; stocks: StrongStock[]; funds_unknown: boolean }>;
 }
 
 export const api = {

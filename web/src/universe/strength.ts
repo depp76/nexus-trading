@@ -38,6 +38,21 @@ export function strongRows(rows: readonly Row[], got: WeeklyStrength | null, mar
   return out;
 }
 
+/** "주간 강세 기준: 11.23~12.18 (끝난 4주)"; by market where the weeks differ (a KR week ends on Saturday, a US one on
+ *  Sunday). Says that a new week has been taken in (docs/ui.md 8.236). */
+export function strengthPeriod(got: WeeklyStrength, markets: readonly string[]): string {
+  const by = new Map<string, string[]>();
+  for (const [key, label] of MARKETS) {
+    const m = markets.includes(key) ? got.markets[key] : undefined;
+    if (!m) continue;
+    const span = `${md(m.from)}~${md(m.to)}`;
+    by.set(span, [...(by.get(span) ?? []), label]);
+  }
+  if (!by.size) return "";
+  const text = by.size === 1 ? [...by.keys()][0] : [...by].map(([span, names]) => `${names.join(" · ")} ${span}`).join(", ");
+  return `주간 강세 기준: ${text} (끝난 ${got.weeks}주)`;
+}
+
 /** When the list is asked for again: the shown stocks change, or an hour has passed on the rows' clock (a new
  *  day ends a week; bars that could not be read come later) -- not at every minute's quotes. */
 export function strengthKey(rows: readonly Row[], markets: readonly string[], updatedAt: string | null): string {

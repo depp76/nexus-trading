@@ -13,7 +13,7 @@ import type { StrongMap } from "./strength";
 /** What the identity cells read through the grid's context: the rows' status and the button's action. */
 export interface IdentityContext {
   highlights: Highlights; onCycle: (ticker: string) => void;
-  /** The 주간 강세 stocks (docs/ui.md 8.225): their tag stands where the market is, which the box then names. */
+  /** The 주간 강세 stocks (docs/ui.md 8.225): the status button says 강세 (8.236), the box the weeks. */
   strong?: StrongMap;
   /** The ⋯ button shown on the hovered row (docs/ui.md 8.191): the right-click menu at the button. */
   onMore?: (row: Row, x: number, y: number) => void;
@@ -34,7 +34,7 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
     context?.onTip?.(tip, e.currentTarget.getBoundingClientRect());
   };
   const status = statusOf(context?.highlights, data.ticker);
-  const look = statusLook(status);
+  const look = statusLook(status, !!strong);
   return (
     <span className="identity">
       <span className="status-marker" style={{ background: markerColor(status) }} />
@@ -42,7 +42,7 @@ export function IdentityCell({ data, context }: CustomCellRendererProps<Row, unk
             onPointerLeave={() => context?.onTip?.(null)}>
         <span className="identity-name">{data.name || data.ticker}</span>
         <span className="identity-meta">
-          {signal || <>{data.ticker} · {strong ? <span className="identity-weekly" style={{ color: PROFIT }}>{strong.tag}</span> : marketLabel(data.market)}</>}
+          {signal || `${data.ticker} · ${marketLabel(data.market)}`}
         </span>
       </span>
       {context?.onMore && (

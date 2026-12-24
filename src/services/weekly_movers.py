@@ -242,14 +242,15 @@ def strong_stocks(answer: dict, window: list) -> list:
 
 
 def weekly_strength(rows: list, markets, today: _dt.date | None = None) -> dict:
-    """{weeks, top_n, markets: {market: {stocks, funds_unknown}}}: the 주간 강세 stocks of each of `markets`,
-    ETFs / ETNs left out. The rule's last part, the price above its 60-day average, moves with the
+    """{weeks, top_n, markets: {market: {from, to, stocks, funds_unknown}}}: the 주간 강세 stocks of each of `markets`,
+    ETFs / ETNs left out; `from` / `to` are the Monday and the Friday the weeks looked at run between. The rule's last part, the price above its 60-day average, moves with the
     quotes and is the page's (web/src/universe/strength.ts). It narrows the list to look at;
     it is no buy signal (docs/ui.md 8.225 has the test that found no edge)."""
     today = today or now_kst().date()
     out = {}
     for market in markets:
         got = cached_weekly_movers(rows, market, today=today)
-        out[market] = {"stocks": strong_stocks(got, finished_weeks(market, today)),
+        window = finished_weeks(market, today)
+        out[market] = {"from": window[0], "to": window[-1] + _dt.timedelta(days=4), "stocks": strong_stocks(got, window),
                        "funds_unknown": got["funds_unknown"]}
     return {"weeks": STRENGTH_WEEKS, "top_n": TOP_N, "markets": out}

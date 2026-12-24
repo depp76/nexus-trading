@@ -242,7 +242,25 @@ class TestStrength(unittest.TestCase):
         self.assertEqual((got["weeks"], got["top_n"]), (4, 30))
         self.assertEqual([s["count"] for s in got["markets"]["KOSPI"]["stocks"]], [4])
         self.assertTrue(got["markets"]["KOSPI"]["funds_unknown"])
-        self.assertEqual(got["markets"]["S&P500"], {"stocks": [], "funds_unknown": False})
+        self.assertEqual(got["markets"]["S&P500"], {"from": self.W[0], "to": D(2026, 12, 18), "stocks": [],
+                                                    "funds_unknown": False})
+
+    def test_the_weeks_move_on_when_a_week_ends(self):
+        """docs/ui.md 8.236: a stock falls out, another comes in, on Saturday (KR) / Sunday (US)."""
+        new = D(2026, 12, 21)
+        answer = {"funds_unknown": False, "weeks": [
+            self.week(self.W[0], top=[("OLD", 9.0)]), self.week(self.W[1], top=[("OLD", 9.0)]),
+            self.week(self.W[3], top=[("NEW", 9.0)]), self.week(new, top=[("NEW", 9.0)])]}
+
+        def at(day):
+            with patch.object(wm, "cached_weekly_movers", return_value=answer):
+                got = wm.weekly_strength([], ("KOSPI", "S&P500"), today=day)["markets"]
+            return [(m["from"], m["to"], [s["ticker"] for s in m["stocks"]]) for m in got.values()]
+        before = (self.W[0], D(2026, 12, 18), ["OLD"])
+        after = (self.W[1], D(2026, 12, 25), ["NEW"])
+        self.assertEqual(at(D(2026, 12, 25)), [before, before])      # Friday
+        self.assertEqual(at(D(2026, 12, 26)), [after, before])       # Saturday
+        self.assertEqual(at(D(2026, 12, 27)), [after, after])        # Sunday
 
 
 class TestFundCodes(unittest.TestCase):
@@ -305,6 +323,8 @@ class TestRoute(unittest.TestCase):
         self.client.post("/api/login", json={"password": "pw"})
         with patch.object(wm, "weekly_movers", return_value={"weeks": [], "funds_unknown": False}) as build:
             got = self.client.get("/api/universe/weekly-strength").json()
+        span = got["markets"]["KOSPI"]
+        self.assertEqual(D.fromisoformat(span.pop("to")) - D.fromisoformat(span.pop("from")), dt.timedelta(days=25))
         self.assertEqual(got, {"weeks": 4, "top_n": 30, "markets": {"KOSPI": {"stocks": [], "funds_unknown": False}}})
         self.assertTrue(build.call_args.kwargs["exclude_funds"])
 

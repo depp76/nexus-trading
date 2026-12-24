@@ -1,7 +1,7 @@
 // The Universe rows' status (docs/ui.md 1.7): custom_settings.json `highlights`, shown as
 // the identity cell's left marker and fixed-size button (ported from the desktop's ui/delegates.py STATUS_BUTTON,
 // STATUS_MARKER) and cycled by the button: - -> On (보유) -> Tg (관심) -> -.
-import { ACCENT, ACCENT_BG, ACCENT_TEXT, LINE, SURFACE, TEXT_FAINT } from "../theme";
+import { ACCENT, ACCENT_BG, ACCENT_TEXT, LINE, PROFIT, SURFACE, TEXT_FAINT } from "../theme";
 
 export type Status = "-" | "On" | "Tg";
 export type Highlights = Record<string, "On" | "Tg">;
@@ -19,9 +19,12 @@ export function statusOf(highlights: Highlights | undefined, ticker: string): St
   return s === "On" || s === "Tg" ? s : "-";
 }
 
-/** The button's label and colours; an unknown state looks like none. */
-export function statusLook(status: string): StatusLook {
-  return LOOK[status as Status] ?? LOOK["-"];
+/** The button's label and colours; an unknown state looks like none. A 주간 강세 stock (docs/ui.md 8.236) says so
+ *  there: alone as an outline in PROFIT, beside a saved status in that status's colours. Shown only, never saved. */
+export function statusLook(status: string, strong = false): StatusLook {
+  const look = LOOK[status as Status] ?? LOOK["-"];
+  if (!strong) return look;
+  return look.label ? { ...look, label: `${look.label}·강세` } : { label: "강세", fg: PROFIT, border: PROFIT, fill: null };
 }
 
 /** The left marker's colour: the accent for Held / Target, the grid line for none. */

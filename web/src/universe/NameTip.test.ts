@@ -15,8 +15,8 @@ describe("nameTip", () => {
     expect(nameTip(row(), undefined, true)).toMatchObject({ name: "한국타이어앤테크놀로지", meta: "161390 · KOSPI", hits: [] });
     expect(nameTip(row({ signal_tip: "점수 81.2" }), undefined, false)?.signal).toBe("점수 81.2");
   });
-  it("names the market the weeks are ranked in, and the weekly tag only where a pinned tag took its place", () => {
-    expect(nameTip(row(), strong, false)).toMatchObject({ meta: "161390 · S&P 500", weekly: undefined, hits: strong.hits });
+  it("names the market the weeks are ranked in and how many of them", () => {
+    expect(nameTip(row(), strong, false)).toMatchObject({ meta: "161390 · S&P 500", weekly: "주간 2/4", hits: strong.hits });
     expect(nameTip(row({ signal_tag: "C1 상위 1", signal_tip: "점수 81.2" }), strong, false)?.weekly).toBe("주간 2/4");
   });
   it("opens under the row, above it at the window's end", () => {
