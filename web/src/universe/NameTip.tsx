@@ -11,7 +11,7 @@ export interface NameTip {
   ticker: string; name: string; meta: string;
   /** The figure a pinned run orders the row by. */
   signal?: string;
-  /** "주간 3/4", only where a pinned run's tag took its place in the cell. */
+  /** "주간 3/4": the button says 강세 only (docs/ui.md 8.236). */
   weekly?: string;
   hits: Strong["hits"];
 }
@@ -24,7 +24,7 @@ export function nameTip(row: Row, strong: Strong | undefined, cut: boolean): Nam
   const market = strong ? strong.market : marketLabel(row.market);
   return {
     ticker: row.ticker, name: row.name || row.ticker, meta: [row.ticker, market].filter(Boolean).join(" · "),
-    signal, weekly: row.signal_tag && strong ? strong.tag : undefined, hits: strong?.hits ?? [],
+    signal, weekly: strong?.tag, hits: strong?.hits ?? [],
   };
 }
 

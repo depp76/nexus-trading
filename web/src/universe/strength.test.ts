@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Row, StrongStock, WeeklyStrength } from "../api";
 import { rowPasses, STATUS_FILTERS } from "./filters";
-import { STRONG, strengthKey, strongRows } from "./strength";
+import { STRONG, strengthKey, strengthPeriod, strongRows } from "./strength";
 
 const row = (ticker: string, ma60: number | undefined, over: Partial<Row> = {}): Row =>
   ({ ticker, name: ticker, market: "KOSPI", changes: { ma60_div: ma60 }, ...over });
@@ -12,7 +12,7 @@ const stock = (ticker: string, count: number): StrongStock => ({
 });
 const answer = (markets: Record<string, StrongStock[]>): WeeklyStrength => ({
   weeks: 4, top_n: 30,
-  markets: Object.fromEntries(Object.entries(markets).map(([k, stocks]) => [k, { stocks, funds_unknown: false }])),
+  markets: Object.fromEntries(Object.entries(markets).map(([k, stocks]) => [k, { from: "2026-11-23", to: "2026-12-18", stocks, funds_unknown: false }])),
 });
 
 describe("strongRows", () => {
@@ -44,6 +44,17 @@ describe("the 주간 강세 choice", () => {
     expect(rowPasses(row("B", 104), STRONG, { B: "Tg" }, {}, 20, strong)).toBe(false);
     expect(rowPasses(row("A", 104), STRONG, {}, {}, 20)).toBe(false);                // not computed yet
     expect(rowPasses(row("A", 104), STRONG, {}, { ma60div: [110, null] }, 20, strong)).toBe(false);   // with the conditions
+  });
+});
+
+describe("strengthPeriod", () => {
+  it("says the weeks looked at, by market where they differ", () => {
+    const got = answer({ KOSPI: [], KOSDAQ: [], "S&P500": [] });
+    expect(strengthPeriod(got, ["KOSPI", "S&P500"])).toBe("주간 강세 기준: 11.23~12.18 (끝난 4주)");
+    for (const m of ["KOSPI", "KOSDAQ"]) got.markets[m] = { ...got.markets[m], from: "2026-11-30", to: "2026-12-25" };
+    expect(strengthPeriod(got, ["KOSPI", "KOSDAQ", "S&P500"]))
+      .toBe("주간 강세 기준: KOSPI · KOSDAQ 11.30~12.25, S&P 500 11.23~12.18 (끝난 4주)");
+    expect(strengthPeriod(got, ["NASDAQ 100"])).toBe("");          // switched on, not computed yet
   });
 });
 

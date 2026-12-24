@@ -21,7 +21,7 @@ import StockReport from "./StockReport";
 import { statusOf, type Highlights } from "./status";
 import UniverseTable from "./UniverseTable";
 import { removeConfirmText, removedText, removeFailedText } from "./removal";
-import { STRONG, strengthKey, strongRows, type StrongMap } from "./strength";
+import { STRONG, strengthKey, strengthPeriod, strongRows, type StrongMap } from "./strength";
 import AlertLine from "../ui/AlertLine";
 import FilterBar from "../ui/FilterBar";
 
@@ -258,7 +258,9 @@ export default function UniversePage(props: {
   const strengthNote = status !== STRONG ? ""
     : strengthError ? `주간 강세를 계산하지 못했습니다 (${strengthError}). 1분 뒤 다시 시도합니다.`
       : !strength ? "주간 강세 계산 중..."
-        : markets.some((m) => strength.markets[m]?.funds_unknown) ? "ETF 목록을 받지 못해 주간 강세에 ETF가 섞여 있을 수 있습니다." : "";
+        : [strengthPeriod(strength, markets),
+           markets.some((m) => strength.markets[m]?.funds_unknown) && "ETF 목록을 받지 못해 ETF가 섞여 있을 수 있습니다"]
+          .filter(Boolean).join(" · ");
   const shownRows = useMemo(
     () => pinRows(marketRows, pinnedRun).filter((r) => rowPasses(r, status, highlights, on, atrPeriod, strong)),
     [marketRows, pinnedRun, status, highlights, on, atrPeriod, strong]);

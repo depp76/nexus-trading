@@ -128,7 +128,6 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .status-btn:hover { filter: brightness(1.15); }
 .identity-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .identity-meta { color: var(--faint); font-size: 8pt; flex-shrink: 0; }
-.identity-weekly { font-weight: 600; }   /* 주간 강세 (docs/ui.md 8.225) */
 
 /* 18 px of track and labels, centred in the 24 px row (8.215; was 6 px down in a 28 px row). */
 .bar { display: flex; flex-direction: column; justify-content: center; height: 100%; padding: 0 4px; }
