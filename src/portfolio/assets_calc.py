@@ -734,7 +734,8 @@ def kospi_base(kospi: Series, day: str) -> float | None:
 
 def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
     """The last day of every week (`week_of`: Monday to Friday, a weekend day
-    counted in the next week; docs/ui.md 8.85) with: `week` (W49), the week's external
+    counted in the next week; docs/ui.md 8.85) with: `week` (W49), the change of the total from
+    the week before (`week_change`, the first week from 0; docs/ui.md 8.241), the week's external
     flows, P/L (change of total - principal) and TWR, the cumulative P/L and
     TWR, KOSPI's close and its weekly / cumulative change from the first
     day, `excess` (TWR - KOSPI), and each of those in USD (`*_usd`; KOSPI in
@@ -765,6 +766,7 @@ def weekly_rows(daily: list[dict], kospi: Series) -> list[dict]:
         k = kospi.at(row["date"]) if kospi else None
         k_usd = k / rate if k and rate else None
         row["week"] = f"W{key[1]:02d}"
+        row["week_change"] = row["total"] - (prev["total"] if prev else 0.0)
         row["week_flow"] = flows[key]
         row["cum_pl"] = row["total"] - row["principal"]
         total_usd = _usd(row["total"], rate)
@@ -1052,7 +1054,7 @@ def lead_weeks(weekly: list[dict], kospi: Series, fx: Series) -> list[dict]:
                "kospi_cum": None, "kospi_cum_usd": None, "kospi_week_usd": None,
                "excess": None, "excess_usd": None, "week_twr": None, "week_twr_usd": None,
                "twr": None, "twr_usd": None, "principal_usd": 0.0}
-        for name in ("total", "week_flow", "week_pl", "cum_pl", "stocks", "cash", "cma",
+        for name in ("total", "week_change", "week_flow", "week_pl", "cum_pl", "stocks", "cash", "cma",
                      "withdrawal", "principal", "securities"):
             row[name] = 0.0
         out.append(row)

@@ -135,7 +135,7 @@ class TestAssetsView(unittest.TestCase):
         table = result["table"]
         self.assertEqual([r["date"] for r in view["table"]], [w["date"] for w in table])
         last, src = view["table"][-1], table[-1]
-        for key in ("total", "twr", "kospi_cum", "principal", "principal_usd", "fx", "week_flow"):
+        for key in ("total", "twr", "kospi_cum", "principal", "principal_usd", "fx", "week_change", "week_flow"):
             self.assertEqual(last[key], src.get(key), key)
         self.assertIn("진행 중인 주", last["note"])
         self.assertEqual([r["lead"] for r in view["table"]], [bool(w.get("lead")) for w in table])

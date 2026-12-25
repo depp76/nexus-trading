@@ -184,8 +184,8 @@ def _week_note(result: dict, w: dict) -> tuple[str, dict | None]:
     return tr(f"마감 값 ({when} 저장)과 다름", f"Differs from the closed value (saved {when})"), diff
 
 
-_ROW_KEYS = ("date", "kospi", "kospi_week", "kospi_cum", "total", "week_flow", "week_pl", "week_twr", "cum_pl",
-             "twr", "excess", "stocks", "cash", "cma", "withdrawal", "principal", "principal_usd", "fx")
+_ROW_KEYS = ("date", "kospi", "kospi_week", "kospi_cum", "total", "week_change", "week_flow", "week_pl", "week_twr",
+             "cum_pl", "twr", "excess", "stocks", "cash", "cma", "withdrawal", "principal", "principal_usd", "fx")
 
 
 def _month_label(month: str) -> str:

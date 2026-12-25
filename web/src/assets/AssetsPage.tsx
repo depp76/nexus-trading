@@ -1,5 +1,5 @@
 // Total Asset (ported from the desktop's ui/assets_tab.py TradingRecordTab, docs/ui.md 8.44): the weekly table
-// against KOSPI (the 구성 group in KRW or USD), the P/L breakdown by month and by stock, the
+// against KOSPI (the 구성 and 자금 groups in KRW or USD), the P/L breakdown by month and by stock, the
 // 마감 갱신 of closed weeks that differ and the KIS cash check's rows (both on the alert line under the sub-tabs,
 // docs/ui.md 8.188), and the 입출금 장부. The
 // server computes the result (services/account.py AssetInputsJob, portfolio/assets_calc.py)
@@ -18,7 +18,7 @@ import "./assets.css";import ConfirmDialog from "../ui/ConfirmDialog";import Ale
 
 interface Week {
   date: string; kospi: number | null; kospi_week: number | null; kospi_cum: number | null; total: number;
-  week_flow: number; week_pl: number; week_twr: number | null; cum_pl: number; twr: number | null;
+  week_change: number; week_flow: number; week_pl: number; week_twr: number | null; cum_pl: number; twr: number | null;
   excess: number | null; stocks: number; cash: number; cma: number; withdrawal: number; principal: number;
   principal_usd: number | null; fx: number | null; lead: boolean; note: string; warn: boolean; diff_tip: string;
 }
@@ -41,8 +41,9 @@ const DIFF_COLS: Column<Diff>[] = [
   { key: "diff", header: "차이", cell: (d) => ({ text: fmtAmount(d.now - d.saved, true), color: amountColor(d.now - d.saved) }) },
 ];
 
-const PART_KEYS = ["stocks", "cash", "cma", "withdrawal", "principal"] as const;
-const PART_HEAD: Record<string, string> = { stocks: "주식", cash: "예수금", cma: "CMA", withdrawal: "출금", principal: "원금" };
+/** The balances that add up to 총자산 (docs/ui.md 8.241). */
+const PART_KEYS = ["stocks", "cash", "cma", "withdrawal"] as const;
+const PART_HEAD: Record<string, string> = { stocks: "주식", cash: "예수금", cma: "CMA", withdrawal: "출금 누계" };
 const MONTH_HEAD: Record<string, string> = {
   realized: "실현 손익", unrealized: "평가 손익 증감", dividend: "배당", interest: "예탁금 이자",
   cma_interest: "CMA 이자", other: "기타",
@@ -62,11 +63,13 @@ function krw(v: number): Cell {
 }
 
 function weekColumns(view: View, usd: boolean): Column<Week>[] {
-  const parts = `구성(${usd ? "USD" : "KRW"})`;
-  const partCell = (key: (typeof PART_KEYS)[number]) => (w: Week): Cell => {
-    if (!usd) return { text: fmtAmount(w[key]) };
+  const currency = usd ? "USD" : "KRW";
+  const parts = `구성(${currency})`, money = `자금(${currency})`;
+  /** An amount in the groups' currency: `inUsd` is its dollars, the won over the row's rate when left out. */
+  const amount = (w: Week, won: number, signed = false, inUsd?: number | null): Cell => {
+    if (!usd) return { text: fmtAmount(won, signed) };
     if (!w.fx) return { text: "-", className: "dash" };
-    return { text: fmtAmount(key === "principal" ? w.principal_usd : w[key] / w.fx, false, true) };
+    return { text: fmtAmount(inUsd === undefined ? won / w.fx : inUsd, signed, true) };
   };
   return [
     { key: "date", header: "날짜", align: "center", sort: (w) => w.date,
@@ -78,15 +81,23 @@ function weekColumns(view: View, usd: boolean): Column<Week>[] {
       cell: (w) => pctCell(w.kospi_cum, view.base_tip) },
     { key: "total", header: "총자산(KRW)", sort: (w) => w.total,
       cell: (w) => ({ text: fmtAmount(w.total), title: w.diff_tip || undefined, color: w.diff_tip ? T.WARN : undefined }) },
-    { key: "week_flow", header: "입출금", group: "주간", sort: (w) => w.week_flow, cell: (w) => signedCell(w.week_flow, true) },
+    // Plain: a deposit moves it too, so its sign is no profit or loss (docs/ui.md 8.241).
+    { key: "week_change", header: "총자산 증감", group: "주간", sort: (w) => w.week_change,
+      headerTitle: "지난주 총자산과의 차이 = 손익 + 새로 넣은 원금. 출금해도 줄지 않습니다(출금 누계로 옮겨짐)",
+      cell: (w) => signedCell(w.week_change, true) },
     { key: "week_pl", header: "손익", group: "주간", sort: (w) => w.week_pl, cell: (w) => signedCell(w.week_pl) },
     { key: "week_twr", header: "%", group: "주간", sort: (w) => w.week_twr, cell: (w) => pctCell(w.week_twr) },
     { key: "cum_pl", header: "손익", group: "누적", sort: (w) => w.cum_pl, cell: (w) => signedCell(w.cum_pl) },
     { key: "twr", header: "TWR", group: "누적", sort: (w) => w.twr, cell: (w) => pctCell(w.twr) },
     { key: "excess", header: "KOSPI 대비", group: "누적", sort: (w) => w.excess, cell: (w) => pctCell(w.excess, view.base_tip) },
     ...PART_KEYS.map((key): Column<Week> => ({
-      key, header: PART_HEAD[key], group: parts, sort: (w) => w[key], cell: partCell(key),
+      key, header: PART_HEAD[key], group: parts, sort: (w) => w[key], cell: (w) => amount(w, w[key]),
     })),
+    { key: "week_flow", header: "주간 입출금", group: money, sort: (w) => w.week_flow,
+      cell: (w) => (Math.round(w.week_flow) ? amount(w, w.week_flow, true) : { text: "" }) },
+    { key: "principal", header: "원금", group: money, sort: (w) => w.principal,
+      headerTitle: "새로 넣은 돈의 누계. 출금했던 돈을 다시 넣으면 원금이 아니라 출금 누계가 줄어듭니다",
+      cell: (w) => amount(w, w.principal, false, w.principal_usd) },
   ];
 }
 
@@ -198,7 +209,7 @@ export default function AssetsPage({ notices, onLoginRequired, onOpenLedger, onS
         <button className={usd ? "toolbar-btn on" : "toolbar-btn"} onClick={() => setUsd((v) => !v)}
                 style={{ visibility: tab === "week" ? "visible" : "hidden" }} aria-hidden={tab !== "week"}
                 tabIndex={tab === "week" ? 0 : -1}
-                title={`주간 표의 구성 칸(주식 · 예수금 · CMA · 출금 · 원금)을 원화 ↔ 달러로 전환.\n누르면: ${usd ? "KRW" : "USD"}`}>
+                title={`주간 표의 구성 · 자금 칸을 원화 ↔ 달러로 전환.\n누르면: ${usd ? "KRW" : "USD"}`}>
           구성 통화({usd ? "USD" : "KRW"})
         </button>
         <button className="toolbar-btn" onClick={onOpenLedger} title="입출금 장부 창을 엽니다">입출금 장부</button>
