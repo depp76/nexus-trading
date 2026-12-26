@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "../api";
-import { loadingMarkets, marketName, rowsForMarkets, toggleMarket } from "./markets";
+import { loadingMarkets, marketName, rowsForMarkets, toggleMarket, usMenu } from "./markets";
 
 describe("toggleMarket", () => {
   it("switches a market on in display order", () => {
@@ -10,6 +10,18 @@ describe("toggleMarket", () => {
   it("switches one off but never the last", () => {
     expect(toggleMarket(["KOSPI", "US"], "KOSPI")).toEqual(["US"]);
     expect(toggleMarket(["KOSPI"], "KOSPI")).toEqual(["KOSPI"]);
+  });
+});
+
+describe("usMenu", () => {
+  const checked = (on: boolean, index: string) => usMenu(on, index).items.filter((i) => i.checked).map((i) => i.label);
+  it("names what is shown and marks it", () => {
+    expect([usMenu(true, "").label, checked(true, "")]).toEqual(["미국: 전체 ▾", ["전체"]]);
+    expect([usMenu(true, "NASDAQ 100").label, checked(true, "NASDAQ 100")]).toEqual(["미국: NASDAQ 100 ▾", ["NASDAQ 100"]]);
+  });
+  it("is off whatever index was chosen before", () => {
+    expect([usMenu(false, "S&P500").label, checked(false, "S&P500")]).toEqual(["미국 ▾", ["끄기"]]);
+    expect(usMenu(false, "").items.map((i) => i.label)).toEqual(["끄기", "전체", "S&P 500", "NASDAQ 100"]);
   });
 });
 

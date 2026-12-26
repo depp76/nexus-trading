@@ -34,7 +34,7 @@ from data.listing import (
     get_stock_listing,
     _get_listing_with_norm,
 )
-from data.history import get_historical_data, get_valuation_history, kr_daily_history
+from data.history import forget_empty, get_historical_data, get_valuation_history, kr_daily_history
 from data.fx import get_usd_krw_rate
 from data.collectors.naver import (
     _fast_kr_history,
@@ -1014,6 +1014,9 @@ def fetch_major_indices_as_stocks(labels=None):
     # them afterwards (code review/gemini.md 2026-12-12 P0: they used to wait for the
     # whole index pool).
     asked = {ticker for _label, (ticker, _color) in wanted}
+    # An index that failed is really asked again: remembered as empty for ten minutes, it made
+    # the retries of the first ten minutes do nothing (docs/ui.md 8.243).
+    forget_empty(asked, start_date())
     stand_ins = [{"ticker": t, "is_index": True} for t in (*PULSE_INDEX_TICKER.values(), "^TNX") if t in asked]
     with ThreadPoolExecutor(max_workers=n + 1) as executor:
         pulse = executor.submit(attach_market_pulse, stand_ins)

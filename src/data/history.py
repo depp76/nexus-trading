@@ -37,7 +37,7 @@ from data.cache import (
 )
 from data.frames import _to_polars
 from data.collectors.kis import KIS_ERRORS, kis_error_text
-from data.collectors.naver import _fast_kr_history, _get_kr3y_df
+from data.collectors.naver import _fast_kr_history, _get_kr3y_df, fetch_world_index_history
 from data.raw_prices import get_kis_daily_history
 
 logger = logging.getLogger(__name__)
@@ -188,6 +188,13 @@ def _remember_empty(cache_key, fallback: bool) -> None:
     _EMPTY_AT[cache_key] = (now, fallback)
 
 
+def forget_empty(tickers, start: str) -> None:
+    """Ask again for `tickers` whose last fetch came back empty, without waiting _EMPTY_RETRY_SEC
+    out: the index rows' retry has its own wait (server/state.py)."""
+    for ticker in tickers:
+        _EMPTY_AT.pop((ticker, start), None)
+
+
 def _recently_empty(cache_key, fallback: bool) -> bool:
     """True when `cache_key`'s last fetch came back empty within _EMPTY_RETRY_SEC and
     was made with at least the sources this call would ask (see _EMPTY_AT)."""
@@ -258,6 +265,11 @@ def _fetch_historical_uncached(ticker: str, start: str) -> pl.DataFrame:
                 logger.debug("yahooquery history fetch failed for %s", ticker, exc_info=True)
 
         if df_pd is None or (hasattr(df_pd, 'empty') and df_pd.empty):
+            # Yahoo is out: Naver's bars for the indices it has (docs/ui.md 8.243).
+            df = fetch_world_index_history(ticker, start)
+            if not df.is_empty():
+                logger.info("%s: daily bars from Naver, Yahoo gave none", ticker)
+                return df
             df_pd = fdr_call(fdr.DataReader, yf_ticker, start)     # FDR asks Yahoo too (8.135)
 
         return _to_polars(df_pd)

@@ -14,6 +14,7 @@ import json
 import logging
 import math
 import os
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date as _date
@@ -112,6 +113,7 @@ def validate_ticker(market: str, ticker: str) -> tuple[bool, str, str]:
 # fetched; all are on by default. US is the constituents of the S&P 500 and the
 # Nasdaq-100 (docs/ui.md 8.242), so its number is only a ceiling above the list's length.
 UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "US": 620}
+INDICES_FIRST_S = 30.0      # the longest the US market waits for the indices in a full load
 DEFAULT_UNIVERSE_MARKETS = tuple(UNIVERSE_MARKET_SIZES)     # all on (user decision 2026-12-26)
 
 
@@ -148,7 +150,7 @@ def load_universe(markets=DEFAULT_UNIVERSE_MARKETS, include_indices: bool = True
     all_data = []
     failed_parts = []
     try:
-        # Indices and the selected markets all at once (2026-11-16: the
+        # Indices and the KR markets all at once (2026-11-16: the
         # index step used to finish first, 1.3-2.7 s, before any market
         # started). The rows are still assembled indices first.
         markets_config = [(m, UNIVERSE_MARKET_SIZES[m]) for m in markets]
@@ -158,7 +160,19 @@ def load_universe(markets=DEFAULT_UNIVERSE_MARKETS, include_indices: bool = True
         for market, top_n in markets_config:
             progress(market, 0, top_n)
 
+        # The US market's 500-odd daily-bar requests go to Yahoo, as most indices' do: it starts
+        # once the indices are in, so they are not the ones refused (docs/ui.md 8.243).
+        indices_done = threading.Event()
+
+        def fetch_indices():
+            try:
+                return fetch_major_indices_as_stocks()
+            finally:
+                indices_done.set()
+
         def fetch_market_task(market, top_n):
+            if market == "US" and include_indices:
+                indices_done.wait(INDICES_FIRST_S)
             def progress_cb(current, total, m=market):
                 progress(m, current, total)
             return fetch_market_data(market, top_n, progress_cb)
@@ -169,7 +183,7 @@ def load_universe(markets=DEFAULT_UNIVERSE_MARKETS, include_indices: bool = True
         with ThreadPoolExecutor(max_workers=max(1, n_tasks)) as executor:
             futures = {executor.submit(fetch_market_task, m, n): m for m, n in markets_config}
             if include_indices:
-                futures[executor.submit(fetch_major_indices_as_stocks)] = "Indices"
+                futures[executor.submit(fetch_indices)] = "Indices"
             for future in as_completed(futures):
                 part = futures[future]
                 try:
