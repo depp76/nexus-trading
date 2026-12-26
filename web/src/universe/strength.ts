@@ -16,18 +16,15 @@ export type StrongMap = ReadonlyMap<string, Strong>;
 
 const md = (d: string) => `${d.slice(5, 7)}.${d.slice(8, 10)}`;
 
-/** ticker -> its tag ("주간 3/4") and weeks, for the rows that meet the whole rule in a market of `markets`. A
- *  name in two markets takes the one it came up in more often (the first in display order on a tie). */
+/** ticker -> its tag ("주간 3/4") and weeks, for the rows that meet the whole rule in a market of `markets`. */
 export function strongRows(rows: readonly Row[], got: WeeklyStrength | null, markets: readonly string[]): Map<string, Strong> {
   const out = new Map<string, Strong>();
   if (!got) return out;
   const above = new Set(rows.filter((r) => !r.is_index && Number(r.changes?.ma60_div) > 100).map((r) => r.ticker));
-  const best = new Map<string, number>();
   for (const [key, label] of MARKETS) {
     if (!markets.includes(key)) continue;
     for (const s of got.markets[key]?.stocks ?? []) {
-      if (!above.has(s.ticker) || s.count <= (best.get(s.ticker) ?? 0)) continue;
-      best.set(s.ticker, s.count);
+      if (!above.has(s.ticker)) continue;
       out.set(s.ticker, {
         tag: `주간 ${s.count}/${got.weeks}`,
         count: s.count, weeks: got.weeks,

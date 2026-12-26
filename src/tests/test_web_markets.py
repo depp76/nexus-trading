@@ -1,8 +1,7 @@
 """The Trading Universe's market toggles on the web (docs/ui.md 2.1; user direction 2026-12-17).
 
 services.highlights keeps custom_settings.json `markets` as the desktop's toggles save it;
-UniverseState.set_markets / apply_markets drop a market switched off (a name also in a
-market that is on moves there) and load one switched on alone; POST /api/universe/markets
+UniverseState.set_markets / apply_markets drop a market switched off and load one switched on alone; POST /api/universe/markets
 saves, tells the browsers and moves the rows.
 """
 from unittest.mock import patch
@@ -21,9 +20,8 @@ def _rows():
     return [
         {"ticker": "^KS11", "market": "Index", "is_index": True},
         {"ticker": "005930", "market": "KOSPI"},
-        {"ticker": "AAPL", "market": "NASDAQ 100", "also_in": ["S&P500"],
-         "beta": 1.1, "beta_n": 250, "betas": {"NASDAQ 100": [1.1, 250], "S&P500": [1.2, 250]}},
-        {"ticker": "MSFT", "market": "NASDAQ 100"},
+        {"ticker": "AAPL", "market": "US", "indices": ["S&P500", "NASDAQ 100"]},
+        {"ticker": "JPM", "market": "US", "indices": ["S&P500"]},
     ]
 
 
@@ -35,43 +33,45 @@ class TestMarketSettings(_TempSettings):
 
     def test_saved_in_display_order_keeping_the_other_keys(self):
         self.write({"highlights": {"005930": "On"}})
-        self.assertEqual(hl.save_markets(["S&P500", "KOSPI", "??"]), ("KOSPI", "S&P500"))
-        self.assertEqual(self.read(), {"highlights": {"005930": "On"}, "markets": ["KOSPI", "S&P500"]})
-        self.assertEqual(hl.load_markets(), ("KOSPI", "S&P500"))
+        self.assertEqual(hl.save_markets(["US", "KOSPI", "??"]), ("KOSPI", "US"))
+        self.assertEqual(self.read(), {"highlights": {"005930": "On"}, "markets": ["KOSPI", "US"]})
+        self.assertEqual(hl.load_markets(), ("KOSPI", "US"))
 
-    def test_legacy_key_and_no_market(self):
-        self.write({"markets": ["NASDAQ 150"]})
-        self.assertEqual(hl.load_markets(), ("NASDAQ 100",))
+    def test_legacy_keys_and_no_market(self):
+        """docs/ui.md 8.242: either of the two US markets, or both, is the one US market now."""
+        for old in (["NASDAQ 150"], ["NASDAQ 100"], ["S&P500"], ["NASDAQ 100", "S&P500"]):
+            self.write({"markets": old})
+            self.assertEqual(hl.load_markets(), ("US",))
         with self.assertRaises(ValueError):
             hl.save_markets(["??"])
 
+    def test_a_legacy_added_ticker_is_a_us_one(self):
+        self.write({"added": [{"market": "NASDAQ 100", "ticker": "COIN"}, {"market": "KOSPI", "ticker": "005930"}]})
+        self.assertEqual(hl.load_added_deleted()[0],
+                         [{"market": "US", "ticker": "COIN"}, {"market": "KOSPI", "ticker": "005930"}])
+
     def test_the_state_starts_with_the_saved_markets(self):
-        self.write({"markets": ["KOSDAQ", "NASDAQ 100"]})
-        self.assertEqual(UniverseState().markets, ("KOSDAQ", "NASDAQ 100"))
+        self.write({"markets": ["KOSDAQ", "S&P500"]})
+        self.assertEqual(UniverseState().markets, ("KOSDAQ", "US"))
 
 
 class TestRowMoves(_TempSettings):
-    def test_a_market_switched_off_goes_and_a_shared_name_moves(self):
-        got = svc.rows_for_markets(_rows(), ["KOSPI", "S&P500"])
-        self.assertEqual([r["ticker"] for r in got], ["^KS11", "005930", "AAPL"])
-        self.assertEqual((got[2]["market"], got[2]["also_in"], got[2]["beta"]), ("S&P500", ["NASDAQ 100"], 1.2))
+    def test_a_market_switched_off_goes(self):
+        got = svc.rows_for_markets(_rows(), ["KOSPI"])
+        self.assertEqual([r["ticker"] for r in got], ["^KS11", "005930"])
 
     def test_rows_of_a_market_switched_on_are_added(self):
-        rows = svc.rows_for_markets(_rows(), ["KOSPI"])
-        new = [{"ticker": "AAPL", "market": "S&P500", "betas": {"S&P500": [1.2, 250]}},
-               {"ticker": "JPM", "market": "S&P500"}]
-        got = svc.add_market_rows([*rows, {"ticker": "MSFT", "market": "NASDAQ 100"}], new,
-                                  ["KOSPI", "NASDAQ 100", "S&P500"])
-        self.assertEqual([r["ticker"] for r in got], ["^KS11", "005930", "MSFT", "AAPL", "JPM"])
-        shared = svc.add_market_rows(_rows(), new, ["KOSPI", "NASDAQ 100", "S&P500"])
-        aapl = next(r for r in shared if r["ticker"] == "AAPL")
-        self.assertEqual(aapl["also_in"], ["S&P500"])
-        self.assertEqual(svc.missing_markets(_rows(), ["KOSPI", "KOSDAQ", "S&P500"]), ["KOSDAQ", "S&P500"])
+        rows = [*svc.rows_for_markets(_rows(), ["KOSPI"]), {"ticker": "AAPL", "market": "US"}]      # added by the user
+        self.assertEqual(svc.missing_markets(rows, ["KOSPI", "KOSDAQ", "US"]), ["KOSDAQ", "US"])
+        got = svc.add_market_rows(rows, _rows()[2:], ["KOSPI", "US"])
+        self.assertEqual([r["ticker"] for r in got], ["^KS11", "005930", "AAPL", "JPM"])
+        self.assertEqual(got[2]["indices"], ["S&P500", "NASDAQ 100"])       # the market's own row took its place
+        self.assertEqual(svc.missing_markets(got, ["KOSPI", "US"]), [])
 
 
 class TestApplyMarkets(_TempSettings):
     def _state(self):
-        state = UniverseState(("KOSPI", "NASDAQ 100"))
+        state = UniverseState(("KOSPI", "US"))
         state.rows, state.loaded, state.version = _rows(), True, 3
         return state
 
@@ -84,30 +84,40 @@ class TestApplyMarkets(_TempSettings):
         load.assert_not_called()
         self.assertEqual([r["ticker"] for r in state.rows], ["^KS11", "005930"])
 
+    def test_an_added_us_name_stays_when_the_market_goes(self):
+        """docs/ui.md 8.242: it keeps its row, no longer as the market's own (the page would hide it)."""
+        state = self._state()
+        state._added_rows = {"AAPL": {"ticker": "AAPL", "market": "US"}}
+        state.set_markets(("KOSPI",))
+        state.apply_markets()
+        self.assertEqual([r["ticker"] for r in state.rows], ["^KS11", "005930", "AAPL"])
+        self.assertNotIn("indices", state.rows[2])
+
     def test_switching_on_loads_that_market_alone(self):
         state = self._state()
-        state.set_markets(("KOSPI", "KOSDAQ", "NASDAQ 100"))
+        state.set_markets(("KOSPI", "KOSDAQ", "US"))
         kq = [{"ticker": "247540", "market": "KOSDAQ"}]
         with patch("services.universe.load_universe", return_value=(kq, [])) as load:
             self.assertTrue(state.apply_markets())
         load.assert_called_once()
         self.assertEqual(load.call_args.args[0], ["KOSDAQ"])
         self.assertFalse(load.call_args.kwargs["include_indices"])
-        self.assertEqual([r["ticker"] for r in state.rows], ["^KS11", "005930", "247540", "AAPL", "MSFT"])
+        self.assertEqual([r["ticker"] for r in state.rows], ["^KS11", "005930", "247540", "AAPL", "JPM"])
 
     def test_a_failed_market_is_a_failed_part(self):
         state = self._state()
-        state.set_markets(("KOSPI", "S&P500", "NASDAQ 100"))
-        with patch("services.universe.load_universe", return_value=([], ["S&P500"])):
+        state.rows = state.rows[:2]
+        with patch("services.universe.load_universe", return_value=([], ["US"])):
             self.assertFalse(state.apply_markets())
-        self.assertEqual(state.retry_status()["failed_parts"], ["S&P500"])
+        self.assertEqual(state.retry_status()["failed_parts"], ["US"])
+        self.assertIn("미국", state.error)
         self.assertIsNotNone(state.retry_status()["next_retry_at"])
 
 
 class TestMarketsRoute(_TempSettings):
     def setUp(self):
         super().setUp()
-        self.state = UniverseState(("KOSPI", "NASDAQ 100"))
+        self.state = UniverseState(("KOSPI", "US"))
         self.state.rows, self.state.loaded, self.state.version = _rows(), True, 3
         self.client = TestClient(create_app(self.state, Auth(password="pw", secret="s"), start_loop=False))
 

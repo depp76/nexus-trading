@@ -43,6 +43,36 @@ class TestConstituents(unittest.TestCase):
             self.assertEqual(yahoo._us_listing_symbols("NASDAQ 100", 110), [("AAPL", "Apple")])
 
 
+class TestUsMarket(unittest.TestCase):
+    """docs/ui.md 8.242: the one US market is both indices' constituents, each once."""
+    LISTS = {"S&P500": [("AAPL", "Apple"), ("JPM", "JPMorgan")], "NASDAQ 100": [("AAPL", "Apple Inc."), ("ASML", "ASML")]}
+
+    def _lists(self, lists):
+        return patch.object(yahoo, "_us_listing_symbols", side_effect=lambda index, top_n: lists[index])
+
+    def test_the_union_with_each_name_s_indices(self):
+        def bulk(symbols, market, fx, progress):
+            return [{"ticker": s, "market": market} for s, _ in symbols]
+        with self._lists(self.LISTS), patch.object(yahoo, "get_usd_krw_rate", return_value=1300.0), \
+                patch.object(yahoo, "fetch_us_stock_data_bulk", side_effect=bulk):
+            rows = yahoo.fetch_us_market_data("US", 620)
+        self.assertEqual([(r["ticker"], r["market"], r["indices"]) for r in rows], [
+            ("AAPL", "US", ["S&P500", "NASDAQ 100"]), ("JPM", "US", ["S&P500"]), ("ASML", "US", ["NASDAQ 100"])])
+
+    def test_the_members_of_an_off_market_name_their_indices_too(self):
+        quote = {"regularMarketPrice": 10.0, "marketCap": 100.0}
+        with self._lists(self.LISTS), patch.object(yahoo, "fill_missing_bps", side_effect=lambda b, n: b), \
+                patch.object(yahoo, "yf_quote_batch", side_effect=lambda syms: {s: dict(quote) for s in syms}):
+            rows = yahoo.fetch_us_index_members("US", 620)
+        self.assertEqual({r["ticker"]: r["indices"] for r in rows},
+                         {"AAPL": ["S&P500", "NASDAQ 100"], "JPM": ["S&P500"], "ASML": ["NASDAQ 100"]})
+
+    def test_one_missing_list_fails_the_market(self):
+        with self._lists({**self.LISTS, "NASDAQ 100": []}), \
+                patch.object(yahoo, "fetch_us_stock_data_bulk", side_effect=AssertionError("half a market")):
+            self.assertEqual(yahoo.fetch_us_market_data("US", 620), [])
+
+
 class TestIndexRows(unittest.TestCase):
 
     def test_a_saved_composite_row_loses_its_old_approximation(self):

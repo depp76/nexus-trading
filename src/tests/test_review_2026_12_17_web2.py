@@ -291,7 +291,7 @@ class TestApplyMarketsParts(_TempSettings):
     """gemini P1: a switched-off market's failure goes; a failed load checks the network."""
 
     def _state(self, network_ok=lambda: True):
-        state = UniverseState(("KOSPI", "S&P500"), network_ok=network_ok)
+        state = UniverseState(("KOSPI", "US"), network_ok=network_ok)
         state.rows = [{"ticker": "^KS11", "market": "Index", "is_index": True},
                       {"ticker": "005930", "market": "KOSPI"}]
         state.loaded, state.version = True, 1
@@ -299,9 +299,9 @@ class TestApplyMarketsParts(_TempSettings):
 
     def test_switching_off_a_failed_market_ends_its_retry(self):
         state = self._state()
-        with patch("services.universe.load_universe", return_value=([], ["S&P500"])):
+        with patch("services.universe.load_universe", return_value=([], ["US"])):
             state.apply_markets()
-        self.assertEqual(state.retry_status()["failed_parts"], ["S&P500"])
+        self.assertEqual(state.retry_status()["failed_parts"], ["US"])
         state.set_markets(("KOSPI",))
         state.apply_markets()
         status = state.retry_status()
@@ -310,7 +310,7 @@ class TestApplyMarketsParts(_TempSettings):
 
     def test_a_load_without_the_network_is_marked(self):
         state = self._state(network_ok=lambda: False)
-        with patch("services.universe.load_universe", return_value=([], ["S&P500"])):
+        with patch("services.universe.load_universe", return_value=([], ["US"])):
             state.apply_markets()
         self.assertTrue(state.retry_status()["network_down"])
 
@@ -336,15 +336,15 @@ class TestMarketsRouteOrder(_TempSettings):
                 await client.post("/api/login", json={"password": "pw"})
                 first = asyncio.create_task(client.post("/api/universe/markets", json={"markets": ["KOSDAQ"]}))
                 await asyncio.sleep(0.05)
-                second = asyncio.create_task(client.post("/api/universe/markets", json={"markets": ["S&P500"]}))
+                second = asyncio.create_task(client.post("/api/universe/markets", json={"markets": ["US"]}))
                 await asyncio.gather(first, second)
                 for task in list(app.state.background_tasks):
                     task.cancel()
         with patch("services.highlights.save_markets", side_effect=slow_first), \
                 patch("services.universe.load_universe", return_value=([], [])):
             asyncio.run(run())
-        self.assertEqual(self.read()["markets"], ["S&P500"])
-        self.assertEqual(state.markets, ("S&P500",))
+        self.assertEqual(self.read()["markets"], ["US"])
+        self.assertEqual(state.markets, ("US",))
 
 
 class TestHubSendsOneAtATime(unittest.TestCase):

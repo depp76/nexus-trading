@@ -327,7 +327,8 @@ def _assemble_kr_results(results_list, hist_data, market, per_by_code, annual_by
 
 
 # Each Universe market's index for the Beta column (docs/ui.md 8.166).
-BETA_BENCHMARKS = {"KOSPI": "^KS11", "KOSDAQ": "^KQ11", "S&P500": "^GSPC", "NASDAQ 100": "^NDX"}
+# The US market has one, the S&P 500, for the Nasdaq-100 names too, so its betas compare (8.242).
+BETA_BENCHMARKS = {"KOSPI": "^KS11", "KOSDAQ": "^KQ11", "US": "^GSPC"}
 
 
 def _beta_history(ticker):
@@ -341,10 +342,7 @@ def _beta_history(ticker):
 def attach_betas(rows: list, market: str) -> list:
     """`rows` with "beta" and "beta_n" (the returns it took) on every stock row,
     against BETA_BENCHMARKS[market] (data.indicators.market_beta; None when it
-    cannot be computed), and the pair under `market` in the row's "betas": a name
-    in two markets is one row, and switching its market switches the pair
-    (merge_market_betas, use_market_beta; code review/codex.md 2026-12-15).
-    The index is read once for the whole list. Returned unchanged for a market
+    cannot be computed). The index is read once for the whole list. Returned unchanged for a market
     without an index or when the index has no history."""
     bench_ticker = BETA_BENCHMARKS.get(market)
     if not bench_ticker or not rows:
@@ -369,23 +367,7 @@ def attach_betas(rows: list, market: str) -> list:
             logger.warning("attach_betas failed for ticker=%s", ticker, exc_info=True)
             got = None
         row["beta"], row["beta_n"] = got if got else (None, None)
-        row["betas"] = {market: [row["beta"], row["beta_n"]]}
     return rows
-
-
-def merge_market_betas(kept: dict, other: dict) -> None:
-    """Add `other`'s per-market betas to `kept`, the one row a name in two
-    markets keeps; `kept`'s own shown beta is left as it is."""
-    extra = other.get("betas") or {}
-    if extra:
-        kept["betas"] = {**extra, **(kept.get("betas") or {})}
-
-
-def use_market_beta(row: dict, market: str) -> None:
-    """Show the beta `row` has against `market`'s index (a row moved to its other
-    market); none when that market's pair was never computed."""
-    pair = (row.get("betas") or {}).get(market)
-    row["beta"], row["beta_n"] = (pair[0], pair[1]) if pair else (None, None)
 
 
 def fetch_kr_market_data(market="KOSPI", top_n=200, progress_callback=None):
@@ -859,8 +841,10 @@ def fetch_stock_ma_multi(ticker, market, windows=(10, 20, 60), days=3650, target
 
 # Stock markets whose MA chart can overlay the market's index (user direction
 # 2026-11-17): market key -> its INDEX_TICKERS label. The label is the
-# market key itself ("NASDAQ 100" is ^NDX).
-MARKET_INDEX_LABELS = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "NASDAQ 100": "NASDAQ 100", "S&P500": "S&P500"}
+# market key itself, but for the US market, whose index is the S&P 500 (docs/ui.md 8.242).
+# "NASDAQ 100" (^NDX) and "S&P500" were markets until then and stay for old trade records.
+MARKET_INDEX_LABELS = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "US": "S&P500",
+                       "NASDAQ 100": "NASDAQ 100", "S&P500": "S&P500"}
 MARKET_INDEX_MARKETS = tuple(MARKET_INDEX_LABELS)
 
 

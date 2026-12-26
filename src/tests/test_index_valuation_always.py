@@ -7,8 +7,8 @@ from unittest.mock import patch
 from services.index_valuation import MIN_MEMBERS, apply_index_valuation
 
 
-def _row(ticker, market="S&P500", cap=1000.0, eps=10.0, feps=20.0, pbr=2.0, **kw):
-    return {"ticker": ticker, "name": ticker, "market": market, "currency": "$", "price": 100.0, "usd_price": 100.0,
+def _row(ticker, market="US", cap=1000.0, eps=10.0, feps=20.0, pbr=2.0, indices=("S&P500",), **kw):
+    return {"ticker": ticker, "name": ticker, "market": market, "indices": list(indices), "currency": "$", "price": 100.0, "usd_price": 100.0,
             "cap_price": 100.0, "market_cap": cap, "eps_trailing": eps, "eps_forward": feps,
             "bps_trailing": 100.0 / pbr, "changes": {}, **kw}
 
@@ -24,15 +24,24 @@ def _index(ticker="^GSPC"):
 class TestApply(unittest.TestCase):
     def test_given_members_stand_in_for_an_off_market(self):
         index = _index()
-        overlap = [_row(f"N{i}", market="NASDAQ 100", eps=1.0, also_in=["S&P500"]) for i in range(MIN_MEMBERS)]
-        apply_index_valuation([index] + overlap, {"S&P500": _members()})
+        overlap = [_row(f"N{i}", eps=1.0) for i in range(MIN_MEMBERS)]
+        apply_index_valuation([index] + overlap, {"US": _members()})
         self.assertEqual((index["trailing_per"], index["forward_per"], index["trailing_pbr"]), (10.0, 5.0, 2.0))
 
     def test_an_off_market_not_fetched_yet_is_empty(self):
         index = _index()
-        overlap = [_row(f"N{i}", market="NASDAQ 100", also_in=["S&P500"]) for i in range(MIN_MEMBERS)]
-        apply_index_valuation([index] + overlap, {"S&P500": []})
+        overlap = [_row(f"N{i}", cap=2000.0) for i in range(MIN_MEMBERS)]
+        apply_index_valuation([index] + overlap, {"US": []})
         self.assertIsNone(index["trailing_per"])
+
+    def test_the_us_market_s_rows_are_split_by_their_index(self):
+        """docs/ui.md 8.242: a name in both indices counts for both, an added one for neither."""
+        sp, ndx = _index(), _index("^NDX")
+        both = _members(cap=1000.0, eps=10.0, indices=("S&P500", "NASDAQ 100"))
+        only = [_row(f"S{i}", cap=1000.0, eps=5.0) for i in range(MIN_MEMBERS)]
+        apply_index_valuation([sp, ndx, *both, *only, _row("ADDED", cap=1e9, eps=1.0, indices=())])
+        self.assertEqual((ndx["trailing_per"], ndx["per_basis"]["n"]), (10.0, MIN_MEMBERS))
+        self.assertEqual((sp["trailing_per"], sp["per_basis"]["n"]), (13.3, 2 * MIN_MEMBERS))
 
     def test_forward_basis_compares_the_same_companies(self):
         index = _index()
@@ -54,7 +63,7 @@ class TestFetch(unittest.TestCase):
             (row,) = market.fetch_index_members("KOSPI", 500)
         self.assertEqual((row["cap_price"], row["eps_trailing"], row["bps_trailing"]), (100.0, 10.0, 50.0))
         with patch.object(market, "fetch_us_index_members", side_effect=OSError("down")):
-            self.assertEqual(market.fetch_index_members("S&P500", 510), [])
+            self.assertEqual(market.fetch_index_members("US", 620), [])
 
 
 if __name__ == "__main__":

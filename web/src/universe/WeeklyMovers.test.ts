@@ -26,18 +26,18 @@ describe("weekly movers tooltip", () => {
 describe("weekly movers market (codex.md 2026-12-18 P1)", () => {
   it("falls back to the first market switched on", () => {
     expect(activeMarket(["KOSPI", "KOSDAQ"], "KOSDAQ")).toBe("KOSDAQ");
-    expect(activeMarket(["KOSPI", "S&P500"], "KOSDAQ")).toBe("KOSPI");
-    expect(activeMarket(["S&P500", "NASDAQ 100"], "KOSPI")).toBe("NASDAQ 100");   // display order
+    expect(activeMarket(["KOSPI", "US"], "KOSDAQ")).toBe("KOSPI");
+    expect(activeMarket(["US", "KOSDAQ"], "KOSPI")).toBe("KOSDAQ");   // display order
     expect(activeMarket([], "KOSPI")).toBe("KOSPI");
   });
   it("changes with the stocks, not with the quotes", () => {
     const rows: Row[] = [{ ticker: "^KS11", is_index: true, market: "KOSPI" }, { ticker: "005930", name: "삼성전자", market: "KOSPI", price: 1 },
-      { ticker: "AAPL", name: "Apple", market: "NASDAQ 100", also_in: ["S&P500"] }];
+      { ticker: "AAPL", name: "Apple", market: "US", indices: ["S&P500"] }];
     const before = marketComposition(rows, "KOSPI");
     expect(before).toBe("005930\t삼성전자");
     expect(marketComposition([...rows.slice(0, 1), { ...rows[1], price: 2 }, rows[2]], "KOSPI")).toBe(before);
     expect(marketComposition([...rows, { ticker: "000660", name: "SK하이닉스", market: "KOSPI" }], "KOSPI")).not.toBe(before);
-    expect(marketComposition(rows, "S&P500")).toBe("AAPL\tApple");
+    expect(marketComposition(rows, "US")).toBe("AAPL\tApple");
     expect(marketComposition([], "KOSPI")).toBe("");
   });
 });

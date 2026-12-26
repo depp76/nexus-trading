@@ -20,7 +20,6 @@ export interface NameTip {
 export function nameTip(row: Row, strong: Strong | undefined, cut: boolean): NameTip | null {
   const signal = (row.signal_tip as string | undefined) || undefined;
   if (!cut && !signal && !strong) return null;
-  // The weeks are ranks within one market, which may be the other one of a name in two.
   const market = strong ? strong.market : marketLabel(row.market);
   return {
     ticker: row.ticker, name: row.name || row.ticker, meta: [row.ticker, market].filter(Boolean).join(" · "),

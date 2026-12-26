@@ -33,13 +33,12 @@ from data_fetcher import get_historical_data, get_valuation_history, is_kr_code,
 
 logger = logging.getLogger(__name__)
 
-MARKETS = ("KOSPI", "KOSDAQ", "NASDAQ 100", "S&P500")
+MARKETS = ("KOSPI", "KOSDAQ", "US")
 MONTHS = 3          # the window: from three months ago to now
 TOP_N = 30          # the risers and the fallers listed a week (10 until 2026-12-18's second change, 20 until 2026-12-19)
 WORKERS = 8         # the history reads run in parallel; most are cache hits
 STRENGTH_WEEKS = 4      # 주간 강세 (docs/ui.md 8.225): the finished calendar weeks looked at
 STRENGTH_MIN_HITS = 2   # ... and in how many of them the stock is among the risers
-US_MARKETS = ("NASDAQ 100", "S&P500")
 CACHE_TTL_S = 300   # a market's answer is kept this long (the bars move every few minutes at most)
 
 _cache: dict = {}     # (market, exclude_funds) -> (signature, time, answer)
@@ -129,10 +128,8 @@ def rank_weeks(stocks: list, weeks: list, today: _dt.date, top_n: int = TOP_N) -
 
 
 def in_market(row: dict, market: str) -> bool:
-    """A stock row of `market`: its own market or, for a name in two, one in `also_in`."""
-    if row.get("is_index"):
-        return False
-    return row.get("market") == market or market in (row.get("also_in") or [])
+    """A stock row of `market`."""
+    return not row.get("is_index") and row.get("market") == market
 
 
 def market_members(rows: list, market: str) -> list:
@@ -215,7 +212,7 @@ def finished_weeks(market: str, today: _dt.date, n: int = STRENGTH_WEEKS) -> lis
     A KR week is over on Saturday; a US one on Sunday, since Friday's session there runs into
     Saturday morning in Korea."""
     monday = week_start(today)
-    if today.weekday() < (6 if market in US_MARKETS else 5):
+    if today.weekday() < (6 if market == "US" else 5):
         monday -= _dt.timedelta(days=7)
     return [monday - _dt.timedelta(days=7 * i) for i in reversed(range(n))]
 

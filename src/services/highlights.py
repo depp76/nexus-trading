@@ -98,9 +98,11 @@ def cycle_highlight(ticker: str) -> str:
 # --- The Trading Universe's markets (custom_settings.json `markets`) ---------------
 # The same key the desktop's market toggles save (UniverseTab.set_markets, docs/ui.md
 # 2.1): a list of market keys in display order; absent or "ALL" means the default.
-UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ", "NASDAQ 100", "S&P500")     # services.universe.UNIVERSE_MARKET_SIZES' order
+UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ", "US")     # services.universe.UNIVERSE_MARKET_SIZES' order
 DEFAULT_MARKETS = ("KOSPI", "KOSDAQ")
-LEGACY_MARKET_KEYS = {"NASDAQ 150": "NASDAQ 100"}                   # ui.universe_views.LEGACY_MARKET_KEYS
+# The two US markets became one on 2026-12-26 (docs/ui.md 8.242); a saved list is read as the new one.
+LEGACY_MARKET_KEYS = {"NASDAQ 150": "US", "NASDAQ 100": "US", "S&P500": "US"}
+US_INDICES = ("S&P500", "NASDAQ 100")     # what `us_index` may show of the US market; "" is all of it
 
 
 def clean_markets(raw) -> list:
@@ -194,33 +196,44 @@ def _clean_period(raw) -> int:
     return next((p for p in ATR_PERIODS if not isinstance(raw, bool) and p == raw), DEFAULT_ATR_PERIOD)
 
 
+def _clean_us_index(raw) -> str:
+    return raw if isinstance(raw, str) and raw in US_INDICES else ""
+
+
+def _prefs(data: dict) -> dict:
+    return {"atr_period": _clean_period(data.get("atr_period", DEFAULT_ATR_PERIOD)),
+            "signals": _clean_signals(data.get("signals")), "us_index": _clean_us_index(data.get("us_index"))}
+
+
 def load_prefs() -> dict:
-    """{"atr_period", "signals": {"on", "off"}}: the defaults when the file cannot be read (logged)."""
+    """{"atr_period", "signals": {"on", "off"}, "us_index"}: the defaults when the file cannot be read (logged)."""
     with _lock:
         try:
             data = _read()
         except (OSError, ValueError):
             logger.warning("custom_settings.json unreadable: the default Universe preferences", exc_info=True)
             data = {}
-    return {"atr_period": _clean_period(data.get("atr_period", DEFAULT_ATR_PERIOD)),
-            "signals": _clean_signals(data.get("signals"))}
+    return _prefs(data)
 
 
-def save_prefs(atr_period=None, signals=None) -> dict:
+def save_prefs(atr_period=None, signals=None, us_index=None) -> dict:
     """Save what is given (None leaves a key as it is) and return load_prefs()'s dict.
-    ValueError for an unknown period; OSError / ValueError when the file cannot be read
+    ValueError for an unknown period or US index; OSError / ValueError when the file cannot be read
     or written (nothing changed)."""
     if atr_period is not None and atr_period not in ATR_PERIODS:
         raise ValueError(f"ATR period must be one of {ATR_PERIODS}")
+    if us_index and us_index not in US_INDICES:
+        raise ValueError(f"US index must be one of {US_INDICES} or empty")
     with _lock:
         data = _read()
         if atr_period is not None:
             data["atr_period"] = int(atr_period)
         if signals is not None:
             data["signals"] = _clean_signals(signals)
+        if us_index is not None:
+            data["us_index"] = us_index
         _write(data)
-        return {"atr_period": _clean_period(data.get("atr_period", DEFAULT_ATR_PERIOD)),
-                "signals": _clean_signals(data.get("signals"))}
+        return _prefs(data)
 
 
 def load_added_deleted() -> tuple[list, set]:
@@ -231,7 +244,7 @@ def load_added_deleted() -> tuple[list, set]:
         except (OSError, ValueError):
             logger.warning("custom_settings.json unreadable: no added / deleted tickers", exc_info=True)
             return [], set()
-    added = [{"market": str(x.get("market", "")), "ticker": str(x["ticker"])}
+    added = [{"market": LEGACY_MARKET_KEYS.get(str(x.get("market", "")), str(x.get("market", ""))), "ticker": str(x["ticker"])}
              for x in data.get("added") or [] if isinstance(x, dict) and x.get("ticker")]
     deleted = {str(t) for t in data.get("deleted") or [] if isinstance(t, str)}
     return added, deleted

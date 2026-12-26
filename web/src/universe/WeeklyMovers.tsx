@@ -13,7 +13,6 @@ import Modal from "../ui/Modal";
 import { MARKETS } from "./markets";
 import { hitsText, markOf, repeatsOf, repeatText, type Repeats, type Side } from "./repeats";
 
-const US_MARKETS = new Set(["NASDAQ 100", "S&P500"]);
 /** The risers and fallers listed a week (services/weekly_movers.py TOP_N). */
 export const TOP_N = 30;
 
@@ -48,7 +47,7 @@ export function activeMarket(markets: readonly string[], current: string): strin
 /** A market's stocks among `rows` as one text (code and name, sorted), the server's rule
  *  (services/weekly_movers.py in_market): it changes when a stock comes or goes, not with the quotes. */
 export function marketComposition(rows: readonly Row[], market: string): string {
-  return rows.filter((r) => !r.is_index && r.ticker && (r.market === market || (r.also_in ?? []).includes(market)))
+  return rows.filter((r) => !r.is_index && r.ticker && r.market === market)
     .map((r) => `${r.ticker}\t${r.name ?? ""}`).sort().join("\n");
 }
 
@@ -151,7 +150,7 @@ export default function WeeklyMovers({ markets, rows, onOpenChart, onClose, onLo
     if (el) el.scrollLeft = el.scrollWidth;
   }, [data]);
 
-  const usd = US_MARKETS.has(market);
+  const usd = market === "US";
   const open = (ticker: string) => {
     const row = rows.find((r) => r.ticker === ticker);
     if (row) { setTip(null); onOpenChart(row); }

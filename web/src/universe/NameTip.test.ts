@@ -7,7 +7,7 @@ import type { Strong } from "./strength";
 import { columnDefs } from "./UniverseTable";
 
 const row = (over: Partial<Row> = {}): Row => ({ ticker: "161390", name: "한국타이어앤테크놀로지", market: "KOSPI", ...over });
-const strong: Strong = { tag: "주간 2/4", count: 2, weeks: 4, market: "S&P 500", hits: [{ week: "12.14~12.18", rank: 5, ret: "+12.3%" }] };
+const strong: Strong = { tag: "주간 2/4", count: 2, weeks: 4, market: "미국", hits: [{ week: "12.14~12.18", rank: 5, ret: "+12.3%" }] };
 
 describe("nameTip", () => {
   it("comes up only for a cut name or a row with more to say", () => {
@@ -16,7 +16,7 @@ describe("nameTip", () => {
     expect(nameTip(row({ signal_tip: "점수 81.2" }), undefined, false)?.signal).toBe("점수 81.2");
   });
   it("names the market the weeks are ranked in and how many of them", () => {
-    expect(nameTip(row(), strong, false)).toMatchObject({ meta: "161390 · S&P 500", weekly: "주간 2/4", hits: strong.hits });
+    expect(nameTip(row(), strong, false)).toMatchObject({ meta: "161390 · 미국", weekly: "주간 2/4", hits: strong.hits });
     expect(nameTip(row({ signal_tag: "C1 상위 1", signal_tip: "점수 81.2" }), strong, false)?.weekly).toBe("주간 2/4");
   });
   it("opens under the row, above it at the window's end", () => {

@@ -6,23 +6,21 @@ from services.universe import _apply_quote, _merge_market_rows, _quote_sources
 
 
 class TestMergeMarketRows(unittest.TestCase):
-    def test_duplicate_ticker_is_one_row_under_the_first_market(self):
+    def test_a_ticker_is_one_row(self):
         all_data = [{"ticker": "^IXIC", "is_index": True}]
         results = {
-            "NASDAQ 100": [{"ticker": "AAPL", "market": "NASDAQ 100"}],
-            "S&P500": [{"ticker": "AAPL", "market": "S&P500"}, {"ticker": "XOM", "market": "S&P500"}],
+            "KOSPI": [{"ticker": "005930", "market": "KOSPI"}],
+            "US": [{"ticker": "AAPL", "market": "US"}, {"ticker": "XOM", "market": "US"}, {"ticker": "AAPL", "market": "US"}],
         }
-        empty = _merge_market_rows(all_data, results, ("NASDAQ 100", "S&P500"))
+        empty = _merge_market_rows(all_data, results, ("KOSPI", "US"))
         self.assertEqual(empty, [])
-        self.assertEqual([r["ticker"] for r in all_data], ["^IXIC", "AAPL", "XOM"])
-        self.assertEqual(all_data[1]["market"], "NASDAQ 100")
-        self.assertEqual(all_data[1]["also_in"], ["S&P500"])
+        self.assertEqual([r["ticker"] for r in all_data], ["^IXIC", "005930", "AAPL", "XOM"])
 
     def test_empty_or_missing_market_is_reported(self):
         all_data = []
         empty = _merge_market_rows(all_data, {"KOSPI": [{"ticker": "005930", "market": "KOSPI"}], "KOSDAQ": []},
-                                   ("KOSPI", "KOSDAQ", "S&P500"))
-        self.assertEqual(empty, ["KOSDAQ", "S&P500"])
+                                   ("KOSPI", "KOSDAQ", "US"))
+        self.assertEqual(empty, ["KOSDAQ", "US"])
         self.assertEqual(len(all_data), 1)
 
 

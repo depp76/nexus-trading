@@ -14,7 +14,7 @@ import AddTickerDialog from "./AddTickerDialog";
 import ConditionsDialog from "./ConditionsDialog";
 import { conditionCounts, describeRanges, rowPasses, STATUS_FILTERS } from "./filters";
 import HeatLegend from "./HeatLegend";
-import { MARKETS, rowsForMarkets } from "./markets";
+import { MARKETS, rowsForMarkets, US_INDICES } from "./markets";
 import { pinRows } from "./pins";
 import SignalPanel from "./SignalPanel";
 import StockReport from "./StockReport";
@@ -99,6 +99,7 @@ export default function UniversePage(props: {
   const [gridStocks, setGridStocks] = useState<number | null>(null);     // the stocks the grid shows after the search
   const [statusIdx, setStatusIdx] = useState(0);
   const [atrPeriod, setAtrPeriod] = useState(20);
+  const [usIndex, setUsIndex] = useState("");       // the part of the US market shown (docs/ui.md 8.242)
   const [on, setOn] = useState<Ranges>({});
   const [off, setOff] = useState<Ranges>({});
   const [message, setMessage] = useState("");
@@ -136,6 +137,7 @@ export default function UniversePage(props: {
     api.universePrefs().then((p) => {
       if (!live) return;
       setAtrPeriod(p.atr_period);
+      setUsIndex(p.us_index ?? "");
       setOn(p.signals.on);
       setOff(p.signals.off);
     }, (e) => { if (live) fail(e, "Universe 설정을 읽지 못했습니다"); });
@@ -222,6 +224,18 @@ export default function UniversePage(props: {
     }
   };
 
+  const chooseUsIndex = async (index: string) => {
+    const prev = usIndex;
+    const mine = ++prefsSeq.current;
+    setUsIndex(index);
+    try {
+      await api.saveUniversePrefs({ us_index: index });
+    } catch (e) {
+      if (mine === prefsSeq.current && !(e instanceof LoginRequired)) setUsIndex(prev);
+      fail(e, "미국 지수 선택을 저장하지 못했습니다");
+    }
+  };
+
   const remove = async (row: Row) => {
     setRemoveRow(null);
     try {
@@ -233,7 +247,7 @@ export default function UniversePage(props: {
   };
 
   const status = STATUS_FILTERS[statusIdx][0];
-  const marketRows = useMemo(() => rowsForMarkets(data?.rows ?? [], markets), [data, markets]);
+  const marketRows = useMemo(() => rowsForMarkets(data?.rows ?? [], markets, usIndex), [data, markets, usIndex]);
   // 주간 강세 (docs/ui.md 8.225): asked for once the rows are in and whenever strengthKey changes; a failure is asked
   // again after a minute, the last list kept meanwhile.
   const [strength, setStrength] = useState<WeeklyStrength | null>(null);
@@ -291,6 +305,12 @@ export default function UniversePage(props: {
             </button>
           ))}
         </span>
+        {markets.includes("US") && (
+          <MenuButton label={menuLabel(US_INDICES.find(([k]) => k === usIndex)?.[1] ?? "")} on={!!usIndex} ariaLabel="표시할 미국 지수"
+                      title="미국 종목을 지수별로 봅니다 (직접 추가한 종목은 늘 표시)"
+                      groups={[{ items: US_INDICES.map(([key, label]) => ({ key, label, checked: key === usIndex })) }]}
+                      onPick={(k) => { if (k !== usIndex) void chooseUsIndex(k); }} />
+        )}
         <span className="toolbar-sep" />
         <MenuButton label={menuLabel(`종목: ${STATUS_FILTERS[statusIdx][2] ?? STATUS_FILTERS[statusIdx][1]}`)} on={!!status} ariaLabel="표시할 종목"
                     title="주간 강세: 최근 4주 중 2주 이상 상승 상위 30, 하락 하위 30 없음, MA60 위 (ETF 제외)"

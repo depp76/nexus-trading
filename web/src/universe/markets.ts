@@ -1,4 +1,4 @@
-// The Trading Universe's market toggles (docs/ui.md 2.1): KOSPI / KOSDAQ / NASDAQ 100 / S&P 500,
+// The Trading Universe's market toggles (docs/ui.md 2.1): KOSPI / KOSDAQ / 미국,
 // any combination, at least one on. The server keeps the choice (custom_settings.json `markets`)
 // and loads a market switched on; the page hides a market switched off at once, before the
 // server's new rows arrive. Pure functions, tested in markets.test.ts.
@@ -6,8 +6,21 @@ import type { Row } from "../api";
 
 /** Market key -> label, in display order (ui/universe_views.py MARKETS). */
 export const MARKETS: readonly (readonly [string, string])[] = [
-  ["KOSPI", "KOSPI"], ["KOSDAQ", "KOSDAQ"], ["NASDAQ 100", "NASDAQ 100"], ["S&P500", "S&P 500"],
+  ["KOSPI", "KOSPI"], ["KOSDAQ", "KOSDAQ"], ["US", "미국"],
 ];
+
+/** The parts of the US market the toolbar's menu shows: key ("" for all) -> label (docs/ui.md 8.242). */
+export const US_INDICES: readonly (readonly [string, string])[] = [
+  ["", "미국 전체"], ["S&P500", "S&P 500"], ["NASDAQ 100", "NASDAQ 100"],
+];
+
+/** A market key as the page writes it. */
+export function marketName(key: string | undefined): string {
+  return MARKETS.find(([k]) => k === key)?.[1] ?? key ?? "";
+}
+
+/** A US stock that is there only because the user added it: the market's own rows name their indices. */
+const isAddedUs = (r: Row) => r.market === "US" && !r.indices?.length;
 
 /** `markets` with `market` switched on or off, in display order; unchanged when it would leave none. */
 export function toggleMarket(markets: readonly string[], market: string): string[] {
@@ -20,18 +33,20 @@ export function toggleMarket(markets: readonly string[], market: string): string
 
 const TOGGLED = new Set(MARKETS.map(([key]) => key));
 
-/** The rows to show for `markets`: the index rows, the rows of a market that is on (its own
- *  or, for a name in two markets, the other one in `also_in`), and a name added from a market
- *  without a toggle (NASDAQ / NYSE: universe_views.matches shows those always). */
-export function rowsForMarkets(rows: readonly Row[], markets: readonly string[]): Row[] {
+/** The rows to show for `markets`: the index rows, the rows of a market that is on (of the
+ *  US market only `usIndex`'s, "" for all), a US stock the user added and one of a market
+ *  without a toggle (NASDAQ / NYSE), both shown always. */
+export function rowsForMarkets(rows: readonly Row[], markets: readonly string[], usIndex = ""): Row[] {
   const on = new Set(markets);
-  return rows.filter((r) => r.is_index || on.has(r.market ?? "") || !TOGGLED.has(r.market ?? "")
-    || (r.also_in ?? []).some((m) => on.has(m)));
+  return rows.filter((r) => {
+    if (r.is_index || !TOGGLED.has(r.market ?? "") || isAddedUs(r)) return true;
+    return on.has(r.market ?? "") && (r.market !== "US" || !usIndex || !!r.indices?.includes(usIndex));
+  });
 }
 
 /** The markets switched on that have no row yet: the server is loading them -- but not one
  *  whose load failed (`failed`, the retry status' failed parts): it waits for the retry. */
 export function loadingMarkets(rows: readonly Row[], markets: readonly string[], failed: readonly string[] = []): string[] {
-  const present = new Set(rows.filter((r) => !r.is_index).map((r) => r.market));
+  const present = new Set(rows.filter((r) => !r.is_index && !isAddedUs(r)).map((r) => r.market));
   return markets.filter((m) => !present.has(m) && !failed.includes(m));
 }

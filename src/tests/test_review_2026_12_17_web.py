@@ -337,7 +337,7 @@ class TestIndexValuationOnTheServer(unittest.TestCase):
             self.assertTrue(state.full_load())
         ks = state.rows[0]
         self.assertEqual((ks["trailing_per"], ks["forward_per"], ks["trailing_pbr"]), (10.0, 5.0, 2.0))
-        self.assertEqual(ks, self._desktop(loaded, {"S&P500": [], "NASDAQ 100": [], "KOSDAQ": []}))
+        self.assertEqual(ks, self._desktop(loaded, {"US": [], "KOSDAQ": []}))
         self.assertIsNone(state.rows[1]["trailing_per"])            # S&P 500: off and no members yet
         held = state.rows
 
@@ -357,21 +357,21 @@ class TestIndexValuationOnTheServer(unittest.TestCase):
         loaded = [{"ticker": "^GSPC", "is_index": True, "price": 6000.0}] + _valued_stocks("KOSPI", 3)
         with patch("services.universe.load_universe", return_value=(loaded, [])):
             state.full_load()
-        members = _valued_stocks("S&P500", MIN_MEMBERS)
-        answers = {"S&P500": members, "NASDAQ 100": [], "KOSDAQ": []}
+        members = [{**r, "indices": ["S&P500"]} for r in _valued_stocks("US", MIN_MEMBERS)]
+        answers = {"US": members, "KOSDAQ": []}
         with patch("services.universe.index_members", side_effect=lambda due: {m: answers[m] for m in due}) as ask:
             self.assertTrue(state.refresh_index_members())
-            self.assertEqual(sorted(ask.call_args[0][0]), ["KOSDAQ", "NASDAQ 100", "S&P500"])
+            self.assertEqual(sorted(ask.call_args[0][0]), ["KOSDAQ", "US"])
             self.assertEqual((state.rows[0]["trailing_per"], state.version), (10.0, 2))
             self.assertEqual(state.rows[0], self._desktop(loaded, answers))
             self.assertFalse(state.refresh_index_members())          # nothing due yet
             self.assertEqual(ask.call_count, 1)
-            clock.add(seconds=UniverseState.INDEX_MEMBERS_RETRY_S)   # the failed ones are due, S&P 500 is not
+            clock.add(seconds=UniverseState.INDEX_MEMBERS_RETRY_S)   # the failed one is due, the US market is not
             self.assertFalse(state.refresh_index_members())
-            self.assertEqual(sorted(ask.call_args[0][0]), ["KOSDAQ", "NASDAQ 100"])
+            self.assertEqual(sorted(ask.call_args[0][0]), ["KOSDAQ"])
             clock.add(seconds=UniverseState.INDEX_MEMBERS_S)
             state.refresh_index_members()
-            self.assertIn("S&P500", ask.call_args[0][0])
+            self.assertIn("US", ask.call_args[0][0])
         with patch("services.universe.refresh_quotes", return_value=""):
             state.tick()
         self.assertEqual(state.rows[0]["trailing_per"], 10.0)        # kept through a tick

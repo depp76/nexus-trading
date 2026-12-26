@@ -2,6 +2,7 @@
 // src/ui/universe_columns.py (same rules, same numbers).
 import type { Row } from "../api";
 import { OK, TEXT, WARN, heatmapBg } from "../theme";
+import { marketName } from "./markets";
 
 export type Mode = "pct" | "bp" | "abs";
 const BP_HEAT_SCALE = 25;
@@ -94,7 +95,7 @@ export function rangeEndText(v: number, row: Row): string {
 }
 
 export function marketLabel(market: string | undefined): string {
-  return market === "Index" ? "지수" : market || "";
+  return market === "Index" ? "지수" : marketName(market);
 }
 
 /** What the search box matches on the identity column: the name and the code. The cell's value

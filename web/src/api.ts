@@ -79,8 +79,8 @@ export type Row = Record<string, unknown> & {
   ticker: string;
   name?: string;
   market?: string;
-  /** The other markets of a name in two (AAPL in NASDAQ 100 and S&P500). */
-  also_in?: string[];
+  /** The indices a row of the US market is in ("S&P500", "NASDAQ 100"); none on a US stock the user added. */
+  indices?: string[];
   price?: number;
   usd_price?: number;
   market_cap?: number;
@@ -138,7 +138,8 @@ export interface ChartTrade { side: "buy" | "sell"; date: string; price: number;
 /** A range condition's bounds, as typed: [min | null, max | null] (ui/universe_views.py). */
 export type Bounds = [number | null, number | null];
 export type Ranges = Record<string, Bounds>;
-export interface UniversePrefs { atr_period: number; signals: { on: Ranges; off: Ranges } }
+/** `us_index`: the part of the US market shown, "" for all of it (markets.ts US_INDICES). */
+export interface UniversePrefs { atr_period: number; signals: { on: Ranges; off: Ranges }; us_index?: string }
 
 export interface SignalPick { ticker: string; name: string; rank: number; tag: string; tip: string }
 export interface SignalRun { variant: string; as_of: string; top: SignalPick[]; bottom: SignalPick[]; status: string }

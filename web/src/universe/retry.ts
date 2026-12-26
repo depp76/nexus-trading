@@ -2,6 +2,7 @@
 // a LaunchDaemon starts before the Mac's network, waits for DNS, then tries a load that
 // missed a part again after 30 s, doubling to 5 minutes.
 import type { RetryStatus } from "../api";
+import { marketName } from "./markets";
 
 /** hh:mm:ss of the server's local ISO time ("2026-12-17T07:00:30"). */
 function clock(iso: string | null): string {
@@ -19,6 +20,6 @@ export function retryText(retry: RetryStatus | null | undefined): string {
   if (!retry.failed_parts.length && missing.length) {
     return `지수 일부 없음 ${missing.join(", ")} (${retry.failures}회 시도${net}) · 다음 시도 ${clock(retry.next_retry_at)}`;
   }
-  const parts = retry.failed_parts.length ? ` ${retry.failed_parts.join(", ")}` : "";
+  const parts = retry.failed_parts.length ? ` ${retry.failed_parts.map(marketName).join(", ")}` : "";
   return `불러오기 실패${parts} (${retry.failures}회 연속${net}) · 다음 시도 ${clock(retry.next_retry_at)}`;
 }
