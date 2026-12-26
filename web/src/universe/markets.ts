@@ -3,16 +3,30 @@
 // and loads a market switched on; the page hides a market switched off at once, before the
 // server's new rows arrive. Pure functions, tested in markets.test.ts.
 import type { Row } from "../api";
+import { menuLabel, type MenuItem } from "../ui/menu";
 
 /** Market key -> label, in display order (ui/universe_views.py MARKETS). */
 export const MARKETS: readonly (readonly [string, string])[] = [
   ["KOSPI", "KOSPI"], ["KOSDAQ", "KOSDAQ"], ["US", "미국"],
 ];
 
-/** The parts of the US market, chosen on the right half of its toggle: key ("" for all) -> label (docs/ui.md 8.242). */
+/** The parts of the US market, chosen in its menu: key ("" for all) -> label (docs/ui.md 8.242). */
 export const US_INDICES: readonly (readonly [string, string])[] = [
   ["", "전체"], ["S&P500", "S&P 500"], ["NASDAQ 100", "NASDAQ 100"],
 ];
+
+/** The 미국 menu's key that switches the market off. */
+export const US_OFF = "off";
+
+/** The one 미국 control (docs/ui.md 8.244): its label and its choices, off or the part that is shown. */
+export function usMenu(on: boolean, usIndex: string): { label: string; items: MenuItem[] } {
+  const current = on ? usIndex : US_OFF;
+  const choices = [[US_OFF, "끄기"] as const, ...US_INDICES];
+  return {
+    label: menuLabel(on ? `미국: ${US_INDICES.find(([k]) => k === usIndex)?.[1] ?? "전체"}` : "미국"),
+    items: choices.map(([key, label]) => ({ key, label, checked: key === current })),
+  };
+}
 
 /** A market key as the page writes it. */
 export function marketName(key: string | undefined): string {

@@ -264,6 +264,18 @@ def create_app(state: UniverseState | None = None, auth: Auth | None = None,
 
     async def minute_loop() -> None:
         members: asyncio.Task | None = None
+        loop = asyncio.get_running_loop()
+
+        def announce_soon() -> None:
+            task = asyncio.ensure_future(announce())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        def on_indices() -> None:
+            # In the load's worker thread, which outlives a loop closed at the shutdown.
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(announce_soon)
+        state.on_indices = on_indices
         try:
             # Said before the wait, not after it: a browser sees "waiting for the network".
             state.set_network_wait(state.now())

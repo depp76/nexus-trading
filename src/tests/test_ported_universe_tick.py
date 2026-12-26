@@ -235,6 +235,27 @@ class TestIndexMembersAtOnce(unittest.TestCase):
 
 class TestLoadUniverse(unittest.TestCase):
 
+    def test_the_us_market_waits_for_the_indices_and_korea_does_not(self):
+        """docs/ui.md 8.243: both ask Yahoo, and the 518 names must not crowd the indices out."""
+        import threading
+        order, korea = [], threading.Event()
+
+        def indices():
+            self.assertTrue(korea.wait(5))           # KOSPI started beside the indices
+            order.append("Indices")
+            return [{"ticker": "^IXIC", "is_index": True}]
+
+        def market(name, _n, _cb):
+            order.append(name)
+            if name == "KOSPI":
+                korea.set()
+            return [{"ticker": name, "market": name}]
+        with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=indices), \
+                patch("services.universe.fetch_market_data", side_effect=market):
+            rows, failed = universe.load_universe(("KOSPI", "US"))
+        self.assertEqual((order, failed), (["KOSPI", "Indices", "US"], []))
+        self.assertEqual([r["ticker"] for r in rows], ["^IXIC", "KOSPI", "US"])
+
     def test_a_failed_index_step_keeps_the_markets(self):
         """Ported from tests.desktop.test_speed_2026_11.TestIndicesRunAlongsideMarkets.
         test_a_failed_index_step_keeps_the_markets: AllDataFetchThread emitted

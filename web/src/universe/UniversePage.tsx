@@ -14,7 +14,7 @@ import AddTickerDialog from "./AddTickerDialog";
 import ConditionsDialog from "./ConditionsDialog";
 import { conditionCounts, describeRanges, rowPasses, STATUS_FILTERS } from "./filters";
 import HeatLegend from "./HeatLegend";
-import { MARKETS, rowsForMarkets, US_INDICES } from "./markets";
+import { MARKETS, rowsForMarkets, US_OFF, usMenu } from "./markets";
 import { pinRows } from "./pins";
 import SignalPanel from "./SignalPanel";
 import StockReport from "./StockReport";
@@ -236,6 +236,17 @@ export default function UniversePage(props: {
     }
   };
 
+  const pickUs = (key: string) => {
+    const on = markets.includes("US");
+    if (key === US_OFF) {
+      if (on && markets.length === 1) setMessage("시장을 하나는 켜 두어야 합니다.");
+      else if (on) props.onToggleMarket("US");
+      return;
+    }
+    if (key !== usIndex) void chooseUsIndex(key);
+    if (!on) props.onToggleMarket("US");
+  };
+
   const remove = async (row: Row) => {
     setRemoveRow(null);
     try {
@@ -246,6 +257,8 @@ export default function UniversePage(props: {
     }
   };
 
+  // The index rows come before the stocks of the first load (docs/ui.md 8.243).
+  const hasRows = !!data && (data.loaded || data.rows.length > 0);
   const status = STATUS_FILTERS[statusIdx][0];
   const marketRows = useMemo(() => rowsForMarkets(data?.rows ?? [], markets, usIndex), [data, markets, usIndex]);
   // 주간 강세 (docs/ui.md 8.225): asked for once the rows are in and whenever strengthKey changes; a failure is asked
@@ -299,24 +312,18 @@ export default function UniversePage(props: {
         <span className="toolbar-sep" />
         <span className="market-toggles">
           {MARKETS.map(([key, label]) => {
-            const toggle = <button key={key} className={markets.includes(key) ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={markets.includes(key)}
-                    title={`${label}: 켜면 종목을 받아 표시합니다 (최소 한 시장 선택)`} onClick={() => props.onToggleMarket(key)}>
-              {label}
-            </button>;
-            if (key !== "US") return toggle;
-            // One control of two halves (docs/ui.md 8.242): the toggle, and which index of the market is shown. The
-            // right half keeps its place while the market is off, so nothing beside it moves.
-            const usOn = markets.includes("US");
-            return (
-              <span key={key} className="split-btn">
-                {toggle}
-                <MenuButton label={menuLabel(US_INDICES.find(([k]) => k === usIndex)?.[1] ?? "")} on={usOn && !!usIndex}
-                            disabled={!usOn} ariaLabel="표시할 미국 지수"
-                            title={usOn ? "미국 종목을 지수별로 봅니다 (직접 추가한 종목은 늘 표시)" : "미국을 켜면 지수를 고를 수 있습니다"}
-                            groups={[{ items: US_INDICES.map(([k, name]) => ({ key: k, label: name, checked: k === usIndex })) }]}
-                            onPick={(k) => { if (k !== usIndex) void chooseUsIndex(k); }} />
-              </span>
-            );
+            const on = markets.includes(key);
+            if (key !== "US") {
+              return <button key={key} className={on ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={on}
+                             title={`${label}: 켜면 종목을 받아 표시합니다 (최소 한 시장 선택)`} onClick={() => props.onToggleMarket(key)}>
+                {label}
+              </button>;
+            }
+            // One menu: off, the whole market or one index of it (docs/ui.md 8.244).
+            const us = usMenu(on, usIndex);
+            return <MenuButton key={key} label={us.label} on={on} ariaLabel="미국 시장"
+                               title="미국 종목을 켜고 끄거나 지수별로 봅니다 (직접 추가한 종목은 늘 표시, 최소 한 시장 선택)"
+                               groups={[{ items: us.items }]} onPick={pickUs} />;
           })}
         </span>
         <span className="toolbar-sep" />
@@ -353,7 +360,7 @@ export default function UniversePage(props: {
         </button>
       </div>
       {/* The rows' load failing or retried, under the toolbar (docs/ui.md 8.200); the server retries by itself. */}
-      {data?.loaded && <AlertLine items={[{ key: "load", text: props.retry || (data.error ? `Universe 일부를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "") }]} />}
+      {hasRows && <AlertLine items={[{ key: "load", text: props.retry || (data.error ? `Universe 일부를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "") }]} />}
       {/* What narrows the table, right over it (docs/ui.md 8.200): the pinned 전략 신호 order (was a chip in the
           toolbar, 8.195). A column sort unpins too. A search or the 종목 filter adds no line here (8.210): the table
           keeps its place, and the footer's `종목 n / m개` gives the count. */}
@@ -362,7 +369,7 @@ export default function UniversePage(props: {
                            onAction: () => void pick(null),
                            title: "Top / Bottom 종목이 표 맨 위에 있습니다. 열 머리를 눌러 정렬해도 풀립니다." }] : []),
       ]} />
-      {data && !data.loaded ? (
+      {data && !hasRows ? (
         <div className="center">
           {props.retry || (data.error ? `Universe를 불러오지 못했습니다 (${data.error}). 서버가 다시 시도합니다.` : "서버가 Universe를 불러오는 중입니다...")}
         </div>

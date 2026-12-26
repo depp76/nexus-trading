@@ -120,6 +120,54 @@ class NaverQuote(NamedTuple):
     traded_on: _date | None
 
 
+# Yahoo index -> Naver's code, for the indices Naver has daily bars of (docs/ui.md 8.243). It asks for a
+# log-in for WTI's, and has none of the S&P 500 equal weight.
+WORLD_INDEX_CODES = {"^GSPC": ".INX", "^IXIC": ".IXIC", "^NDX": ".NDX", "^DJI": ".DJI", "^SOX": ".SOX",
+                     "^VIX": ".VIX", "DX-Y.NYB": ".DXY"}
+
+
+def fetch_world_index_history(ticker: str, start: str) -> pl.DataFrame:
+    """Daily bars of a WORLD_INDEX_CODES index from `start` ("YYYY-MM-DD"), oldest first: the stand-in
+    for Yahoo's (the same closes, compared over 288 sessions on 2026-12-26). A day without a date or a
+    close is left out alone; its other fields are null when unreadable. Empty on failure."""
+    code = WORLD_INDEX_CODES.get(ticker)
+    if code is None:
+        return pl.DataFrame()
+    try:
+        r = _NAVER_SESSION.get(
+            f"https://api.stock.naver.com/chart/foreign/index/{code}/day",
+            params={"startDateTime": f"{start.replace('-', '')}0000", "endDateTime": f"{now_kst():%Y%m%d}2359"}, timeout=8)
+        r.raise_for_status()
+        bars = list(r.json())
+    except PAYLOAD_ERRORS as e:
+        logger.warning("Naver daily bars of %s failed: %s", ticker, e)
+        return pl.DataFrame()
+    by_day: dict = {}
+    for bar in bars:
+        try:
+            day = datetime.strptime(bar["localDate"], "%Y%m%d").date()
+            close = _naver_price(bar["closePrice"])
+        except PAYLOAD_ERRORS:
+            continue
+        if close is not None:
+            by_day[day] = (day, *(_naver_price(bar.get(k)) for k in ("openPrice", "highPrice", "lowPrice")), close,
+                           _naver_volume(bar.get("accumulatedTradingVolume")))
+    if len(by_day) < len(bars):
+        logger.warning("Naver daily bars of %s: %d of %d unreadable, left out", ticker, len(bars) - len(by_day), len(bars))
+    if not by_day:
+        return pl.DataFrame()
+    return pl.DataFrame([by_day[d] for d in sorted(by_day)], schema=_DAILY_BAR_SCHEMA, orient="row")
+
+
+def _naver_volume(value) -> float | None:
+    """A volume as a float, 0 included; None when it is unreadable."""
+    try:
+        volume = float(value)
+    except (TypeError, ValueError):
+        return None
+    return volume if math.isfinite(volume) and volume >= 0 else None
+
+
 def _naver_price(value) -> float | None:
     """A Naver price string ("186,900") as a float; None when it is unreadable,
     not finite or not positive."""

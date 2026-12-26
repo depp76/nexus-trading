@@ -79,6 +79,9 @@ class UniverseState:
         self._failures = 0                            # full loads in a row that missed a part
         self._failed_parts: list = []
         self._missing_indices: list = []              # INDEX_TICKERS labels with no row after the last load
+        # Called, in the load's thread, when a full load has put its index rows in before its
+        # markets are done: app.py tells the browsers (docs/ui.md 8.243).
+        self.on_indices = lambda: None
         self._stop = threading.Event()                # set at the server's shutdown: ends the wait for DNS
         # Looked up at the call, so a test's patch of services.network.dns_ready applies.
         self._network_ok = network_ok or (lambda: net.dns_ready())
@@ -256,9 +259,14 @@ class UniverseState:
         # second reading mixed the two (code review/gemini.md 2026-12-18 P1).
         with self._state_lock:
             markets = self.markets
+        def on_part(part: str, got: list) -> None:
+            brought[part] = got
+            if part == "Indices" and got:
+                self._put_indices(got)
+
         try:
             rows, failed = svc.load_universe(markets, include_indices=True, on_progress=self._on_progress,
-                                             on_part=brought.__setitem__)
+                                             on_part=on_part)
         finally:
             with self._state_lock:
                 self._progress = {}
@@ -287,6 +295,15 @@ class UniverseState:
             saved = self.rows
         svc.save_universe_list(saved)     # outside the state lock: a file write
         return True
+
+    def _put_indices(self, got: list) -> None:
+        """A full load's index rows, shown as soon as they are in: the markets take most of a
+        minute more (code review/codex.md 2026-12-26 P1). The stock rows stay as they are and
+        `loaded` waits for the whole load, as its failed parts and the retry do."""
+        with self._state_lock:
+            self.rows = self._valued(_with_indices(self.rows, got))
+            self._changed()
+        self.on_indices()
 
     def _added_now(self, rows: list) -> dict:
         """{ticker: row} of the added tickers: the copy in `rows`, else the last one kept."""
@@ -361,7 +378,7 @@ class UniverseState:
         got = svc.load_indices(asked)
         with self._state_lock:
             # The index rows only: a market's rows are not this step's to move.
-            rows = _merge_rows(self.rows, got, list(self.markets), self.markets) if got else self.rows
+            rows = _with_indices(self.rows, got) if got else self.rows
             missing = svc.missing_indices(rows)
         network_down = bool(missing) and not (up_before and self._network_ok())
         with self._state_lock:
@@ -513,6 +530,14 @@ class UniverseState:
     def _changed(self) -> None:
         self.version += 1
         self.updated_at = self._clock()
+
+
+def _with_indices(rows: list, got: list) -> list:
+    """`rows` with the index rows `got` in place of theirs, the indices first in their order;
+    every stock row stays, one the user added in a market that is off too."""
+    have = {r.get("ticker") for r in got}
+    indices = [*got, *(r for r in rows if r.get("is_index") and r.get("ticker") not in have)]
+    return sorted(indices, key=lambda r: r.get("index_order", 99)) + [r for r in rows if not r.get("is_index")]
 
 
 def _merge_rows(old: list, new: list, failed: list, markets) -> list:
