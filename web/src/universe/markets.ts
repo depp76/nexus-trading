@@ -9,9 +9,9 @@ export const MARKETS: readonly (readonly [string, string])[] = [
   ["KOSPI", "KOSPI"], ["KOSDAQ", "KOSDAQ"], ["US", "미국"],
 ];
 
-/** The parts of the US market the toolbar's menu shows: key ("" for all) -> label (docs/ui.md 8.242). */
+/** The parts of the US market, chosen on the right half of its toggle: key ("" for all) -> label (docs/ui.md 8.242). */
 export const US_INDICES: readonly (readonly [string, string])[] = [
-  ["", "미국 전체"], ["S&P500", "S&P 500"], ["NASDAQ 100", "NASDAQ 100"],
+  ["", "전체"], ["S&P500", "S&P 500"], ["NASDAQ 100", "NASDAQ 100"],
 ];
 
 /** A market key as the page writes it. */

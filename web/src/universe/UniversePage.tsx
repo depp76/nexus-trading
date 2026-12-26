@@ -298,19 +298,27 @@ export default function UniversePage(props: {
         <input className="search" placeholder="종목명 또는 코드 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
         <span className="toolbar-sep" />
         <span className="market-toggles">
-          {MARKETS.map(([key, label]) => (
-            <button key={key} className={markets.includes(key) ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={markets.includes(key)}
+          {MARKETS.map(([key, label]) => {
+            const toggle = <button key={key} className={markets.includes(key) ? "toolbar-btn on" : "toolbar-btn"} aria-pressed={markets.includes(key)}
                     title={`${label}: 켜면 종목을 받아 표시합니다 (최소 한 시장 선택)`} onClick={() => props.onToggleMarket(key)}>
               {label}
-            </button>
-          ))}
+            </button>;
+            if (key !== "US") return toggle;
+            // One control of two halves (docs/ui.md 8.242): the toggle, and which index of the market is shown. The
+            // right half keeps its place while the market is off, so nothing beside it moves.
+            const usOn = markets.includes("US");
+            return (
+              <span key={key} className="split-btn">
+                {toggle}
+                <MenuButton label={menuLabel(US_INDICES.find(([k]) => k === usIndex)?.[1] ?? "")} on={usOn && !!usIndex}
+                            disabled={!usOn} ariaLabel="표시할 미국 지수"
+                            title={usOn ? "미국 종목을 지수별로 봅니다 (직접 추가한 종목은 늘 표시)" : "미국을 켜면 지수를 고를 수 있습니다"}
+                            groups={[{ items: US_INDICES.map(([k, name]) => ({ key: k, label: name, checked: k === usIndex })) }]}
+                            onPick={(k) => { if (k !== usIndex) void chooseUsIndex(k); }} />
+              </span>
+            );
+          })}
         </span>
-        {markets.includes("US") && (
-          <MenuButton label={menuLabel(US_INDICES.find(([k]) => k === usIndex)?.[1] ?? "")} on={!!usIndex} ariaLabel="표시할 미국 지수"
-                      title="미국 종목을 지수별로 봅니다 (직접 추가한 종목은 늘 표시)"
-                      groups={[{ items: US_INDICES.map(([key, label]) => ({ key, label, checked: key === usIndex })) }]}
-                      onPick={(k) => { if (k !== usIndex) void chooseUsIndex(k); }} />
-        )}
         <span className="toolbar-sep" />
         <MenuButton label={menuLabel(`종목: ${STATUS_FILTERS[statusIdx][2] ?? STATUS_FILTERS[statusIdx][1]}`)} on={!!status} ariaLabel="표시할 종목"
                     title="주간 강세: 최근 4주 중 2주 이상 상승 상위 30, 하락 하위 30 없음, MA60 위 (ETF 제외)"

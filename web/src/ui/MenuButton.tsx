@@ -4,12 +4,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flatItems, nextIndex, startIndex, type MenuGroup } from "./menu";
 
-export default function MenuButton({ label, title, groups, onPick, on = false, ariaLabel, compact = false }: {
+export default function MenuButton({ label, title, groups, onPick, on = false, ariaLabel, compact = false, disabled = false }: {
   label: string; title?: string; groups: MenuGroup[]; onPick: (key: string) => void;
   /** Drawn as pressed: a choice other than the default is in effect. */
   on?: boolean; ariaLabel?: string;
   /** Its label's own width instead of the shared toolbar width: a menu inside a line of segments (docs/ui.md 8.199). */
   compact?: boolean;
+  /** Keeps its place and its label, but does not open. */
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(0);
@@ -44,12 +46,12 @@ export default function MenuButton({ label, title, groups, onPick, on = false, a
   let n = -1;
   return (
     <span className="menu-anchor" ref={box}>
-      <button ref={button} className={`${compact ? "menu-btn compact" : "toolbar-btn menu-btn"}${on ? " on" : ""}`} title={title}
+      <button ref={button} className={`${compact ? "menu-btn compact" : "toolbar-btn menu-btn"}${on ? " on" : ""}`} title={title} disabled={disabled}
               aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel}
               onClick={() => (open ? close(false) : show())} onKeyDown={onButtonKey}>
         {label}
       </button>
-      {open && (
+      {open && !disabled && (
         <div className="row-menu toolbar-menu" role="menu" aria-label={ariaLabel ?? label} onKeyDown={onMenuKey}>
           {groups.map((g, gi) => (
             <div key={g.label ?? gi} role="group" aria-label={g.label}>

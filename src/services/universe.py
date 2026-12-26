@@ -109,10 +109,10 @@ def validate_ticker(market: str, ticker: str) -> tuple[bool, str, str]:
 # ---------------------------------------------------------------------------
 # The Trading Universe's markets and how many names each brings, in display
 # order (docs/ui.md 2.1). Only the markets switched on in the toolbar are
-# fetched; US is off by default. It is the constituents of the S&P 500 and the
+# fetched; all are on by default. US is the constituents of the S&P 500 and the
 # Nasdaq-100 (docs/ui.md 8.242), so its number is only a ceiling above the list's length.
 UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "US": 620}
-DEFAULT_UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ")
+DEFAULT_UNIVERSE_MARKETS = tuple(UNIVERSE_MARKET_SIZES)     # all on (user decision 2026-12-26)
 
 
 def _merge_market_rows(all_data: list, market_results: dict, markets) -> list:
@@ -223,7 +223,7 @@ def rows_for_markets(rows: list, markets) -> list:
 def add_market_rows(rows: list, new: list, markets) -> list:
     """`rows` plus the rows of markets switched on after a load. A name already there keeps
     its row, but for an added US one, which the US market's own row replaces (is_added_us).
-    The index rows first, the markets in display order."""
+    In sort_rows' order, as a full load's: the US chunks arrive in no order."""
     out = list(rows)
     at = {x.get("ticker"): i for i, x in enumerate(out)}
     on = set(markets)
@@ -235,9 +235,7 @@ def add_market_rows(rows: list, new: list, markets) -> list:
         elif x.get("market") in on:
             at[x.get("ticker")] = len(out)
             out.append(x)
-    order = {name: i for i, name in enumerate(UNIVERSE_MARKET_SIZES)}
-    # A stable sort: each market's rows keep their order (by market cap from the load).
-    return sorted(out, key=lambda r: -1 if r.get("is_index") else order.get(r.get("market"), len(order)))
+    return sort_rows(out)
 
 
 def missing_markets(rows: list, markets) -> list:
