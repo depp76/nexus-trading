@@ -229,8 +229,8 @@ class TestIndexMembersAtOnce(unittest.TestCase):
                 raise RuntimeError("bug")
             return [{"ticker": "AAPL"}]
         with patch("services.universe.fetch_index_members", side_effect=members):
-            got = universe.index_members(["US", "KOSDAQ"])
-        self.assertEqual(got, {"US": [{"ticker": "AAPL"}], "KOSDAQ": []})
+            got = universe.index_members(["KOSPI", "KOSDAQ"])
+        self.assertEqual(got, {"KOSPI": [{"ticker": "AAPL"}], "KOSDAQ": []})
 
 
 class TestLoadUniverse(unittest.TestCase):

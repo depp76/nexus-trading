@@ -159,6 +159,21 @@ def fetch_world_index_history(ticker: str, start: str) -> pl.DataFrame:
     return pl.DataFrame([by_day[d] for d in sorted(by_day)], schema=_DAILY_BAR_SCHEMA, orient="row")
 
 
+def fetch_dow_symbols() -> list:
+    """The Dow Jones Industrial Average's 30 constituents; [] on failure or for another number of them."""
+    try:
+        r = _NAVER_SESSION.get("https://api.stock.naver.com/index/.DJI/enrollStocks",
+                               params={"page": 1, "pageSize": 40}, timeout=8)
+        r.raise_for_status()
+        symbols = sorted({str(x["symbolCode"]).strip().upper() for x in r.json()["stocks"]})
+        if len(symbols) != 30:
+            raise ValueError(f"{len(symbols)} constituents")
+    except PAYLOAD_ERRORS as e:
+        logger.warning("Dow Jones constituents failed: %s", e)
+        return []
+    return symbols
+
+
 def _naver_volume(value) -> float | None:
     """A volume as a float, 0 included; None when it is unreadable."""
     try:

@@ -92,9 +92,17 @@ export type Row = Record<string, unknown> & {
   forward_per?: number | null;
   trailing_pbr?: number | null;
   forward_pbr?: number | null;
+  /** What an index row's PER / PBR stand on (services/index_valuation.py, docs/ui.md 8.245). */
+  per_basis?: RatioBasis | null;
+  pbr_basis?: RatioBasis | null;
   beta?: number | null;
   changes?: Changes;
 };
+
+/** Korea: summed from `n` / `fn` Universe stocks. The US ("yahoo"): an ETF's holdings, and `fn` constituents. */
+export interface RatioBasis {
+  source?: string; etf?: string | null; etf_day?: string | null; f_day?: string | null; n?: number; fn?: number;
+}
 
 /** The server's start and retries (server/state.py retry_status). */
 export interface RetryStatus {

@@ -337,8 +337,8 @@ class TestIndexValuationOnTheServer(unittest.TestCase):
             self.assertTrue(state.full_load())
         ks = state.rows[0]
         self.assertEqual((ks["trailing_per"], ks["forward_per"], ks["trailing_pbr"]), (10.0, 5.0, 2.0))
-        self.assertEqual(ks, self._desktop(loaded, {"US": [], "KOSDAQ": []}))
-        self.assertIsNone(state.rows[1]["trailing_per"])            # S&P 500: off and no members yet
+        self.assertEqual(ks, self._desktop(loaded, {"KOSDAQ": []}))
+        self.assertIsNone(state.rows[1].get("trailing_per"))        # S&P 500: not asked yet
         held = state.rows
 
         def refresh(rows, on_status=None):
@@ -354,22 +354,29 @@ class TestIndexValuationOnTheServer(unittest.TestCase):
         from services.index_valuation import MIN_MEMBERS
         clock = _Clock(dt.datetime(2026, 12, 17, 9, 0))
         state = UniverseState(("KOSPI",), clock=clock)
-        loaded = [{"ticker": "^GSPC", "is_index": True, "price": 6000.0}] + _valued_stocks("KOSPI", 3)
+        loaded = [{"ticker": "^KQ11", "is_index": True, "price": 700.0}, {"ticker": "^GSPC", "is_index": True, "price": 6000.0},
+                  *_valued_stocks("KOSPI", 3)]
         with patch("services.universe.load_universe", return_value=(loaded, [])):
             state.full_load()
-        members = [{**r, "indices": ["S&P500"]} for r in _valued_stocks("US", MIN_MEMBERS)]
-        answers = {"US": members, "KOSDAQ": []}
+        us = {"^GSPC": {"trailing_per": 22.2, "trailing_pbr": 4.89, "etf": "SPY"}}
+        answers = {"US": (us, False), "KOSDAQ": _valued_stocks("KOSDAQ", MIN_MEMBERS)}
         with patch("services.universe.index_members", side_effect=lambda due: {m: answers[m] for m in due}) as ask:
             self.assertTrue(state.refresh_index_members())
             self.assertEqual(sorted(ask.call_args[0][0]), ["KOSDAQ", "US"])
             self.assertEqual((state.rows[0]["trailing_per"], state.version), (10.0, 2))
-            self.assertEqual(state.rows[0], self._desktop(loaded, answers))
+            self.assertEqual(state.rows[0], self._desktop(loaded, {"US": us, "KOSDAQ": answers["KOSDAQ"]}))
+            self.assertEqual((state.rows[1]["trailing_per"], state.rows[1]["forward_per"]), (22.2, None))
             self.assertFalse(state.refresh_index_members())          # nothing due yet
             self.assertEqual(ask.call_count, 1)
-            clock.add(seconds=UniverseState.INDEX_MEMBERS_RETRY_S)   # the failed one is due, the US market is not
-            self.assertFalse(state.refresh_index_members())
-            self.assertEqual(sorted(ask.call_args[0][0]), ["KOSDAQ"])
+            clock.add(seconds=UniverseState.INDEX_MEMBERS_RETRY_S)   # the US ratios missed a part: due; KOSDAQ is not
+            answers["US"] = ({"^GSPC": {**us["^GSPC"], "forward_per": 17.0, "fn": 500}}, True)
+            self.assertTrue(state.refresh_index_members())
+            self.assertEqual(ask.call_args[0][0], ["US"])
+            self.assertEqual(state.rows[1]["forward_per"], 17.0)
             clock.add(seconds=UniverseState.INDEX_MEMBERS_S)
+            state.refresh_index_members()
+            self.assertEqual(ask.call_args[0][0], ["KOSDAQ"])        # the whole US answer holds for hours
+            clock.add(seconds=UniverseState.US_VALUATION_S)
             state.refresh_index_members()
             self.assertIn("US", ask.call_args[0][0])
         with patch("services.universe.refresh_quotes", return_value=""):

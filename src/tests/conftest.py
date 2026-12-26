@@ -160,6 +160,7 @@ def _isolated_runtime_files(tmp_path, monkeypatch):
     # Same for the Universe cache (2026-11-18: a Universe test's table render saved its one
     # fixture row over the real universe_cache.json).
     monkeypatch.setattr(paths, "UNIVERSE_CACHE_FILE", str(tmp_path / "universe_cache.json"))
+    monkeypatch.setattr(paths, "US_INDEX_VALUATION_FILE", str(tmp_path / "us_index_valuation.json"))
     # DART (2026-11-26): no test reaches the real dart.db or OpenDART. No key -> run_sync
     # records "no_key" in the temporary DB and calls nothing.
     import data.dart.sync as dart_sync

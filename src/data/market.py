@@ -416,12 +416,12 @@ def fetch_market_data(market, top_n, progress_callback=None):
 
 def fetch_index_members(market: str, top_n: int) -> list:
     """The stock rows of a Universe market with only what its index's PER / PBR is
-    summed from (price, cap, EPS, BPS; ui.index_valuation), for a market switched
-    off in the table (docs/ui.md 8.131). No daily bars, so seconds instead of a
+    summed from (price, cap, EPS, BPS; services.index_valuation): a KR market switched
+    off in the table (docs/ui.md 8.131), or the US indices' constituents (8.245). No daily bars, so seconds instead of a
     full build. [] on failure."""
     try:
         if market not in ("KOSPI", "KOSDAQ"):
-            return fetch_us_index_members(market, top_n)
+            return fetch_us_index_members(top_n)
         listing = _kr_listing(market, top_n)
         codes = [r['Code'] for r in listing]
         # The three at once, as fetch_kr_market_data asks them (code review/gemini.md

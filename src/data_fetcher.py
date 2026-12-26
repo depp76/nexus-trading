@@ -16,6 +16,8 @@ unused `_to_polars` went on 2026-12-18: tests read them on `data.cache` / `data.
 """
 
 from data.cache import (
+    load_json_cache,
+    save_json_cache,
     now_kst,
     open_file_count,
     prune_dropped_connections,
@@ -34,6 +36,7 @@ from data.collectors.naver import _fetch_naver_info, fetch_naver_finance, get_kr
 from data.quotes import get_kr_index_prices, get_kr_prices, get_kr_quotes, provider_status
 
 from data.collectors.yahoo import (
+    fetch_etf_ratios,
     yf_quote_batch,
     fetch_us_quotes,
     fetch_us_realtime_prices,

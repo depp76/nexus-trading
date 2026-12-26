@@ -166,6 +166,9 @@ def pbr_tip(rows: list[dict], ticker: str) -> str:
 
     def fmt(v):
         return f"{v:.2f}" if _finite(v) else "-"
+    if basis.get("source") == "yahoo":                  # a US index (docs/ui.md 8.245)
+        return tr(f"tPBR {fmt(t)} ({basis.get('etf')} ETF 보유 종목 기준, Yahoo)",
+                  f"tPBR {fmt(t)} (the stocks {basis.get('etf')} holds, Yahoo)")
     return tr(f"tPBR {fmt(t)} · fPBR {fmt(f)} (Universe 종목 {basis.get('n') or 0}개 · {basis.get('fn') or 0}개 기준)",
               f"tPBR {fmt(t)} · fPBR {fmt(f)} (Universe members {basis.get('n') or 0} · {basis.get('fn') or 0})")
 

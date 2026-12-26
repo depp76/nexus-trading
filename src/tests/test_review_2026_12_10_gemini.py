@@ -156,14 +156,17 @@ class TestIndexPer(unittest.TestCase):
         self.assertEqual((index["trailing_per"], index["forward_per"]), (11.0, 5.5))
 
     def test_us_rows_use_the_dollar_price_and_one_class_per_company(self):
+        """The US sum is fPER's alone since 2026-12-26 (docs/ui.md 8.245)."""
+        from services.index_valuation import us_valuation
+
         def us(name, cap, price, eps):
-            return self._stock("S&P500", cap * 1300, price * 1300, eps, name=name, currency="$", usd_price=price,
-                               ) | {"cap_price": price}
+            return self._stock("US", cap * 1300, price * 1300, feps=eps, name=name, currency="$", usd_price=price,
+                               indices=["S&P500"]) | {"cap_price": price}
         stocks = [us(f"Co {i}", 1000.0, 100.0, 5.0) for i in range(50)]
         both = [us("Alphabet", 9000.0, 300.0, 10.0), us("Alphabet", 8900.0, 299.0, 10.0)]
-        index = self._index(stocks + both, "^GSPC")
-        self.assertEqual(index["trailing_per"], round((50 * 1000 + 9000) / (50 * 50 + 300), 1))
-        self.assertEqual(index["per_basis"]["n"], 51)
+        got = us_valuation({}, stocks + both, "2026-12-26")["^GSPC"]
+        self.assertEqual(got["forward_per"], round((50 * 1000 + 9000) / (50 * 50 + 300), 1))
+        self.assertEqual(got["fn"], 51)
 
     def test_no_profit_or_too_few_rows_is_empty(self):
         self.assertIsNone(self._index([self._stock(eps=-1.0) for _ in range(60)])["trailing_per"])

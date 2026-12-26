@@ -207,9 +207,8 @@ class TestIndexMembersGuard(unittest.TestCase):
         got = {s: {"regularMarketPrice": 10.0, "marketCap": 100.0} for s, _n in names[:453]}
         with patch.object(yahoo, "_us_listing_symbols", return_value=names), \
                 patch.object(yahoo, "yf_quote_batch", return_value=got), \
-                patch.object(yahoo, "quote_current_year_eps", return_value={}), \
-                patch.object(yahoo, "fetch_naver_us_bps_batch", return_value={}):
-            self.assertEqual(market.fetch_index_members("S&P500", 510), [])
+                patch.object(yahoo, "fetch_dow_symbols", return_value=[]):
+            self.assertEqual(market.fetch_index_members("US", 620), [])
 
 
 # ---------------------------------------------------------------------------

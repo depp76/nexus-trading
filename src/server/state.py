@@ -58,6 +58,7 @@ class UniverseState:
     RETRY_MAX_S = 300               # doubling each time up to this
     RETRY_BUSY_S = 5                # a retry that met a load under way looks again this much later
     INDEX_MEMBERS_S = 3600          # a switched-off market's members are fetched again after an hour,
+    US_VALUATION_S = 6 * 3600       # the US indices' ratios (docs/ui.md 8.245), whatever markets are on
     INDEX_MEMBERS_RETRY_S = 600     # or after ten minutes when that failed
 
     def __init__(self, markets=None, clock=_dt.datetime.now, network_ok=None):
@@ -88,7 +89,7 @@ class UniverseState:
         self._network_down = False                    # the network was down at the last failed load
         self.network_wait_since: _dt.datetime | None = None   # set while the start waits for DNS (app.py)
         self._members_lock = threading.Lock()         # one members fetch at a time
-        self._index_members: dict = {}
+        self._index_members: dict = {"US": svc.load_us_valuation()}     # KR: rows; "US": the ratios themselves
         self._index_members_due: dict = {}
         # The user's 종목 추가 rows ({ticker: row}, custom_settings.json `added`): a full load
         # fetches the ones its markets did not bring, a market switched off keeps them
@@ -480,21 +481,27 @@ class UniverseState:
             self._lock.release()
 
     def refresh_index_members(self) -> bool:
-        """Fetch the members of the index markets that are switched off and due, and sum
-        the index rows again; True when a row changed. Skipped while one is running."""
+        """Fetch the members of the KR index markets that are switched off and due and, when due,
+        the US indices' ratios, and value the index rows again; True when a row changed.
+        Skipped while one is running."""
         if not self._members_lock.acquire(blocking=False):
             return False
         try:
             now = self._clock()
             with self._state_lock:      # set_markets and the network check change these (gemini.md 2026-12-18 P1)
                 due = [m for m in MEMBER_MARKETS
-                       if m not in self.markets and now >= self._index_members_due.get(m, now)]
+                       if (m == "US" or m not in self.markets) and now >= self._index_members_due.get(m, now)]
                 for m in due:
                     self._index_members_due[m] = now + _dt.timedelta(seconds=self.INDEX_MEMBERS_RETRY_S)
             if not due:
                 return False
             fetched = svc.index_members(due)
+            us, complete = fetched.pop("US", None) or ({}, False)
             with self._state_lock:
+                if us:
+                    self._index_members["US"] = us
+                    if complete:                # else what is missing is asked again in ten minutes
+                        self._index_members_due["US"] = self._clock() + _dt.timedelta(seconds=self.US_VALUATION_S)
                 for m, rows in fetched.items():
                     if rows:                    # a failed market keeps its last members
                         self._index_members[m] = rows
@@ -515,8 +522,10 @@ class UniverseState:
         """`rows` with the index rows' PER / PBR summed (UniverseTab._value_indices).
         The index rows are copies: a reader may still hold the ones in `rows`."""
         rows = [dict(r) if r.get("is_index") else r for r in rows]
-        members = {}
+        members = {"US": self._index_members["US"]}
         for m in MEMBER_MARKETS:
+            if m == "US":
+                continue
             if m not in self.markets:
                 members[m] = self._index_members.get(m, [])
             elif self._index_members.get(m) and not has_members(rows, m):
