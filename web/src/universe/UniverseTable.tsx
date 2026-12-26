@@ -2,7 +2,7 @@
 // ui/universe_columns.py COLUMNS): the same columns, numbers and heat colors. Since 2026-12-20 (docs/ui.md 8.208)
 // the groups are named in a band over the headers, with a 2 px line of their nature (size and valuation / price
 // indicators / quote and returns), and a group's edge is the table's only vertical line; a one-column group
-// (종목 / 코드, 추세) is one header over both rows.
+// (종목 / 코드) is one header over both rows.
 import { useEffect, useMemo, useRef } from "react";
 import { AgGridReact } from "ag-grid-react";
 import {
@@ -25,7 +25,7 @@ import { IDENTITY_MIN, identityWidth, othersWidth } from "./identityWidth";
 import { NameTipBox, type NameTipHandle } from "./NameTip";
 import type { StrongMap } from "./strength";
 import {
-  capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue, ratioTip,
+  capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue, ratioTip, unitOf,
 } from "./format";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -77,7 +77,7 @@ function changeCol(field: string, header: string, scale: number, width = 58): Co
     minWidth: width,
     valueGetter: (p: ValueGetterParams<Row>) => num(p.data?.changes?.[field]),
     valueFormatter: (p: ValueFormatterParams<Row, number | null>) =>
-      p.value === null || p.value === undefined ? "-" : changeText(p.value, modeOf(p.data!)),
+      p.value === null || p.value === undefined ? "-" : changeText(p.value, modeOf(p.data!), unitOf(p.data!)),
     cellStyle: (p: CellClassParams<Row, number | null>) => {
       const v = p.value;
       if (v === null || v === undefined) return { ...NUM, ...EMPTY };
@@ -88,10 +88,11 @@ function changeCol(field: string, header: string, scale: number, width = 58): Co
 }
 
 /** MA20 / MA60 Div: price / MA x 100, heat around 100. */
-function divCol(field: string, header: string): ColDef<Row> {
+function divCol(field: string, header: string, days: number): ColDef<Row> {
   return {
     colId: field,
     headerName: header,
+    headerTooltip: `가격 ÷ ${days}일 이동평균. 100%는 이평선과 같은 값, 105%는 5% 위`,
     width: 64,          // 76 with "MA20 Div" in the header; "Div" is the band's now (8.208)
     minWidth: 64,
     valueGetter: (p) => {
@@ -155,6 +156,61 @@ export function columnDefs(atrPeriod: number): (ColDef<Row> | ColGroupDef<Row>)[
       getQuickFilterText: (p) => identitySearchText(p.data),
       cellRenderer: IdentityCell,
     },
+    // The order (docs/ui.md 8.246): what it costs and how it moved, where the price stands, how it swings, then the
+    // company's size and valuation.
+    group("시세", "nature-quote", [{
+      colId: "price",
+      headerName: "가격",
+      width: 80,
+      valueGetter: (p) => priceValue(p.data!),
+      valueFormatter: (p) => priceText(p.data!),
+      cellStyle: NUM,
+    },
+    changeCol("1d", "등락", 5)]),
+    // Not "수익률 %": yields move in bp, the exchange rate, VIX and WTI in their own units.
+    group("기간별 등락", "nature-quote", [
+      changeCol("1w", "1주", 10),
+      changeCol("2w", "2주", 10),
+      changeCol("1m", "1개월", 10),
+      changeCol("3m", "3개월", 10),
+      changeCol("6m", "6개월", 10),
+      {
+        colId: "trend",
+        headerName: "추세",
+        headerTooltip: "6개월 · 3개월 · 1개월 · 2주 · 1주 전과 지금의 가격을 이은 선",
+        minWidth: 80,
+        flex: 1,
+        valueGetter: (p) => num(p.data?.changes?.["6m"]) ?? -Infinity,
+        cellRenderer: TrendCell,
+      },
+    ]),
+    group("가격 위치", "nature-tech", [{
+      colId: "range52w",
+      headerName: "52주 범위",
+      headerTooltip: "최근 52주 종가의 최저(0%)와 최고(100%) 사이에서 지금 가격의 위치",
+      minWidth: 112,
+      flex: 1.4,
+      valueGetter: (p) => rangeBar(p.data!),
+      cellRenderer: BarCell,
+      comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
+    },
+    divCol("ma20_div", "MA20", 20), divCol("ma60_div", "MA60", 60)]),
+    group("민감도 · 변동성", "nature-tech", [
+      { ...ratioCol("beta", "Beta", (v) => v.toFixed(2)),
+        headerTooltip: "시장 지수가 1% 움직일 때 평균 몇 % 움직였는지 (최근 252거래일). 한국 종목은 자기 시장 지수, 미국은 S&P500 대비" },
+      {
+        colId: "atr",
+        headerName: `ATR% 순위(${atrPeriod})`,
+        headerTooltip: `가운데 숫자와 막대: 지금 ATR%가 최근 1년 중 몇 % 순위인지 (100% = 1년 중 가장 큼). 정렬과 필터도 이 순위 기준\n`
+          + `양끝 숫자: 1년 중 가장 낮은 ATR%와 가장 높은 ATR%\nATR%(${atrPeriod}) = ${atrPeriod}일 평균 진폭 ÷ 종가 (Wilder 평활)\n`
+          + "더블클릭: 1년 추이 (다른 칸의 더블클릭은 이평 차트)",
+        minWidth: 92,
+        flex: 1.1,
+        valueGetter: (p) => atrBar(p.data!, atrPeriod),
+        cellRenderer: BarCell,
+        comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
+      },
+    ]),
     group("규모 · 밸류에이션", "nature-fund", [{
       colId: "cap",
       headerName: "시총",
@@ -166,56 +222,7 @@ export function columnDefs(atrPeriod: number): (ColDef<Row> | ColGroupDef<Row>)[
     ratioCol("trailing_per", "tPER", (v) => v.toFixed(1), perColor),
     ratioCol("forward_per", "fPER", (v) => v.toFixed(1)),
     ratioCol("trailing_pbr", "tPBR", pbrText, pbrColor),
-    ratioCol("forward_pbr", "fPBR", pbrText),
-    ratioCol("beta", "Beta", (v) => v.toFixed(2))]),
-    group("변동성 · 위치", "nature-tech", [{
-      colId: "atr",
-      headerName: `ATR%(${atrPeriod})`,
-      headerTooltip: `ATR%(${atrPeriod}): ${atrPeriod}일 평균 진폭 ÷ 종가 (Wilder 평활), 막대는 1년 범위 안의 위치\n`
-        + "더블클릭: 1년 추이 (다른 칸의 더블클릭은 이평 차트)",
-      minWidth: 92,
-      flex: 1.1,
-      valueGetter: (p) => atrBar(p.data!, atrPeriod),
-      cellRenderer: BarCell,
-      comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
-    },
-    {
-      colId: "range52w",
-      headerName: "52주 범위",
-      minWidth: 112,
-      flex: 1.4,
-      valueGetter: (p) => rangeBar(p.data!),
-      cellRenderer: BarCell,
-      comparator: (a, b) => (a?.pos ?? -1) - (b?.pos ?? -1),
-    }]),
-    // "Div" moved to the band: the column says which average (8.208).
-    group("이격도 %", "nature-tech", [divCol("ma20_div", "MA20"), divCol("ma60_div", "MA60")]),
-    group("시세", "nature-quote", [{
-      colId: "price",
-      headerName: "가격",
-      width: 80,
-      valueGetter: (p) => priceValue(p.data!),
-      valueFormatter: (p) => priceText(p.data!),
-      cellStyle: NUM,
-    },
-    changeCol("1d", "등락", 5)]),
-    group("기간 수익률 %", "nature-quote", [
-      changeCol("1w", "1주", 10),
-      changeCol("2w", "2주", 10),
-      changeCol("1m", "1개월", 10),
-      changeCol("3m", "3개월", 10),
-      changeCol("6m", "6개월", 10),
-    ]),
-    {
-      colId: "trend",
-      headerName: "추세",
-      cellClass: "group-start",
-      headerClass: ["group-start", "nature-tech"],
-      minWidth: 80,
-      flex: 1,
-      valueGetter: (p) => num(p.data?.changes?.["6m"]) ?? -Infinity,
-      cellRenderer: TrendCell,
-    },
+    ratioCol("forward_pbr", "fPBR", pbrText)]),
   ];
 }
 

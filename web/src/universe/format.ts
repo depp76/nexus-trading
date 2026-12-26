@@ -30,12 +30,23 @@ export function priceText(row: Row): string {
   return Math.trunc(v).toLocaleString("en-US");
 }
 
-/** _fmt_change */
-export function changeText(v: number, mode: Mode): string {
+export type Unit = "원" | "$" | "p";
+
+/** What an "abs" row's change is in: the exchange rate's won, WTI's dollars, VIX / VKOSPI's points (docs/ui.md 8.246). */
+export function unitOf(row: Row): Unit {
+  return row.ticker === "KRW=X" ? "원" : row.ticker === "CL=F" ? "$" : "p";
+}
+
+/** _fmt_change; an "abs" change names its unit, or +10.00 reads as 10%. Fewer decimals on the long ones: they fit the column. */
+export function changeText(v: number, mode: Mode, unit: Unit = "p"): string {
   const sign = v > 0 ? "+" : v < 0 ? "-" : "+";
   const a = Math.abs(v);
   if (mode === "bp") return `${sign}${a.toFixed(0)}bp`;
-  if (mode === "abs") return `${sign}${a.toFixed(2)}`;
+  if (mode === "abs") {
+    if (unit === "$") return `${sign}$${a.toFixed(2)}`;
+    if (unit === "원") return `${sign}${a.toFixed(a < 99.95 ? 1 : 0)}원`;
+    return `${sign}${a.toFixed(a < 9.995 ? 2 : 1)}p`;
+  }
   return `${sign}${a.toFixed(1)}%`;
 }
 
