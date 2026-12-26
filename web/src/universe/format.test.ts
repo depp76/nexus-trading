@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "../api";
-import { capText, identitySearchText, usdMarketCap, ratioTip } from "./format";
+import { capText, identitySearchText, usdMarketCap, ratioTip, changeText, unitOf } from "./format";
 
 describe("identitySearchText", () => {
   it("has the name and the code", () => {
@@ -41,5 +41,17 @@ describe("ratioTip", () => {
     expect(ratioTip(kr, "trailing_per")).toBe("Universe 종목 317개 합산, 적자 기업 포함 (네이버)");
     expect(ratioTip(kr, "forward_per")).toBeUndefined();
     expect(ratioTip({ ticker: "005930", trailing_per: 5.8 }, "trailing_per")).toBeUndefined();
+  });
+});
+
+describe("an abs change names its unit (docs/ui.md 8.246)", () => {
+  const text = (ticker: string, v: number, mode: "pct" | "bp" | "abs" = "abs") => changeText(v, mode, unitOf({ ticker }));
+  it("won, dollars and points", () => {
+    expect([text("KRW=X", 10), text("KRW=X", -213.7), text("KRW=X", -99.96)]).toEqual(["+10.0원", "-214원", "-100원"]);
+    expect([text("CL=F", -0.36), text("CL=F", 10.59)]).toEqual(["-$0.36", "+$10.59"]);
+    expect([text("^VIX", -0.86), text("VKOSPI", -53.81), text("^VIX", 9.996)]).toEqual(["-0.86p", "-53.8p", "+10.0p"]);
+  });
+  it("leaves % and bp as they were", () => {
+    expect([text("^GSPC", 0.71, "pct"), text("^TNX", -13, "bp")]).toEqual(["+0.7%", "-13bp"]);
   });
 });

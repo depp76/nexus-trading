@@ -57,7 +57,7 @@ describe("conditions", () => {
   });
   it("describes, parses and formats bounds", () => {
     expect(describeRanges({ tper: [0, 12], range52w: [90, null], reversal: [2, null] }))
-      .toBe("tPER 0–12 · 52주 위치 ≥ 90 · 리버모어 반전 · 전일 저가 이탈까지");
+      .toBe("52주 위치 ≥ 90 · tPER 0–12 · 리버모어 반전 · 전일 저가 이탈까지");
     expect(parseBound(" 1,234 ")).toBe(1234);
     expect(parseBound("")).toBeNull();
     expect(Number.isNaN(parseBound("abc"))).toBe(true);
