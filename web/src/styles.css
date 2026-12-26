@@ -80,7 +80,12 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .account-btn { margin-left: 8px; white-space: nowrap; }
 .market-toggles { display: inline-flex; gap: 2px; }
 /* A tab's page: kept mounted once opened, hidden while another tab is shown (App.tsx TabPage). */
-.tab-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+/* The header line, a row of controls and the table under it stand --page-gap apart on every tab (docs/ui.md 8.248);
+   other blocks keep the 6 px flex gap, which is a part of it. */
+:root { --page-gap: 14px; }
+.tab-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-top: calc(var(--page-gap) - 6px); }
+.tab-page > .toolbar, .page > .subtabs, .page > .history-toolbar, .page > .run-card, .page > .result-line {
+  margin-bottom: calc(var(--page-gap) - 6px); }
 .tab-page[hidden] { display: none; }
 .tab { padding: 6px 18px; border-bottom: 2px solid transparent; color: var(--muted); }
 .tab.on { color: var(--text); border-bottom-color: var(--accent); }
