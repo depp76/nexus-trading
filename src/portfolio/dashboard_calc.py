@@ -45,6 +45,8 @@ PULSE_CARDS = ("breadth", "foreign", "institutional", "futures", "program")
 _PULSE_TICKERS = (("KOSPI", "^KS11"), ("KOSDAQ", "^KQ11"))
 # The unit of a ticker whose row does not say (a row from an older cache).
 _DEFAULT_MODE = {"^TNX": "bp", "KR3YT": "bp", "^VIX": "abs", "VKOSPI": "abs", "CL=F": "abs", "KRW=X": "abs"}
+# The volatility indices: their change is in points, named "p" (docs/ui.md 8.247).
+_POINT_TICKERS = frozenset({"^VIX", "VKOSPI"})
 _DEFAULT_CURRENCY = {"^TNX": "%", "KR3YT": "%", "CL=F": "$"}
 
 
@@ -272,7 +274,8 @@ def format_price(card: dict) -> str:
 
 
 def format_change(card: dict) -> str:
-    """The one-session change in its own unit: +0.83%, +3.2bp, +0.45, +$0.45."""
+    """The one-session change in its own unit: +0.83%, +3.2bp, +$0.45, +0.45p for VIX /
+    VKOSPI; USD/KRW's has none (user decision 2026-12-26, docs/ui.md 8.247)."""
     c = card["change"]
     if c is None:
         return "-"
@@ -280,6 +283,8 @@ def format_change(card: dict) -> str:
         return f"{c:+.1f}bp"
     if card["mode"] == "abs":
         sign = "+" if c >= 0 else "-"
+        if card["ticker"] in _POINT_TICKERS:
+            return f"{c:+.2f}p"
         return f"{sign}${abs(c):,.2f}" if card["currency"] == "$" else f"{c:+.2f}"
     return f"{c:+.2f}%"
 

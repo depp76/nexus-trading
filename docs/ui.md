@@ -4170,3 +4170,9 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - **툴팁 추가**: MA20 · MA60(100% = 이평선과 같은 값), 52주 범위, Beta, 추세.
 - 전략 신호 조건 창의 항목도 같은 순서다(`filters.ts` `RANGE_FIELDS`). 저장된 조건은 그대로 쓴다.
 - code review/codex.md 2026-12-26의 열 이름 · 단위 · 묶음 지적을 반영했다. 테스트: `columns.test.ts`, `format.test.ts`.
+
+### 8.247 Dashboard: VIX · VKOSPI 등락에 포인트 단위 (2026-12-26, 사용자 결정)
+
+- VIX와 VKOSPI의 1거래일 변화를 `-0.86p`처럼 적는다(`dashboard_calc.format_change`). Trading Universe 표와 같은 단위다(8.246).
+- USD/KRW는 사용자 결정으로 Dashboard에서 단위 없이 둔다(`-3.47`). 표에서는 `원`을 적는다.
+- 테스트: `test_dashboard.py`.

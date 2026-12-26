@@ -43,10 +43,12 @@ class TestDashboardCalc(unittest.TestCase):
                 {"ticker": "VKOSPI", "price": 20.0, "changes": {"1d": 1.5}}]                # an older cache row
         cards = {c["ticker"]: c for c in market_cards(rows)}
         self.assertEqual((format_price(cards["^TNX"]), format_change(cards["^TNX"])), ("4.25%", "+3.2bp"))
-        self.assertEqual((format_price(cards["^VIX"]), format_change(cards["^VIX"])), ("15.10", "-0.40"))
+        self.assertEqual((format_price(cards["^VIX"]), format_change(cards["^VIX"])), ("15.10", "-0.40p"))
         self.assertEqual((format_price(cards["CL=F"]), format_change(cards["CL=F"])), ("$71.20", "-$0.45"))
-        self.assertEqual(format_change(cards["VKOSPI"]), "+1.50")                   # abs by default
+        self.assertEqual(format_change(cards["VKOSPI"]), "+1.50p")                  # abs by default
         self.assertEqual((format_price(cards["^KS11"]), format_change(cards["^KS11"])), ("-", "-"))
+        won, = [c for c in market_cards([{"ticker": "KRW=X", "price": 1332.78, "changes": {"1d": -3.47}}]) if c["ticker"] == "KRW=X"]
+        self.assertEqual(format_change(won), "-3.47")                               # no unit, docs/ui.md 8.247
 
     def test_mwr_cum_is_the_span_growth(self):
         # 8.78: the cumulative MWR is G - 1 of the same XIRR the annualised one is G^(365/days) - 1 of.
