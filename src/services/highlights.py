@@ -99,7 +99,7 @@ def cycle_highlight(ticker: str) -> str:
 # The same key the desktop's market toggles save (UniverseTab.set_markets, docs/ui.md
 # 2.1): a list of market keys in display order; absent or "ALL" means the default.
 UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ", "US")     # services.universe.UNIVERSE_MARKET_SIZES' order
-DEFAULT_MARKETS = ("KOSPI", "KOSDAQ")
+DEFAULT_MARKETS = ("KOSPI", "KOSDAQ", "US")     # services.universe.DEFAULT_UNIVERSE_MARKETS; the US since 2026-12-26
 # The two US markets became one on 2026-12-26 (docs/ui.md 8.242); a saved list is read as the new one.
 LEGACY_MARKET_KEYS = {"NASDAQ 150": "US", "NASDAQ 100": "US", "S&P500": "US"}
 US_INDICES = ("S&P500", "NASDAQ 100")     # what `us_index` may show of the US market; "" is all of it

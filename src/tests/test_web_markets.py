@@ -27,8 +27,13 @@ def _rows():
 
 class TestMarketSettings(_TempSettings):
     def test_default_without_the_file_or_key(self):
-        self.assertEqual(hl.load_markets(), ("KOSPI", "KOSDAQ"))
+        self.assertEqual(hl.load_markets(), ("KOSPI", "KOSDAQ", "US"))
         self.write({"markets": "ALL"})
+        self.assertEqual(hl.load_markets(), ("KOSPI", "KOSDAQ", "US"))
+
+    def test_the_default_is_one_and_a_saved_choice_wins(self):
+        self.assertEqual(hl.DEFAULT_MARKETS, svc.DEFAULT_UNIVERSE_MARKETS)
+        self.write({"markets": ["KOSPI", "KOSDAQ"]})
         self.assertEqual(hl.load_markets(), ("KOSPI", "KOSDAQ"))
 
     def test_saved_in_display_order_keeping_the_other_keys(self):
@@ -67,6 +72,16 @@ class TestRowMoves(_TempSettings):
         self.assertEqual([r["ticker"] for r in got], ["^KS11", "005930", "AAPL", "JPM"])
         self.assertEqual(got[2]["indices"], ["S&P500", "NASDAQ 100"])       # the market's own row took its place
         self.assertEqual(svc.missing_markets(got, ["KOSPI", "US"]), [])
+
+
+    def test_a_market_switched_on_is_in_market_cap_order(self):
+        """Its rows arrive chunk by chunk; only a full load sorted them (user report 2026-12-26)."""
+        new = [{"ticker": t, "market": "US", "indices": ["S&P500"], "market_cap": cap}
+               for t, cap in (("JPM", 9.0), ("NONE", None), ("AAPL", 50.0), ("XOM", 7.0))]
+        rows = [_rows()[0], {"ticker": "000660", "market": "KOSPI", "market_cap": 8.0},
+                {"ticker": "XOM", "market": "US", "market_cap": 7.0}]                       # added by the user
+        got = svc.add_market_rows(rows, new, ["KOSPI", "US"])
+        self.assertEqual([r["ticker"] for r in got], ["^KS11", "000660", "AAPL", "JPM", "XOM", "NONE"])
 
 
 class TestApplyMarkets(_TempSettings):

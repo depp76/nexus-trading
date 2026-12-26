@@ -12,7 +12,7 @@ const PADDING = 12 * 2 + 1 * 2;             // QPushButton padding 5px 12px + th
 /** Every label a toolbar button can show; a new toolbar button adds its labels here. */
 export const TOOLBAR_LABELS = [
   // Trading Universe
-  "KOSPI", "KOSDAQ", "미국", "미국 전체 ▾", "S&P 500 ▾", "NASDAQ 100 ▾", "종목: 전체 ▾", "종목: 보유 ▾", "종목: 관심 ▾", "종목: 강세 ▾", "종목 추가",
+  "KOSPI", "KOSDAQ", "미국", "S&P 500 ▾", "NASDAQ 100 ▾", "종목: 전체 ▾", "종목: 보유 ▾", "종목: 관심 ▾", "종목: 강세 ▾", "종목 추가",
   "전략 신호", "전략 신호 (99)", "주간 등락", "ATR 14일 ▾", "ATR 20일 ▾",
   // Trading History
   "보기 ▾", "KIS 체결 조회", "조회 중…", "거래 추가",

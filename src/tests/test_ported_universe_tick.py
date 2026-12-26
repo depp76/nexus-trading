@@ -238,13 +238,13 @@ class TestLoadUniverse(unittest.TestCase):
     def test_a_failed_index_step_keeps_the_markets(self):
         """Ported from tests.desktop.test_speed_2026_11.TestIndicesRunAlongsideMarkets.
         test_a_failed_index_step_keeps_the_markets: AllDataFetchThread emitted
-        failed(text, ["Indices"]) and the two markets' rows."""
+        failed(text, ["Indices"]) and the markets' rows (all three since 2026-12-26)."""
         with patch("data_fetcher.fetch_major_indices_as_stocks", side_effect=RuntimeError("down")), \
                 patch("services.universe.fetch_market_data",
                       side_effect=lambda m, n, cb: [{"ticker": m, "market": m}]), \
                 self.assertLogs("services.universe", level="WARNING"):
             rows, failed = universe.load_universe()
-        self.assertEqual([x["ticker"] for x in rows], ["KOSPI", "KOSDAQ"])
+        self.assertEqual([x["ticker"] for x in rows], ["KOSPI", "KOSDAQ", "US"])
         self.assertEqual(failed, ["Indices"])
         self.assertEqual(universe.failed_parts_text(failed), "데이터 없음: Indices")
 
