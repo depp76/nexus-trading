@@ -42,7 +42,7 @@ import threading
 from services import highlights as settings
 from services import network as net
 from services import universe as svc
-from services.index_valuation import INDEX_MEMBERS, MIN_MEMBERS, apply_index_valuation, member_count
+from services.index_valuation import MEMBER_MARKETS, apply_index_valuation, has_members
 
 logger = logging.getLogger(__name__)
 
@@ -177,8 +177,7 @@ class UniverseState:
             self.version += 1
 
     def apply_markets(self) -> bool:
-        """After set_markets: the rows of a market switched off go (a name also in a
-        market that is on moves there) and the markets switched on with no rows are loaded
+        """After set_markets: the rows of a market switched off go and the markets switched on with no rows are loaded
         alone (no indices). Waits for a load or tick under way; True when the rows changed.
         A market that failed is a failed part: the full load's retry brings it, after the
         network check a full load makes. A switched-off market's failure is no longer one
@@ -188,7 +187,8 @@ class UniverseState:
                 markets, before = self.markets, self.rows
                 rows = svc.rows_for_markets(before, markets)
                 if self._added_rows:            # an added name stays, whatever its market
-                    rows = svc.with_user_rows(rows, self._added_now(before), ())
+                    added = {t: svc.as_added(r, markets) for t, r in self._added_now(before).items()}
+                    rows = svc.with_user_rows(rows, added, ())
                 missing = svc.missing_markets(rows, markets) if self.loaded else []
             changed = len(rows) != len(before) or any(a is not b for a, b in zip(rows, before))
             failed: list = []
@@ -470,7 +470,7 @@ class UniverseState:
         try:
             now = self._clock()
             with self._state_lock:      # set_markets and the network check change these (gemini.md 2026-12-18 P1)
-                due = [m for m in INDEX_MEMBERS.values()
+                due = [m for m in MEMBER_MARKETS
                        if m not in self.markets and now >= self._index_members_due.get(m, now)]
                 for m in due:
                     self._index_members_due[m] = now + _dt.timedelta(seconds=self.INDEX_MEMBERS_RETRY_S)
@@ -499,10 +499,10 @@ class UniverseState:
         The index rows are copies: a reader may still hold the ones in `rows`."""
         rows = [dict(r) if r.get("is_index") else r for r in rows]
         members = {}
-        for m in INDEX_MEMBERS.values():
+        for m in MEMBER_MARKETS:
             if m not in self.markets:
                 members[m] = self._index_members.get(m, [])
-            elif member_count(rows, m) < MIN_MEMBERS and self._index_members.get(m):
+            elif self._index_members.get(m) and not has_members(rows, m):
                 members[m] = self._index_members[m]
         apply_index_valuation(rows, members)
         return rows

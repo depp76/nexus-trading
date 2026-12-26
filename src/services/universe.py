@@ -27,8 +27,6 @@ from data_fetcher import (
     fetch_index_members,
     fetch_market_data,
     fetch_single_stock,
-    merge_market_betas,
-    use_market_beta,
     _fetch_naver_info,
     yahoo_company_name,
     INDEX_TICKERS,
@@ -111,33 +109,23 @@ def validate_ticker(market: str, ticker: str) -> tuple[bool, str, str]:
 # ---------------------------------------------------------------------------
 # The Trading Universe's markets and how many names each brings, in display
 # order (docs/ui.md 2.1). Only the markets switched on in the toolbar are
-# fetched; NASDAQ 100 and S&P500 are off by default. Those two are an index's
-# constituents, so their number is only a ceiling above the list's length.
-UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "NASDAQ 100": 110, "S&P500": 510}
+# fetched; US is off by default. It is the constituents of the S&P 500 and the
+# Nasdaq-100 (docs/ui.md 8.242), so its number is only a ceiling above the list's length.
+UNIVERSE_MARKET_SIZES = {"KOSPI": 500, "KOSDAQ": 700, "US": 620}
 DEFAULT_UNIVERSE_MARKETS = ("KOSPI", "KOSDAQ")
 
 
 def _merge_market_rows(all_data: list, market_results: dict, markets) -> list:
     """Append each market's rows to `all_data` (the index rows are already in
-    it), in display order; returns the markets that came back empty.
-
-    A name in both NASDAQ 100 and S&P500 (AAPL, MSFT, ...) is one row, under
-    the first market in display order; `also_in` lists its other markets, so
-    switching the first one off keeps the row under the other
-    (UniverseTab._rows_for_markets)."""
+    it), in display order, a ticker once; returns the markets that came back empty."""
     empty = []
-    first = {x.get("ticker"): x for x in all_data}
+    have = {x.get("ticker") for x in all_data}
     for market in markets:
         rows = market_results.get(market, [])
         for x in rows:
-            kept = first.get(x.get("ticker"))
-            if kept is None:
-                first[x.get("ticker")] = x
+            if x.get("ticker") not in have:
+                have.add(x.get("ticker"))
                 all_data.append(x)
-            elif kept.get("market") != market:
-                if market not in kept.get("also_in", []):
-                    kept.setdefault("also_in", []).append(market)
-                merge_market_betas(kept, x)     # its beta against this market's index too (8.166)
         if not rows:
             empty.append(market)
     return empty
@@ -211,48 +199,40 @@ def load_universe(markets=DEFAULT_UNIVERSE_MARKETS, include_indices: bool = True
     return all_data, list(dict.fromkeys(failed_parts))
 
 
+def is_added_us(row: dict) -> bool:
+    """A US row that is there only because the user added it: the US market's own rows name
+    their "indices" (docs/ui.md 8.242). It shows whether or not the US market is on."""
+    return row.get("market") == "US" and not row.get("indices")
+
+
+def as_added(row: dict, markets) -> dict:
+    """An added stock's `row` for `markets`: with the US market off, a copy without the
+    "indices" the market's load gave it (is_added_us)."""
+    if row.get("market") != "US" or "US" in set(markets) or not row.get("indices"):
+        return row
+    return {k: v for k, v in row.items() if k != "indices"}
+
+
 def rows_for_markets(rows: list, markets) -> list:
-    """The rows the switched-on `markets` keep (UniverseTab._rows_for_markets): the index
-    rows and the rows of a market that is on. A row of a market switched off that also
-    belongs to one that is on (`also_in`: AAPL in NASDAQ 100 and S&P500) moves under that
-    market, with its beta against that market's index (docs/ui.md 8.166). Moved rows are
-    copies; the others are the same objects."""
+    """The rows the switched-on `markets` keep: the index rows and the rows of a market
+    that is on (the same objects)."""
     on = set(markets)
-    out = []
-    for x in rows:
-        market = x.get("market")
-        if x.get("is_index") or market == "Index" or market in on:
-            out.append(x)
-            continue
-        other = next((m for m in UNIVERSE_MARKET_SIZES if m in on and m in x.get("also_in", ())), None)
-        if other is not None:
-            x = dict(x)
-            x["also_in"] = [market] + [m for m in x.get("also_in", []) if m not in (market, other)]
-            x["market"] = other
-            use_market_beta(x, other)
-            out.append(x)
-    return out
+    return [x for x in rows if x.get("is_index") or x.get("market") == "Index" or x.get("market") in on]
 
 
 def add_market_rows(rows: list, new: list, markets) -> list:
-    """`rows` plus the rows of markets switched on after a load (UniverseTab.
-    _on_markets_fetched): a name already there records the new market in `also_in` and its
-    beta against that market's index (a copy of the row); the others are appended. The
-    index rows first, the markets in display order."""
+    """`rows` plus the rows of markets switched on after a load. A name already there keeps
+    its row, but for an added US one, which the US market's own row replaces (is_added_us).
+    The index rows first, the markets in display order."""
     out = list(rows)
     at = {x.get("ticker"): i for i, x in enumerate(out)}
     on = set(markets)
     for x in new:
-        market = x.get("market")
         i = at.get(x.get("ticker"))
         if i is not None:
-            old = out[i]
-            if old.get("market") not in ("Index", market) and not old.get("is_index"):
-                old = out[i] = dict(old)
-                if market not in old.get("also_in", []):
-                    old["also_in"] = [*old.get("also_in", []), market]
-                merge_market_betas(old, x)
-        elif market in on:
+            if is_added_us(out[i]) and x.get("indices"):
+                out[i] = x
+        elif x.get("market") in on:
             at[x.get("ticker")] = len(out)
             out.append(x)
     order = {name: i for i, name in enumerate(UNIVERSE_MARKET_SIZES)}
@@ -262,7 +242,7 @@ def add_market_rows(rows: list, new: list, markets) -> list:
 
 def missing_markets(rows: list, markets) -> list:
     """The switched-on `markets` with no row of their own in `rows`, in display order."""
-    present = {r.get("market") for r in rows if not r.get("is_index")}
+    present = {r.get("market") for r in rows if not r.get("is_index") and not is_added_us(r)}
     return [m for m in UNIVERSE_MARKET_SIZES if m in set(markets) and m not in present]
 
 
@@ -293,7 +273,8 @@ def missing_indices_text(labels: list) -> str:
 
 def failed_parts_text(parts: list) -> str:
     """The footer's text for the parts load_universe could not get."""
-    return tr(f"데이터 없음: {', '.join(parts)}", f"no data for {', '.join(parts)}")
+    names = [tr("미국", "US") if p == "US" else p for p in parts]
+    return tr(f"데이터 없음: {', '.join(names)}", f"no data for {', '.join(names)}")
 
 
 def _index_members(market):

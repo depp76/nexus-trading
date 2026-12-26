@@ -262,8 +262,8 @@ def is_kr_code(ticker) -> bool:
 
 # Market labels that denote a US-listed position. "US" is the generic label a
 # position gets after a Yahoo lookup (PositionPriceFetchThread's, on the desktop);
-# the exchange names are what the trade entry offers; "NASDAQ 100" / "S&P500" are the
-# Trading Universe market keys ("NASDAQ 150" was one from 2026-11-26 to 2026-12-10).
+# and the Trading Universe's one US market (docs/ui.md 8.242); the exchange names are what the trade
+# entry offered; "NASDAQ 100" / "S&P500" (and "NASDAQ 150") were Universe markets until 2026-12-26.
 _US_MARKETS = frozenset({"US", "NASDAQ", "NYSE", "AMEX", "NASDAQ 150", "NASDAQ 100", "S&P500", "S&P 500"})
 
 

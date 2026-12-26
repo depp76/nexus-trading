@@ -12,6 +12,7 @@ import { hasStockPages, type ChartPage } from "./pages";
 import { startIndex } from "./period";
 import { expectsSide, sideTable, type SideCell } from "./side";
 import DataTable, { type Column } from "../ui/DataTable";
+import { marketLabel } from "../universe/format";
 import { useFontsVersion, withChartFont } from "../ui/fonts";
 import { useModalLayer } from "../ui/Modal";
 import { readZoom, withZoom, zoomKey } from "../ui/zoom";
@@ -222,7 +223,7 @@ export default function MaChart({ row, onClose, onLoginRequired, notices, signal
       <div className={expectsSide(row.ticker, row.market || "") ? "modal chart-modal with-side" : "modal chart-modal"}>
         <div className="chart-head">
           <span className="chart-title">{row.name || row.ticker}</span>
-          <span className="identity-meta">{row.ticker} · {row.market}</span>
+          <span className="identity-meta">{row.ticker} · {marketLabel(row.market)}</span>
           {hasInfo && (
             <span className="chart-pages">
               <button className={page === "chart" ? "seg on" : "seg"} onClick={() => setPage("chart")}>차트</button>

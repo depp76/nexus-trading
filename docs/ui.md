@@ -161,6 +161,7 @@ def update_changed_rows(self, data, changed_rows, highlights=None):
 푸터:   상태 문구 · 히트맵 범례                                     (8.7)
 ```
 
+- **2026-12-26부터 시장 토글은 KOSPI · KOSDAQ · 미국 세 개**(8.242). 아래의 NASDAQ 100 · S&P500 토글과 `also_in` 설명은 그 전의 기록이다.
 - (2026-11-14) **시장 토글**: KOSPI·KOSDAQ·NASDAQ(NASDAQ 100)·S&P500 네 개, 여러 개를 함께 켤 수 있고 최소 하나는 켜져 있어야 한다
   (사용자 지시, ALL 버튼 제거). **기본은 KOSPI + KOSDAQ**, 미국 두 시장은 꺼져 있다. 켜진 시장이 곧 새로고침이 받아 오는 시장
   (`AllDataFetchThread(markets=...)`, 시장별 상위 KOSPI 500 · KOSDAQ 700 (2026-11-26, 350·300에서 확대) · NASDAQ 150 150 · S&P500 510)이자 표에 보이는 시장이다.
@@ -2688,6 +2689,8 @@ gemini.md 14건 중 실제로 일어나는 6건과 검토 중 찾은 1건(클래
 
 ### 8.133 Trading Universe: NASDAQ 150 → NASDAQ 100 (2026-12-10, 사용자 결정)
 
+- **2026-12-26부터**: 미국은 시장 하나이고 베타는 모두 S&P500 대비다(8.242).
+
 - **목록**: NASDAQ 시장은 Nasdaq-100 지수의 구성 종목(약 101개)이다. 전에는 NASDAQ 상장 시총 상위 150개(8.32)라 지수 행의 Nasdaq 100(^NDX)과 다른 대상이었다.
   Nasdaq 공식 사이트의 목록을 하루 한 번 받아 `cache/nasdaq100.json`에 저장하고, 실패하거나 90개 미만이면 마지막 목록을 쓴다(`data.listing.get_nasdaq100`).
 - **이름**: 저장 키 · 버튼 · 행 정보 · 상태 줄이 모두 `NASDAQ 100`. 저장된 `NASDAQ 150`은 읽을 때 바뀐다(`LEGACY_MARKET_KEYS`).
@@ -3342,6 +3345,8 @@ WTI의 "선물 가격 (최근 8개월)"과 KR 종목의 "투자자별 순매수 
 - 테스트: `test_naver_retry.py` `TestRetryLogs` 3개
 
 ### 8.166 Universe Beta 열 (2026-12-15, 사용자 지시)
+
+- **2026-12-26부터**: 미국은 시장 하나이고 베타는 모두 S&P500 대비다(8.242).
 
 - **값**: 종목이 속한 시장 지수 대비 베타. 최근 252개 공통 거래일의 일간 로그 수익률로 `cov(종목, 지수) / var(지수)`
   (`data.indicators.market_beta`). 지수는 KOSPI `^KS11`, KOSDAQ `^KQ11`, S&P500 `^GSPC`, NASDAQ 100 `^NDX`
@@ -4102,3 +4107,16 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - **구성 통화(USD)**: 자금 묶음에도 적용. 입출금은 그 주 마지막 날 환율, 원금은 전처럼 넣은 날 환율.
 - 마감 저장 · 비교 · Dashboard는 그대로(`assets_calc.weekly_rows` `week_change`, `web/src/assets/AssetsPage.tsx`).
 - 테스트: `test_assets_trend_calc.py` `test_the_week_s_change_of_the_total`, `test_server_assets.py`.
+
+### 8.242 Trading Universe: 미국 시장 하나로 (2026-12-26, 사용자 결정)
+
+- **문제**: NASDAQ 100(101종목) 중 86종목이 S&P500(503종목)에도 있다. 행은 하나였지만 둘 다 켜면 겹치는 종목이 모두 NASDAQ 100 소속으로 나왔고, 베타 기준 지수도 종목마다 달랐다.
+- **시장**: 토글은 `KOSPI` · `KOSDAQ` · `미국`(저장 키 `US`, 기본 꺼짐). 미국은 두 지수 구성 종목의 합집합(518종목)이며, 행의 `indices`에 소속 지수를 적는다(`also_in` · `betas`는 없앰).
+- **지수 메뉴**: 미국을 켜면 토글 오른쪽에 `미국 전체` · `S&P 500` · `NASDAQ 100` 메뉴가 나온다. 표에 보이는 종목만 거르고, 두 지수에 든 종목은 양쪽에 다 나온다. `custom_settings.json`의 `us_index`에 저장(빈 값 = 전체).
+- **Beta**: 미국 종목은 모두 S&P500(^GSPC) 대비. 종목 추가로 넣은 미국 종목에도 나온다(전에는 `-`). MA 차트의 시장지수 선도 S&P500이다.
+- **지수 PER · PBR**: 전처럼 S&P500 · Nasdaq 100 각각의 구성 종목으로 계산한다. 미국을 끄면 합집합을 한 번만 받아 나눠 쓴다.
+- **주간 등락 · 주간 강세**: 순위는 미국 전체에서 매긴다(지수 메뉴와 무관).
+- **직접 추가한 미국 종목**: `indices`가 없는 행이다. 전처럼 토글 · 지수 메뉴와 관계없이 늘 보이고, 미국을 켰을 때 이미 받은 시장으로 치지 않는다. 미국을 끄면 추가 종목의 행에서 `indices`를 뺀다.
+- **목록 실패**: 두 지수 중 하나라도 목록을 못 받으면 미국 전체를 실패로 보고 이전 행을 유지한 채 다시 시도한다(8.136과 같은 원칙).
+- **이전**: 저장된 `NASDAQ 150` · `NASDAQ 100` · `S&P500`은 읽을 때 `US`가 된다. 하나만 켜 두었어도 미국 전체가 나온다. 거래 기록의 시장 값은 바꾸지 않는다.
+- 테스트: `test_nasdaq100.py` `TestUsMarket`, `test_web_markets.py`, `test_index_valuation_always.py`, `markets.test.ts`.

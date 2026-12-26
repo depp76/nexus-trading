@@ -6,7 +6,7 @@ No free source publishes an index PBR (KRX's index PER/PBR page needs a log-in,
 Yahoo's ETF priceToBook divides by a NAV figure: SPY 1.7x), so an index's PBR
 is its constituents' total market cap over their total book value -- KRX's own
 formula -- over the Universe rows of its market: KOSPI's top 500, KOSDAQ's top
-700 and the constituents of the S&P 500 and the Nasdaq-100 (8.133). An index whose market is switched off (fewer than MIN_MEMBERS rows
+700 and, by the US rows' "indices", the constituents of the S&P 500 and the Nasdaq-100 (8.242). An index whose market is switched off (fewer than MIN_MEMBERS rows
 with a value) shows no PBR; the Nasdaq Composite and Dow Jones have no constituent
 list here and never do.
 
@@ -32,21 +32,23 @@ from __future__ import annotations
 
 import math
 
-# Index row ticker -> the Universe market its PBR is summed over.
+# Index row ticker -> the index its PBR is summed over: a KR market, or one of the US
+# market's two indices, which its rows name in "indices" (docs/ui.md 8.242).
 INDEX_MEMBERS = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ", "^GSPC": "S&P500", "^NDX": "NASDAQ 100"}
+INDEX_MARKET = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "S&P500": "US", "NASDAQ 100": "US"}   # index -> Universe market
+MEMBER_MARKETS = tuple(dict.fromkeys(INDEX_MARKET.values()))
 MIN_MEMBERS = 50
 _RATIO_FIELDS = ("trailing_per", "forward_per", "per_basis", "trailing_pbr", "forward_pbr", "pbr_basis")
 
 
-def _members(rows: list, market: str) -> list:
+def _members(rows: list, index: str) -> list:
     return [r for r in rows if not r.get("is_index")
-            and (r.get("market") == market or market in (r.get("also_in") or ()))]
+            and (r.get("market") == index or index in (r.get("indices") or ()))]
 
 
-def member_count(rows: list, market: str) -> int:
-    """How many of `rows` are `market`'s members, as the valuation counts them:
-    a NASDAQ 100 name listed under S&P500 (`also_in`) included."""
-    return len(_members(rows, market))
+def has_members(rows: list, market: str) -> bool:
+    """Do `rows` hold enough members of each index of the Universe market `market`?"""
+    return all(len(_members(rows, index)) >= MIN_MEMBERS for index, m in INDEX_MARKET.items() if m == market)
 
 
 def _company_key(row: dict):
@@ -131,17 +133,17 @@ def apply_index_valuation(rows: list, members_by_market: dict | None = None) -> 
     given = members_by_market or {}
     changed = []
     for i, row in enumerate(rows):
-        market = INDEX_MEMBERS.get(row.get("ticker")) if row.get("is_index") else None
-        if market is None:
+        index = INDEX_MEMBERS.get(row.get("ticker")) if row.get("is_index") else None
+        if index is None:
             # A saved Nasdaq Composite row still has the ratios it got from the
             # 150 largest names until 2026-12-10 (docs/ui.md 8.133).
             if row.get("is_index") and (row.get("per_basis") or row.get("pbr_basis")):
                 row.update(dict.fromkeys(_RATIO_FIELDS))
                 changed.append(i)
             continue
-        members = _one_per_company(given[market] if market in given else _members(rows, market))
-        tper, fper, per_basis = _pair(market, members, "eps_trailing", "eps_forward", 1)
-        tpbr, fpbr, pbr_basis = _pair(market, members, "bps_trailing", "bps_forward", 2)
+        members = _one_per_company(_members(given.get(INDEX_MARKET[index], rows), index))
+        tper, fper, per_basis = _pair(index, members, "eps_trailing", "eps_forward", 1)
+        tpbr, fpbr, pbr_basis = _pair(index, members, "bps_trailing", "bps_forward", 2)
         new = {"trailing_per": tper, "forward_per": fper, "per_basis": per_basis,
                "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": pbr_basis}
         if any(row.get(k) != v for k, v in new.items()):

@@ -25,13 +25,12 @@ describe("strongRows", () => {
     expect(got.get("A")!.hits).toEqual([
       { week: "12.01~12.05", rank: 3, ret: "+12.3%" }, { week: "12.02~12.06", rank: 4, ret: "+12.3%" }]);
   });
-  it("reads the markets switched on only, a name in two by its higher count", () => {
-    const rows = [row("AAPL", 110, { market: "NASDAQ 100", also_in: ["S&P500"] })];
-    const got = answer({ "NASDAQ 100": [stock("AAPL", 2)], "S&P500": [stock("AAPL", 3)] });
-    expect(strongRows(rows, got, ["NASDAQ 100", "S&P500"]).get("AAPL")!.tag).toBe("주간 3/4");
-    expect(strongRows(rows, got, ["NASDAQ 100"]).get("AAPL")!.tag).toBe("주간 2/4");
+  it("reads the markets switched on only", () => {
+    const rows = [row("AAPL", 110, { market: "US", indices: ["S&P500"] })];
+    const got = answer({ US: [stock("AAPL", 3)] });
+    expect(strongRows(rows, got, ["US"]).get("AAPL")).toMatchObject({ tag: "주간 3/4", market: "미국" });
     expect(strongRows(rows, got, ["KOSPI"]).size).toBe(0);
-    expect(strongRows(rows, null, ["S&P500"]).size).toBe(0);
+    expect(strongRows(rows, null, ["US"]).size).toBe(0);
   });
 });
 
@@ -49,12 +48,12 @@ describe("the 주간 강세 choice", () => {
 
 describe("strengthPeriod", () => {
   it("says the weeks looked at, by market where they differ", () => {
-    const got = answer({ KOSPI: [], KOSDAQ: [], "S&P500": [] });
-    expect(strengthPeriod(got, ["KOSPI", "S&P500"])).toBe("주간 강세 기준: 11.23~12.18 (끝난 4주)");
+    const got = answer({ KOSPI: [], KOSDAQ: [], US: [] });
+    expect(strengthPeriod(got, ["KOSPI", "US"])).toBe("주간 강세 기준: 11.23~12.18 (끝난 4주)");
     for (const m of ["KOSPI", "KOSDAQ"]) got.markets[m] = { ...got.markets[m], from: "2026-11-30", to: "2026-12-25" };
-    expect(strengthPeriod(got, ["KOSPI", "KOSDAQ", "S&P500"]))
-      .toBe("주간 강세 기준: KOSPI · KOSDAQ 11.30~12.25, S&P 500 11.23~12.18 (끝난 4주)");
-    expect(strengthPeriod(got, ["NASDAQ 100"])).toBe("");          // switched on, not computed yet
+    expect(strengthPeriod(got, ["KOSPI", "KOSDAQ", "US"]))
+      .toBe("주간 강세 기준: KOSPI · KOSDAQ 11.30~12.25, 미국 11.23~12.18 (끝난 4주)");
+    expect(strengthPeriod(answer({ KOSPI: [] }), ["US"])).toBe("");          // switched on, not computed yet
   });
 });
 

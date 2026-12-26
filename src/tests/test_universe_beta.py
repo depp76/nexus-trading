@@ -151,9 +151,9 @@ class TestAttachBetas(unittest.TestCase):
         stock, bench = _pair()
         with patch.object(market, "get_historical_data", return_value=bench) as kr, \
                 patch.object(market, "get_valuation_history", return_value=stock) as us:
-            rows = market.attach_betas([{"ticker": "NVDA"}], "NASDAQ 100")
+            rows = market.attach_betas([{"ticker": "NVDA"}], "US")
         kr.assert_called_once()
-        self.assertEqual(kr.call_args[0][0], "^NDX")
+        self.assertEqual(kr.call_args[0][0], "^GSPC")
         self.assertEqual(us.call_args[0][0], "NVDA")
         self.assertIsNotNone(rows[0]["beta"])
 
@@ -181,50 +181,11 @@ class TestAttachBetas(unittest.TestCase):
                 patch.object(market, "attach_betas", side_effect=lambda rows, m: rows) as attach:
             market.fetch_market_data("KOSPI", 10)
         attach.assert_called_once_with([{"ticker": "005930"}], "KOSPI")
-        row = {"ticker": "AAPL", "market": "S&P500"}
+        row = {"ticker": "AAPL", "market": "US"}
         with patch.object(market, "_fetch_single_us", return_value=(row, None)), \
                 patch.object(market, "attach_betas") as attach:
-            self.assertEqual(market.fetch_single_stock("S&P500", "AAPL"), (row, None))
-        attach.assert_called_once_with([row], "S&P500")
-
-
-class TestBetaPerMarket(unittest.TestCase):
-    """A name in NASDAQ 100 and S&P500 is one row: switching its market switches
-    the beta to that market's index (code review/codex.md 2026-12-15 #1)."""
-
-    @staticmethod
-    def _rows():
-        nasdaq = {"ticker": "AAPL", "name": "Apple", "market": "NASDAQ 100", "price": 1.0, "changes": {},
-                  "beta": 0.8, "beta_n": 252, "betas": {"NASDAQ 100": [0.8, 252]}}
-        sp = {"ticker": "AAPL", "name": "Apple", "market": "S&P500", "price": 1.0, "changes": {},
-              "beta": 1.4, "beta_n": 223, "betas": {"S&P500": [1.4, 223]}}
-        return nasdaq, sp
-
-    def test_attach_records_the_pair_under_its_market(self):
-        from data import market
-        stock, bench = _pair()
-        with patch.object(market, "get_historical_data", return_value=bench), \
-                patch.object(market, "get_valuation_history", return_value=stock):
-            row = market.attach_betas([{"ticker": "AAPL"}], "S&P500")[0]
-        self.assertEqual(row["betas"], {"S&P500": [row["beta"], row["beta_n"]]})
-
-
-    def test_a_market_without_a_pair_shows_none(self):
-        from data.market import use_market_beta
-        row = {"beta": 0.8, "beta_n": 252, "betas": {"NASDAQ 100": [0.8, 252]}}
-        use_market_beta(row, "S&P500")
-        self.assertEqual((row["beta"], row["beta_n"]), (None, None))
-        cached = {"beta": 0.8, "beta_n": 252}          # a row saved before "betas"
-        use_market_beta(cached, "S&P500")
-        self.assertEqual((cached["beta"], cached["beta_n"]), (None, None))
-
-    def test_merge_keeps_the_rows_own_pair(self):
-        from data.market import merge_market_betas
-        nasdaq, sp = self._rows()
-        merge_market_betas(nasdaq, sp)
-        merge_market_betas(nasdaq, {"betas": {"NASDAQ 100": [9.9, 9]}})
-        self.assertEqual(nasdaq["betas"], {"NASDAQ 100": [0.8, 252], "S&P500": [1.4, 223]})
-        self.assertEqual(nasdaq["beta"], 0.8)
+            self.assertEqual(market.fetch_single_stock("US", "AAPL"), (row, None))
+        attach.assert_called_once_with([row], "US")
 
 
 if __name__ == "__main__":

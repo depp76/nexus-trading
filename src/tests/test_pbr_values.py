@@ -132,13 +132,13 @@ class TestRowsAndRefresh(unittest.TestCase):
         self.assertNotIn("forward_pbr", us)
 
 
-def _stock(market, book, pbr, fpbr=None, also_in=None):
+def _stock(market, book, pbr, fpbr=None, indices=None):
     """One share whose BPS is `book`, at `pbr` times it; `fpbr` gives its consensus BPS."""
     price = book * pbr
     row = {"market": market, "price": price, "usd_price": price, "cap_price": price, "market_cap": price,
            "bps_trailing": book, "bps_forward": price / fpbr if fpbr else None}
-    if also_in:
-        row["also_in"] = also_in
+    if indices:
+        row["indices"] = indices
     return row
 
 
@@ -162,15 +162,15 @@ class TestIndexPbr(unittest.TestCase):
         from services.index_valuation import apply_index_valuation
         sp = {"ticker": "^GSPC", "is_index": True, "trailing_pbr": 4.0}
         dow = {"ticker": "^DJI", "is_index": True}
-        rows = [sp, dow] + [_stock("S&P500", 10.0, 5.0) for _ in range(3)]
+        rows = [sp, dow] + [_stock("US", 10.0, 5.0) for _ in range(3)]
         apply_index_valuation(rows)
-        self.assertIsNone(sp["trailing_pbr"])                             # S&P500 switched off: 3 user-added rows
+        self.assertIsNone(sp["trailing_pbr"])                             # the US market off: 3 user-added rows
         self.assertNotIn("trailing_pbr", dow)
 
-    def test_also_in_rows_count_for_their_second_market(self):
+    def test_us_rows_count_for_each_index_they_are_in(self):
         from services.index_valuation import apply_index_valuation, MIN_MEMBERS
         sp = {"ticker": "^GSPC", "is_index": True}
-        rows = [sp] + [_stock("NASDAQ 100", 10.0, 5.0, also_in=["S&P500"]) for _ in range(MIN_MEMBERS)]
+        rows = [sp] + [_stock("US", 10.0, 5.0, indices=["S&P500", "NASDAQ 100"]) for _ in range(MIN_MEMBERS)]
         apply_index_valuation(rows)
         self.assertEqual(sp["trailing_pbr"], 5.0)
         self.assertIsNone(sp["forward_pbr"])
@@ -178,10 +178,10 @@ class TestIndexPbr(unittest.TestCase):
     def test_share_classes_of_one_us_company_count_once(self):
         from services.index_valuation import apply_index_valuation, MIN_MEMBERS
         sp = {"ticker": "^GSPC", "is_index": True}
-        others = [dict(_stock("S&P500", 10.0, 2.0), currency="$", name=f"Co {i}", market_cap=20.0)
+        others = [dict(_stock("US", 10.0, 2.0, indices=["S&P500"]), currency="$", name=f"Co {i}", market_cap=20.0)
                   for i in range(MIN_MEMBERS)]
-        googl = dict(_stock("S&P500", 1000.0, 5.0), currency="$", name="Alphabet Inc.", market_cap=5000.0)
-        goog = dict(_stock("S&P500", 1000.0, 4.9), currency="$", name="Alphabet Inc.", market_cap=4900.0)
+        googl = dict(_stock("US", 1000.0, 5.0, indices=["S&P500"]), currency="$", name="Alphabet Inc.", market_cap=5000.0)
+        goog = dict(_stock("US", 1000.0, 4.9, indices=["S&P500"]), currency="$", name="Alphabet Inc.", market_cap=4900.0)
         apply_index_valuation([sp] + others + [goog, googl])
         n = MIN_MEMBERS
         self.assertEqual(sp["trailing_pbr"], round((n * 20 + 5000) / (n * 10 + 1000), 2))   # GOOGL only

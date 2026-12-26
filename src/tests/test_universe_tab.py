@@ -15,5 +15,6 @@ class TestNasdaqKeyMigration(unittest.TestCase):
     def test_market_index_overlay_maps_to_ndx(self):
         from data.market import INDEX_TICKERS, MARKET_INDEX_LABELS
         self.assertEqual(INDEX_TICKERS[MARKET_INDEX_LABELS["NASDAQ 100"]][0], "^NDX")
+        self.assertEqual(INDEX_TICKERS[MARKET_INDEX_LABELS["US"]][0], "^GSPC")
 
 

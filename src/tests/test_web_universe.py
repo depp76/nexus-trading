@@ -183,9 +183,14 @@ class TestRoutes(_TempSettings):
     def test_prefs(self):
         self.login()
         self.assertEqual(self.client.get("/api/universe/prefs").json(),
-                         {"atr_period": 20, "signals": {"on": {}, "off": {}}})
+                         {"atr_period": 20, "signals": {"on": {}, "off": {}}, "us_index": ""})
         got = self.client.post("/api/universe/prefs", json={"atr_period": 14, "signals": {"on": {"chg": [1, None]}}})
-        self.assertEqual(got.json(), {"atr_period": 14, "signals": {"on": {"chg": [1.0, None]}, "off": {}}})
+        self.assertEqual(got.json(), {"atr_period": 14, "signals": {"on": {"chg": [1.0, None]}, "off": {}}, "us_index": ""})
+        # The part of the US market shown (docs/ui.md 8.242), "" back to all of it.
+        for index in ("NASDAQ 100", ""):
+            got = self.client.post("/api/universe/prefs", json={"us_index": index}).json()
+            self.assertEqual((got["us_index"], got["atr_period"]), (index, 14))
+        self.assertEqual(self.client.post("/api/universe/prefs", json={"us_index": "DOW"}).status_code, 400)
         self.assertEqual(self.client.post("/api/universe/prefs", json={"atr_period": 7}).status_code, 400)
 
     def test_atr_chart_and_report(self):

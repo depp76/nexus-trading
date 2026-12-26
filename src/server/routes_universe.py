@@ -48,6 +48,7 @@ class _Remove(BaseModel):
 class _Prefs(BaseModel):
     atr_period: int | None = None
     signals: dict | None = None
+    us_index: str | None = None
 
 
 class _Variant(BaseModel):
@@ -133,7 +134,7 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
         from services.highlights import save_prefs as save
         deps.require_session(request)
         try:
-            got = await asyncio.to_thread(save, body.atr_period, body.signals)
+            got = await asyncio.to_thread(save, body.atr_period, body.signals, body.us_index)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         except OSError as e:
@@ -201,7 +202,7 @@ def register(app: FastAPI, deps: Deps, signals, broadcast) -> None:
         from services.weekly_movers import MARKETS, cached_weekly_movers
         deps.require_session(request)
         if market not in MARKETS:
-            raise HTTPException(status_code=400, detail="market must be KOSPI, KOSDAQ, NASDAQ 100 or S&P500")
+            raise HTTPException(status_code=400, detail="market must be KOSPI, KOSDAQ or US")
         got = await asyncio.to_thread(cached_weekly_movers, state.stock_rows(), market, not etf)
         return JSONResponse(to_jsonable(got))
 

@@ -289,7 +289,7 @@ def _is_valid_pe(v) -> bool:
 
 def _prefetch_naver_us_market_caps(market_name: str, total: int) -> dict:
     """Naver market caps (USD) by bare symbol, fetched IN PARALLEL across pages; partial on failure.
-    An exchange's own market asks that exchange; S&P500 is listed on both NYSE and NASDAQ."""
+    An exchange's own market asks that exchange; the US market is listed on both NYSE and NASDAQ."""
     naver_mcaps = {}
     try:
         exchanges = [ex for ex in ("NASDAQ", "NYSE") if ex in market_name.upper()] or ["NYSE", "NASDAQ"]
@@ -712,7 +712,7 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
     finally:
         prefetch.shutdown(wait=True)
         # Release this run's staged frames even when a chunk raised; a key an
-        # overlapping run (NASDAQ + S&P 500) still holds stays until it finishes.
+        # overlapping run still holds stays until it finishes.
         yf_bulk_release(run.yf_bulk_keys_added)
     bps_by_symbol = fill_missing_bps({r["ticker"]: r["bps_trailing"] for r in results}, "NASDAQ" in market_name.upper())
     for row in results:
@@ -726,8 +726,37 @@ def fetch_us_stock_data_bulk(symbols_with_names, market_name, fx_rate, progress_
 _LISTING_CLASS_SHARES = {"BRKB": "BRK.B", "BFB": "BF.B"}
 
 
+# The Trading Universe's one US market: every constituent of US_INDICES, once
+# (docs/ui.md 8.242). A row's "indices" names the ones it is in.
+US_MARKET = "US"
+US_INDICES = ("S&P500", "NASDAQ 100")
+
+
+def _us_market_symbols(top_n: int) -> tuple:
+    """([(symbol, listing name)], {symbol: [index, ...]}) of US_MARKET, the S&P 500 first.
+    ([], {}) when either list is missing: half a market is a failed one, so the caller
+    keeps the rows it had and tries again (docs/ui.md 8.136)."""
+    names, indices = {}, {}
+    for index in US_INDICES:
+        listed = _us_listing_symbols(index, top_n)
+        if not listed:
+            logger.warning("US market: no constituents of %s", index)
+            return [], {}
+        for sym, name in listed:
+            names.setdefault(sym, name)
+            indices.setdefault(sym, []).append(index)
+    return list(names.items())[:top_n], indices
+
+
+def _with_indices(rows: list, indices: dict) -> list:
+    """`rows` with each one's "indices" (US_INDICES order)."""
+    for row in rows:
+        row["indices"] = list(indices.get(row["ticker"], ()))
+    return rows
+
+
 def _us_listing_symbols(market: str, top_n: int) -> list:
-    """[(symbol, listing name)] of a US universe market, at most `top_n`: the Nasdaq-100's
+    """[(symbol, listing name)] of a US index, at most `top_n`: the Nasdaq-100's
     constituents (docs/ui.md 8.133) or the head of `market`'s listing. [] without a list."""
     if market == "NASDAQ 100":
         return get_nasdaq100()[:top_n]
@@ -753,7 +782,8 @@ def fetch_us_index_members(market: str, top_n: int) -> list:
     ratios -- so no exchange rate is asked. Raises ValueError when the quotes
     came back for too few of them (_MEMBERS_MIN_SHARE), so the caller keeps its
     last members instead of summing a part of the index (docs/ui.md 8.136)."""
-    names = dict(_us_listing_symbols(market, top_n))
+    listed, indices = _us_market_symbols(top_n) if market == US_MARKET else (_us_listing_symbols(market, top_n), {})
+    names = dict(listed)
     if not names:
         return []
     quotes = yf_quote_batch([s.replace(".", "-") for s in names])
@@ -774,17 +804,21 @@ def fetch_us_index_members(market: str, top_n: int) -> list:
                "eps_forward": forward.get(yf_sym)}
         row.update(pbr_fields(row, bps.get(sym), None))
         rows.append(row)
-    return rows
+    return _with_indices(rows, indices) if indices else rows
 
 
-def fetch_us_market_data(market="NASDAQ 100", top_n=200, progress_callback=None):
-    """The rows of a US universe market (_us_listing_symbols)."""
+def fetch_us_market_data(market=US_MARKET, top_n=620, progress_callback=None):
+    """The rows of US_MARKET, each with its "indices", or of one index (_us_listing_symbols)."""
     try:
-        symbols_with_names = _us_listing_symbols(market, top_n)
+        if market == US_MARKET:
+            symbols_with_names, indices = _us_market_symbols(top_n)
+        else:
+            symbols_with_names, indices = _us_listing_symbols(market, top_n), {}
         if not symbols_with_names:
             return []
         fx_rate = get_usd_krw_rate()
-        return fetch_us_stock_data_bulk(symbols_with_names, market, fx_rate, progress_callback)
+        rows = fetch_us_stock_data_bulk(symbols_with_names, market, fx_rate, progress_callback)
+        return _with_indices(rows, indices) if indices else rows
     except Exception:
         # boundary: contract is [] on any failure; the bulk fetch below spans several third-party libraries.
         logger.error("fetch_us_market_data failed for market=%s", market, exc_info=True)

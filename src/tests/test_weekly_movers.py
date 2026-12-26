@@ -66,9 +66,9 @@ class TestWeeks(unittest.TestCase):
 
     def test_in_market(self):
         self.assertTrue(wm.in_market({"market": "KOSPI"}, "KOSPI"))
-        self.assertTrue(wm.in_market({"market": "NASDAQ 100", "also_in": ["S&P500"]}, "S&P500"))
+        self.assertTrue(wm.in_market({"market": "US", "indices": ["S&P500"]}, "US"))
         self.assertFalse(wm.in_market({"market": "KOSPI", "is_index": True}, "KOSPI"))
-        self.assertFalse(wm.in_market({"market": "NASDAQ"}, "NASDAQ 100"))
+        self.assertFalse(wm.in_market({"market": "NASDAQ"}, "US"))
 
 
 def _frame(closes):
@@ -106,10 +106,10 @@ class TestWeeklyMovers(unittest.TestCase):
         self.assertEqual([e["ticker"] for e in last["bottom"]], ["000660", "005930"])
 
     def test_us_stocks_read_the_unadjusted_closes(self):
-        rows = [{"ticker": "AAPL", "market": "NASDAQ 100", "also_in": ["S&P500"]}]
+        rows = [{"ticker": "AAPL", "market": "US", "indices": ["S&P500"]}]
         with patch.object(wm, "get_valuation_history", return_value=_frame([1.0] * 70)) as read, \
                 patch.object(wm, "get_historical_data") as kr, patch.object(wm, "kr_fund_codes") as funds:
-            got = wm.weekly_movers(rows, "S&P500", today=D(2026, 12, 18))
+            got = wm.weekly_movers(rows, "US", today=D(2026, 12, 18))
         kr.assert_not_called()
         funds.assert_not_called()                                      # no KR code to look up
         read.assert_called_once()
@@ -215,8 +215,8 @@ class TestStrength(unittest.TestCase):
         self.assertEqual(wm.finished_weeks("KOSPI", D(2026, 12, 18))[-1], D(2026, 12, 7))
         self.assertEqual(wm.finished_weeks("KOSPI", D(2026, 12, 19)), self.W)            # Saturday
         # Friday's US session is still open on Saturday morning in Korea.
-        self.assertEqual(wm.finished_weeks("S&P500", D(2026, 12, 19))[-1], D(2026, 12, 7))
-        self.assertEqual(wm.finished_weeks("S&P500", D(2026, 12, 20)), self.W)
+        self.assertEqual(wm.finished_weeks("US", D(2026, 12, 19))[-1], D(2026, 12, 7))
+        self.assertEqual(wm.finished_weeks("US", D(2026, 12, 20)), self.W)
 
     def test_two_risers_weeks_and_no_fallers_week(self):
         answer = {"weeks": [
@@ -235,14 +235,14 @@ class TestStrength(unittest.TestCase):
 
     def test_each_market_from_the_window_s_own_answer(self):
         answers = {"KOSPI": {"weeks": [self.week(w, top=[("A", 1.0)]) for w in self.W], "funds_unknown": True},
-                   "S&P500": {"weeks": [], "funds_unknown": False}}
+                   "US": {"weeks": [], "funds_unknown": False}}
         with patch.object(wm, "cached_weekly_movers", side_effect=lambda rows, m, today: answers[m]) as asked:
-            got = wm.weekly_strength([], ("KOSPI", "S&P500"), today=D(2026, 12, 22))
-        self.assertEqual([c.args[1] for c in asked.call_args_list], ["KOSPI", "S&P500"])
+            got = wm.weekly_strength([], ("KOSPI", "US"), today=D(2026, 12, 22))
+        self.assertEqual([c.args[1] for c in asked.call_args_list], ["KOSPI", "US"])
         self.assertEqual((got["weeks"], got["top_n"]), (4, 30))
         self.assertEqual([s["count"] for s in got["markets"]["KOSPI"]["stocks"]], [4])
         self.assertTrue(got["markets"]["KOSPI"]["funds_unknown"])
-        self.assertEqual(got["markets"]["S&P500"], {"from": self.W[0], "to": D(2026, 12, 18), "stocks": [],
+        self.assertEqual(got["markets"]["US"], {"from": self.W[0], "to": D(2026, 12, 18), "stocks": [],
                                                     "funds_unknown": False})
 
     def test_the_weeks_move_on_when_a_week_ends(self):
@@ -254,7 +254,7 @@ class TestStrength(unittest.TestCase):
 
         def at(day):
             with patch.object(wm, "cached_weekly_movers", return_value=answer):
-                got = wm.weekly_strength([], ("KOSPI", "S&P500"), today=day)["markets"]
+                got = wm.weekly_strength([], ("KOSPI", "US"), today=day)["markets"]
             return [(m["from"], m["to"], [s["ticker"] for s in m["stocks"]]) for m in got.values()]
         before = (self.W[0], D(2026, 12, 18), ["OLD"])
         after = (self.W[1], D(2026, 12, 25), ["NEW"])

@@ -225,12 +225,12 @@ class TestIndexMembersAtOnce(unittest.TestCase):
 
         def members(market_name, top_n):
             meet()
-            if market_name == "S&P500":
+            if market_name == "KOSDAQ":
                 raise RuntimeError("bug")
             return [{"ticker": "AAPL"}]
         with patch("services.universe.fetch_index_members", side_effect=members):
-            got = universe.index_members(["NASDAQ 100", "S&P500"])
-        self.assertEqual(got, {"NASDAQ 100": [{"ticker": "AAPL"}], "S&P500": []})
+            got = universe.index_members(["US", "KOSDAQ"])
+        self.assertEqual(got, {"US": [{"ticker": "AAPL"}], "KOSDAQ": []})
 
 
 class TestLoadUniverse(unittest.TestCase):
