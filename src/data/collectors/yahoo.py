@@ -32,7 +32,7 @@ from data.indicators import _round_clock, fetch_historical_changes
 from data.history import get_valuation_history, has_fresh_history, valuation_bulk_key
 from data.listing import get_nasdaq100, get_stock_listing
 from data.fx import get_usd_krw_rate
-from data.collectors.naver import fetch_naver_us_bps_batch
+from data.collectors.naver import fetch_dow_symbols, fetch_naver_us_bps_batch
 
 logger = logging.getLogger(__name__)
 
@@ -775,36 +775,47 @@ def _us_listing_symbols(market: str, top_n: int) -> list:
 _MEMBERS_MIN_SHARE = 0.95
 
 
-def fetch_us_index_members(market: str, top_n: int) -> list:
-    """The rows an index's PER / PBR is summed from (ui.index_valuation) for a US
-    market that is switched off: Yahoo quotes, and Naver's book value where Yahoo has none; no
-    daily bars (docs/ui.md 8.131). Caps and books are in USD here -- the sums are
-    ratios -- so no exchange rate is asked. Raises ValueError when the quotes
-    came back for too few of them (_MEMBERS_MIN_SHARE), so the caller keeps its
-    last members instead of summing a part of the index (docs/ui.md 8.136)."""
-    listed, indices = _us_market_symbols(top_n) if market == US_MARKET else (_us_listing_symbols(market, top_n), {})
+def fetch_us_index_members(top_n: int) -> list:
+    """The rows the US indices' fPER is summed from (services.index_valuation, docs/ui.md 8.245):
+    each constituent's quote, its "indices" -- "Dow Jones" beside US_INDICES -- and as
+    `eps_forward` next fiscal year's consensus EPS (Yahoo's epsForward, in USD), not this
+    year's as on the stock rows. Caps in USD: the sums are ratios. Raises ValueError when the
+    quotes came back for too few of them (_MEMBERS_MIN_SHARE; docs/ui.md 8.136)."""
+    listed, indices = _us_market_symbols(top_n)
     names = dict(listed)
     if not names:
         return []
+    for sym in fetch_dow_symbols():
+        names.setdefault(sym, sym)
+        indices.setdefault(sym, []).append("Dow Jones")
     quotes = yf_quote_batch([s.replace(".", "-") for s in names])
     if len(quotes) < _MEMBERS_MIN_SHARE * len(names):
-        raise ValueError(f"{market}: quotes for {len(quotes)} of {len(names)} members")
-    forward = quote_current_year_eps(quotes)
-    bps = fill_missing_bps({s: quote_bps(quotes.get(s.replace(".", "-")) or {}) for s in names}, "NASDAQ" in market)
+        raise ValueError(f"US indices: quotes for {len(quotes)} of {len(names)} members")
     rows = []
     for sym, name in names.items():
-        yf_sym = sym.replace(".", "-")
-        q = quotes.get(yf_sym) or {}
-        price, cap, eps = q.get("regularMarketPrice"), q.get("marketCap"), q.get("epsTrailingTwelveMonths")
+        q = quotes.get(sym.replace(".", "-")) or {}
+        price, cap, eps = q.get("regularMarketPrice"), q.get("marketCap"), q.get("epsForward")
         if not (_is_valid_pe(price) and price > 0 and _is_valid_pe(cap) and cap > 0):
             continue
-        row = {"ticker": sym, "name": q.get("longName") or q.get("shortName") or name, "market": market,
-               "currency": "$", "price": float(price), "usd_price": float(price), "cap_price": float(price),
-               "market_cap": float(cap), "eps_trailing": float(eps) if _is_valid_pe(eps) else None,
-               "eps_forward": forward.get(yf_sym)}
-        row.update(pbr_fields(row, bps.get(sym), None))
-        rows.append(row)
-    return _with_indices(rows, indices) if indices else rows
+        rows.append({"ticker": sym, "name": q.get("longName") or q.get("shortName") or name, "market": US_MARKET,
+                     "currency": "$", "price": float(price), "usd_price": float(price), "cap_price": float(price),
+                     "market_cap": float(cap), "eps_forward": float(eps) if _is_valid_pe(eps) else None})
+    return _with_indices(rows, indices)
+
+
+def fetch_etf_ratios(etfs) -> dict:
+    """{ETF: (PER, PBR)} of the stocks each ETF holds (Yahoo's topHoldings equityHoldings); an
+    ETF without both is left out, {} on failure. Yahoo gives them as earnings and book per
+    price (0.0425 for 23.5). Not the quote's priceToBook, which divides by the fund's NAV."""
+    out = {}
+    for sym, data in _yq_modules(list(etfs), ["topHoldings"]).items():
+        if isinstance(data, dict) and "topHoldings" in data:
+            data = data["topHoldings"]
+        held = data.get("equityHoldings") if isinstance(data, dict) else None
+        pair = [held.get(k) if isinstance(held, dict) else None for k in ("priceToEarnings", "priceToBook")]
+        if all(_is_valid_pe(v) and v > 0 for v in pair):
+            out[sym] = tuple(float(1 / v if v < 1 else v) for v in pair)
+    return out
 
 
 def fetch_us_market_data(market=US_MARKET, top_n=620, progress_callback=None):

@@ -59,13 +59,14 @@ class TestUsMarket(unittest.TestCase):
         self.assertEqual([(r["ticker"], r["market"], r["indices"]) for r in rows], [
             ("AAPL", "US", ["S&P500", "NASDAQ 100"]), ("JPM", "US", ["S&P500"]), ("ASML", "US", ["NASDAQ 100"])])
 
-    def test_the_members_of_an_off_market_name_their_indices_too(self):
-        quote = {"regularMarketPrice": 10.0, "marketCap": 100.0}
-        with self._lists(self.LISTS), patch.object(yahoo, "fill_missing_bps", side_effect=lambda b, n: b), \
+    def test_the_indices_members_name_their_indices(self):
+        quote = {"regularMarketPrice": 10.0, "marketCap": 100.0, "epsForward": 0.5, "epsCurrentYear": 0.4}
+        with self._lists(self.LISTS), patch.object(yahoo, "fetch_dow_symbols", return_value=["AAPL", "JPM"]), \
                 patch.object(yahoo, "yf_quote_batch", side_effect=lambda syms: {s: dict(quote) for s in syms}):
-            rows = yahoo.fetch_us_index_members("US", 620)
+            rows = yahoo.fetch_us_index_members(620)
         self.assertEqual({r["ticker"]: r["indices"] for r in rows},
-                         {"AAPL": ["S&P500", "NASDAQ 100"], "JPM": ["S&P500"], "ASML": ["NASDAQ 100"]})
+                         {"AAPL": ["S&P500", "NASDAQ 100", "Dow Jones"], "JPM": ["S&P500", "Dow Jones"], "ASML": ["NASDAQ 100"]})
+        self.assertEqual({r["eps_forward"] for r in rows}, {0.5})        # next year's, docs/ui.md 8.245
 
     def test_one_missing_list_fails_the_market(self):
         with self._lists({**self.LISTS, "NASDAQ 100": []}), \

@@ -158,7 +158,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 - **`src/services/`** (since 2026-12-17, web migration step 1, roadmap 4-1): the app's work, called by the FastAPI
   server (and by the desktop's threads until the desktop's removal on 2026-12-18). `universe.py` holds what `threads/universe_threads.py` did (`load_universe`, `index_members`,
   `refresh_quotes`, `fetch_single`, `atr_chart`, `validate_ticker`), `chart.py` what `StockMaThread` did
-  (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR sums (from `ui/` on 2026-12-17;
+  (`load_stock_chart` -> `StockChart`), `index_valuation.py` the index rows' PER / PBR (from `ui/` on 2026-12-17; Korea summed from the Naver figures of the rows, the US from Yahoo alone -- an ETF's holdings and next-year consensus, docs/ui.md 8.245;
   `dart_financials.py` the 기업 정보 tab's maths (was `ui/dart_financials_model.py`) and `company_info.py` the web tab built from it (`GET /api/company-info`), `backup.py` what `AutoBackupThread` did (`run_backup`, and `DailyBackup`, the
   server's 04:30 schedule); `dart_sync.py` what `ui/dart_sync_thread.py` `DartSyncThread` / `DartAutoSync` decide
   (`run_once`, `next_run`, the status line `running_view` / `done_view`; 2026-12-18, desktop removal stage A) and
@@ -397,7 +397,7 @@ they run once. The judgement items are the `/precommit-check` skill (`.claude/sk
 written by the load layer since 2026-11-20: the hold-out opening record,
 trend_following.md 10-7 -- not a cache, never delete it),
 and the rebuildable caches under `cache/` (`investor_flows/<ticker>.json`, `raw_closes/` and `listed_closes/` (주간 수익률's KR / US closes; `server/app.py` `weekly_loop` computes it ahead of the page, docs/ui.md 8.240), `cd91.json`,
-`krx_calendar.json`, `nasdaq100.json` (the Nasdaq-100 constituents, served when the request fails), `us_yield_curve.json` (the US
+`krx_calendar.json`, `nasdaq100.json` (the Nasdaq-100 constituents, served when the request fails), `us_index_valuation.json` (the US indices' PER / PBR, likewise), `us_yield_curve.json` (the US
 Treasury par yield curve, this year and last, for the Dashboard's curve chart, docs/ui.md 8.171), and
 `jp10y.json`, the last MOF JP 10Y series, served when the download fails), and `dart.db`
 (DART filings and financials collected over days within the API's daily limit -- rebuildable only

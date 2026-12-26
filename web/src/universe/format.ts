@@ -77,6 +77,28 @@ export function pbrText(v: number): string {
   return a < 10 ? v.toFixed(2) : a < 100 ? v.toFixed(1) : v.toFixed(0);
 }
 
+const RATIO_FIELDS = ["trailing_per", "forward_per", "trailing_pbr", "forward_pbr"];
+const monthDay = (day?: string | null) => (day ? `, ${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} 조회` : "");
+
+/** What an index row's PER / PBR cell stands on (docs/ui.md 8.245); undefined for a stock and an index that has none. */
+export function ratioTip(row: Row | undefined, field: string): string | undefined {
+  if (!row?.is_index || !RATIO_FIELDS.includes(field)) return undefined;
+  const basis = field.endsWith("per") ? row.per_basis : row.pbr_basis;
+  if (!basis) return undefined;
+  const shown = typeof row[field] === "number";
+  if (basis.source === "yahoo") {
+    if (field === "forward_pbr") return "미국은 추정 BPS를 주는 곳이 없습니다";
+    if (field === "forward_per") {
+      if (row.ticker === "^IXIC") return "Yahoo에 나스닥 종합의 예상 PER이 없습니다";
+      return shown ? `구성 종목 ${basis.fn}개의 다음 회계연도 예상 이익 기준 (Yahoo${monthDay(basis.f_day)})\n개별 종목의 fPER은 올해 예상 이익 기준입니다` : undefined;
+    }
+    return shown ? `${basis.etf} ETF 보유 종목 기준 (Yahoo${monthDay(basis.etf_day)})` : undefined;
+  }
+  if (!shown) return undefined;
+  return field.startsWith("forward") ? `컨센서스가 있는 Universe 종목 ${basis.fn}개 합산, 올해 예상 기준 (네이버)`
+    : `Universe 종목 ${basis.n}개 합산${field === "trailing_per" ? ", 적자 기업 포함" : ""} (네이버)`;
+}
+
 /** tPER color: green below 12x, warning above 60x or negative (stocks only). */
 export function perColor(v: number): string {
   return v < 0 || v > 60 ? WARN : v < 12 ? OK : TEXT;

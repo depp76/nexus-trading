@@ -162,30 +162,10 @@ class TestIndexPbr(unittest.TestCase):
         from services.index_valuation import apply_index_valuation
         sp = {"ticker": "^GSPC", "is_index": True, "trailing_pbr": 4.0}
         dow = {"ticker": "^DJI", "is_index": True}
-        rows = [sp, dow] + [_stock("US", 10.0, 5.0) for _ in range(3)]
+        rows = [sp, dow] + [_stock("US", 10.0, 5.0) for _ in range(60)]
         apply_index_valuation(rows)
-        self.assertIsNone(sp["trailing_pbr"])                             # the US market off: 3 user-added rows
+        self.assertIsNone(sp["trailing_pbr"])                             # a US index is not summed from the table (docs/ui.md 8.245)
         self.assertNotIn("trailing_pbr", dow)
-
-    def test_us_rows_count_for_each_index_they_are_in(self):
-        from services.index_valuation import apply_index_valuation, MIN_MEMBERS
-        sp = {"ticker": "^GSPC", "is_index": True}
-        rows = [sp] + [_stock("US", 10.0, 5.0, indices=["S&P500", "NASDAQ 100"]) for _ in range(MIN_MEMBERS)]
-        apply_index_valuation(rows)
-        self.assertEqual(sp["trailing_pbr"], 5.0)
-        self.assertIsNone(sp["forward_pbr"])
-
-    def test_share_classes_of_one_us_company_count_once(self):
-        from services.index_valuation import apply_index_valuation, MIN_MEMBERS
-        sp = {"ticker": "^GSPC", "is_index": True}
-        others = [dict(_stock("US", 10.0, 2.0, indices=["S&P500"]), currency="$", name=f"Co {i}", market_cap=20.0)
-                  for i in range(MIN_MEMBERS)]
-        googl = dict(_stock("US", 1000.0, 5.0, indices=["S&P500"]), currency="$", name="Alphabet Inc.", market_cap=5000.0)
-        goog = dict(_stock("US", 1000.0, 4.9, indices=["S&P500"]), currency="$", name="Alphabet Inc.", market_cap=4900.0)
-        apply_index_valuation([sp] + others + [goog, googl])
-        n = MIN_MEMBERS
-        self.assertEqual(sp["trailing_pbr"], round((n * 20 + 5000) / (n * 10 + 1000), 2))   # GOOGL only
-        self.assertEqual(sp["pbr_basis"]["n"], n + 1)
 
     def test_kr_rows_with_one_name_are_not_merged(self):
         from services.index_valuation import apply_index_valuation, MIN_MEMBERS

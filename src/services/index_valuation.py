@@ -1,14 +1,16 @@
 """services/index_valuation.py — tPER / fPER and tPBR / fPBR of the Trading Universe's
-index rows, summed from the stock rows already in the table (PBR 2026-11-30,
-PER 2026-12-10). Pure, no Qt.
+index rows. Pure, no Qt. One source a country (user decision 2026-12-26, docs/ui.md 8.245):
+Naver for Korea, Yahoo for the US.
 
-No free source publishes an index PBR (KRX's index PER/PBR page needs a log-in,
-Yahoo's ETF priceToBook divides by a NAV figure: SPY 1.7x), so an index's PBR
-is its constituents' total market cap over their total book value -- KRX's own
-formula -- over the Universe rows of its market: KOSPI's top 500, KOSDAQ's top
-700 and, by the US rows' "indices", the constituents of the S&P 500 and the Nasdaq-100 (8.242). An index whose market is switched off (fewer than MIN_MEMBERS rows
-with a value) shows no PBR; the Nasdaq Composite and Dow Jones have no constituent
-list here and never do.
+The US (us_valuation): tPER / tPBR are those of the stocks an ETF on the index holds
+(US_ETFS), fPER is summed from the constituents' next-year consensus -- the Dow, a price
+average, as its 30 prices over their EPS. The Nasdaq Composite has no fPER (no constituents
+here, none on the ETF) and no US index an fPBR (nobody publishes a consensus BPS).
+
+Korea (below), PBR since 2026-11-30, PER since 2026-12-10: no free source publishes an index PBR
+(KRX's index PER/PBR page needs a log-in), so an index's PBR is its constituents' total
+market cap over their total book value -- KRX's own formula -- over the Universe rows of its
+market: KOSPI's top 500, KOSDAQ's top 700. Fewer than MIN_MEMBERS rows with a value: none.
 
 An index's PER is the same kind of ratio, total market cap over total earnings
 (docs/ui.md 8.130): no source the app uses publishes one either.
@@ -16,7 +18,7 @@ An index's PER is the same kind of ratio, total market cap over total earnings
 A row's shares are its cap over the price the cap stands at (`cap_price`, KRX's
 for a KR row), its value shares x the shown price, its book shares x BPS and its
 earnings shares x EPS, so both follow the 60 s price update (8.132). fPBR sums
-only the stocks with a consensus BPS (none of the US ones). Losses count
+only the stocks with a consensus BPS. Losses count
 (user decision 2026-12-10): leaving them out makes KOSDAQ 15x instead of 41x.
 Rows without an EPS (ETFs, no consensus for fPER) are left out of both sums.
 
@@ -32,23 +34,27 @@ from __future__ import annotations
 
 import math
 
-# Index row ticker -> the index its PBR is summed over: a KR market, or one of the US
-# market's two indices, which its rows name in "indices" (docs/ui.md 8.242).
-INDEX_MEMBERS = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ", "^GSPC": "S&P500", "^NDX": "NASDAQ 100"}
-INDEX_MARKET = {"KOSPI": "KOSPI", "KOSDAQ": "KOSDAQ", "S&P500": "US", "NASDAQ 100": "US"}   # index -> Universe market
-MEMBER_MARKETS = tuple(dict.fromkeys(INDEX_MARKET.values()))
+# Index row ticker -> the KR market its ratios are summed over.
+INDEX_MEMBERS = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ"}
+# US index row ticker -> (the ETF its tPER / tPBR come from, the index its fPER is summed over:
+# a name in the constituents' "indices", None for none).
+US_INDEX_SOURCES = {"^GSPC": ("SPY", "S&P500"), "^IXIC": ("ONEQ", None), "^NDX": ("QQQ", "NASDAQ 100"),
+                    "^DJI": ("DIA", "Dow Jones")}
+US_ETFS = tuple(etf for etf, _index in US_INDEX_SOURCES.values())
+DOW_MEMBERS = 30
+US = "US"
+MEMBER_MARKETS = (*INDEX_MEMBERS.values(), US)       # what the index rows are valued from, by market
 MIN_MEMBERS = 50
 _RATIO_FIELDS = ("trailing_per", "forward_per", "per_basis", "trailing_pbr", "forward_pbr", "pbr_basis")
 
 
-def _members(rows: list, index: str) -> list:
-    return [r for r in rows if not r.get("is_index")
-            and (r.get("market") == index or index in (r.get("indices") or ()))]
+def _members(rows: list, market: str) -> list:
+    return [r for r in rows if not r.get("is_index") and r.get("market") == market]
 
 
 def has_members(rows: list, market: str) -> bool:
-    """Do `rows` hold enough members of each index of the Universe market `market`?"""
-    return all(len(_members(rows, index)) >= MIN_MEMBERS for index, m in INDEX_MARKET.items() if m == market)
+    """Do `rows` hold enough members of the KR market `market`?"""
+    return len(_members(rows, market)) >= MIN_MEMBERS
 
 
 def _company_key(row: dict):
@@ -124,28 +130,79 @@ def _pair(market: str, members: list, trailing_key: str, forward_key: str, digit
     return trailing, forward, basis
 
 
+def _dow_forward(members: list) -> tuple:
+    """(fPER, members used) of the price average: the 30 prices over their EPS (its divisor
+    cancels out). None unless every constituent has both."""
+    used = [r for r in members if _positive(r.get("usd_price")) and _number(r.get("eps_forward"))]
+    earned = sum(r["eps_forward"] for r in used)
+    if len(used) != DOW_MEMBERS or earned <= 0:
+        return None, len(used)
+    return round(sum(r["usd_price"] for r in used) / earned, 1), len(used)
+
+
+def us_valuation(etf_ratios: dict, members: list, day: str) -> dict:
+    """{index row ticker: its ratio fields} of the US indices from the ETFs' (PER, PBR) and the
+    constituents (data's fetch_us_index_members). `day` ("YYYY-MM-DD") is when they were asked.
+    Only what came: an index without its ETF has no trailing fields here, one without a sum no
+    forward ones, so the caller can keep the last ones (merge_us_valuation)."""
+    out: dict = {}
+    for ticker, (etf, index) in US_INDEX_SOURCES.items():
+        new: dict = {}
+        if etf in etf_ratios:
+            per, pbr = etf_ratios[etf]
+            new.update(trailing_per=round(per, 1), trailing_pbr=round(pbr, 2), etf=etf, etf_day=day)
+        held = _one_per_company([r for r in members if index in (r.get("indices") or ())]) if index else []
+        fper, n = _dow_forward(held) if index == "Dow Jones" else summed_ratio(held, "eps_forward", 1)
+        if fper is not None:
+            new.update(forward_per=fper, fn=n, f_day=day)
+        out[ticker] = new
+    return out
+
+
+def us_valuation_complete(valuation: dict) -> bool:
+    """Did every US index get what it can have?"""
+    return all("trailing_per" in (got := valuation.get(ticker) or {}) and (index is None or "forward_per" in got)
+               for ticker, (_etf, index) in US_INDEX_SOURCES.items())
+
+
+def merge_us_valuation(old: dict, new: dict) -> dict:
+    """`new` over the last one: what did not come this time keeps its value and its day."""
+    return {ticker: {**(old.get(ticker) or {}), **(new.get(ticker) or {})} for ticker in US_INDEX_SOURCES}
+
+
+def _us_fields(got: dict) -> dict:
+    """An index row's ratio fields from its us_valuation entry; the bases name the source."""
+    return {"trailing_per": got.get("trailing_per"), "forward_per": got.get("forward_per"),
+            "trailing_pbr": got.get("trailing_pbr"), "forward_pbr": None,
+            "per_basis": {"source": "yahoo", "etf": got.get("etf"), "etf_day": got.get("etf_day"),
+                          "fn": got.get("fn", 0), "f_day": got.get("f_day")},
+            "pbr_basis": {"source": "yahoo", "etf": got.get("etf"), "etf_day": got.get("etf_day")}}
+
+
 def apply_index_valuation(rows: list, members_by_market: dict | None = None) -> list:
     """Set `trailing_per` / `forward_per`, `trailing_pbr` / `forward_pbr` and what
-    they are summed from, `per_basis` / `pbr_basis` ({"market", "n", "fn"}), on the
-    index rows of `rows` in place; the positions of the rows that changed.
-    `members_by_market`: the members of markets whose rows are not in `rows`
-    (switched off, docs/ui.md 8.131); they stand in for the ones found there."""
+    they stand on, `per_basis` / `pbr_basis`, on the index rows of `rows` in place;
+    the positions of the rows that changed. `members_by_market`: the members of KR
+    markets whose rows are not in `rows` (switched off, docs/ui.md 8.131), which stand
+    in for the ones found there, and under "US" the us_valuation of the US indices."""
     given = members_by_market or {}
+    us = given.get(US) or {}
     changed = []
     for i, row in enumerate(rows):
-        index = INDEX_MEMBERS.get(row.get("ticker")) if row.get("is_index") else None
-        if index is None:
-            # A saved Nasdaq Composite row still has the ratios it got from the
-            # 150 largest names until 2026-12-10 (docs/ui.md 8.133).
-            if row.get("is_index") and (row.get("per_basis") or row.get("pbr_basis")):
-                row.update(dict.fromkeys(_RATIO_FIELDS))
-                changed.append(i)
+        if not row.get("is_index"):
             continue
-        members = _one_per_company(_members(given.get(INDEX_MARKET[index], rows), index))
-        tper, fper, per_basis = _pair(index, members, "eps_trailing", "eps_forward", 1)
-        tpbr, fpbr, pbr_basis = _pair(index, members, "bps_trailing", "bps_forward", 2)
-        new = {"trailing_per": tper, "forward_per": fper, "per_basis": per_basis,
-               "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": pbr_basis}
+        ticker = row.get("ticker")
+        market = INDEX_MEMBERS.get(ticker)
+        if market is not None:
+            members = _members(given.get(market, rows), market)
+            tper, fper, per_basis = _pair(market, members, "eps_trailing", "eps_forward", 1)
+            tpbr, fpbr, pbr_basis = _pair(market, members, "bps_trailing", "bps_forward", 2)
+            new = {"trailing_per": tper, "forward_per": fper, "per_basis": per_basis,
+                   "trailing_pbr": tpbr, "forward_pbr": fpbr, "pbr_basis": pbr_basis}
+        elif us.get(ticker):
+            new = _us_fields(us[ticker])
+        else:
+            new = dict.fromkeys(_RATIO_FIELDS)      # none, and none left from an earlier rule
         if any(row.get(k) != v for k, v in new.items()):
             row.update(new)
             changed.append(i)

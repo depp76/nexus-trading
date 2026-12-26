@@ -4140,3 +4140,15 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - 켜져 있으면 KOSPI · KOSDAQ처럼 눌린 색이고 이름에 고른 지수를 적는다. 꺼지면 `미국 ▾`. 꺼진 상태에서 지수를 고르면 켜지면서 그 지수만 보인다.
 - 미국만 켜져 있을 때 `끄기`를 고르면 그대로 두고 푸터에 "시장을 하나는 켜 두어야 합니다."를 보인다.
 - 저장 값(`markets`, `us_index`)은 그대로다. 테스트: `markets.test.ts`.
+
+### 8.245 지수 PER · PBR: 한국은 네이버, 미국은 Yahoo (2026-12-26, 사용자 결정)
+
+- **이유**: Nasdaq(종합) · Dow는 값이 없었고, S&P500 · Nasdaq 100은 표의 종목을 합산해 다른 출처보다 높았다. Nasdaq 100 tPER은 31.7(QQQ 24.7, WSJ 27.2)로 적자 한 종목(ANT)의 영향이 컸고, 미국 fPER은 올해 예상 이익이라 연말에는 실적과 거의 같았다(20.3, WSJ 17.3).
+- **한국**(KOSPI · KOSDAQ): 전과 같다. 네이버의 EPS · BPS · 컨센서스로 Universe 종목을 합산하고 적자 기업을 포함한다(8.130).
+- **미국 tPER · tPBR**: 추종 ETF가 보유한 종목 기준 값(Yahoo `topHoldings`): S&P500 = SPY, Nasdaq = ONEQ, Nasdaq 100 = QQQ, Dow = DIA. ETF 시세의 `priceToBook`은 순자산(NAV) 기준이라 쓰지 않는다.
+- **미국 fPER**: 구성 종목의 다음 회계연도 컨센서스 EPS(Yahoo `epsForward`) 합산. Dow는 주가 평균이라 30종목 주가 합 / EPS 합이고, 30종목이 모두 있어야 한다. Dow 구성 종목 목록만 네이버에서 받는다(`naver.fetch_dow_symbols`).
+- **`-`로 남는 칸**: Nasdaq 종합의 fPER(Yahoo에 ETF의 예상 PER이 없고 전체 구성 종목을 받지 않음), 미국 지수의 fPBR(추정 BPS가 없음). SOX · 환율 · 금리 · VIX · WTI는 대상이 아니다.
+- **개별 종목**의 미국 fPER은 그대로 올해 예상 이익 기준이다. 지수와 기준이 다르다는 것을 툴팁에 적는다.
+- **갱신**: 시장 선택과 관계없이 첫 로드 뒤와 6시간마다, 빠진 것이 있으면 10분 뒤 다시(`UniverseState.US_VALUATION_S`). 매분 시세로는 움직이지 않는다. 받지 못한 값은 `cache/us_index_valuation.json`의 마지막 값을 쓰고, 툴팁에 조회한 날을 적는다.
+- 지수 행의 PER · PBR 칸 툴팁이 출처와 기준을 알린다(`format.ts` `ratioTip`). Dashboard의 S&P500 툴팁도 ETF 기준으로 적는다.
+- 8.131 · 8.133 · 8.242의 미국 지수 합산을 대체한다. 테스트: `test_us_index_valuation.py`, `format.test.ts`.

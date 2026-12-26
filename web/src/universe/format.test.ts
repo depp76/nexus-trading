@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "../api";
-import { capText, identitySearchText, usdMarketCap } from "./format";
+import { capText, identitySearchText, usdMarketCap, ratioTip } from "./format";
 
 describe("identitySearchText", () => {
   it("has the name and the code", () => {
@@ -23,5 +23,23 @@ describe("the US market cap", () => {
   });
   it("leaves KRW rows in 억", () => {
     expect(capText({ ticker: "005930", price: 70_000, market_cap: 4.2e14 })).toBe("4,200,000");
+  });
+});
+
+describe("ratioTip", () => {
+  const us = { ticker: "^DJI", is_index: true, trailing_per: 19.7, forward_per: 18.4, trailing_pbr: 5.25, forward_pbr: null,
+    per_basis: { source: "yahoo", etf: "DIA", etf_day: "2026-12-26", fn: 30, f_day: "2026-12-25" },
+    pbr_basis: { source: "yahoo", etf: "DIA", etf_day: "2026-12-26" } };
+  it("names the US source and its day", () => {
+    expect(ratioTip(us, "trailing_per")).toBe("DIA ETF 보유 종목 기준 (Yahoo, 12/26 조회)");
+    expect(ratioTip(us, "forward_per")).toContain("구성 종목 30개의 다음 회계연도 예상 이익 기준 (Yahoo, 12/25 조회)");
+    expect(ratioTip(us, "forward_pbr")).toContain("추정 BPS");
+    expect(ratioTip({ ...us, ticker: "^IXIC", forward_per: null }, "forward_per")).toContain("나스닥 종합");
+  });
+  it("names Korea's, and nothing on a stock", () => {
+    const kr = { ticker: "^KS11", is_index: true, trailing_per: 7, per_basis: { n: 317, fn: 200 } };
+    expect(ratioTip(kr, "trailing_per")).toBe("Universe 종목 317개 합산, 적자 기업 포함 (네이버)");
+    expect(ratioTip(kr, "forward_per")).toBeUndefined();
+    expect(ratioTip({ ticker: "005930", trailing_per: 5.8 }, "trailing_per")).toBeUndefined();
   });
 });

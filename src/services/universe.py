@@ -31,7 +31,13 @@ from data_fetcher import (
     _fetch_naver_info,
     yahoo_company_name,
     INDEX_TICKERS,
+    fetch_etf_ratios,
+    load_json_cache,
+    now_kst,
+    save_json_cache,
 )
+
+from services.index_valuation import US, US_ETFS, merge_us_valuation, us_valuation, us_valuation_complete
 
 logger = logging.getLogger(__name__)
 
@@ -293,6 +299,33 @@ def _index_members(market):
     return fetch_index_members(market, UNIVERSE_MARKET_SIZES[market])
 
 
+def load_us_valuation() -> dict:
+    """The US indices' ratios as last received (docs/ui.md 8.245); {} when there are none."""
+    import paths
+    return load_json_cache(paths.US_INDEX_VALUATION_FILE, lambda raw: {str(t): dict(v) for t, v in raw.items()},
+                           log=logger, what="US index valuation")
+
+
+def us_index_valuation() -> tuple[dict, bool]:
+    """(the US indices' ratios, did all of them come): asked of Yahoo, the last ones kept for
+    what did not come, and saved. Never raises."""
+    import paths
+    with ThreadPoolExecutor(max_workers=2) as exe:
+        asked = {"etfs": exe.submit(fetch_etf_ratios, US_ETFS), "members": exe.submit(_index_members, US)}
+        got: dict = {"etfs": {}, "members": []}
+        for part, future in asked.items():
+            try:
+                got[part] = future.result()
+            except Exception:
+                # boundary: one of the two must not lose the other.
+                logger.warning("US index valuation: %s failed", part, exc_info=True)
+    new = us_valuation(got["etfs"], got["members"], now_kst().date().isoformat())
+    merged = merge_us_valuation(load_us_valuation(), new)
+    if any(new.values()):
+        save_json_cache(paths.US_INDEX_VALUATION_FILE, merged, log=logger, what="US index valuation")
+    return merged, us_valuation_complete(new)
+
+
 def save_universe_list(rows) -> bool:
     """Write the Universe's members -- ticker and market, in the table's order, no index rows -- to
     paths.UNIVERSE_CACHE_FILE (universe_cache.json) after a full load. The desktop wrote it;
@@ -318,14 +351,16 @@ def save_universe_list(rows) -> bool:
 
 
 def index_members(markets) -> dict:
-    """{market: member rows} behind the index rows' PER / PBR for markets that are
-    switched off (docs/ui.md 8.131); [] for a market that failed. Never raises."""
+    """{market: member rows} behind the index rows' PER / PBR for KR markets that are
+    switched off (docs/ui.md 8.131), and for "US" us_index_valuation's answer; [] for a
+    market that failed. Never raises."""
     # The markets at once (code review/gemini.md 2026-12-12 P2), as load_universe
     # builds them: no more requests at a time than a refresh with them switched on.
     markets = tuple(markets)
     out = {}
     with ThreadPoolExecutor(max_workers=max(1, len(markets))) as exe:
-        asked = {market: exe.submit(_index_members, market) for market in markets}
+        asked = {market: exe.submit(us_index_valuation) if market == US else exe.submit(_index_members, market)
+                 for market in markets}
         for market, future in asked.items():
             try:
                 out[market] = future.result()

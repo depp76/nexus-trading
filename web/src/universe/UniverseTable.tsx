@@ -25,7 +25,7 @@ import { IDENTITY_MIN, identityWidth, othersWidth } from "./identityWidth";
 import { NameTipBox, type NameTipHandle } from "./NameTip";
 import type { StrongMap } from "./strength";
 import {
-  capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue,
+  capEok, capText, changeBg, changeText, identitySearchText, modeOf, pbrColor, pbrText, perColor, priceText, priceValue, ratioTip,
 } from "./format";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -118,6 +118,7 @@ function ratioCol(field: string, header: string, text: (v: number) => string,
     minWidth: 54,
     valueGetter: (p) => (field === "beta" && p.data?.is_index ? null : num(p.data?.[field])),
     valueFormatter: (p) => (p.value === null || p.value === undefined ? "-" : text(p.value as number)),
+    tooltipValueGetter: (p) => ratioTip(p.data, field),
     cellStyle: (p: CellClassParams<Row, number | null>) => {
       if (p.value === null || p.value === undefined) return { ...NUM, ...EMPTY };
       return { ...NUM, color: color && !p.data?.is_index ? color(p.value) : T.TEXT };
