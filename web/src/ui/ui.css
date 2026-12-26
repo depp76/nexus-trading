@@ -17,20 +17,20 @@
 .page-error { color: var(--danger); }
 /* The alert line (ui/AlertLine.tsx, docs/ui.md 8.200; Total Asset's colours of 8.188) and the filter line
    (ui/FilterBar.tsx; History's of 8.194), on every tab. */
-/* Tight like the filter line (8.213): 18 px, 4 px of the gap above eaten, 2 px below (so an alert line right over
-   the filter line touches it without overlapping). */
-.alert-line { display: flex; align-items: center; gap: 8px; color: #f2b866; min-height: 18px; margin: -4px 0 -2px;
-  flex-shrink: 0; }
-.alert-line.inline { display: inline-flex; min-height: 0; margin: 0; gap: 6px; }
+/* It stands in the gap under the controls (docs/ui.md 8.248), as the filter line does: the table does not move for it,
+   unless both lines are there. */
+.alert-line { display: flex; align-items: center; gap: 8px; color: #f2b866; height: var(--page-gap); line-height: var(--page-gap);
+  margin: calc(-1 * var(--page-gap)) 0 -6px; flex-shrink: 0; }
+.alert-line.inline { display: inline-flex; height: auto; line-height: inherit; margin: 0; gap: 6px; }
 .alert-mark { font-weight: 700; }
 .alert-part { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .alert-sep { color: var(--faint); margin-right: 2px; }
 .alert-line button.link { color: #f2b866; }
-/* Its room is kept without a filter (8.212), but tight (8.213): 18 px, and it eats 4 px of the page's 6 px gap on
-   either side, so the toolbar and the table are 22 px apart (were 34). One fixed height: a filter shown or cleared
-   never moves the table. */
-.filter-line { display: flex; align-items: center; gap: 18px; color: var(--accent); height: 18px; margin: -4px 0;
-  flex-shrink: 0; }
+/* Exactly the gap between the controls and the table (docs/ui.md 8.248; its own 18 px before, 8.213), so a filter shown
+   or cleared never moves the table (8.212). */
+.filter-line { display: flex; align-items: center; gap: 18px; color: var(--accent); height: var(--page-gap);
+  line-height: var(--page-gap); margin: calc(-1 * var(--page-gap)) 0 -6px; flex-shrink: 0; }
+.alert-line + .filter-line { margin-top: 0; }
 .filter-part { display: inline-flex; align-items: center; gap: 6px; }
 .faint { color: var(--faint); }
 .section-title { font-size: 12pt; }

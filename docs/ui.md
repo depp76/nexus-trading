@@ -4176,3 +4176,19 @@ Dashboard의 세로 간격을 다른 탭에 맞췄다. 모든 블록(제목 · �
 - VIX와 VKOSPI의 1거래일 변화를 `-0.86p`처럼 적는다(`dashboard_calc.format_change`). Trading Universe 표와 같은 단위다(8.246).
 - USD/KRW는 사용자 결정으로 Dashboard에서 단위 없이 둔다(`-3.47`). 표에서는 `원`을 적는다.
 - 테스트: `test_dashboard.py`.
+
+### 8.248 탭 줄 · 버튼 줄 · 표 사이 간격을 14 px로 통일 (2026-12-26, 사용자 지시)
+
+Trading Universe에서 탭 줄과 버튼 사이는 6 px, 버튼과 표 사이는 22 px로 달랐다. 모든 탭에서 14 px로 맞췄다(`styles.css` `--page-gap`).
+
+| 탭 | 14 px인 곳 |
+| --- | --- |
+| Dashboard | 탭 줄 → `시장` 제목 |
+| Trading Universe | 탭 줄 → 버튼 줄 → 표 |
+| Trading History | 탭 줄 → 하위 탭 → 계좌 · 버튼 줄 → 표 |
+| Total Asset | 탭 줄 → 하위 탭 → 표 |
+| Strategy | 탭 줄 → 실행 카드 → 결과 줄 → KPI 카드 |
+
+- 필터 줄과 경고 줄은 이 14 px 안에 들어간다(높이 14 px). 필터를 걸고 풀 때 표가 움직이지 않는 규칙(8.212)은 그대로이고, 경고 줄도 이제 표를 밀지 않는다. 둘이 함께 나올 자리가 있는 Trading Universe · History에서는 경고 줄이 있을 때만 표가 14 px 내려간다.
+- 띠 · 카드 · 차트처럼 이어지는 블록 사이의 6 px과 Dashboard 안의 간격(8.218)은 그대로다.
+- 8.213 · 8.214의 간격 수치를 대체한다.
